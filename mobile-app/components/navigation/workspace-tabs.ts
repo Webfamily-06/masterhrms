@@ -2,7 +2,16 @@ import type { AppSymbolName } from '@/components/ui/app-symbol';
 import type { WorkspaceMode } from '@/store/app-store';
 import type { PeekPrimaryTabName } from '@/store/peek-gesture-store';
 
-export type TabRouteName = 'home' | 'attendance' | 'requests' | 'apps' | 'profile' | 'saved' | 'search';
+export type TabRouteName =
+  | 'home'
+  | 'attendance'
+  | 'pay'
+  | 'copilot'
+  | 'profile'
+  | 'requests'
+  | 'apps'
+  | 'saved'
+  | 'search';
 
 export interface WorkspaceTabSpec {
   name: PeekPrimaryTabName;
@@ -19,24 +28,25 @@ export const SEARCH_TAB_SPEC = {
 };
 
 /**
- * Sunlit iOS 26 Liquid Glass PEEK 5-tab capsule architecture
- * (Home, Explore, Inbox, Profile, Saved) powering all 8 unified tab bar gestures.
- * Shift/Attendance & Search remain 1-tap reachable via Home, Explore, and Quick Actions.
+ * Phase 3 Sunlit iOS 26 Liquid Glass 5-tab capsule architecture
+ * (Home, Time, Pay, Copilot, More) powering all 8 unified tab bar gestures.
+ * Legacy routes (requests, apps, search, saved) remain registered with href: null
+ * so zero existing deep links break.
  */
 export const EMPLOYEE_TABS: readonly WorkspaceTabSpec[] = [
   { name: 'home', href: '/(tabs)/home', label: 'Home', symbol: 'house' },
-  { name: 'apps', href: '/(tabs)/apps', label: 'Explore', symbol: 'safari' },
-  { name: 'requests', href: '/(tabs)/requests', label: 'Inbox', symbol: 'tray' },
-  { name: 'profile', href: '/(tabs)/profile', label: 'Profile', symbol: 'person' },
-  { name: 'saved', href: '/(tabs)/saved', label: 'Saved', symbol: 'bookmark' },
+  { name: 'attendance', href: '/(tabs)/attendance', label: 'Time', symbol: 'clock' },
+  { name: 'pay', href: '/(tabs)/pay', label: 'Pay', symbol: 'creditcard' },
+  { name: 'copilot', href: '/(tabs)/copilot', label: 'Copilot', symbol: 'sparkles' },
+  { name: 'profile', href: '/(tabs)/profile', label: 'More', symbol: 'ellipsis.circle' },
 ] as const;
 
 export const HR_TABS: readonly WorkspaceTabSpec[] = [
   { name: 'home', href: '/(tabs)/home', label: 'Home', symbol: 'house' },
-  { name: 'apps', href: '/(tabs)/apps', label: 'Explore', symbol: 'safari' },
-  { name: 'requests', href: '/(tabs)/requests', label: 'Inbox', symbol: 'tray' },
-  { name: 'profile', href: '/(tabs)/profile', label: 'Profile', symbol: 'person' },
-  { name: 'saved', href: '/(tabs)/saved', label: 'Saved', symbol: 'bookmark' },
+  { name: 'attendance', href: '/(tabs)/attendance', label: 'Time', symbol: 'clock' },
+  { name: 'pay', href: '/(tabs)/pay', label: 'Pay', symbol: 'creditcard' },
+  { name: 'copilot', href: '/(tabs)/copilot', label: 'Copilot', symbol: 'sparkles' },
+  { name: 'profile', href: '/(tabs)/profile', label: 'More', symbol: 'ellipsis.circle' },
 ] as const;
 
 export function getTabsForWorkspaceMode(mode: WorkspaceMode, canAccessHr: boolean): readonly WorkspaceTabSpec[] {

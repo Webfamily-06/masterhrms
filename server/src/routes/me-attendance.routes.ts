@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AttendanceService } from "../services/attendance.service";
 import { AuditService } from "../services/audit.service";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
+import { requireNonAlumniActiveEmployee } from "./alumni-lms.routes";
 
 export const meAttendanceRouter = Router();
 
@@ -114,12 +115,16 @@ meAttendanceRouter.get("/status", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// POST /api/v1/me/attendance/punch (Check-in / Check-out)
-meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, res: Response) => {
+async function handleMeAttendancePunch(
+  req: AuthRequest,
+  res: Response,
+  forcedType?: "check_in" | "check_out"
+) {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const { type, latitude, longitude, notes, verificationToken, faceToken, selfiePhotoUrl } = req.body || {};
+    const { type: bodyType, latitude, longitude, notes, verificationToken, faceToken, selfiePhotoUrl } = req.body || {};
+    const type = forcedType || bodyType;
 
     if (!type || !["check_in", "check_out"].includes(type)) {
       return res.status(400).json({ error: "type must be 'check_in' or 'check_out'" });
@@ -147,7 +152,31 @@ meAttendanceRouter.post("/punch", enforceIdempotency, async (req: AuthRequest, r
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
     return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
   }
-});
+}
+
+// POST /api/v1/me/attendance/punch (Check-in / Check-out)
+meAttendanceRouter.post(
+  "/punch",
+  requireNonAlumniActiveEmployee,
+  enforceIdempotency,
+  async (req: AuthRequest, res: Response) => handleMeAttendancePunch(req, res)
+);
+
+// POST /api/v1/me/attendance/check-in
+meAttendanceRouter.post(
+  "/check-in",
+  requireNonAlumniActiveEmployee,
+  enforceIdempotency,
+  async (req: AuthRequest, res: Response) => handleMeAttendancePunch(req, res, "check_in")
+);
+
+// POST /api/v1/me/attendance/check-out
+meAttendanceRouter.post(
+  "/check-out",
+  requireNonAlumniActiveEmployee,
+  enforceIdempotency,
+  async (req: AuthRequest, res: Response) => handleMeAttendancePunch(req, res, "check_out")
+);
 
 // GET /api/v1/me/attendance/records (Full multi-month/yearly history or specific month, newest-first)
 meAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
@@ -235,7 +264,7 @@ meAttendanceRouter.get("/regularizations", async (req: AuthRequest, res: Respons
 });
 
 // POST /api/v1/me/attendance/regularizations
-meAttendanceRouter.post("/regularizations", async (req: AuthRequest, res: Response) => {
+meAttendanceRouter.post("/regularizations", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
@@ -352,7 +381,7 @@ meAttendanceRouter.get("/requests", async (req: AuthRequest, res: Response) => {
 });
 
 // POST /api/v1/me/attendance/requests (Submit OT or WFH)
-meAttendanceRouter.post("/requests", async (req: AuthRequest, res: Response) => {
+meAttendanceRouter.post("/requests", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
@@ -408,7 +437,7 @@ meAttendanceRouter.get("/timesheets", async (req: AuthRequest, res: Response) =>
 });
 
 // POST /api/v1/me/attendance/timesheets
-meAttendanceRouter.post("/timesheets", async (req: AuthRequest, res: Response) => {
+meAttendanceRouter.post("/timesheets", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
@@ -442,7 +471,7 @@ meAttendanceRouter.post("/timesheets", async (req: AuthRequest, res: Response) =
 });
 
 // DELETE /api/v1/me/attendance/timesheets/:id (Self-cancel pending timesheet entry)
-meAttendanceRouter.delete("/timesheets/:id", async (req: AuthRequest, res: Response) => {
+meAttendanceRouter.delete("/timesheets/:id", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
@@ -564,7 +593,7 @@ meAttendanceRouter.get("/daily-reports", async (req: AuthRequest, res: Response)
 });
 
 // POST /api/v1/me/attendance/daily-reports (M-P1-11: Persists cleanly without polluting workspaceTodo / /me/todo)
-meAttendanceRouter.post("/daily-reports", async (req: AuthRequest, res: Response) => {
+meAttendanceRouter.post("/daily-reports", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const userId = req.user!.userId;

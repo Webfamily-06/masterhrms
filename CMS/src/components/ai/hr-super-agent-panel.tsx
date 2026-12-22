@@ -65,6 +65,8 @@ interface CopilotTurn {
   receipt?: any;
   channelPayload?: any;
   confirmed?: boolean;
+  llmAugmented?: boolean;
+  provider?: string | null;
   error?: string;
 }
 
@@ -153,8 +155,10 @@ export function HrSuperAgentPanel({
 
   const { data: ledgerData, isLoading: ledgerLoading } = useQuery<any>({
     queryKey: ["hr-copilot-actions-ledger"],
+    retry: false,
     queryFn: async () => {
       const res: any = await api.get("/api/v1/figma-suite/copilot/actions");
+      if (res && typeof res === "object" && Array.isArray(res.actions)) return res;
       return res?.data || res || { actions: [] };
     },
   });
@@ -187,7 +191,11 @@ export function HrSuperAgentPanel({
         ? buildSimulatedWebhookBody(targetChannel, message, mode)
         : { message, mode, channel: targetChannel };
       const res: any = await api.post(endpoint, payload);
-      return { res: res?.data || res, message, mode, targetChannel };
+      const unwrapped =
+        res && typeof res === "object" && ("reply" in res || "intent" in res || "ok" in res)
+          ? res
+          : res?.data || res;
+      return { res: unwrapped, message, mode, targetChannel };
     },
     onSuccess: ({ res, message, mode, targetChannel }) => {
       setTurns((prev) => {
@@ -215,6 +223,8 @@ export function HrSuperAgentPanel({
             data: res?.data || null,
             receipt: res?.receipt || null,
             channelPayload: res?.channelPayload || null,
+            llmAugmented: Boolean(res?.llmAugmented),
+            provider: res?.provider || null,
           },
         ];
       });
@@ -243,6 +253,7 @@ export function HrSuperAgentPanel({
   const undoMutation = useMutation({
     mutationFn: async ({ actionId, reason }: { actionId: string; reason: string }) => {
       const res: any = await api.post(`/api/v1/figma-suite/copilot/actions/${actionId}/undo`, { reason });
+      if (res && typeof res === "object" && ("receipt" in res || "ok" in res)) return res;
       return res?.data || res;
     },
     onSuccess: () => {
@@ -290,7 +301,7 @@ export function HrSuperAgentPanel({
               </div>
             </div>
             <Badge variant="soft" className="gap-1 text-[11px]">
-              <ShieldCheck className="size-3.5" /> Zero-API-Key Deterministic Engine
+              <ShieldCheck className="size-3.5" /> Deterministic + Optional AI Gateway
             </Badge>
           </div>
 
@@ -355,6 +366,14 @@ export function HrSuperAgentPanel({
                       <>
                         <span>·</span>
                         <span className="font-mono">{turn.intent}</span>
+                      </>
+                    )}
+                    {turn.llmAugmented && (
+                      <>
+                        <span>·</span>
+                        <span className="font-semibold text-primary">
+                          AI Gateway{turn.provider ? ` (${String(turn.provider).toUpperCase()})` : ""}
+                        </span>
                       </>
                     )}
                   </div>
@@ -719,18 +738,29 @@ export function HrSuperAgentPanel({
 export function HrSuperAgentDrawer({
   triggerLabel = "Ask HR Super Agent",
   defaultChannel = "web",
+  open,
+  onOpenChange,
 }: {
   triggerLabel?: string;
   defaultChannel?: CopilotChannel;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
+  const isControlled = open !== undefined;
   return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button variant="soft" size="sm" className="gap-1.5">
-          <MessageSquare className="size-4" /> {triggerLabel}
-        </Button>
-      </SheetTrigger>
-      <SheetContent side="right" className="w-full sm:max-w-2xl overflow-y-auto">
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      {!isControlled && (
+        <SheetTrigger asChild>
+          <Button variant="soft" size="sm" className="gap-1.5">
+            <MessageSquare className="size-4" /> {triggerLabel}
+          </Button>
+        </SheetTrigger>
+      )}
+      <SheetContent
+        side="right"
+        className="w-full sm:max-w-2xl overflow-y-auto"
+        data-testid="global-hr-copilot-drawer"
+      >
         <SheetHeader className="pb-4">
           <SheetTitle className="flex items-center gap-2">
             <Sparkles className="size-4 text-primary" /> HR Super Agent
@@ -739,7 +769,7 @@ export function HrSuperAgentDrawer({
             Execute natural-language HR queries and 7-day reversible actions across Web, WhatsApp, Slack, and Teams.
           </SheetDescription>
         </SheetHeader>
-        <HrSuperAgentPanel compact defaultChannel={defaultChannel} />
+        {(!isControlled || open) && <HrSuperAgentPanel compact defaultChannel={defaultChannel} />}
       </SheetContent>
     </Sheet>
   );

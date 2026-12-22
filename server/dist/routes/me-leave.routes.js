@@ -7,6 +7,7 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const leave_service_1 = require("../services/leave.service");
 const leave_encashment_compoff_service_1 = require("../services/leave-encashment-compoff.service");
+const alumni_lms_routes_1 = require("./alumni-lms.routes");
 exports.meLeaveRouter = (0, express_1.Router)();
 exports.meLeaveRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function sendMeLeaveError(res, err, defaultStatus = 500) {
@@ -192,7 +193,7 @@ exports.meLeaveRouter.post("/applications/dry-run", async (req, res) => {
     }
 });
 // POST /api/v1/me/leave/applications (Submit leave request)
-exports.meLeaveRouter.post("/applications", async (req, res) => {
+exports.meLeaveRouter.post("/applications", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -218,7 +219,7 @@ exports.meLeaveRouter.post("/applications", async (req, res) => {
     }
 });
 // PUT /api/v1/me/leave/applications/:id (Edit own pending leave request)
-exports.meLeaveRouter.put("/applications/:id", async (req, res) => {
+exports.meLeaveRouter.put("/applications/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -231,7 +232,7 @@ exports.meLeaveRouter.put("/applications/:id", async (req, res) => {
     }
 });
 // POST /api/v1/me/leave/applications/:id/cancel
-exports.meLeaveRouter.post("/applications/:id/cancel", async (req, res) => {
+exports.meLeaveRouter.post("/applications/:id/cancel", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -572,10 +573,10 @@ async function handleCreateSelfEncashment(req, res) {
         return sendMeLeaveError(res, err, 500);
     }
 }
-exports.meLeaveRouter.post("/encashment-compoff/encashments", handleCreateSelfEncashment);
-exports.meLeaveRouter.post("/encashment", handleCreateSelfEncashment);
+exports.meLeaveRouter.post("/encashment-compoff/encashments", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleCreateSelfEncashment);
+exports.meLeaveRouter.post("/encashment", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleCreateSelfEncashment);
 // PATCH /api/v1/me/leave/encashment-compoff/encashments/:id (Edit own draft/pending/clarification encashment)
-exports.meLeaveRouter.patch("/encashment-compoff/encashments/:id", async (req, res) => {
+exports.meLeaveRouter.patch("/encashment-compoff/encashments/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);
@@ -598,7 +599,7 @@ exports.meLeaveRouter.patch("/encashment-compoff/encashments/:id", async (req, r
     }
 });
 // POST /api/v1/me/leave/encashment-compoff/encashments/:id/cancel (Cancel own eligible encashment)
-exports.meLeaveRouter.post("/encashment-compoff/encashments/:id/cancel", async (req, res) => {
+exports.meLeaveRouter.post("/encashment-compoff/encashments/:id/cancel", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);
@@ -684,10 +685,10 @@ async function handleCreateSelfCompOff(req, res) {
         return sendMeLeaveError(res, err, 500);
     }
 }
-exports.meLeaveRouter.post("/encashment-compoff/comp-offs", handleCreateSelfCompOff);
-exports.meLeaveRouter.post("/comp-off", handleCreateSelfCompOff);
+exports.meLeaveRouter.post("/encashment-compoff/comp-offs", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleCreateSelfCompOff);
+exports.meLeaveRouter.post("/comp-off", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleCreateSelfCompOff);
 // PATCH /api/v1/me/leave/encashment-compoff/comp-offs/:id (Edit own draft/pending Comp-Off request)
-exports.meLeaveRouter.patch("/encashment-compoff/comp-offs/:id", async (req, res) => {
+exports.meLeaveRouter.patch("/encashment-compoff/comp-offs/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);
@@ -715,7 +716,7 @@ exports.meLeaveRouter.patch("/encashment-compoff/comp-offs/:id", async (req, res
     }
 });
 // POST /api/v1/me/leave/encashment-compoff/comp-offs/:id/cancel (Cancel own pending Comp-Off)
-exports.meLeaveRouter.post("/encashment-compoff/comp-offs/:id/cancel", async (req, res) => {
+exports.meLeaveRouter.post("/encashment-compoff/comp-offs/:id/cancel", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);
@@ -777,9 +778,9 @@ async function handleUnifiedSelfUpdate(req, res) {
         return sendMeLeaveError(res, err, 500);
     }
 }
-exports.meLeaveRouter.put("/encashment-compoff/:id", handleUnifiedSelfUpdate);
-exports.meLeaveRouter.patch("/encashment-compoff/:id", handleUnifiedSelfUpdate);
-exports.meLeaveRouter.post("/encashment-compoff/:id/cancel", async (req, res) => {
+exports.meLeaveRouter.put("/encashment-compoff/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleUnifiedSelfUpdate);
+exports.meLeaveRouter.patch("/encashment-compoff/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, handleUnifiedSelfUpdate);
+exports.meLeaveRouter.post("/encashment-compoff/:id/cancel", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);
@@ -874,7 +875,7 @@ exports.meLeaveRouter.get("/team-encashment-compoff", async (req, res) => {
     }
 });
 // POST /api/v1/me/leave/team-encashment-compoff/:id/decide (Reporting Manager approve/reject direct-report request)
-exports.meLeaveRouter.post("/team-encashment-compoff/:id/decide", async (req, res) => {
+exports.meLeaveRouter.post("/team-encashment-compoff/:id/decide", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const profile = await resolveMeProfile(req);

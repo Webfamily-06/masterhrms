@@ -27,7 +27,16 @@ import {
   CreditCard,
   LogOut,
   Building2,
+  Sparkles,
+  Lock,
 } from "lucide-react";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { api, clearToken, setToken, getAuthToken } from "@/lib/api";
 import { extractRolesFromToken } from "@/lib/auth-navigation";
 import {
@@ -71,6 +80,10 @@ const RetailHeaderTools = dynamic(
 );
 const AICopilotWidget = dynamic(
   () => import("@/components/ai-copilot-widget").then((m) => m.AICopilotWidget),
+  { ssr: false }
+);
+const HrSuperAgentPanel = dynamic(
+  () => import("@/components/ai/hr-super-agent-panel").then((m) => m.HrSuperAgentPanel),
   { ssr: false }
 );
 const WorkspaceCommandDialog = dynamic(
@@ -288,7 +301,7 @@ function WorkspaceBrandLogo({
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   // M-P2-05/Bootstrap: Fetch /api/v1/workspace/bootstrap once and seed TanStack Query caches gracefully
-  useWorkspaceBootstrap();
+  const { data: bootstrapData } = useWorkspaceBootstrap();
   const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile();
   const { loading } = useSession();
   const { branding, isDark } = useTenantBranding();
@@ -371,6 +384,67 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     hasManagerDelegation?: boolean;
   };
   const extProfile = profile as ExtendedWorkspaceProfile | null | undefined;
+
+  // Phase 3b: Detect Read-Only Alumni Mode from bootstrap / auth-me / employee status / API 403 ALUMNI_READ_ONLY
+  const [alumniReadOnlyFromApi, setAlumniReadOnlyFromApi] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onForbidden = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      const msg = String(detail?.message || "").toLowerCase();
+      if (msg.includes("alumni") || msg.includes("alumni_read_only")) {
+        setAlumniReadOnlyFromApi(true);
+      }
+    };
+    window.addEventListener("auth:forbidden", onForbidden);
+    return () => window.removeEventListener("auth:forbidden", onForbidden);
+  }, []);
+
+  const rawSessionUser = activeToken
+    ? qc.getQueryData<any>(["current-session-user", activeToken])
+    : null;
+  const bootstrapUser = bootstrapData?.user || rawSessionUser || null;
+  const resolvedEmployeeStatus = String(
+    bootstrapUser?.employee?.status ??
+      bootstrapUser?.employeeStatus ??
+      bootstrapUser?.profile?.employeeStatus ??
+      (Array.isArray(bootstrapUser?.employees) ? bootstrapUser.employees[0]?.status : "") ??
+      ""
+  )
+    .toLowerCase()
+    .trim();
+
+  const hasAlumniRoleOrFlag =
+    normalizedUserRoles.some((r) => ["alumni", "alumnireadonly", "exemployee"].includes(r)) ||
+    wsRoleLower === "alumni" ||
+    wsRoleLower.includes("alumni") ||
+    Boolean(
+      bootstrapUser?.isAlumni ||
+        bootstrapUser?.alumniMode ||
+        bootstrapUser?.alumniPortalOnly ||
+        bootstrapUser?.profile?.isAlumni
+    ) ||
+    resolvedEmployeeStatus === "terminated" ||
+    resolvedEmployeeStatus === "exited" ||
+    alumniReadOnlyFromApi;
+
+  const isAlumniMode = Boolean(
+    profile?.tenant_id &&
+      !isAdminOrSuper &&
+      !isSuperImpersonating &&
+      !isClientOnly &&
+      !isVendorOnly &&
+      hasAlumniRoleOrFlag
+  );
+
+  // Global HR Super Agent Copilot Drawer visibility (BOTH HR Admins AND Active Employees across all workspace pages)
+  const canUseHrCopilot = Boolean(
+    profile?.tenant_id &&
+      !isClientOnly &&
+      !isVendorOnly &&
+      !isAlumniMode &&
+      (!isSuperAdmin || isSuperImpersonating)
+  );
 
   function handleSwitchProfileMode(mode: WorkspaceProfileMode) {
     if (!canSwitchProfileMode) return;
@@ -624,15 +698,32 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           )
       );
       if (isEmployeeOnly) {
+        if (isAlumniMode) {
+          const isAlumniAllowed =
+            path === "/me/alumni" ||
+            path.startsWith("/me/alumni/") ||
+            path === "/me/profile" ||
+            path === "/profile" ||
+            path === "/offline" ||
+            path === "/clear-cache";
+          if (!isAlumniAllowed) {
+            navigate({ to: "/me/alumni" });
+            return;
+          }
+        }
         const isAllowed =
           EMPLOYEE_ALLOWED_PREFIXES.some(
             (p) => path === p || path.startsWith(p + "/") || (p.endsWith("-") && path.startsWith(p))
           ) ||
           (hasManagerPortalAccess && (path === "/timesheets" || path.startsWith("/timesheets/")));
         if (!isAllowed) {
-          navigate({ to: "/me/dashboard" });
+          navigate({ to: isAlumniMode ? "/me/alumni" : "/me/dashboard" });
           return;
         }
+      }
+      if (!isEmployeeOnly && isAlumniMode && path.startsWith("/me/") && path !== "/me/alumni" && !path.startsWith("/me/alumni/") && path !== "/me/profile") {
+        navigate({ to: "/me/alumni" });
+        return;
       }
       if (isClientOnly) {
         const isAllowed = CUSTOMER_ALLOWED_PREFIXES.some(
@@ -653,7 +744,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, [loading, isLoading, profile, isSuperAdmin, isPlatformOrShared, isEmployeeOnly, isClientOnly, isVendorOnly, path, navigate]);
+  }, [loading, isLoading, profile, isSuperAdmin, isPlatformOrShared, isEmployeeOnly, isAlumniMode, isClientOnly, isVendorOnly, path, navigate]);
 
   // Sidebar collapse state with localStorage persistence
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -698,6 +789,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
   const [leavingImpersonation, setLeavingImpersonation] = useState(false);
   const deriveRecentPageTitle = (routePath: string): string => {
     return (
@@ -783,12 +875,16 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     }
   }, [mobileOpen]);
 
-  // Global keyboard shortcut: ⌘K for search, ⌘B for sidebar toggle, Escape for mobile drawer dismissal
+  // Global keyboard shortcut: ⌘K for search, ⌘J for HR Copilot, ⌘B for sidebar toggle, Escape for mobile drawer dismissal
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if ((e.key === "k" || e.key === "K") && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setSearchOpen((o) => !o);
+      }
+      if ((e.key === "j" || e.key === "J") && (e.metaKey || e.ctrlKey) && canUseHrCopilot) {
+        e.preventDefault();
+        setCopilotOpen((o) => !o);
       }
       if ((e.key === "b" || e.key === "B") && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
@@ -801,7 +897,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
-  }, [mobileOpen]);
+  }, [mobileOpen, canUseHrCopilot]);
 
   // Auto-dismiss mobile drawer on viewport resize to desktop (>= 1024px)
   useEffect(() => {
@@ -1399,6 +1495,22 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
+            {/* Global HR Copilot Super Agent Trigger Button (Ctrl+J / ⌘J) */}
+            {canUseHrCopilot && (
+              <button
+                type="button"
+                onClick={() => setCopilotOpen(true)}
+                data-testid="topbar-hr-copilot-btn"
+                className="header-item flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 h-8.5 rounded-xl border border-primary/25 bg-primary/10 hover:bg-primary/15 text-primary text-xs font-semibold transition-colors shadow-2xs cursor-pointer shrink-0"
+                aria-label="HR Copilot"
+                title="Open HR Copilot Super Agent (Ctrl+J / ⌘J)"
+              >
+                <Sparkles className="size-3.5 shrink-0" />
+                <span className="hidden sm:inline">HR Copilot</span>
+                <kbd className="hidden xl:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-primary/20 bg-background/80 px-1.5 font-mono text-[9px] font-semibold text-primary/80 shadow-2xs">⌘J</kbd>
+              </button>
+            )}
+
             {/* Global Search Trigger Button */}
             <button
               type="button"
@@ -1669,6 +1781,27 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         <main id="main-content" tabIndex={-1} className={cn("content min-w-0 flex-1 bg-background outline-none", isChatRoute && "chat-page-content")}>
           {!isChatRoute && <CommonFlowHost />}
           {!isChatRoute && <PlatformBroadcastBanner />}
+          {isAlumniMode && (
+            <div
+              data-testid="alumni-readonly-banner"
+              className="mx-4 mt-3 mb-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="font-medium leading-snug">
+                  <strong>Read-Only Alumni Portal:</strong> Your active employment has concluded. Historical payslips, Form 16, F&amp;F statements, and relieving letters remain available in your Alumni Archive.
+                </span>
+              </div>
+              {path !== "/me/alumni" && !path.startsWith("/me/alumni/") && (
+                <Link
+                  to="/me/alumni"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700 transition-colors shrink-0"
+                >
+                  Open Alumni Portal
+                </Link>
+              )}
+            </div>
+          )}
           {isSuperAdmin && !profile?.tenant_id && !isPlatformOrShared ? (
             <AccessDenied
               moduleName="Tenant Workspace"
@@ -1787,6 +1920,28 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           expiresAt={subscription.expiresAt}
           renewalUrl="/tenant/billing?tab=subscription"
         />
+      )}
+
+      {/* Global HR Copilot Super Agent Slide-Over Drawer (Lazy-loaded via next/dynamic on open — Ctrl+J / ⌘J) */}
+      {canUseHrCopilot && copilotOpen && (
+        <Sheet open={copilotOpen} onOpenChange={setCopilotOpen}>
+          <SheetContent
+            side="right"
+            className="w-full sm:max-w-2xl overflow-y-auto p-5"
+            data-testid="global-hr-copilot-drawer"
+          >
+            <SheetHeader className="pb-4 border-b border-border/60 mb-4">
+              <SheetTitle className="flex items-center gap-2 text-base">
+                <Sparkles className="size-4 text-primary" />
+                <span>HR Copilot</span>
+              </SheetTitle>
+              <SheetDescription className="text-xs">
+                Omnichannel HR Super Agent — natural-language Leave, Payslips, Helpdesk, Approvals &amp; Policy Q&amp;A with dry-run previews and 7-day undo.
+              </SheetDescription>
+            </SheetHeader>
+            <HrSuperAgentPanel compact defaultChannel="web" />
+          </SheetContent>
+        </Sheet>
       )}
 
       {/* AI Copilot Widget */}

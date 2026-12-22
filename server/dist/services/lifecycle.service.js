@@ -8,9 +8,13 @@ const audit_service_1 = require("./audit.service");
 const outbox_service_1 = require("./outbox.service");
 const notification_service_1 = require("./notification.service");
 const leave_service_1 = require("./leave.service");
+const supergroups_service_1 = require("./supergroups.service");
+const alumni_lms_service_1 = require("./alumni-lms.service");
 const EMPLOYEE_CORE_SELECT = {
     id: true,
     tenantId: true,
+    employeeCode: true,
+    email: true,
     firstName: true,
     lastName: true,
     salary: true,
@@ -933,6 +937,7 @@ class LifecycleService {
             throw err;
         }
         const now = new Date();
+        const alumniPortalEnabled = options?.alumniPortalEnabled !== false;
         const isFnfActuallySettled = options?.fnfSettled === true ||
             ["settled", "completed"].includes(String(exit.fnfSettlementStatus || "").toLowerCase());
         // 1. Mark Exit Completed (do NOT falsely stamp fnfSettledAt unless F&F is actually settled)
@@ -949,7 +954,7 @@ class LifecycleService {
             data: { status: "terminated" },
             select: { id: true },
         });
-        // 3. Deactivate User Access & Revoke Active Sessions/Tokens immediately
+        // 3. Deactivate User Access, Revoke Active Sessions/Tokens & Persist Alumni Read-Only Mode
         if (exit.employee.userId) {
             const targetUserId = exit.employee.userId;
             await db.userRole.deleteMany({
@@ -966,6 +971,68 @@ class LifecycleService {
                 where: { id: targetUserId },
                 data: { permissionVersion: { increment: 1 } },
             }).catch(() => { });
+            // Phase 3B: Persist Alumni Read-Only access flag in tenant Setting (group: "alumni_access", key: "user:<userId>")
+            try {
+                const settingClient = db?.setting?.upsert
+                    ? db.setting
+                    : prisma_1.rawPrisma?.setting;
+                const alumniKey = (0, alumni_lms_service_1.buildAlumniAccessKey)(targetUserId);
+                if (alumniPortalEnabled && settingClient?.upsert) {
+                    const alumniPayload = {
+                        enabled: true,
+                        alumniPortalEnabled: true,
+                        alumniReadOnly: true,
+                        readOnly: true,
+                        userId: targetUserId,
+                        employeeId: exit.employeeId,
+                        exitId: exit.id,
+                        exitCode: exit.exitCode,
+                        finalizedAt: now.toISOString(),
+                        finalizedBy: actorId,
+                        allowedRoutes: ["/me/alumni", "/api/me/lifecycle/alumni"],
+                    };
+                    await settingClient.upsert({
+                        where: {
+                            scope_scopeId_key: {
+                                scope: "TENANT",
+                                scopeId: tenantId,
+                                key: alumniKey,
+                            },
+                        },
+                        create: {
+                            scope: "TENANT",
+                            scopeId: tenantId,
+                            group: alumni_lms_service_1.SETTING_GROUP_ALUMNI_ACCESS,
+                            key: alumniKey,
+                            valueJson: alumniPayload,
+                            valueType: "json",
+                            updatedBy: actorId,
+                        },
+                        update: {
+                            group: alumni_lms_service_1.SETTING_GROUP_ALUMNI_ACCESS,
+                            valueJson: alumniPayload,
+                            valueType: "json",
+                            updatedBy: actorId,
+                            version: { increment: 1 },
+                        },
+                    });
+                }
+                else if (!alumniPortalEnabled && settingClient?.deleteMany) {
+                    await settingClient
+                        .deleteMany({
+                        where: {
+                            scope: "TENANT",
+                            scopeId: tenantId,
+                            group: alumni_lms_service_1.SETTING_GROUP_ALUMNI_ACCESS,
+                            key: alumniKey,
+                        },
+                    })
+                        .catch(() => { });
+                }
+            }
+            catch (alumniErr) {
+                console.warn("[LifecycleService.finalizeExit] Alumni mode persistence skipped:", alumniErr?.message || alumniErr);
+            }
             (0, auth_1.invalidateAuthCache)(targetUserId);
         }
         // 4. Record Event
@@ -979,6 +1046,7 @@ class LifecycleService {
                 status: "terminated",
                 exitId: exit.id,
                 fnfSettled: isFnfActuallySettled,
+                alumniPortalEnabled,
                 forceOverride: hasValidOverride,
                 overrideReason: hasValidOverride ? String(options?.overrideReason).trim() : null,
             },
@@ -990,6 +1058,17 @@ class LifecycleService {
                 : `Exit finalized via ${exit.exitCode}`,
             referenceId: exit.id,
         });
+        // Phase 3B: Dispatch Outbound SCIM Deprovisioning Webhooks (fail-safe, non-blocking)
+        try {
+            await (0, supergroups_service_1.dispatchLifecycleProvisioningEvent)(tenantId, "employee.exited", {
+                ...exit.employee,
+                id: exit.employeeId,
+                status: "terminated",
+            });
+        }
+        catch {
+            // Fail-safe: never block exit finalization on outbound webhook delivery
+        }
         // M-P1-18: Record final exit notification safely (never breaks finalization)
         if (exit.employee.userId) {
             try {
@@ -1001,8 +1080,13 @@ class LifecycleService {
                         body: `Your offboarding case ${exit.exitCode} has been finalized by HR.`,
                         module: "OFFBOARDING",
                         channel: "IN_APP",
-                        linkTo: "/me/lifecycle/exit",
-                        metadataJson: { exitId: exit.id, exitCode: exit.exitCode, fnfSettled: isFnfActuallySettled },
+                        linkTo: alumniPortalEnabled ? "/me/alumni" : "/me/lifecycle/exit",
+                        metadataJson: {
+                            exitId: exit.id,
+                            exitCode: exit.exitCode,
+                            fnfSettled: isFnfActuallySettled,
+                            alumniPortalEnabled,
+                        },
                     },
                 });
             }
@@ -1010,7 +1094,7 @@ class LifecycleService {
                 console.warn("[LifecycleService.finalizeExit] Notification skipped:", notifErr?.message || notifErr);
             }
         }
-        return updatedExit;
+        return { ...updatedExit, alumniPortalEnabled };
     }
     static async executeTermination(tenantId, actorId, params) {
         const db = (0, tenant_context_1.getTenantDb)();
@@ -1060,6 +1144,15 @@ class LifecycleService {
             reason: params.reason,
             referenceId: exit.id,
         });
+        try {
+            await (0, supergroups_service_1.dispatchLifecycleProvisioningEvent)(tenantId, "employee.exited", {
+                ...employee,
+                status: "terminated",
+            });
+        }
+        catch {
+            // Fail-safe outbound deprovisioning dispatch
+        }
         return exit;
     }
     /**

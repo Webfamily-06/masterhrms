@@ -1,4 +1,5 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
+import multer from "multer";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
@@ -10,6 +11,26 @@ import {
 } from "../services/alumni-lms.service";
 
 export { requireNonAlumniActiveEmployee, isAlumniOnlySession };
+
+const scormManifestUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+function optionalScormMultipart(req: AuthRequest, res: Response, next: NextFunction) {
+  if (req.is("multipart/form-data")) {
+    return scormManifestUpload.single("file")(req as any, res as any, (err: any) => {
+      if (err) {
+        return res.status(400).json({
+          error: err?.message || "Failed to read uploaded SCORM package file.",
+          code: "SCORM_UPLOAD_ERROR",
+        });
+      }
+      return next();
+    });
+  }
+  return next();
+}
 
 function handleRouteError(res: Response, err: any, fallbackMessage: string) {
   if (err instanceof AlumniLmsHttpError) {
@@ -331,6 +352,63 @@ hrLmsRouter.post("/learning-plans/:id/enroll", async (req: AuthRequest, res: Res
     return handleRouteError(res, err, "Failed to enroll matching employees.");
   }
 });
+
+hrLmsRouter.post(
+  "/scorm/parse-manifest",
+  optionalScormMultipart,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+
+      const uploadedFile = (req as any).file as Express.Multer.File | undefined;
+      const body = req.body || {};
+
+      let parsed;
+      if (uploadedFile?.buffer && uploadedFile.buffer.length > 0) {
+        const isZip =
+          /\.zip$/i.test(uploadedFile.originalname || "") ||
+          (uploadedFile.buffer.length >= 4 &&
+            uploadedFile.buffer.readUInt32LE(0) === 0x04034b50);
+        parsed = AlumniLmsService.parseScormManifest(
+          isZip
+            ? {
+                zipBuffer: uploadedFile.buffer,
+                fileName: uploadedFile.originalname,
+                packageUrl: body.packageUrl || undefined,
+              }
+            : {
+                manifestXml: uploadedFile.buffer.toString("utf8"),
+                fileName: uploadedFile.originalname,
+                packageUrl: body.packageUrl || undefined,
+              }
+        );
+      } else {
+        parsed = AlumniLmsService.parseScormManifest({
+          manifestXml: body.manifestXml,
+          xml: body.xml,
+          imsmanifestXml: body.imsmanifestXml,
+          zipBase64: body.zipBase64 || body.packageBase64 || body.fileBase64,
+          fileName: body.fileName,
+          packageUrl: body.packageUrl,
+          metadata:
+            body.metadata ||
+            (!body.manifestXml && !body.xml && !body.imsmanifestXml && !body.zipBase64 && (body.title || body.launchHref || body.entryPoint)
+              ? body
+              : undefined),
+        });
+      }
+
+      return res.json({
+        success: true,
+        manifest: parsed,
+        ...parsed,
+      });
+    } catch (err: any) {
+      return handleRouteError(res, err, "Failed to parse SCORM manifest.");
+    }
+  }
+);
 
 hrLmsRouter.get("/certificates", async (req: AuthRequest, res: Response) => {
   try {

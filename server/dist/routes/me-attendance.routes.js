@@ -8,6 +8,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const attendance_service_1 = require("../services/attendance.service");
 const audit_service_1 = require("../services/audit.service");
 const idempotency_middleware_1 = require("../middleware/idempotency.middleware");
+const alumni_lms_routes_1 = require("./alumni-lms.routes");
 exports.meAttendanceRouter = (0, express_1.Router)();
 exports.meAttendanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 async function resolveMeTenantTimeZone(tenantId) {
@@ -109,12 +110,12 @@ exports.meAttendanceRouter.get("/status", async (req, res) => {
         return res.status(500).json({ error: err.message });
     }
 });
-// POST /api/v1/me/attendance/punch (Check-in / Check-out)
-exports.meAttendanceRouter.post("/punch", idempotency_middleware_1.enforceIdempotency, async (req, res) => {
+async function handleMeAttendancePunch(req, res, forcedType) {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
-        const { type, latitude, longitude, notes, verificationToken, faceToken, selfiePhotoUrl } = req.body || {};
+        const { type: bodyType, latitude, longitude, notes, verificationToken, faceToken, selfiePhotoUrl } = req.body || {};
+        const type = forcedType || bodyType;
         if (!type || !["check_in", "check_out"].includes(type)) {
             return res.status(400).json({ error: "type must be 'check_in' or 'check_out'" });
         }
@@ -139,7 +140,13 @@ exports.meAttendanceRouter.post("/punch", idempotency_middleware_1.enforceIdempo
         const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 400;
         return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
     }
-});
+}
+// POST /api/v1/me/attendance/punch (Check-in / Check-out)
+exports.meAttendanceRouter.post("/punch", alumni_lms_routes_1.requireNonAlumniActiveEmployee, idempotency_middleware_1.enforceIdempotency, async (req, res) => handleMeAttendancePunch(req, res));
+// POST /api/v1/me/attendance/check-in
+exports.meAttendanceRouter.post("/check-in", alumni_lms_routes_1.requireNonAlumniActiveEmployee, idempotency_middleware_1.enforceIdempotency, async (req, res) => handleMeAttendancePunch(req, res, "check_in"));
+// POST /api/v1/me/attendance/check-out
+exports.meAttendanceRouter.post("/check-out", alumni_lms_routes_1.requireNonAlumniActiveEmployee, idempotency_middleware_1.enforceIdempotency, async (req, res) => handleMeAttendancePunch(req, res, "check_out"));
 // GET /api/v1/me/attendance/records (Full multi-month/yearly history or specific month, newest-first)
 exports.meAttendanceRouter.get("/records", async (req, res) => {
     try {
@@ -216,7 +223,7 @@ exports.meAttendanceRouter.get("/regularizations", async (req, res) => {
     }
 });
 // POST /api/v1/me/attendance/regularizations
-exports.meAttendanceRouter.post("/regularizations", async (req, res) => {
+exports.meAttendanceRouter.post("/regularizations", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -324,7 +331,7 @@ exports.meAttendanceRouter.get("/requests", async (req, res) => {
     }
 });
 // POST /api/v1/me/attendance/requests (Submit OT or WFH)
-exports.meAttendanceRouter.post("/requests", async (req, res) => {
+exports.meAttendanceRouter.post("/requests", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -378,7 +385,7 @@ exports.meAttendanceRouter.get("/timesheets", async (req, res) => {
     }
 });
 // POST /api/v1/me/attendance/timesheets
-exports.meAttendanceRouter.post("/timesheets", async (req, res) => {
+exports.meAttendanceRouter.post("/timesheets", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -409,7 +416,7 @@ exports.meAttendanceRouter.post("/timesheets", async (req, res) => {
     }
 });
 // DELETE /api/v1/me/attendance/timesheets/:id (Self-cancel pending timesheet entry)
-exports.meAttendanceRouter.delete("/timesheets/:id", async (req, res) => {
+exports.meAttendanceRouter.delete("/timesheets/:id", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
@@ -523,7 +530,7 @@ exports.meAttendanceRouter.get("/daily-reports", async (req, res) => {
     }
 });
 // POST /api/v1/me/attendance/daily-reports (M-P1-11: Persists cleanly without polluting workspaceTodo / /me/todo)
-exports.meAttendanceRouter.post("/daily-reports", async (req, res) => {
+exports.meAttendanceRouter.post("/daily-reports", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
     try {
         const tenantId = req.tenantId;
         const userId = req.user.userId;

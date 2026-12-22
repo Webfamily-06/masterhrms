@@ -3,11 +3,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_FBP_COMPONENTS = exports.DEFAULT_AUTOPILOT_STATE = exports.DEFAULT_AUTOPILOT_CONFIG = exports.PayrollPhase3Error = exports.MAX_BANK_SPLITS = exports.IFSC_REGEX = void 0;
+exports.PayrollPhase3Service = exports.DEFAULT_FBP_COMPONENTS = exports.DEFAULT_AUTOPILOT_STATE = exports.DEFAULT_AUTOPILOT_CONFIG = exports.PayrollPhase3Error = exports.CANONICAL_FBP_CODES = exports.MAX_BANK_SPLITS = exports.IFSC_REGEX = void 0;
 exports.getAutoPilotConfigAndState = getAutoPilotConfigAndState;
 exports.updateAutoPilotConfig = updateAutoPilotConfig;
 exports.evaluateAutoPilotRun = evaluateAutoPilotRun;
 exports.cancelAutoPilotWindow = cancelAutoPilotWindow;
+exports.runScheduledAutopilotSweep = runScheduledAutopilotSweep;
 exports.deltaRecalcEmployeePayslip = deltaRecalcEmployeePayslip;
 exports.listRunDeltas = listRunDeltas;
 exports.getTenantFbpConfig = getTenantFbpConfig;
@@ -18,15 +19,20 @@ exports.saveEmployeeFbpDeclaration = saveEmployeeFbpDeclaration;
 exports.submitEmployeeFbpClaim = submitEmployeeFbpClaim;
 exports.listTenantFbpDeclarationsAndClaims = listTenantFbpDeclarationsAndClaims;
 exports.reviewFbpClaim = reviewFbpClaim;
+exports.getApprovedFbpClaimsForPeriod = getApprovedFbpClaimsForPeriod;
+exports.markFbpClaimsPaidInPayroll = markFbpClaimsPaidInPayroll;
 exports.maskBankAccountNumber = maskBankAccountNumber;
 exports.validateBankSplits = validateBankSplits;
 exports.toPublicBankSplit = toPublicBankSplit;
 exports.computePaycheckSplitPreview = computePaycheckSplitPreview;
 exports.getEmployeeBankSplits = getEmployeeBankSplits;
 exports.saveEmployeeBankSplits = saveEmployeeBankSplits;
+exports.getEmployeeBankSplitsForPayout = getEmployeeBankSplitsForPayout;
 const crypto_1 = __importDefault(require("crypto"));
 const decimal_js_1 = __importDefault(require("decimal.js"));
 const tenant_context_1 = require("../context/tenant-context");
+const prisma_1 = require("../prisma");
+const crypto_config_1 = require("../lib/crypto-config");
 const audit_service_1 = require("./audit.service");
 const payroll_engine_service_1 = require("./payroll-engine.service");
 const payroll_orchestrator_service_1 = require("./payroll-orchestrator.service");
@@ -37,6 +43,79 @@ const AUTOPILOT_STATE_KEY = "autopilot_state";
 const FBP_CONFIG_KEY = "fbp_config";
 exports.IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 exports.MAX_BANK_SPLITS = 3;
+exports.CANONICAL_FBP_CODES = new Set([
+    "FUEL",
+    "MEAL_VOUCHER",
+    "LTA",
+    "BOOKS_PERIODICALS",
+    "TELECOM",
+    "GADGET_ALLOWANCE",
+]);
+function resolvePhase3Db() {
+    const ctx = typeof tenant_context_1.getTenantContext === "function" ? (0, tenant_context_1.getTenantContext)() : undefined;
+    if (ctx?.db)
+        return ctx.db;
+    return prisma_1.rawPrisma || (0, tenant_context_1.getTenantDb)();
+}
+async function withSystemTenantContext(tenantId, fn) {
+    if (typeof tenant_context_1.runWithTenantContext === "function") {
+        const ctx = {
+            tenantId,
+            userId: "system-autopilot",
+            roles: ["payroll_admin", "finance_admin"],
+            status: "ACTIVE",
+            tenancyStrategy: "SHARED_SCHEMA",
+            db: prisma_1.rawPrisma,
+        };
+        return (0, tenant_context_1.runWithTenantContext)(ctx, fn);
+    }
+    return fn();
+}
+function encryptSettlementAccountNumber(rawAccount) {
+    const clean = String(rawAccount || "").trim().replace(/\s+/g, "");
+    if (!clean)
+        return "";
+    const { active } = (0, crypto_config_1.getSettingsEncryptionKeys)();
+    const iv = crypto_1.default.randomBytes(12);
+    const cipher = crypto_1.default.createCipheriv("aes-256-gcm", active, iv);
+    const encrypted = Buffer.concat([cipher.update(clean, "utf8"), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+    return `v1:${iv.toString("hex")}:${authTag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+function decryptSettlementAccountNumber(payload) {
+    if (!payload || typeof payload !== "string")
+        return null;
+    const parts = payload.split(":");
+    if (parts.length !== 4 || parts[0] !== "v1")
+        return null;
+    const [, ivHex, tagHex, dataHex] = parts;
+    if (!ivHex || !tagHex || !dataHex)
+        return null;
+    let keys;
+    try {
+        const { active, legacy } = (0, crypto_config_1.getSettingsEncryptionKeys)();
+        keys = [active, ...legacy];
+    }
+    catch {
+        return null;
+    }
+    const iv = Buffer.from(ivHex, "hex");
+    const authTag = Buffer.from(tagHex, "hex");
+    const ciphertext = Buffer.from(dataHex, "hex");
+    for (const key of keys) {
+        try {
+            const decipher = crypto_1.default.createDecipheriv("aes-256-gcm", key, iv);
+            decipher.setAuthTag(authTag);
+            const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+            if (decrypted)
+                return decrypted;
+        }
+        catch {
+            // Try next key in rotation ring
+        }
+    }
+    return null;
+}
 class PayrollPhase3Error extends Error {
     statusCode;
     code;
@@ -129,6 +208,8 @@ exports.DEFAULT_AUTOPILOT_STATE = {
     scheduledDisbursementAt: null,
     cancelWindowEndsAt: null,
     cancelWindowHours: 24,
+    tMinus1NotifiedAt: null,
+    autopilotExecutedAt: null,
     cancelledAt: null,
     cancelledBy: null,
     cancelReason: null,
@@ -463,6 +544,410 @@ async function cancelAutoPilotWindow(tenantId, params, actor) {
         revertedTo: "manual_review",
         state: cancelledState,
     };
+}
+/**
+ * Scheduled AutoPilot Payroll Sweep (invoked hourly by ManagedScheduler `payroll_autopilot_sweep`).
+ * Iterates all tenants with `autopilot.enabled === true`:
+ * 1. On `runDayOfMonth`, automatically evaluates the current period's regular run against variance &
+ *    treasury liquidity -> if clean, arms `SCHEDULED_24H_WINDOW` and logs/sends T-1 notification.
+ * 2. For any run already in `SCHEDULED_24H_WINDOW` whose `cancelWindowEndsAt <= now` and NOT cancelled,
+ *    re-verifies variance & liquidity (halting immediately if liquidity dropped or variance spiked)
+ *    and automatically finalizes/publishes the run cleanly.
+ */
+async function runScheduledAutopilotSweep(now, options) {
+    const sweepNow = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    const sweepIso = sweepNow.toISOString();
+    const result = {
+        sweptAt: sweepIso,
+        enabledTenantCount: 0,
+        armed: [],
+        executed: [],
+        halted: [],
+        blocked: [],
+        waiting: [],
+        skipped: [],
+        errors: [],
+    };
+    const rootDb = resolvePhase3Db();
+    if (!rootDb?.setting?.findMany) {
+        return result;
+    }
+    let configRows = [];
+    try {
+        configRows = await rootDb.setting.findMany({
+            where: {
+                scope: "TENANT",
+                group: SETTING_GROUP,
+                key: AUTOPILOT_CONFIG_KEY,
+                ...(options?.tenantId ? { scopeId: options.tenantId } : {}),
+            },
+        });
+    }
+    catch (err) {
+        result.errors.push({
+            tenantId: options?.tenantId || "global",
+            error: err?.message || "Failed to query autopilot_config settings",
+        });
+        return result;
+    }
+    const enabledTenants = [];
+    for (const row of configRows || []) {
+        const tenantId = String(row?.scopeId || "").trim();
+        const val = row?.valueJson;
+        if (tenantId && val && val.enabled === true) {
+            enabledTenants.push({ tenantId, config: val });
+        }
+    }
+    result.enabledTenantCount = enabledTenants.length;
+    const systemActor = { actorId: "system-autopilot", actorEmail: "autopilot@system" };
+    for (const entry of enabledTenants) {
+        const { tenantId } = entry;
+        try {
+            await withSystemTenantContext(tenantId, async () => {
+                const db = resolvePhase3Db();
+                const { config, state } = await getAutoPilotConfigAndState(tenantId);
+                if (!config.enabled) {
+                    result.skipped.push({ tenantId, reason: "AUTOPILOT_DISABLED" });
+                    return;
+                }
+                // ------------------------------------------------------------------
+                // PHASE B: Execute any armed run whose 24h cancel window has expired
+                // ------------------------------------------------------------------
+                if (state.status === "SCHEDULED_24H_WINDOW") {
+                    if (state.cancelledAt) {
+                        result.skipped.push({ tenantId, reason: "CANCELLED_TO_MANUAL" });
+                        return;
+                    }
+                    if (!state.runId) {
+                        result.skipped.push({ tenantId, reason: "MISSING_RUN_ID" });
+                        return;
+                    }
+                    const armedRun = await db.payrollRun.findFirst({
+                        where: { id: state.runId, tenantId },
+                    });
+                    if (!armedRun) {
+                        result.skipped.push({ tenantId, reason: "ARMED_RUN_NOT_FOUND" });
+                        return;
+                    }
+                    const existingVs = armedRun.varianceSummary &&
+                        typeof armedRun.varianceSummary === "object" &&
+                        !Array.isArray(armedRun.varianceSummary)
+                        ? armedRun.varianceSummary
+                        : {};
+                    if (Boolean(existingVs?.meta?.isCancelled) ||
+                        existingVs?.autopilotWindow?.status === "CANCELLED_TO_MANUAL" ||
+                        armedRun.autopilotEnabled === false) {
+                        result.skipped.push({ tenantId, reason: "CANCELLED_TO_MANUAL" });
+                        return;
+                    }
+                    if (armedRun.isPublished || armedRun.status === "paid" || armedRun.approvalStatus === "CLOSED") {
+                        result.skipped.push({ tenantId, reason: "ALREADY_FINALIZED" });
+                        return;
+                    }
+                    const windowEndsMs = state.cancelWindowEndsAt
+                        ? new Date(state.cancelWindowEndsAt).getTime()
+                        : NaN;
+                    if (!Number.isFinite(windowEndsMs) || windowEndsMs > sweepNow.getTime()) {
+                        result.waiting.push({
+                            tenantId,
+                            runId: armedRun.id,
+                            cancelWindowEndsAt: state.cancelWindowEndsAt,
+                        });
+                        return;
+                    }
+                    // Re-verify liquidity & variance right before automated execution!
+                    const recheck = await evaluateAutoPilotRun(tenantId, { runId: armedRun.id, dryRun: true, now: sweepNow }, systemActor);
+                    if (!recheck.eligible) {
+                        const haltedState = {
+                            ...state,
+                            status: "BLOCKED",
+                            eligible: false,
+                            variancePct: recheck.variancePct,
+                            signedVariancePct: recheck.signedVariancePct,
+                            currentTotalNet: recheck.currentTotalNet,
+                            availableLiquidity: recheck.availableLiquidity,
+                            requiredDisbursement: recheck.requiredDisbursement,
+                            liquidityOk: recheck.liquidityOk,
+                            blockers: recheck.blockers,
+                            evaluatedAt: sweepIso,
+                            scheduledDisbursementAt: null,
+                            cancelWindowEndsAt: null,
+                        };
+                        await writeTenantSettingJson(db, tenantId, AUTOPILOT_STATE_KEY, haltedState, systemActor.actorId);
+                        await db.payrollRun
+                            .update({
+                            where: { id: armedRun.id },
+                            data: {
+                                autopilotEnabled: false,
+                                approvalStatus: "manual_review",
+                                varianceSummary: {
+                                    ...existingVs,
+                                    autopilotWindow: haltedState,
+                                    autopilotHaltedAt: sweepIso,
+                                },
+                            },
+                        })
+                            .catch(() => { });
+                        await audit_service_1.AuditService.log({
+                            tenantId,
+                            actorId: systemActor.actorId,
+                            actorEmail: systemActor.actorEmail,
+                            action: "AUTOPILOT_EXECUTION_HALTED",
+                            entityType: "PayrollRun",
+                            entityId: armedRun.id,
+                            details: {
+                                reason: "Safety verification failed after 24h window expiration",
+                                variancePct: recheck.variancePct,
+                                maxVariancePct: config.maxVariancePct,
+                                availableLiquidity: recheck.availableLiquidity,
+                                requiredDisbursement: recheck.requiredDisbursement,
+                                liquidityOk: recheck.liquidityOk,
+                                blockers: recheck.blockers,
+                                haltedAt: sweepIso,
+                            },
+                        }).catch(() => { });
+                        result.halted.push({
+                            tenantId,
+                            runId: armedRun.id,
+                            blockers: recheck.blockers,
+                        });
+                        return;
+                    }
+                    // Clean! Automatically finalize & publish the payroll run
+                    const runPayslips = db.payslip?.findMany
+                        ? await db.payslip.findMany({ where: { tenantId, payrollRunId: armedRun.id } }).catch(() => [])
+                        : [];
+                    if (config.autoPublishPayslips !== false && db.payslip?.updateMany) {
+                        await db.payslip
+                            .updateMany({
+                            where: { payrollRunId: armedRun.id, tenantId },
+                            data: {
+                                status: "published",
+                                isPublished: true,
+                                publishedAt: sweepNow,
+                            },
+                        })
+                            .catch(() => { });
+                    }
+                    // Mark approved FBP claims included in this run as paid_in_payroll
+                    const fbpClaimIds = [];
+                    const ewaIds = [];
+                    const expenseClaimIds = [];
+                    for (const slip of runPayslips) {
+                        const bd = slip?.breakdown;
+                        if (Array.isArray(bd?.fbpClaimIds))
+                            fbpClaimIds.push(...bd.fbpClaimIds);
+                        if (Array.isArray(bd?.ewaDrawdownIds))
+                            ewaIds.push(...bd.ewaDrawdownIds);
+                        if (Array.isArray(bd?.claimIds))
+                            expenseClaimIds.push(...bd.claimIds);
+                    }
+                    let fbpClaimsMarkedPaid = 0;
+                    if (fbpClaimIds.length > 0) {
+                        const paidFbp = await markFbpClaimsPaidInPayroll(tenantId, {
+                            claimIds: Array.from(new Set(fbpClaimIds)),
+                            payrollRunId: armedRun.id,
+                            periodMonth: Number(armedRun.periodMonth),
+                            periodYear: Number(armedRun.periodYear),
+                            actorId: systemActor.actorId,
+                            actorEmail: systemActor.actorEmail,
+                        }).catch(() => ({ updatedCount: 0, paidClaimIds: [] }));
+                        fbpClaimsMarkedPaid = paidFbp.updatedCount;
+                    }
+                    if (ewaIds.length > 0 && db.ewaDrawdownRequest?.updateMany) {
+                        await db.ewaDrawdownRequest
+                            .updateMany({
+                            where: { id: { in: Array.from(new Set(ewaIds)) }, tenantId, recoveredAt: null },
+                            data: { recoveredAt: sweepNow, status: "recovered_in_payroll" },
+                        })
+                            .catch(() => { });
+                    }
+                    if (expenseClaimIds.length > 0 && db.expenseClaim?.updateMany) {
+                        await db.expenseClaim
+                            .updateMany({
+                            where: { id: { in: Array.from(new Set(expenseClaimIds)) } },
+                            data: {
+                                status: "reimbursed",
+                                payrollRunId: armedRun.id,
+                                payrollMonth: `${armedRun.periodYear}-${String(armedRun.periodMonth).padStart(2, "0")}`,
+                                reimbursedAt: sweepNow,
+                            },
+                        })
+                            .catch(() => { });
+                    }
+                    const executedState = {
+                        ...state,
+                        status: "DISBURSED",
+                        eligible: true,
+                        variancePct: recheck.variancePct,
+                        signedVariancePct: recheck.signedVariancePct,
+                        currentTotalNet: recheck.currentTotalNet,
+                        availableLiquidity: recheck.availableLiquidity,
+                        requiredDisbursement: recheck.requiredDisbursement,
+                        liquidityOk: true,
+                        blockers: [],
+                        evaluatedAt: sweepIso,
+                        autopilotExecutedAt: sweepIso,
+                    };
+                    await writeTenantSettingJson(db, tenantId, AUTOPILOT_STATE_KEY, executedState, systemActor.actorId);
+                    await db.payrollRun.update({
+                        where: { id: armedRun.id },
+                        data: {
+                            status: "completed",
+                            approvalStatus: "CLOSED",
+                            isPublished: config.autoPublishPayslips !== false,
+                            publishedAt: config.autoPublishPayslips !== false ? sweepNow : armedRun.publishedAt,
+                            publishedBy: systemActor.actorEmail,
+                            processedAt: sweepNow,
+                            autopilotEnabled: true,
+                            varianceSummary: {
+                                ...existingVs,
+                                autopilotWindow: executedState,
+                                autopilotExecutedAt: sweepIso,
+                            },
+                        },
+                    });
+                    await audit_service_1.AuditService.log({
+                        tenantId,
+                        actorId: systemActor.actorId,
+                        actorEmail: systemActor.actorEmail,
+                        action: "AUTOPILOT_PAYROLL_EXECUTED",
+                        entityType: "PayrollRun",
+                        entityId: armedRun.id,
+                        details: {
+                            periodMonth: Number(armedRun.periodMonth),
+                            periodYear: Number(armedRun.periodYear),
+                            autopilotExecutedAt: sweepIso,
+                            totalNet: recheck.currentTotalNet,
+                            variancePct: recheck.variancePct,
+                            availableLiquidity: recheck.availableLiquidity,
+                            autoPublishPayslips: config.autoPublishPayslips !== false,
+                            fbpClaimsMarkedPaid,
+                            notifyEmails: config.notifyEmails,
+                        },
+                    }).catch(() => { });
+                    result.executed.push({
+                        tenantId,
+                        runId: armedRun.id,
+                        periodMonth: Number(armedRun.periodMonth),
+                        periodYear: Number(armedRun.periodYear),
+                        autopilotExecutedAt: sweepIso,
+                        totalNet: recheck.currentTotalNet,
+                        fbpClaimsMarkedPaid,
+                    });
+                    return;
+                }
+                // ------------------------------------------------------------------
+                // PHASE A: On runDayOfMonth, evaluate & arm 24h cancel safety window
+                // ------------------------------------------------------------------
+                const currentDay = sweepNow.getUTCDate();
+                const currentMonth = sweepNow.getUTCMonth() + 1;
+                const currentYear = sweepNow.getUTCFullYear();
+                if (currentDay !== config.runDayOfMonth) {
+                    result.skipped.push({
+                        tenantId,
+                        reason: `NOT_RUN_DAY (today=${currentDay}, runDayOfMonth=${config.runDayOfMonth})`,
+                    });
+                    return;
+                }
+                // Never re-arm a period that HR explicitly cancelled to manual or already disbursed
+                if (state.periodMonth === currentMonth &&
+                    state.periodYear === currentYear &&
+                    (state.status === "CANCELLED_TO_MANUAL" || state.status === "DISBURSED")) {
+                    result.skipped.push({ tenantId, reason: state.status });
+                    return;
+                }
+                const periodRuns = await db.payrollRun.findMany({
+                    where: {
+                        tenantId,
+                        periodMonth: currentMonth,
+                        periodYear: currentYear,
+                    },
+                    orderBy: { createdAt: "desc" },
+                });
+                const targetRun = periodRuns.find((r) => {
+                    const vs = r?.varianceSummary;
+                    const isCancelled = Boolean(vs?.meta?.isCancelled);
+                    const isRegular = !r.runType || r.runType === "regular";
+                    return !isCancelled && isRegular && !r.isPublished && r.status !== "paid";
+                }) || null;
+                if (!targetRun) {
+                    result.skipped.push({ tenantId, reason: "NO_ELIGIBLE_REGULAR_RUN" });
+                    return;
+                }
+                const targetVs = targetRun.varianceSummary &&
+                    typeof targetRun.varianceSummary === "object" &&
+                    !Array.isArray(targetRun.varianceSummary)
+                    ? targetRun.varianceSummary
+                    : {};
+                if (targetVs?.autopilotWindow?.status === "CANCELLED_TO_MANUAL") {
+                    result.skipped.push({ tenantId, reason: "CANCELLED_TO_MANUAL" });
+                    return;
+                }
+                const evalRes = await evaluateAutoPilotRun(tenantId, { runId: targetRun.id, dryRun: false, now: sweepNow }, systemActor);
+                if (evalRes.eligible && evalRes.status === "SCHEDULED_24H_WINDOW") {
+                    const notifiedState = {
+                        ...evalRes.state,
+                        tMinus1NotifiedAt: sweepIso,
+                    };
+                    await writeTenantSettingJson(db, tenantId, AUTOPILOT_STATE_KEY, notifiedState, systemActor.actorId);
+                    await db.payrollRun
+                        .update({
+                        where: { id: targetRun.id },
+                        data: {
+                            autopilotEnabled: true,
+                            varianceSummary: {
+                                ...targetVs,
+                                autopilotWindow: notifiedState,
+                            },
+                        },
+                    })
+                        .catch(() => { });
+                    await audit_service_1.AuditService.log({
+                        tenantId,
+                        actorId: systemActor.actorId,
+                        actorEmail: systemActor.actorEmail,
+                        action: "AUTOPILOT_T_MINUS_1_NOTIFICATION_SENT",
+                        entityType: "PayrollRun",
+                        entityId: targetRun.id,
+                        details: {
+                            periodMonth: currentMonth,
+                            periodYear: currentYear,
+                            notifyEmails: config.notifyEmails,
+                            cancelWindowHours: evalRes.cancelWindowHours,
+                            cancelWindowEndsAt: evalRes.cancelWindowEndsAt,
+                            currentTotalNet: evalRes.currentTotalNet,
+                            variancePct: evalRes.variancePct,
+                            availableLiquidity: evalRes.availableLiquidity,
+                            message: `T-1 AutoPilot notice: Payroll run ${targetRun.id} (${currentMonth}/${currentYear}) armed for automatic execution at ${evalRes.cancelWindowEndsAt}.`,
+                        },
+                    }).catch(() => { });
+                    result.armed.push({
+                        tenantId,
+                        runId: targetRun.id,
+                        periodMonth: currentMonth,
+                        periodYear: currentYear,
+                        cancelWindowEndsAt: evalRes.cancelWindowEndsAt,
+                        notifyEmails: config.notifyEmails,
+                    });
+                }
+                else {
+                    result.blocked.push({
+                        tenantId,
+                        runId: targetRun.id,
+                        blockers: evalRes.blockers,
+                    });
+                }
+            });
+        }
+        catch (err) {
+            result.errors.push({
+                tenantId,
+                error: err?.message || String(err),
+            });
+        }
+    }
+    return result;
 }
 function deltaLogKey(runId) {
     return `delta_log_${runId}`;
@@ -1122,7 +1607,8 @@ async function getEmployeeFbpDashboard(tenantId, employee, rawFy) {
         const alloc = allocByCode.get(c.code.toUpperCase());
         const declaredAnnual = round2(alloc?.annualAmount || 0);
         const approvedClaimed = round2(myClaims
-            .filter((cl) => cl.componentCode.toUpperCase() === c.code.toUpperCase() && cl.status === "approved")
+            .filter((cl) => cl.componentCode.toUpperCase() === c.code.toUpperCase() &&
+            (cl.status === "approved" || cl.status === "paid_in_payroll"))
             .reduce((s, cl) => s + Number(cl.approvedAmount ?? cl.amount ?? 0), 0));
         const pendingClaimed = round2(myClaims
             .filter((cl) => cl.componentCode.toUpperCase() === c.code.toUpperCase() && cl.status === "pending")
@@ -1331,9 +1817,10 @@ async function listTenantFbpDeclarationsAndClaims(tenantId, filters) {
             totalDeclarations: declarations.length,
             totalDeclaredAnnual: round2(declarations.reduce((s, d) => s + Number(d.totalDeclared || 0), 0)),
             pendingClaimsCount: (allClaims || []).filter((c) => c.status === "pending").length,
-            approvedClaimsCount: (allClaims || []).filter((c) => c.status === "approved").length,
+            approvedClaimsCount: (allClaims || []).filter((c) => c.status === "approved" || c.status === "paid_in_payroll").length,
+            paidInPayrollCount: (allClaims || []).filter((c) => c.status === "paid_in_payroll").length,
             approvedClaimsTotal: round2((allClaims || [])
-                .filter((c) => c.status === "approved")
+                .filter((c) => c.status === "approved" || c.status === "paid_in_payroll")
                 .reduce((s, c) => s + Number(c.approvedAmount ?? c.amount ?? 0), 0)),
         },
     };
@@ -1367,7 +1854,7 @@ async function reviewFbpClaim(tenantId, claimId, input, actor) {
                 .filter((c) => c.id !== existing.id &&
                 c.employeeId === existing.employeeId &&
                 c.componentCode.toUpperCase() === existing.componentCode.toUpperCase() &&
-                c.status === "approved")
+                (c.status === "approved" || c.status === "paid_in_payroll"))
                 .reduce((s, c) => s + Number(c.approvedAmount ?? c.amount ?? 0), 0);
             if (round2(otherApproved + requestedApproved) > alloc.annualAmount) {
                 throw new PayrollPhase3Error(400, "FBP_DECLARED_LIMIT_EXCEEDED", `Approving ₹${requestedApproved} would exceed employee's declared ₹${alloc.annualAmount} cap for ${existing.componentCode}.`);
@@ -1402,6 +1889,119 @@ async function reviewFbpClaim(tenantId, claimId, input, actor) {
         },
     }).catch(() => { });
     return { claim: updated };
+}
+/**
+ * Returns per-employee approved, unpaid FBP claims eligible for ingestion in the specified payroll period.
+ * Covers all canonical tax-exempt FBP components (FUEL, MEAL_VOUCHER, LTA, BOOKS_PERIODICALS,
+ * TELECOM, GADGET_ALLOWANCE) and any enabled tenant-configured FBP components.
+ */
+async function getApprovedFbpClaimsForPeriod(tenantId, periodMonth, periodYear) {
+    const db = resolvePhase3Db();
+    const fy = (0, financial_year_1.getFinancialYearFromPeriod)(periodMonth, periodYear);
+    const [storedCfg, allClaims] = await Promise.all([
+        readTenantSettingJson(db, tenantId, FBP_CONFIG_KEY),
+        readTenantSettingJson(db, tenantId, fbpClaimsKey(fy)),
+    ]);
+    if (!Array.isArray(allClaims) || allClaims.length === 0) {
+        return {};
+    }
+    const allowedCodes = new Set(exports.CANONICAL_FBP_CODES);
+    if (Array.isArray(storedCfg?.components)) {
+        for (const comp of storedCfg.components) {
+            if (comp?.enabled !== false && comp?.code) {
+                allowedCodes.add(String(comp.code).trim().toUpperCase());
+            }
+        }
+    }
+    const byEmployee = {};
+    for (const claim of allClaims) {
+        if (!claim || claim.status !== "approved")
+            continue;
+        if (claim.payrollRunId || claim.paidInPayrollAt)
+            continue;
+        const code = String(claim.componentCode || "").trim().toUpperCase();
+        if (!allowedCodes.has(code))
+            continue;
+        const cYear = Number(claim.claimYear || periodYear);
+        const cMonth = Number(claim.claimMonth || periodMonth);
+        const isEligiblePeriod = cYear < periodYear || (cYear === periodYear && cMonth <= periodMonth);
+        if (!isEligiblePeriod)
+            continue;
+        const amount = round2(Number(claim.approvedAmount ?? claim.amount ?? 0));
+        if (!Number.isFinite(amount) || amount <= 0)
+            continue;
+        if (!byEmployee[claim.employeeId]) {
+            byEmployee[claim.employeeId] = {
+                employeeId: claim.employeeId,
+                totalTaxExemptAmount: 0,
+                claimIds: [],
+                claims: [],
+            };
+        }
+        const bucket = byEmployee[claim.employeeId];
+        bucket.totalTaxExemptAmount = round2(bucket.totalTaxExemptAmount + amount);
+        bucket.claimIds.push(claim.id);
+        bucket.claims.push({
+            id: claim.id,
+            componentCode: code,
+            componentName: claim.componentName || code,
+            amount,
+            claimMonth: cMonth,
+            claimYear: cYear,
+            billNumber: claim.billNumber || "",
+            financialYear: claim.financialYear || fy,
+        });
+    }
+    return byEmployee;
+}
+/**
+ * Marks ingested approved FBP claims as `paid_in_payroll` upon payroll run finalization/publish.
+ * Idempotent: already-paid claims are never modified or double-counted.
+ */
+async function markFbpClaimsPaidInPayroll(tenantId, params) {
+    const uniqueIds = Array.from(new Set((params.claimIds || []).filter(Boolean)));
+    if (uniqueIds.length === 0) {
+        return { updatedCount: 0, paidClaimIds: [] };
+    }
+    const db = resolvePhase3Db();
+    const fy = (0, financial_year_1.getFinancialYearFromPeriod)(params.periodMonth, params.periodYear);
+    const allClaims = (await readTenantSettingJson(db, tenantId, fbpClaimsKey(fy))) || [];
+    if (allClaims.length === 0) {
+        return { updatedCount: 0, paidClaimIds: [] };
+    }
+    const idSet = new Set(uniqueIds);
+    const paidAtIso = new Date().toISOString();
+    const paidClaimIds = [];
+    const nextClaims = allClaims.map((claim) => {
+        if (idSet.has(claim.id) && claim.status === "approved" && !claim.paidInPayrollAt) {
+            paidClaimIds.push(claim.id);
+            return {
+                ...claim,
+                status: "paid_in_payroll",
+                payrollRunId: params.payrollRunId,
+                paidInPayrollAt: paidAtIso,
+            };
+        }
+        return claim;
+    });
+    if (paidClaimIds.length > 0) {
+        await writeTenantSettingJson(db, tenantId, fbpClaimsKey(fy), nextClaims, params.actorId);
+        await audit_service_1.AuditService.log({
+            tenantId,
+            actorId: params.actorId,
+            actorEmail: params.actorEmail,
+            action: "FBP_CLAIMS_PAID_IN_PAYROLL",
+            entityType: "PayrollRun",
+            entityId: params.payrollRunId,
+            details: {
+                financialYear: fy,
+                payrollRunId: params.payrollRunId,
+                count: paidClaimIds.length,
+                paidClaimIds,
+            },
+        }).catch(() => { });
+    }
+    return { updatedCount: paidClaimIds.length, paidClaimIds };
 }
 function maskBankAccountNumber(raw) {
     const clean = String(raw || "").trim().replace(/\s+/g, "");
@@ -1458,15 +2058,18 @@ function validateBankSplits(rawSplits, existingById, options) {
         let masked;
         let last4;
         let hash;
+        let encrypted;
         if (existing && (rawAcc === existing.accountNumberMasked || !rawAcc)) {
             masked = existing.accountNumberMasked;
             last4 = existing.accountNumberLast4;
             hash = existing.accountNumberHash;
+            encrypted = existing.accountNumberEncrypted;
         }
         else if (options?.allowMasked && /^X{4}[A-Za-z0-9]{4}$/i.test(rawAcc)) {
             masked = rawAcc.toUpperCase();
             last4 = rawAcc.slice(-4);
             hash = crypto_1.default.createHash("sha256").update(`${ifsc}:${masked}:${i}`).digest("hex");
+            encrypted = existing?.accountNumberEncrypted;
         }
         else {
             if (!/^[A-Za-z0-9]{6,24}$/.test(rawAcc) || /^X{4}/i.test(rawAcc)) {
@@ -1475,6 +2078,7 @@ function validateBankSplits(rawSplits, existingById, options) {
             masked = maskBankAccountNumber(rawAcc);
             last4 = rawAcc.slice(-4);
             hash = crypto_1.default.createHash("sha256").update(`${ifsc}:${rawAcc}`).digest("hex");
+            encrypted = encryptSettlementAccountNumber(rawAcc);
         }
         const dedupKey = `${ifsc}:${hash}`;
         if (seenAccountKeys.has(dedupKey)) {
@@ -1490,6 +2094,7 @@ function validateBankSplits(rawSplits, existingById, options) {
             accountNumberMasked: masked,
             accountNumberLast4: last4,
             accountNumberHash: hash,
+            ...(encrypted ? { accountNumberEncrypted: encrypted } : {}),
             ifsc,
             splitType,
             value,
@@ -1701,6 +2306,7 @@ async function saveEmployeeBankSplits(tenantId, employee, rawSplits, actor) {
             accountNumberMasked: maskBankAccountNumber(rawPrimary),
             accountNumberLast4: rawPrimary.slice(-4),
             accountNumberHash: crypto_1.default.createHash("sha256").update(`${ifscPrimary}:${rawPrimary}`).digest("hex"),
+            accountNumberEncrypted: encryptSettlementAccountNumber(rawPrimary),
             ifsc: ifscPrimary,
             splitType: "percentage",
             value: 100,
@@ -1739,3 +2345,98 @@ async function saveEmployeeBankSplits(tenantId, employee, rawSplits, actor) {
         preview,
     };
 }
+/**
+ * Server-only settlement helper used strictly inside BankPayoutService / bank advice export
+ * to resolve unmasked bank split account numbers for payout file generation.
+ * NEVER expose the return payload of this function on public API responses.
+ */
+async function getEmployeeBankSplitsForPayout(tenantId, employeeIds) {
+    const uniqueIds = Array.from(new Set((employeeIds || []).map((id) => String(id || "").trim()).filter(Boolean)));
+    if (uniqueIds.length === 0)
+        return {};
+    const db = resolvePhase3Db();
+    const keyToEmpId = new Map();
+    const keys = [];
+    for (const empId of uniqueIds) {
+        const k = bankSplitKey(empId);
+        keyToEmpId.set(k, empId);
+        keys.push(k);
+    }
+    const rawByEmp = new Map();
+    if (typeof db?.setting?.findMany === "function") {
+        const rows = await db.setting
+            .findMany({
+            where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: SETTING_GROUP,
+                key: { in: keys },
+            },
+        })
+            .catch(() => []);
+        for (const row of rows || []) {
+            const empId = keyToEmpId.get(String(row?.key || ""));
+            if (empId && Array.isArray(row?.valueJson) && row.valueJson.length > 0) {
+                rawByEmp.set(empId, row.valueJson);
+            }
+        }
+    }
+    else if (typeof db?.setting?.findFirst === "function") {
+        for (const empId of uniqueIds) {
+            const stored = await readTenantSettingJson(db, tenantId, bankSplitKey(empId));
+            if (Array.isArray(stored) && stored.length > 0) {
+                rawByEmp.set(empId, stored);
+            }
+        }
+    }
+    const result = {};
+    for (const [empId, storedSplits] of rawByEmp.entries()) {
+        const resolved = storedSplits.map((acct) => {
+            const decrypted = decryptSettlementAccountNumber(acct.accountNumberEncrypted) ||
+                (typeof acct.accountNumberRaw === "string" ? String(acct.accountNumberRaw).trim() : "") ||
+                "";
+            return {
+                id: acct.id,
+                accountHolder: acct.accountHolder,
+                bankName: acct.bankName,
+                accountNumber: decrypted,
+                accountNumberMasked: acct.accountNumberMasked,
+                accountNumberLast4: acct.accountNumberLast4,
+                ifsc: String(acct.ifsc || "").toUpperCase(),
+                splitType: acct.splitType,
+                value: round2(Number(acct.value || 0)),
+                isPrimary: Boolean(acct.isPrimary),
+            };
+        });
+        if (resolved.length > 0) {
+            result[empId] = resolved;
+        }
+    }
+    return result;
+}
+exports.PayrollPhase3Service = {
+    getAutoPilotConfigAndState,
+    updateAutoPilotConfig,
+    evaluateAutoPilotRun,
+    cancelAutoPilotWindow,
+    runScheduledAutopilotSweep,
+    deltaRecalcEmployeePayslip,
+    listRunDeltas,
+    getTenantFbpConfig,
+    updateTenantFbpConfig,
+    computeEmployeeAnnualFbpEnvelope,
+    getEmployeeFbpDashboard,
+    saveEmployeeFbpDeclaration,
+    submitEmployeeFbpClaim,
+    listTenantFbpDeclarationsAndClaims,
+    reviewFbpClaim,
+    getApprovedFbpClaimsForPeriod,
+    markFbpClaimsPaidInPayroll,
+    maskBankAccountNumber,
+    validateBankSplits,
+    toPublicBankSplit,
+    computePaycheckSplitPreview,
+    getEmployeeBankSplits,
+    saveEmployeeBankSplits,
+    getEmployeeBankSplitsForPayout,
+};

@@ -1,11 +1,45 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ManagedSchedulerService = exports.ManagedScheduler = exports.PrismaScheduledJobRunStore = exports.InMemoryScheduledJobRunStore = exports.SchedulerError = exports.VALID_JOB_RUN_STATUSES = void 0;
+exports.ManagedSchedulerService = exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY = exports.ManagedScheduler = exports.PrismaScheduledJobRunStore = exports.InMemoryScheduledJobRunStore = exports.SchedulerError = exports.VALID_JOB_RUN_STATUSES = void 0;
 exports.sanitizeErrorMessage = sanitizeErrorMessage;
 exports.sanitizeSummaryJson = sanitizeSummaryJson;
+exports.registerPayrollAutopilotSweepJob = registerPayrollAutopilotSweepJob;
 const crypto_1 = __importDefault(require("crypto"));
 const client_1 = require("@prisma/client");
 const prisma_1 = require("../../prisma");
@@ -659,7 +693,10 @@ class ManagedScheduler {
                 armedCount += 1;
             }
         }
-        this.logger.log(`[ManagedScheduler] Started with ${armedCount}/${this.jobs.size} active scheduled job(s).`);
+        const activeJobKeys = Array.from(this.jobs.values())
+            .filter((s) => !s.paused)
+            .map((s) => s.def.jobKey);
+        this.logger.log(`[ManagedScheduler] Started with ${armedCount}/${this.jobs.size} active scheduled job(s): [${activeJobKeys.join(", ")}]`);
     }
     stopAll() {
         this.started = false;
@@ -940,4 +977,51 @@ class ManagedScheduler {
     }
 }
 exports.ManagedScheduler = ManagedScheduler;
+exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY = "payroll_autopilot_sweep";
+/**
+ * Registers the hourly Payroll AutoPilot 24h Window & Execution Sweep job on a ManagedScheduler
+ * instance with single-flight lock protection and graceful error isolation.
+ */
+function registerPayrollAutopilotSweepJob(scheduler = exports.ManagedSchedulerService) {
+    if (scheduler.hasJob(exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY))
+        return;
+    scheduler.registerJob({
+        jobKey: exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY,
+        name: "Payroll AutoPilot 24h Window & Execution Sweep",
+        category: "payroll",
+        description: "Hourly AutoPilot sweep across enabled tenants: arms 24h cancel safety window on runDayOfMonth with T-1 notification, and auto-finalizes expired uncancelled runs after variance & liquidity re-verification.",
+        scheduleLabel: "Every 60 minutes",
+        intervalMs: 60 * 60 * 1000,
+        maxAttempts: 2,
+        backoffBaseMs: 30_000,
+        tenantScoped: false,
+        handler: async (ctx) => {
+            try {
+                const mod = await Promise.resolve().then(() => __importStar(require("../payroll-phase3.service")));
+                if (typeof mod?.PayrollPhase3Service?.runScheduledAutopilotSweep === "function") {
+                    return await mod.PayrollPhase3Service.runScheduledAutopilotSweep(new Date(), {
+                        tenantId: ctx.tenantId,
+                    });
+                }
+                if (typeof mod?.runScheduledAutopilotSweep === "function") {
+                    return await mod.runScheduledAutopilotSweep(new Date(), {
+                        tenantId: ctx.tenantId,
+                    });
+                }
+                return { skipped: true, reason: "handler_unavailable" };
+            }
+            catch (err) {
+                const message = sanitizeErrorMessage(err);
+                console.error(`[ManagedScheduler] ${exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY} isolated error: ${message}`);
+                return { ok: false, isolatedError: message };
+            }
+        },
+    });
+}
 exports.ManagedSchedulerService = new ManagedScheduler();
+try {
+    registerPayrollAutopilotSweepJob(exports.ManagedSchedulerService);
+}
+catch (err) {
+    console.error(`[ManagedScheduler] Failed to auto-register ${exports.PAYROLL_AUTOPILOT_SWEEP_JOB_KEY}:`, sanitizeErrorMessage(err));
+}

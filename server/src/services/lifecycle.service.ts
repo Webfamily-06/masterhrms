@@ -5,6 +5,8 @@ import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
 import { NotificationService } from "./notification.service";
 import { LeaveService } from "./leave.service";
+import { dispatchLifecycleProvisioningEvent } from "./supergroups.service";
+import { SETTING_GROUP_ALUMNI_ACCESS, buildAlumniAccessKey } from "./alumni-lms.service";
 
 export interface LifecycleEventPayload {
   tenantId: string;
@@ -24,6 +26,8 @@ export interface LifecycleEventPayload {
 const EMPLOYEE_CORE_SELECT = {
   id: true,
   tenantId: true,
+  employeeCode: true,
+  email: true,
   firstName: true,
   lastName: true,
   salary: true,
@@ -1074,6 +1078,7 @@ export class LifecycleService {
       forceOverride?: boolean;
       overrideReason?: string;
       fnfSettled?: boolean;
+      alumniPortalEnabled?: boolean;
     }
   ) {
     const db = getTenantDb();
@@ -1145,6 +1150,7 @@ export class LifecycleService {
     }
 
     const now = new Date();
+    const alumniPortalEnabled = options?.alumniPortalEnabled !== false;
     const isFnfActuallySettled =
       options?.fnfSettled === true ||
       ["settled", "completed"].includes(String(exit.fnfSettlementStatus || "").toLowerCase());
@@ -1165,7 +1171,7 @@ export class LifecycleService {
       select: { id: true },
     });
 
-    // 3. Deactivate User Access & Revoke Active Sessions/Tokens immediately
+    // 3. Deactivate User Access, Revoke Active Sessions/Tokens & Persist Alumni Read-Only Mode
     if (exit.employee.userId) {
       const targetUserId = exit.employee.userId;
       await db.userRole.deleteMany({
@@ -1182,6 +1188,68 @@ export class LifecycleService {
         where: { id: targetUserId },
         data: { permissionVersion: { increment: 1 } },
       }).catch(() => {});
+
+      // Phase 3B: Persist Alumni Read-Only access flag in tenant Setting (group: "alumni_access", key: "user:<userId>")
+      try {
+        const settingClient = (db as any)?.setting?.upsert
+          ? (db as any).setting
+          : (rawPrisma as any)?.setting;
+        const alumniKey = buildAlumniAccessKey(targetUserId);
+        if (alumniPortalEnabled && settingClient?.upsert) {
+          const alumniPayload = {
+            enabled: true,
+            alumniPortalEnabled: true,
+            alumniReadOnly: true,
+            readOnly: true,
+            userId: targetUserId,
+            employeeId: exit.employeeId,
+            exitId: exit.id,
+            exitCode: exit.exitCode,
+            finalizedAt: now.toISOString(),
+            finalizedBy: actorId,
+            allowedRoutes: ["/me/alumni", "/api/me/lifecycle/alumni"],
+          };
+          await settingClient.upsert({
+            where: {
+              scope_scopeId_key: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                key: alumniKey,
+              },
+            },
+            create: {
+              scope: "TENANT",
+              scopeId: tenantId,
+              group: SETTING_GROUP_ALUMNI_ACCESS,
+              key: alumniKey,
+              valueJson: alumniPayload,
+              valueType: "json",
+              updatedBy: actorId,
+            },
+            update: {
+              group: SETTING_GROUP_ALUMNI_ACCESS,
+              valueJson: alumniPayload,
+              valueType: "json",
+              updatedBy: actorId,
+              version: { increment: 1 },
+            },
+          });
+        } else if (!alumniPortalEnabled && settingClient?.deleteMany) {
+          await settingClient
+            .deleteMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: SETTING_GROUP_ALUMNI_ACCESS,
+                key: alumniKey,
+              },
+            })
+            .catch(() => {});
+        }
+      } catch (alumniErr: any) {
+        console.warn("[LifecycleService.finalizeExit] Alumni mode persistence skipped:", alumniErr?.message || alumniErr);
+      }
+
       invalidateAuthCache(targetUserId);
     }
 
@@ -1196,6 +1264,7 @@ export class LifecycleService {
         status: "terminated",
         exitId: exit.id,
         fnfSettled: isFnfActuallySettled,
+        alumniPortalEnabled,
         forceOverride: hasValidOverride,
         overrideReason: hasValidOverride ? String(options?.overrideReason).trim() : null,
       },
@@ -1208,6 +1277,17 @@ export class LifecycleService {
       referenceId: exit.id,
     });
 
+    // Phase 3B: Dispatch Outbound SCIM Deprovisioning Webhooks (fail-safe, non-blocking)
+    try {
+      await dispatchLifecycleProvisioningEvent(tenantId, "employee.exited", {
+        ...exit.employee,
+        id: exit.employeeId,
+        status: "terminated",
+      });
+    } catch {
+      // Fail-safe: never block exit finalization on outbound webhook delivery
+    }
+
     // M-P1-18: Record final exit notification safely (never breaks finalization)
     if (exit.employee.userId) {
       try {
@@ -1219,8 +1299,13 @@ export class LifecycleService {
             body: `Your offboarding case ${exit.exitCode} has been finalized by HR.`,
             module: "OFFBOARDING",
             channel: "IN_APP",
-            linkTo: "/me/lifecycle/exit",
-            metadataJson: { exitId: exit.id, exitCode: exit.exitCode, fnfSettled: isFnfActuallySettled },
+            linkTo: alumniPortalEnabled ? "/me/alumni" : "/me/lifecycle/exit",
+            metadataJson: {
+              exitId: exit.id,
+              exitCode: exit.exitCode,
+              fnfSettled: isFnfActuallySettled,
+              alumniPortalEnabled,
+            },
           },
         });
       } catch (notifErr: any) {
@@ -1228,7 +1313,7 @@ export class LifecycleService {
       }
     }
 
-    return updatedExit;
+    return { ...updatedExit, alumniPortalEnabled };
   }
 
   static async executeTermination(
@@ -1294,6 +1379,15 @@ export class LifecycleService {
       reason: params.reason,
       referenceId: exit.id,
     });
+
+    try {
+      await dispatchLifecycleProvisioningEvent(tenantId, "employee.exited", {
+        ...employee,
+        status: "terminated",
+      });
+    } catch {
+      // Fail-safe outbound deprovisioning dispatch
+    }
 
     return exit;
   }

@@ -18,6 +18,12 @@ import { StatutoryFormRegistryService } from "./statutory/statutory-form-registr
 import { ContractBillingService } from "./contract-billing.service";
 import { ContractInvoiceService } from "./contract-invoice.service";
 import { LeaveEncashmentCompOffService } from "./leave-encashment-compoff.service";
+import {
+  getApprovedFbpClaimsForPeriod,
+  markFbpClaimsPaidInPayroll,
+  getEmployeeBankSplitsForPayout,
+  computePaycheckSplitPreview,
+} from "./payroll-phase3.service";
 
 const db = rawPrisma || prisma;
 
@@ -706,6 +712,13 @@ export class PayrollOrchestratorService {
       rostersByEmp.set(roster.employeeId, list);
     }
 
+    // Stage 9F (Phase 3B): Approved, unpaid tax-exempt FBP Claims for this period
+    const approvedFbpClaimsByEmp = await getApprovedFbpClaimsForPeriod(
+      tenantId,
+      run.periodMonth,
+      run.periodYear
+    ).catch(() => ({} as Record<string, any>));
+
     const matchShiftWindow = (startTime: string, endTime: string, shiftWindow: string): boolean => {
       const toMin = (t: string) => {
         const [h, m] = String(t || "00:00").split(":").map((v) => Number(v) || 0);
@@ -947,8 +960,34 @@ export class PayrollOrchestratorService {
         }
       }
 
+      // Phase 3B Hook: Approved, unpaid FBP Claims -> Tax-Exempt FBP_REIMBURSEMENT
+      // Added AFTER statutory EPF/ESI/PT/TDS computation so net payout increases cleanly
+      // without inflating taxable TDS, PF, or ESI wage bases!
+      const empFbpSummary = approvedFbpClaimsByEmp?.[emp.id];
+      const fbpReimbursementAmount = new Decimal(empFbpSummary?.totalTaxExemptAmount || 0);
+      const fbpClaimIds: string[] = Array.isArray(empFbpSummary?.claimIds) ? empFbpSummary.claimIds : [];
+      const fbpItems: any[] = Array.isArray(empFbpSummary?.claims) ? empFbpSummary.claims : [];
+      if (fbpReimbursementAmount.gt(0)) {
+        const componentCodes = Array.from(new Set(fbpItems.map((c: any) => String(c.componentCode || "FBP")))).join(", ");
+        breakdown.earnings.itemized.push({
+          code: "FBP_REIMBURSEMENT",
+          name: componentCodes
+            ? `Tax-Exempt FBP Reimbursement (${componentCodes})`
+            : "Tax-Exempt FBP Reimbursement",
+          amount: fbpReimbursementAmount.toDecimalPlaces(2).toNumber(),
+          isTaxable: false,
+        });
+        breakdown.earnings.reimbursements = new Decimal(breakdown.earnings.reimbursements || 0)
+          .plus(fbpReimbursementAmount)
+          .toDecimalPlaces(2)
+          .toNumber();
+      }
+
       const finalDeductions = finalDeductionsBase.plus(variableDeductions).plus(ewaRecovery);
-      const finalGross = finalGrossBase.plus(variableEarnings).plus(shiftAllowanceAmount);
+      const finalGross = finalGrossBase
+        .plus(variableEarnings)
+        .plus(shiftAllowanceAmount)
+        .plus(fbpReimbursementAmount);
       const finalNet = Decimal.max(0, finalGross.minus(finalDeductions));
 
       batchTotalGross = batchTotalGross.plus(finalGross);
@@ -962,6 +1001,9 @@ export class PayrollOrchestratorService {
         approvedOtHours,
         loanDeduction,
         reimbursementAmount,
+        fbpReimbursementAmount: fbpReimbursementAmount.toDecimalPlaces(2).toNumber(),
+        fbpClaimIds,
+        fbpItems,
         arrearAmount: pendingArrears.totalArrearAmount,
         arrearIds: pendingArrears.arrearIds,
         empClaims,
@@ -1021,6 +1063,9 @@ export class PayrollOrchestratorService {
               loanRecovery: item.loanDeduction,
               reimbursements: item.reimbursementAmount,
               claimIds: item.empClaims.map((c: any) => c.id),
+              fbpReimbursementAmount: item.fbpReimbursementAmount || 0,
+              fbpClaimIds: item.fbpClaimIds || [],
+              fbpItems: item.fbpItems || [],
               leaveEncashmentAmount: item.leaveEncashmentAmount,
               encashmentRequestIds: item.empEncashments.map((e: any) => e.id),
               encashmentItems: item.encashmentItems,
@@ -1062,6 +1107,9 @@ export class PayrollOrchestratorService {
               loanRecovery: item.loanDeduction,
               reimbursements: item.reimbursementAmount,
               claimIds: item.empClaims.map((c: any) => c.id),
+              fbpReimbursementAmount: item.fbpReimbursementAmount || 0,
+              fbpClaimIds: item.fbpClaimIds || [],
+              fbpItems: item.fbpItems || [],
               leaveEncashmentAmount: item.leaveEncashmentAmount,
               encashmentRequestIds: item.empEncashments.map((e: any) => e.id),
               encashmentItems: item.encashmentItems,
@@ -1992,6 +2040,30 @@ export class PayrollOrchestratorService {
         actorEmail: actor.email,
       });
 
+      // Phase 3B: Mark approved FBP claims ingested into this run as paid_in_payroll upon finalization/publish
+      const allFbpClaimIds: string[] = [];
+      for (const slip of run.payslips) {
+        const breakdown = slip.breakdown as any;
+        if (Array.isArray(breakdown?.fbpClaimIds) && breakdown.fbpClaimIds.length > 0) {
+          allFbpClaimIds.push(...breakdown.fbpClaimIds);
+        }
+      }
+      if (allFbpClaimIds.length > 0) {
+        await markFbpClaimsPaidInPayroll(tenantId, {
+          claimIds: Array.from(new Set(allFbpClaimIds)),
+          payrollRunId: runId,
+          periodMonth: run.periodMonth,
+          periodYear: run.periodYear,
+          actorId: actor.id,
+          actorEmail: actor.email,
+        }).catch((fbpErr: any) => {
+          console.warn(
+            `[PayrollOrchestrator] Non-fatal FBP paid_in_payroll settlement warning for run ${runId}:`,
+            fbpErr?.message || fbpErr
+          );
+        });
+      }
+
       return {
         run: closedRun,
         cryptographicHash,
@@ -2389,6 +2461,8 @@ export class PayrollOrchestratorService {
     totalAmount: number;
     recordCount: number;
     isBalanced: boolean;
+    multiBankSplitApplied: boolean;
+    splitLegCount: number;
   }> {
     const run = await db.payrollRun.findUnique({
       where: { id: runId },
@@ -2407,16 +2481,74 @@ export class PayrollOrchestratorService {
       throw new Error("Payroll run not found for the specified tenant.");
     }
 
+    const employeeIds = run.payslips.map((s) => s.employeeId);
+    const bankSplitsByEmp = await getEmployeeBankSplitsForPayout(tenantId, employeeIds).catch(
+      () => ({} as Record<string, any[]>)
+    );
+
     const rows: string[] = [];
     rows.push("SL_NO,EMPLOYEE_CODE,EMPLOYEE_NAME,BANK_NAME,ACCOUNT_NUMBER,IFSC_CODE,NET_PAY_INR,PAYMENT_REF");
 
     let sumNet = new Decimal(0);
     let slNo = 1;
+    let multiBankSplitApplied = false;
+    let splitLegCount = 0;
 
     for (const slip of run.payslips) {
       const emp = slip.employee;
       const fullName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.employeeCode;
       const netPay = new Decimal(slip.netSalary);
+      const configuredSplits = bankSplitsByEmp?.[emp.id] || [];
+
+      const resolvedSplits =
+        configuredSplits.length >= 2
+          ? configuredSplits.map((leg: any) => {
+              let acc = String(leg.accountNumber || "").trim();
+              if (!acc && leg.isPrimary && emp.bankAccount) {
+                const empAcc = String(emp.bankAccount).trim();
+                if (!leg.accountNumberLast4 || empAcc.endsWith(leg.accountNumberLast4)) {
+                  acc = empAcc;
+                }
+              }
+              return { ...leg, accountNumber: acc };
+            })
+          : [];
+
+      const canSplit =
+        resolvedSplits.length >= 2 &&
+        netPay.gt(0) &&
+        resolvedSplits.every((leg: any) => Boolean(leg.accountNumber) && Boolean(leg.ifsc));
+
+      if (canSplit) {
+        const preview = computePaycheckSplitPreview(netPay.toNumber(), resolvedSplits);
+        const byId = new Map(resolvedSplits.map((s: any) => [s.id, s]));
+        const activeLegs = preview.payouts.filter((p) => p.payoutAmount > 0);
+        if (activeLegs.length >= 2) {
+          multiBankSplitApplied = true;
+          splitLegCount += activeLegs.length;
+        }
+        activeLegs.forEach((leg, idx) => {
+          const src = byId.get(leg.id);
+          const legAmt = new Decimal(leg.payoutAmount);
+          sumNet = sumNet.plus(legAmt);
+
+          let account = String(src?.accountNumber || emp.bankAccount || "NOT_PROVIDED");
+          if (options.masked && account.length > 4) {
+            account = "*".repeat(account.length - 4) + account.slice(-4);
+          }
+
+          const ifsc = String(src?.ifsc || leg.ifsc || "NOT_PROVIDED");
+          const bankName = String(src?.bankName || leg.bankName || emp.bankName || "PRIMARY_SALARY_BANK");
+          const paymentRef = `SAL-${run.periodYear}${String(run.periodMonth).padStart(2, "0")}-${emp.employeeCode}-L${idx + 1}`;
+
+          rows.push(
+            `${slNo},${csvCell(emp.employeeCode)},${csvCell(src?.accountHolder || fullName)},${csvCell(bankName)},${csvCell(account)},${csvCell(ifsc)},${legAmt.toFixed(2)},${csvCell(paymentRef)}`
+          );
+          slNo++;
+        });
+        continue;
+      }
+
       sumNet = sumNet.plus(netPay);
 
       let account = emp.bankAccount || "NOT_PROVIDED";
@@ -2446,8 +2578,10 @@ export class PayrollOrchestratorService {
     return {
       csvContent: rows.join("\n"),
       totalAmount: sumNet.toNumber(),
-      recordCount: run.payslips.length,
+      recordCount: slNo - 1,
       isBalanced,
+      multiBankSplitApplied,
+      splitLegCount,
     };
   }
 }

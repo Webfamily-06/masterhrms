@@ -10,6 +10,29 @@ const path_1 = __importDefault(require("path"));
 const prisma_1 = require("../prisma");
 const bank_adapters_1 = require("./bank-adapters");
 const digital_signature_service_1 = require("./digital-signature.service");
+const payroll_phase3_service_1 = require("./payroll-phase3.service");
+function round2(n) {
+    return Math.round((Number(n) || 0) * 100) / 100;
+}
+function summarizeSplitMetricsFromItems(items) {
+    const counts = new Map();
+    for (const item of items || []) {
+        counts.set(item.employeeId, (counts.get(item.employeeId) || 0) + 1);
+    }
+    let splitEmployeeCount = 0;
+    let splitLegCount = 0;
+    for (const c of counts.values()) {
+        if (c > 1) {
+            splitEmployeeCount += 1;
+            splitLegCount += c;
+        }
+    }
+    return {
+        multiBankSplitApplied: splitEmployeeCount > 0,
+        splitLegCount,
+        splitEmployeeCount,
+    };
+}
 class BankPayoutService {
     /**
      * Helper: Mask bank account number for UI/API security (e.g. ••••••••1234)
@@ -23,8 +46,204 @@ class BankPayoutService {
         return '•'.repeat(clean.length - 4) + clean.slice(-4);
     }
     /**
+     * Builds bank payout beneficiary instructions for an eligible payroll run,
+     * automatically applying active Multi-Bank Paycheck Splits (2–3 exact transfer rows per split employee)
+     * while preserving single-account behavior 100% when no split is configured.
+     */
+    static async buildBeneficiaryInstructions(params) {
+        const { tenantId, payrollRun, alreadyDisbursedEmployeeIds, narration } = params;
+        const candidateEmployeeIds = payrollRun.payslips.map((p) => p.employee?.id || p.employeeId).filter(Boolean);
+        const bankSplitsByEmp = await (0, payroll_phase3_service_1.getEmployeeBankSplitsForPayout)(tenantId, candidateEmployeeIds).catch(() => ({}));
+        const eligibleRecords = [];
+        const skippedRecords = [];
+        const uniqueEligibleEmpIds = new Set();
+        const splitSummaries = [];
+        let splitLegCount = 0;
+        for (const payslip of payrollRun.payslips) {
+            const emp = payslip.employee;
+            if (alreadyDisbursedEmployeeIds.has(emp.id)) {
+                skippedRecords.push({
+                    employeeId: emp.id,
+                    name: `${emp.firstName} ${emp.lastName}`,
+                    reason: 'Employee is already part of an active/disbursed payout batch for this payroll period.',
+                });
+                continue;
+            }
+            const netPay = round2(Number(payslip.netSalary));
+            if (netPay <= 0) {
+                skippedRecords.push({
+                    employeeId: emp.id,
+                    name: `${emp.firstName} ${emp.lastName}`,
+                    reason: `Zero or negative net salary (₹${netPay}). Excluded from disbursement.`,
+                });
+                continue;
+            }
+            uniqueEligibleEmpIds.add(emp.id);
+            const empName = `${emp.firstName} ${emp.lastName}`.trim();
+            const configuredSplits = bankSplitsByEmp[emp.id] || [];
+            const resolvedSplits = configuredSplits.length >= 2
+                ? configuredSplits.map((leg) => {
+                    let acc = String(leg.accountNumber || '').trim();
+                    if (!acc && leg.isPrimary && emp.bankAccount) {
+                        const empAcc = String(emp.bankAccount).trim();
+                        if (!leg.accountNumberLast4 || empAcc.endsWith(leg.accountNumberLast4)) {
+                            acc = empAcc;
+                        }
+                    }
+                    return { ...leg, accountNumber: acc };
+                })
+                : [];
+            const canApplyMultiSplit = resolvedSplits.length >= 2 &&
+                resolvedSplits.every((leg) => Boolean(leg.accountNumber) && Boolean(leg.ifsc));
+            if (canApplyMultiSplit) {
+                const preview = (0, payroll_phase3_service_1.computePaycheckSplitPreview)(netPay, resolvedSplits);
+                const byId = new Map(resolvedSplits.map((s) => [s.id, s]));
+                const activeLegs = preview.payouts.filter((line) => line.payoutAmount > 0);
+                const legTotal = round2(activeLegs.reduce((sum, l) => sum + l.payoutAmount, 0));
+                // Guard exact rupee/paise reconciliation before emitting split instructions
+                if (activeLegs.length >= 2 && Math.abs(legTotal - netPay) <= 0.01) {
+                    const maskedLegsMeta = [];
+                    activeLegs.forEach((line, idx) => {
+                        const settlementAcct = byId.get(line.id);
+                        const unmaskedAcc = settlementAcct?.accountNumber || '';
+                        const ifscCode = settlementAcct?.ifsc || line.ifsc;
+                        const bankName = settlementAcct?.bankName || line.bankName || emp.bankName || '';
+                        const holderName = settlementAcct?.accountHolder || empName;
+                        const legNumber = idx + 1;
+                        eligibleRecords.push({
+                            employeeId: emp.id,
+                            employeeCode: emp.employeeCode,
+                            beneficiaryName: holderName,
+                            accountNumber: unmaskedAcc,
+                            ifscCode,
+                            bankName,
+                            amount: line.payoutAmount,
+                            paymentMode: 'NEFT',
+                            email: emp.email || undefined,
+                            remarks: narration ||
+                                `Salary ${payrollRun.periodMonth}/${payrollRun.periodYear} Split ${legNumber}/${activeLegs.length}`,
+                            splitLegRef: `SPLIT-${legNumber}/${activeLegs.length}`,
+                        });
+                        maskedLegsMeta.push({
+                            legIndex: legNumber,
+                            bankName,
+                            accountNumberMasked: BankPayoutService.maskAccountNumber(unmaskedAcc),
+                            ifscCode,
+                            splitType: line.splitType,
+                            value: line.value,
+                            isPrimary: line.isPrimary,
+                            amount: line.payoutAmount,
+                        });
+                    });
+                    splitLegCount += activeLegs.length;
+                    splitSummaries.push({
+                        employeeId: emp.id,
+                        employeeCode: emp.employeeCode,
+                        employeeName: empName,
+                        netPay,
+                        legCount: activeLegs.length,
+                        legs: maskedLegsMeta,
+                    });
+                    continue;
+                }
+            }
+            // Single-account default behavior preserved 100% when no active multi-bank split is configured
+            eligibleRecords.push({
+                employeeId: emp.id,
+                employeeCode: emp.employeeCode,
+                beneficiaryName: empName,
+                accountNumber: emp.bankAccount || '',
+                ifscCode: emp.bankIfsc || '',
+                bankName: emp.bankName || '',
+                amount: netPay,
+                paymentMode: 'NEFT',
+                email: emp.email || undefined,
+                remarks: narration || `Salary ${payrollRun.periodMonth}/${payrollRun.periodYear}`,
+            });
+        }
+        const totalAmount = round2(eligibleRecords.reduce((sum, r) => sum + r.amount, 0));
+        const splitPreviewMetadata = {
+            multiBankSplitApplied: splitSummaries.length > 0,
+            splitLegCount,
+            splitEmployeeCount: splitSummaries.length,
+            totalEmployees: uniqueEligibleEmpIds.size,
+            totalInstructionRows: eligibleRecords.length,
+            totalAmount,
+            splits: splitSummaries,
+        };
+        return {
+            eligibleRecords,
+            skippedRecords,
+            splitPreviewMetadata,
+        };
+    }
+    /**
+     * Read-only preview of payout instructions (masked account numbers) including Multi-Bank Paycheck Splits.
+     */
+    static async previewPayoutBatch(input) {
+        const { tenantId, payrollRunId, bankCode, narration } = input;
+        const payrollRun = await prisma_1.rawPrisma.payrollRun.findFirst({
+            where: { id: payrollRunId, tenantId },
+            include: {
+                payslips: {
+                    include: {
+                        employee: true,
+                    },
+                },
+            },
+        });
+        if (!payrollRun) {
+            throw new Error('Payroll run not found or does not belong to this tenant.');
+        }
+        const existingActiveItems = await prisma_1.rawPrisma.bankDisbursementItem.findMany({
+            where: {
+                batch: {
+                    tenantId,
+                    payrollRunId,
+                    status: { in: ['approved', 'generated', 'disbursed', 'reconciled'] },
+                },
+            },
+            select: { employeeId: true },
+        });
+        const alreadyDisbursedEmployeeIds = new Set(existingActiveItems.map((item) => item.employeeId));
+        const { eligibleRecords, skippedRecords, splitPreviewMetadata } = await BankPayoutService.buildBeneficiaryInstructions({
+            tenantId,
+            payrollRun,
+            alreadyDisbursedEmployeeIds,
+            narration,
+        });
+        const adapter = (0, bank_adapters_1.getBankAdapter)(bankCode);
+        const validation = adapter.validate(eligibleRecords);
+        // Strictly mask account numbers on preview payloads
+        const previewInstructions = eligibleRecords.map((rec) => ({
+            employeeId: rec.employeeId,
+            employeeCode: rec.employeeCode,
+            beneficiaryName: rec.beneficiaryName,
+            accountNumber: BankPayoutService.maskAccountNumber(rec.accountNumber),
+            ifscCode: rec.ifscCode,
+            bankName: rec.bankName || '',
+            amount: rec.amount,
+            paymentMode: rec.paymentMode || 'NEFT',
+            remarks: rec.remarks,
+            splitLegRef: rec.splitLegRef || null,
+        }));
+        return {
+            payrollRunId,
+            bankCode,
+            validation,
+            eligibleCount: eligibleRecords.length,
+            skippedCount: skippedRecords.length,
+            skippedRecords,
+            multiBankSplitApplied: splitPreviewMetadata.multiBankSplitApplied,
+            splitLegCount: splitPreviewMetadata.splitLegCount,
+            splitEmployeeCount: splitPreviewMetadata.splitEmployeeCount,
+            splitPreviewMetadata,
+            instructions: previewInstructions,
+        };
+    }
+    /**
      * Creates a draft bank payout batch from an approved/finalized payroll run.
-     * Enforces double-payment prevention and validates employee banking credentials.
+     * Enforces double-payment prevention, applies active Multi-Bank Paycheck Splits, and validates banking credentials.
      */
     static async createPayoutBatch(input) {
         const { tenantId, payrollRunId, bankCode, debitAccountNumber, clientCode, narration, generatedBy } = input;
@@ -44,8 +263,9 @@ class BankPayoutService {
             throw new Error('Payroll run not found or does not belong to this tenant.');
         }
         // Require payroll run to be calculated, approved, or finalized
-        const validApprovalStates = ['approved', 'finalized', 'calculated', 'completed'];
-        if (!validApprovalStates.includes(payrollRun.approvalStatus) && payrollRun.status !== 'completed') {
+        const validApprovalStates = ['approved', 'finalized', 'calculated', 'completed', 'closed', 'preview_ready'];
+        if (!validApprovalStates.includes(String(payrollRun.approvalStatus || '').toLowerCase()) &&
+            payrollRun.status !== 'completed') {
             throw new Error(`Cannot create payout batch for payroll run in status "${payrollRun.approvalStatus}". Payroll must be calculated, approved, or finalized first.`);
         }
         if (payrollRun.payslips.length === 0) {
@@ -63,41 +283,13 @@ class BankPayoutService {
             select: { employeeId: true },
         });
         const alreadyDisbursedEmployeeIds = new Set(existingActiveItems.map((item) => item.employeeId));
-        // 3. Prepare Beneficiary Records
-        const eligibleRecords = [];
-        const skippedRecords = [];
-        for (const payslip of payrollRun.payslips) {
-            const emp = payslip.employee;
-            if (alreadyDisbursedEmployeeIds.has(emp.id)) {
-                skippedRecords.push({
-                    employeeId: emp.id,
-                    name: `${emp.firstName} ${emp.lastName}`,
-                    reason: 'Employee is already part of an active/disbursed payout batch for this payroll period.',
-                });
-                continue;
-            }
-            const netPay = Number(payslip.netSalary);
-            if (netPay <= 0) {
-                skippedRecords.push({
-                    employeeId: emp.id,
-                    name: `${emp.firstName} ${emp.lastName}`,
-                    reason: `Zero or negative net salary (₹${netPay}). Excluded from disbursement.`,
-                });
-                continue;
-            }
-            eligibleRecords.push({
-                employeeId: emp.id,
-                employeeCode: emp.employeeCode,
-                beneficiaryName: `${emp.firstName} ${emp.lastName}`.trim(),
-                accountNumber: emp.bankAccount || '',
-                ifscCode: emp.bankIfsc || '',
-                bankName: emp.bankName || '',
-                amount: netPay,
-                paymentMode: 'NEFT',
-                email: emp.email || undefined,
-                remarks: narration || `Salary ${payrollRun.periodMonth}/${payrollRun.periodYear}`,
-            });
-        }
+        // 3. Prepare Beneficiary Records (with automatic Multi-Bank Paycheck Splitting)
+        const { eligibleRecords, skippedRecords, splitPreviewMetadata } = await BankPayoutService.buildBeneficiaryInstructions({
+            tenantId,
+            payrollRun,
+            alreadyDisbursedEmployeeIds,
+            narration,
+        });
         if (eligibleRecords.length === 0) {
             throw new Error(`No eligible employees available for disbursement. All ${payrollRun.payslips.length} employees have either been disbursed or have zero net pay.`);
         }
@@ -108,7 +300,7 @@ class BankPayoutService {
         const dateSuffix = `${payrollRun.periodYear}${String(payrollRun.periodMonth).padStart(2, '0')}`;
         const randomHex = crypto_1.default.randomBytes(3).toString('hex').toUpperCase();
         const batchReference = `PAY-${bankCode}-${dateSuffix}-${randomHex}`;
-        const totalAmount = eligibleRecords.reduce((sum, r) => sum + r.amount, 0);
+        const totalAmount = splitPreviewMetadata.totalAmount;
         // 6. Persist Batch & Items in DB Transaction
         const batch = await prisma_1.rawPrisma.$transaction(async (tx) => {
             const newBatch = await tx.bankDisbursementBatch.create({
@@ -136,6 +328,7 @@ class BankPayoutService {
                         ifscCode: rec.ifscCode,
                         amount: rec.amount,
                         paymentMode: rec.paymentMode || 'NEFT',
+                        ...(rec.splitLegRef ? { transactionReference: rec.splitLegRef } : {}),
                         status: 'pending',
                     },
                 });
@@ -148,6 +341,10 @@ class BankPayoutService {
             eligibleCount: eligibleRecords.length,
             skippedCount: skippedRecords.length,
             skippedRecords,
+            multiBankSplitApplied: splitPreviewMetadata.multiBankSplitApplied,
+            splitLegCount: splitPreviewMetadata.splitLegCount,
+            splitEmployeeCount: splitPreviewMetadata.splitEmployeeCount,
+            splitPreviewMetadata,
         };
     }
     /**
@@ -231,6 +428,7 @@ class BankPayoutService {
                 signedAt,
             },
         });
+        const splitSummary = summarizeSplitMetricsFromItems(batch.items);
         return {
             batch: updated,
             fileName: formatted.fileName,
@@ -239,6 +437,9 @@ class BankPayoutService {
             content: formatted.content,
             isDigitallySigned: isSigned,
             signatureDigest,
+            multiBankSplitApplied: splitSummary.multiBankSplitApplied,
+            splitLegCount: splitSummary.splitLegCount,
+            splitEmployeeCount: splitSummary.splitEmployeeCount,
         };
     }
     /**

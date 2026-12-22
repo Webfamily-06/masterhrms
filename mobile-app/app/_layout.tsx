@@ -150,6 +150,9 @@ export default function RootLayout() {
       pathname.startsWith('/talento') ||
       pathname.startsWith('/home') ||
       pathname.startsWith('/workspace') ||
+      pathname.startsWith('/one-on-ones') ||
+      pathname.startsWith('/learning-plans') ||
+      pathname.startsWith('/alumni') ||
       pathname.startsWith('/(tabs)');
 
     if (!isProtectedPrefix) return;
@@ -390,6 +393,9 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'none' }}>
               <Stack.Header hidden />
             </Stack.Screen>
+            <Stack.Screen name="one-on-ones" options={{ title: '1:1 Coaching Notes' }} />
+            <Stack.Screen name="learning-plans" options={{ title: 'Learning Plans & Quizzes' }} />
+            <Stack.Screen name="alumni" options={{ title: 'Alumni Archive' }} />
             <Stack.Screen name="apps/chat" options={{ title: 'Team Chat' }} />
             <Stack.Screen name="apps/mail" options={{ title: 'Mail' }} />
             <Stack.Screen name="chat/index" options={{ title: 'Chat' }} />

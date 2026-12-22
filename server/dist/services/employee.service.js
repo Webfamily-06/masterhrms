@@ -21,6 +21,8 @@ const employee_schema_1 = require("../schemas/employee.schema");
 const reporting_hierarchy_validator_1 = require("../lib/reporting-hierarchy-validator");
 const auth_1 = require("../middleware/auth");
 const media_service_1 = require("./media/media.service");
+const supergroups_service_1 = require("./supergroups.service");
+const alumni_lms_service_1 = require("./alumni-lms.service");
 const DATA_URL_MIME_EXT = {
     "image/png": "png",
     "image/jpeg": "jpg",
@@ -381,6 +383,16 @@ class EmployeeService {
         };
         if (input.autoProvisionDay1 !== false) {
             day1Provisioning = await EmployeeService.provisionDay1Defaults(tenantId, actorId, result, input);
+        }
+        // Step F2 (Phase 3B): Post-commit SCIM outbound provisioning webhooks & Onboarding LMS auto-enrollment (fail-safe)
+        try {
+            await Promise.allSettled([
+                (0, supergroups_service_1.dispatchLifecycleProvisioningEvent)(tenantId, "employee.created", result),
+                (0, alumni_lms_service_1.autoEnrollEmployeeInMatchingLearningPlans)(tenantId, result, { actorId }),
+            ]);
+        }
+        catch {
+            // Fail-safe: never block new hire creation on downstream provisioning or LMS enrollment
         }
         // Step G: Asynchronous notification to HR team
         try {
@@ -1417,7 +1429,7 @@ class EmployeeService {
             throw err;
         }
         // 7. Atomic Execution
-        await db.$transaction(async (tx) => {
+        const updatedEmp = await db.$transaction(async (tx) => {
             const updateData = {};
             if (input.firstName !== undefined)
                 updateData.firstName = input.firstName.trim();
@@ -1638,6 +1650,7 @@ class EmployeeService {
                     branch: emp.branch?.name,
                 },
             }, tx);
+            return emp;
         });
         // 8. Persist Contact & Extended fields in CustomFieldValues
         const metaUpdates = {
@@ -1666,6 +1679,13 @@ class EmployeeService {
                 metaUpdates.taxPayerId = input.taxPayerId;
         }
         await EmployeeService.setEmployeeMetadata(tenantId, employeeId, metaUpdates);
+        // Phase 3B: Post-commit SCIM outbound provisioning sync on employee update (fail-safe)
+        try {
+            await (0, supergroups_service_1.dispatchLifecycleProvisioningEvent)(tenantId, "employee.updated", updatedEmp || { ...existing, id: employeeId });
+        }
+        catch {
+            // Fail-safe: never block employee profile updates
+        }
         // 9. Return fresh 360 profile
         return await EmployeeService.getEmployee360(tenantId, employeeId, userContext, userPermissions);
     }

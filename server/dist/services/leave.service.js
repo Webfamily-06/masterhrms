@@ -9,6 +9,7 @@ const attendance_service_1 = require("./attendance.service");
 const socket_1 = require("../socket");
 const sandwich_leave_service_1 = require("./sandwich-leave.service");
 const calendar_sync_service_1 = require("./ecosystem/calendar-sync.service");
+const supergroups_service_1 = require("./supergroups.service");
 class LeaveHttpError extends Error {
     status;
     code;
@@ -1413,6 +1414,30 @@ class LeaveService {
         if (cleanAttachmentUrl && String(cleanAttachmentUrl).startsWith("blob:")) {
             throw new LeaveHttpError("Invalid attachment URL: browser blob URLs cannot be persisted.", 400);
         }
+        // Phase 3B: Resolve effective approver via Employee Graph (honors active OOO delegation & approved leave handoff)
+        let effectiveApproverId = employee.managerId || null;
+        let oooDelegationMeta = null;
+        try {
+            const resolved = await supergroups_service_1.SupergroupsService.resolveEffectiveApprover(tenantId, employeeId, "manager", { module: "leave" });
+            if (resolved?.effectiveApprover?.id) {
+                effectiveApproverId = resolved.effectiveApprover.id;
+            }
+            if (resolved?.delegated) {
+                oooDelegationMeta = {
+                    delegated: true,
+                    primaryApproverId: resolved.primaryApprover?.id || employee.managerId || null,
+                    primaryApproverName: resolved.primaryApprover?.fullName || null,
+                    effectiveApproverId: resolved.effectiveApprover?.id || null,
+                    effectiveApproverName: resolved.effectiveApprover?.fullName || null,
+                    reason: resolved.reason,
+                    activeLeave: resolved.activeLeave || null,
+                    delegationTrail: resolved.delegationTrail || [],
+                };
+            }
+        }
+        catch {
+            // Fail-safe: fall back cleanly to direct reporting manager without blocking leave submission
+        }
         const application = await prisma_1.rawPrisma.$transaction(async (tx) => {
             // Concurrency-safe overlap re-check inside transaction
             const concurrentOverlap = await tx.leaveRequest.findFirst({
@@ -1433,7 +1458,7 @@ class LeaveService {
                     tenantId,
                     employeeId,
                     leaveTypeId: data.leaveTypeId,
-                    approverId: employee.managerId || null,
+                    approverId: effectiveApproverId,
                     startDate: start,
                     endDate: end,
                     days: dryRun.totalDays,
@@ -1467,24 +1492,42 @@ class LeaveService {
                     startDate: data.startDate,
                     endDate: data.endDate,
                     days: dryRun.totalDays,
+                    effectiveApproverId,
+                    ...(oooDelegationMeta ? { oooDelegation: oooDelegationMeta } : {}),
                 },
             }, tx);
             return req;
         });
+        if (oooDelegationMeta?.delegated) {
+            audit_service_1.AuditService.logMutation({
+                tenantId,
+                actorId: actorId || employee.userId || employeeId,
+                action: "LEAVE_APPROVER_OOO_DELEGATED",
+                entityType: "LeaveRequest",
+                entityId: application.id,
+                metadata: oooDelegationMeta,
+            }).catch(() => { });
+        }
         // If policy explicitly states requiresApproval = false, auto-approve through authoritative ledger flow
         if (dryRun.requiresApproval === false) {
             return await this.decideApplication(tenantId, application.id, "approve", "SYSTEM_POLICY_AUTO_APPROVAL", "Auto-approved per organization leave policy (Approval Not Required)", ["hr_admin"]);
         }
-        if (employee.managerId) {
+        const notifyApproverEmpId = effectiveApproverId || employee.managerId;
+        if (notifyApproverEmpId) {
             prisma_1.rawPrisma.employee
-                .findUnique({ where: { id: employee.managerId }, select: { userId: true } })
+                .findUnique({ where: { id: notifyApproverEmpId }, select: { userId: true } })
                 .then((mgr) => {
                 if (mgr?.userId) {
+                    const delegationSuffix = oooDelegationMeta?.delegated
+                        ? ` (routed via OOO delegation from ${oooDelegationMeta.primaryApproverName || "reporting manager"})`
+                        : "";
                     return notification_service_1.NotificationService.createNotification({
                         tenantId,
                         userId: mgr.userId,
-                        title: "New Leave Application",
-                        message: `${employee.firstName} ${employee.lastName} submitted a leave application for ${dryRun.totalDays} day(s).`,
+                        title: oooDelegationMeta?.delegated
+                            ? "Delegated Leave Application (OOO)"
+                            : "New Leave Application",
+                        message: `${employee.firstName} ${employee.lastName} submitted a leave application for ${dryRun.totalDays} day(s)${delegationSuffix}.`,
                         type: "LEAVE_REQUESTED",
                         actionUrl: "/hr/leave/applications",
                     });
@@ -1496,8 +1539,9 @@ class LeaveService {
             id: application.id,
             employeeName: `${employee.firstName} ${employee.lastName}`.trim(),
             days: dryRun.totalDays,
+            ...(oooDelegationMeta ? { oooDelegation: oooDelegationMeta } : {}),
         });
-        return application;
+        return oooDelegationMeta ? { ...application, oooDelegation: oooDelegationMeta } : application;
     }
     /**
      * Update an eligible PENDING leave application with full policy & balance re-validation.
@@ -1609,17 +1653,18 @@ class LeaveService {
         return updated;
     }
     /**
-     * Enforces reviewer authorization: elevated HR/Admin OR direct reporting manager OR active delegate.
+     * Enforces reviewer authorization: elevated HR/Admin OR direct reporting manager OR active OOO delegate.
      * Strictly forbids self-approval.
      */
     static async assertReviewerAuthorized(tenantId, reviewerUserId, reviewerRoles, targetEmployee) {
-        if (reviewerUserId === "SYSTEM_POLICY_AUTO_APPROVAL")
-            return;
+        if (reviewerUserId === "SYSTEM_POLICY_AUTO_APPROVAL") {
+            return { authorized: true, via: "system", delegated: false, delegationMeta: null };
+        }
         if (targetEmployee.userId && targetEmployee.userId === reviewerUserId) {
             throw new LeaveHttpError("Segregation of duties violation: Employees cannot approve or reject their own leave applications.", 403, "SELF_APPROVAL_FORBIDDEN");
         }
         if (this.isElevatedHrUser(reviewerRoles)) {
-            return;
+            return { authorized: true, via: "hr_admin", delegated: false, delegationMeta: null };
         }
         const reviewerEmp = await prisma_1.rawPrisma.employee.findFirst({
             where: { tenantId, userId: reviewerUserId },
@@ -1629,13 +1674,14 @@ class LeaveService {
             throw new LeaveHttpError("Forbidden: Only HR administrators or the employee's reporting manager can approve or reject this leave request.", 403, "UNAUTHORIZED_APPROVER");
         }
         if (targetEmployee.managerId && targetEmployee.managerId === reviewerEmp.id) {
-            return;
+            return { authorized: true, via: "direct_manager", delegated: false, delegationMeta: null };
         }
-        // Check active ApprovalDelegation
-        if (targetEmployee.managerId) {
+        // Check active ApprovalDelegation table
+        if (targetEmployee.managerId && prisma_1.rawPrisma.approvalDelegation?.findFirst) {
             const today = new Date();
             today.setUTCHours(0, 0, 0, 0);
-            const delegation = await prisma_1.rawPrisma.approvalDelegation.findFirst({
+            const delegation = await prisma_1.rawPrisma.approvalDelegation
+                .findFirst({
                 where: {
                     tenantId,
                     managerId: targetEmployee.managerId,
@@ -1644,9 +1690,46 @@ class LeaveService {
                     startDate: { lte: today },
                     endDate: { gte: today },
                 },
-            });
-            if (delegation)
-                return;
+            })
+                .catch(() => null);
+            if (delegation) {
+                return {
+                    authorized: true,
+                    via: "approval_delegation",
+                    delegated: true,
+                    delegationMeta: {
+                        delegationId: delegation.id,
+                        primaryApproverId: targetEmployee.managerId,
+                        effectiveApproverId: reviewerEmp.id,
+                        reason: "active_approval_delegation",
+                    },
+                };
+            }
+        }
+        // Phase 3B: Dynamic Employee Graph OOO Delegation & Approved-Leave Escalation
+        try {
+            const resolution = await supergroups_service_1.SupergroupsService.resolveEffectiveApprover(tenantId, targetEmployee.id, "manager", { module: "leave" });
+            if (resolution?.effectiveApprover?.id === reviewerEmp.id) {
+                return {
+                    authorized: true,
+                    via: resolution.delegated ? "ooo_delegation" : "direct_manager",
+                    delegated: Boolean(resolution.delegated),
+                    delegationMeta: resolution.delegated
+                        ? {
+                            primaryApproverId: resolution.primaryApprover?.id || targetEmployee.managerId || null,
+                            primaryApproverName: resolution.primaryApprover?.fullName || null,
+                            effectiveApproverId: resolution.effectiveApprover.id,
+                            effectiveApproverName: resolution.effectiveApprover.fullName,
+                            reason: resolution.reason,
+                            activeLeave: resolution.activeLeave || null,
+                            delegationTrail: resolution.delegationTrail || [],
+                        }
+                        : null,
+                };
+            }
+        }
+        catch {
+            // Fail-safe: fall through cleanly to standard 403 error if graph resolution fails
         }
         throw new LeaveHttpError("Forbidden: You are not the assigned reporting manager or authorized HR approver for this employee.", 403, "UNAUTHORIZED_APPROVER");
     }
@@ -1687,7 +1770,7 @@ class LeaveService {
             });
             effectiveRoles = userRec?.roles?.map((r) => r.role) || [];
         }
-        await this.assertReviewerAuthorized(tenantId, reviewerId, effectiveRoles, request.employee);
+        const reviewerAuth = await this.assertReviewerAuthorized(tenantId, reviewerId, effectiveRoles, request.employee);
         if (request.status !== "pending") {
             throw new LeaveHttpError(`Request is already ${request.status}.`, 409, "INVALID_LEAVE_STATE");
         }
@@ -1716,7 +1799,11 @@ class LeaveService {
                     entityType: "LeaveRequest",
                     entityId: requestId,
                     actorId: reviewerId,
-                    payload: { employeeId: request.employeeId, comments },
+                    payload: {
+                        employeeId: request.employeeId,
+                        comments,
+                        ...(reviewerAuth.delegated ? { oooDelegation: reviewerAuth.delegationMeta } : {}),
+                    },
                 }, tx);
                 return req;
             };
@@ -1740,7 +1827,12 @@ class LeaveService {
                 action: "LEAVE_APPLICATION_REJECTED",
                 entityType: "LeaveRequest",
                 entityId: requestId,
-                metadata: { comments, employeeId: request.employeeId, days: Number(request.days) },
+                metadata: {
+                    comments,
+                    employeeId: request.employeeId,
+                    days: Number(request.days),
+                    ...(reviewerAuth.delegated ? { oooDelegation: reviewerAuth.delegationMeta } : {}),
+                },
             }).catch(() => { });
             return updated;
         }
@@ -1961,6 +2053,7 @@ class LeaveService {
                     employeeId: request.employeeId,
                     leaveTypeId: request.leaveTypeId,
                     days: request.days,
+                    ...(reviewerAuth.delegated ? { oooDelegation: reviewerAuth.delegationMeta } : {}),
                 },
             }, tx);
             await outbox_service_1.OutboxService.createEvent({
@@ -2010,7 +2103,13 @@ class LeaveService {
             action: "LEAVE_APPLICATION_APPROVED",
             entityType: "LeaveRequest",
             entityId: requestId,
-            metadata: { comments, employeeId: request.employeeId, days: Number(request.days), isCompOff },
+            metadata: {
+                comments,
+                employeeId: request.employeeId,
+                days: Number(request.days),
+                isCompOff,
+                ...(reviewerAuth.delegated ? { oooDelegation: reviewerAuth.delegationMeta } : {}),
+            },
         }).catch(() => { });
         if (!options?.tx) {
             await LeaveService.syncApprovedLeaveToCalendar(tenantId, request, reviewerId);

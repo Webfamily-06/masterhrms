@@ -913,8 +913,11 @@ export class ManagedScheduler {
       }
     }
 
+    const activeJobKeys = Array.from(this.jobs.values())
+      .filter((s) => !s.paused)
+      .map((s) => s.def.jobKey);
     this.logger.log(
-      `[ManagedScheduler] Started with ${armedCount}/${this.jobs.size} active scheduled job(s).`
+      `[ManagedScheduler] Started with ${armedCount}/${this.jobs.size} active scheduled job(s): [${activeJobKeys.join(", ")}]`
     );
   }
 
@@ -1294,4 +1297,57 @@ export class ManagedScheduler {
   }
 }
 
+export const PAYROLL_AUTOPILOT_SWEEP_JOB_KEY = "payroll_autopilot_sweep";
+
+/**
+ * Registers the hourly Payroll AutoPilot 24h Window & Execution Sweep job on a ManagedScheduler
+ * instance with single-flight lock protection and graceful error isolation.
+ */
+export function registerPayrollAutopilotSweepJob(
+  scheduler: ManagedScheduler = ManagedSchedulerService
+): void {
+  if (scheduler.hasJob(PAYROLL_AUTOPILOT_SWEEP_JOB_KEY)) return;
+  scheduler.registerJob({
+    jobKey: PAYROLL_AUTOPILOT_SWEEP_JOB_KEY,
+    name: "Payroll AutoPilot 24h Window & Execution Sweep",
+    category: "payroll",
+    description:
+      "Hourly AutoPilot sweep across enabled tenants: arms 24h cancel safety window on runDayOfMonth with T-1 notification, and auto-finalizes expired uncancelled runs after variance & liquidity re-verification.",
+    scheduleLabel: "Every 60 minutes",
+    intervalMs: 60 * 60 * 1000,
+    maxAttempts: 2,
+    backoffBaseMs: 30_000,
+    tenantScoped: false,
+    handler: async (ctx) => {
+      try {
+        const mod = await import("../payroll-phase3.service");
+        if (typeof mod?.PayrollPhase3Service?.runScheduledAutopilotSweep === "function") {
+          return await mod.PayrollPhase3Service.runScheduledAutopilotSweep(new Date(), {
+            tenantId: ctx.tenantId,
+          });
+        }
+        if (typeof mod?.runScheduledAutopilotSweep === "function") {
+          return await mod.runScheduledAutopilotSweep(new Date(), {
+            tenantId: ctx.tenantId,
+          });
+        }
+        return { skipped: true, reason: "handler_unavailable" };
+      } catch (err) {
+        const message = sanitizeErrorMessage(err);
+        console.error(`[ManagedScheduler] ${PAYROLL_AUTOPILOT_SWEEP_JOB_KEY} isolated error: ${message}`);
+        return { ok: false, isolatedError: message };
+      }
+    },
+  });
+}
+
 export const ManagedSchedulerService = new ManagedScheduler();
+
+try {
+  registerPayrollAutopilotSweepJob(ManagedSchedulerService);
+} catch (err) {
+  console.error(
+    `[ManagedScheduler] Failed to auto-register ${PAYROLL_AUTOPILOT_SWEEP_JOB_KEY}:`,
+    sanitizeErrorMessage(err)
+  );
+}

@@ -13,6 +13,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 const audit_service_1 = require("./audit.service");
 const leave_service_1 = require("./leave.service");
+const ai_gateway_service_1 = require("./ai-gateway.service");
 // ============================================================================
 // SHARED TENANT SETTING HELPERS (ZERO schema.prisma edits)
 // ============================================================================
@@ -751,6 +752,47 @@ class HrCopilotAgentService {
         await writeSetting(tenantId, COPILOT_SETTING_GROUP, COPILOT_RECEIPTS_KEY, next, actorUserId);
         return receipt;
     }
+    /**
+     * Omnichannel convenience entry-point (`web`, `mobile`, `whatsapp`, `slack`, `teams`).
+     * Accepts either a full `CopilotActorContext` or lightweight actor fields + `employee`.
+     */
+    static async handleQuery(params) {
+        let actor = params.actor;
+        if (!actor) {
+            const tenantId = String(params.tenantId || "").trim();
+            if (!tenantId) {
+                throw new CopilotServiceError("tenantId is required for Copilot queries.", 400, "TENANT_REQUIRED");
+            }
+            const roles = Array.isArray(params.roles) ? params.roles.map(String) : ["employee"];
+            const lowerRoles = roles.map((r) => r.toLowerCase());
+            const derivedHrOrAdmin = params.isHrOrAdmin !== undefined
+                ? Boolean(params.isHrOrAdmin)
+                : lowerRoles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "company_admin", "hr_admin", "hr_manager", "hr"].includes(r));
+            const derivedManager = params.isManagerRole !== undefined
+                ? Boolean(params.isManagerRole)
+                : lowerRoles.some((r) => ["manager", "department_head", "team_lead"].includes(r));
+            const emp = params.employee;
+            actor = {
+                tenantId,
+                userId: String(params.userId || emp?.userId || emp?.id || "anonymous"),
+                email: String(params.email || emp?.email || ""),
+                roles,
+                permissions: Array.isArray(params.permissions) ? params.permissions.map(String) : [],
+                isHrOrAdmin: derivedHrOrAdmin,
+                isManagerRole: derivedManager,
+                employee: emp,
+            };
+        }
+        return this.executeCommand({
+            actor,
+            message: params.message,
+            mode: params.mode,
+            channel: params.channel,
+            referenceDate: params.referenceDate,
+            overrides: params.overrides,
+            fetchImpl: params.fetchImpl,
+        });
+    }
     static async executeCommand(params) {
         const { actor } = params;
         const channel = params.channel || "web";
@@ -784,7 +826,7 @@ class HrCopilotAgentService {
                 result = await this.handleTeamAttendanceToday(actor, employee, parsed, params.referenceDate);
                 break;
             default:
-                result = await this.handlePolicyHelp(actor, parsed);
+                result = await this.handlePolicyHelp(actor, parsed, params.fetchImpl);
                 break;
         }
         const channelFormatted = formatChannelResponse(channel, result);
@@ -801,6 +843,39 @@ class HrCopilotAgentService {
     }
     static async handleCheckLeaveBalance(actor, employee, parsed) {
         if (!employee) {
+            if (actor.isHrOrAdmin) {
+                const year = new Date().getUTCFullYear();
+                const leaveTypes = await prisma_1.rawPrisma.leaveType
+                    .findMany({ where: { tenantId: actor.tenantId, status: "active" }, orderBy: { name: "asc" } })
+                    .catch(() => []);
+                const policyBalances = leaveTypes.map((t) => ({
+                    leaveTypeId: t.id,
+                    leaveTypeName: t.name,
+                    code: t.code || null,
+                    allocated: Number(t.daysPerYear || 0),
+                    used: 0,
+                    pending: 0,
+                    remaining: Number(t.daysPerYear || 0),
+                }));
+                const totalAllocated = round2(policyBalances.reduce((sum, b) => sum + b.remaining, 0));
+                const policySummary = policyBalances
+                    .slice(0, 6)
+                    .map((b) => `${b.leaveTypeName}: ${b.allocated}d/yr`)
+                    .join(" · ");
+                return {
+                    requiresConfirmation: false,
+                    reply: policyBalances.length > 0
+                        ? `Your admin account is not linked to an employee record. Workspace active leave entitlements (${year}): ${policySummary}.`
+                        : `Your admin account is not linked to an employee record and no active leave policies are configured for ${year} yet.`,
+                    data: {
+                        year,
+                        employeeId: null,
+                        scope: "workspace_policy_catalog",
+                        totalRemaining: totalAllocated,
+                        balances: policyBalances,
+                    },
+                };
+            }
             throw new CopilotServiceError("No active employee profile linked to your account to read leave balances.", 404, "EMPLOYEE_NOT_FOUND");
         }
         const year = new Date().getUTCFullYear();
@@ -1063,6 +1138,13 @@ class HrCopilotAgentService {
     }
     static async handleViewPayslip(actor, employee, parsed) {
         if (!employee) {
+            if (actor.isHrOrAdmin) {
+                return {
+                    requiresConfirmation: false,
+                    reply: "Your administrator account is not linked to an individual employee profile, so no personal payslips exist. Open HR Payroll Runs (/hr/payroll) to review published workspace payslips.",
+                    data: { payslip: null, portalUrl: "/hr/payroll" },
+                };
+            }
             throw new CopilotServiceError("No active employee profile linked to your account to view payslips.", 404, "EMPLOYEE_NOT_FOUND");
         }
         const where = {
@@ -1487,7 +1569,158 @@ class HrCopilotAgentService {
             },
         };
     }
-    static async handlePolicyHelp(actor, parsed) {
+    /**
+     * Optional real LLM augmentation via TenantAiGatewayService for open-ended / policy questions.
+     * Strictly fail-safe: returns null on missing key, disabled capability, budget limit, timeout,
+     * or provider error — NEVER throws 500 or blocks zero-API-key deterministic operation.
+     */
+    static async tryOptionalLlmPolicyAugmentation(params) {
+        try {
+            const runtime = await ai_gateway_service_1.TenantAiGatewayService.resolveRuntimeCredentials(params.tenantId);
+            if (!runtime || !runtime.apiKey || runtime.apiKey.trim().length < 6) {
+                return null;
+            }
+            if (runtime.enabledCapabilities && runtime.enabledCapabilities.assistant === false) {
+                return null;
+            }
+            const estimatedTokens = Math.max(120, Math.ceil(params.message.length / 3) + 350);
+            try {
+                await ai_gateway_service_1.TenantAiGatewayService.assertWithinBudget(params.tenantId, "assistant", estimatedTokens);
+            }
+            catch {
+                // Respect capability toggles / monthly token budget silently — fall back to deterministic reply
+                return null;
+            }
+            const safeMessage = runtime.piiRedactionEnabled
+                ? ai_gateway_service_1.TenantAiGatewayService.redactPii(params.message)
+                : params.message;
+            const citationContext = params.citations.length > 0
+                ? `Workspace HR policy excerpts:\n${params.citations
+                    .slice(0, 4)
+                    .map((c) => `- [${c.type}] ${c.title}: ${c.snippet}`)
+                    .join("\n")}`
+                : "No direct workspace policy document matched the keywords.";
+            const systemPrompt = "You are MasterHRMS HR Super Agent. Answer the employee's open-ended HR policy or workplace question clearly and concisely (max 4 sentences). " +
+                "Never fabricate personal leave balances, salary amounts, or approval statuses. " +
+                "When relevant, mention that the user can ask you directly to check leave balance, apply leave, download a published payslip, or raise a helpdesk ticket.";
+            const userPrompt = `${citationContext}\n\nUser question: ${safeMessage}`;
+            const doFetch = params.fetchImpl || globalThis.fetch;
+            if (typeof doFetch !== "function")
+                return null;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            let replyText = "";
+            let tokensIn = Math.max(20, Math.ceil((systemPrompt.length + userPrompt.length) / 4));
+            let tokensOut = 0;
+            try {
+                if (runtime.provider === "gemini") {
+                    const modelId = runtime.model || "gemini-1.5-flash";
+                    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(runtime.apiKey)}`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            contents: [
+                                {
+                                    role: "user",
+                                    parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+                                },
+                            ],
+                            generationConfig: {
+                                temperature: 0.2,
+                                maxOutputTokens: 320,
+                            },
+                        }),
+                    });
+                    if (!res.ok)
+                        return null;
+                    const json = await res.json().catch(() => null);
+                    replyText = String(json?.candidates?.[0]?.content?.parts
+                        ?.map((p) => (typeof p?.text === "string" ? p.text : ""))
+                        .join("") || "").trim();
+                    if (json?.usageMetadata?.promptTokenCount)
+                        tokensIn = Number(json.usageMetadata.promptTokenCount);
+                    if (json?.usageMetadata?.candidatesTokenCount)
+                        tokensOut = Number(json.usageMetadata.candidatesTokenCount);
+                }
+                else if (runtime.provider === "anthropic") {
+                    const modelId = runtime.model || "claude-3-5-haiku-20241022";
+                    const res = await doFetch("https://api.anthropic.com/v1/messages", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            "x-api-key": runtime.apiKey,
+                            "anthropic-version": "2023-06-01",
+                        },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            model: modelId,
+                            max_tokens: 320,
+                            temperature: 0.2,
+                            system: systemPrompt,
+                            messages: [{ role: "user", content: userPrompt }],
+                        }),
+                    });
+                    if (!res.ok)
+                        return null;
+                    const json = await res.json().catch(() => null);
+                    replyText = String(Array.isArray(json?.content)
+                        ? json.content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("")
+                        : "").trim();
+                    if (json?.usage?.input_tokens)
+                        tokensIn = Number(json.usage.input_tokens);
+                    if (json?.usage?.output_tokens)
+                        tokensOut = Number(json.usage.output_tokens);
+                }
+                else {
+                    const modelId = runtime.model || "gpt-4o-mini";
+                    const res = await doFetch("https://api.openai.com/v1/chat/completions", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${runtime.apiKey}`,
+                        },
+                        signal: controller.signal,
+                        body: JSON.stringify({
+                            model: modelId,
+                            temperature: 0.2,
+                            max_tokens: 320,
+                            messages: [
+                                { role: "system", content: systemPrompt },
+                                { role: "user", content: userPrompt },
+                            ],
+                        }),
+                    });
+                    if (!res.ok)
+                        return null;
+                    const json = await res.json().catch(() => null);
+                    replyText = String(json?.choices?.[0]?.message?.content || "").trim();
+                    if (json?.usage?.prompt_tokens)
+                        tokensIn = Number(json.usage.prompt_tokens);
+                    if (json?.usage?.completion_tokens)
+                        tokensOut = Number(json.usage.completion_tokens);
+                }
+            }
+            finally {
+                clearTimeout(timeoutId);
+            }
+            if (!replyText)
+                return null;
+            if (!tokensOut)
+                tokensOut = Math.max(10, Math.ceil(replyText.length / 4));
+            await ai_gateway_service_1.TenantAiGatewayService.checkAndRecordUsage(params.tenantId, "assistant", tokensIn, tokensOut).catch(() => { });
+            return {
+                text: replyText,
+                provider: runtime.provider,
+                model: runtime.model,
+            };
+        }
+        catch {
+            // Strictly non-fatal: never crash deterministic Copilot on AI Gateway outage/misconfiguration
+            return null;
+        }
+    }
+    static async handlePolicyHelp(actor, parsed, fetchImpl) {
         const tokens = parsed.normalizedMessage
             .toLowerCase()
             .split(/\s+/)
@@ -1529,12 +1762,39 @@ class HrCopilotAgentService {
             "Show pending approvals",
             "Show team attendance today",
         ];
+        const deterministicReply = citations.length > 0
+            ? `Found ${citations.length} related HR policy citation(s) (${citations.map((c) => c.title).join(", ")}). You can also ask me to check leave balance, apply leave, download a payslip, raise a ticket, or inspect approvals.`
+            : `I can help with leave balances, applying leave (dry-run + 7-day undo), downloading published payslips, raising helpdesk tickets, checking approvals, and team attendance. Try: "${suggestions[0]}" or "${suggestions[1]}".`;
+        const llmAugmented = await this.tryOptionalLlmPolicyAugmentation({
+            tenantId: actor.tenantId,
+            message: parsed.normalizedMessage,
+            citations: citations.slice(0, 4),
+            actorName: actor.employee
+                ? `${actor.employee.firstName} ${actor.employee.lastName}`.trim()
+                : actor.email,
+            fetchImpl,
+        });
+        if (llmAugmented) {
+            return {
+                requiresConfirmation: false,
+                reply: llmAugmented.text,
+                llmAugmented: true,
+                provider: llmAugmented.provider,
+                model: llmAugmented.model,
+                data: {
+                    citations: citations.slice(0, 4),
+                    suggestions,
+                    llmAugmented: true,
+                    provider: llmAugmented.provider,
+                    model: llmAugmented.model,
+                },
+            };
+        }
         return {
             requiresConfirmation: false,
-            reply: citations.length > 0
-                ? `Found ${citations.length} related HR policy citation(s) (${citations.map((c) => c.title).join(", ")}). You can also ask me to check leave balance, apply leave, download a payslip, raise a ticket, or inspect approvals.`
-                : `I can help with leave balances, applying leave (dry-run + 7-day undo), downloading published payslips, raising helpdesk tickets, checking approvals, and team attendance. Try: "${suggestions[0]}" or "${suggestions[1]}".`,
-            data: { citations: citations.slice(0, 4), suggestions },
+            reply: deterministicReply,
+            llmAugmented: false,
+            data: { citations: citations.slice(0, 4), suggestions, llmAugmented: false },
         };
     }
     /**

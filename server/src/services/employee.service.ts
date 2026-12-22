@@ -15,6 +15,8 @@ import { normalizePhoneE164 } from "../schemas/employee.schema";
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
 import { invalidateAuthCache } from "../middleware/auth";
 import { getUploadsRoot } from "./media/media.service";
+import { dispatchLifecycleProvisioningEvent } from "./supergroups.service";
+import { autoEnrollEmployeeInMatchingLearningPlans } from "./alumni-lms.service";
 
 const DATA_URL_MIME_EXT: Record<string, string> = {
   "image/png": "png",
@@ -587,6 +589,16 @@ export class EmployeeService {
 
     if (input.autoProvisionDay1 !== false) {
       day1Provisioning = await EmployeeService.provisionDay1Defaults(tenantId, actorId, result, input);
+    }
+
+    // Step F2 (Phase 3B): Post-commit SCIM outbound provisioning webhooks & Onboarding LMS auto-enrollment (fail-safe)
+    try {
+      await Promise.allSettled([
+        dispatchLifecycleProvisioningEvent(tenantId, "employee.created", result),
+        autoEnrollEmployeeInMatchingLearningPlans(tenantId, result, { actorId }),
+      ]);
+    } catch {
+      // Fail-safe: never block new hire creation on downstream provisioning or LMS enrollment
     }
 
     // Step G: Asynchronous notification to HR team
@@ -1763,7 +1775,7 @@ export class EmployeeService {
     }
 
     // 7. Atomic Execution
-    await db.$transaction(async (tx: any) => {
+    const updatedEmp = await db.$transaction(async (tx: any) => {
       const updateData: any = {};
       if (input.firstName !== undefined) updateData.firstName = input.firstName.trim();
       if (input.lastName !== undefined) updateData.lastName = input.lastName.trim();
@@ -1959,6 +1971,8 @@ export class EmployeeService {
         },
         tx
       );
+
+      return emp;
     });
 
     // 8. Persist Contact & Extended fields in CustomFieldValues
@@ -1987,6 +2001,17 @@ export class EmployeeService {
     }
 
     await EmployeeService.setEmployeeMetadata(tenantId, employeeId, metaUpdates);
+
+    // Phase 3B: Post-commit SCIM outbound provisioning sync on employee update (fail-safe)
+    try {
+      await dispatchLifecycleProvisioningEvent(
+        tenantId,
+        "employee.updated",
+        updatedEmp || { ...existing, id: employeeId }
+      );
+    } catch {
+      // Fail-safe: never block employee profile updates
+    }
 
     // 9. Return fresh 360 profile
     return await EmployeeService.getEmployee360(tenantId, employeeId, userContext, userPermissions);

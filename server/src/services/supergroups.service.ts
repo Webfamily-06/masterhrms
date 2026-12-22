@@ -2912,4 +2912,150 @@ export class SupergroupsService {
     if (!sg || sg.isActive === false || sg.policyBindings?.scimGroupSync === false) return null;
     return this.formatScimGroup(sg, baseUrl);
   }
+
+  /**
+   * Static convenience wrapper for lifecycle provisioning fan-out.
+   */
+  static async dispatchLifecycleProvisioningEvent(
+    tenantId: string,
+    event: LifecycleProvisioningEvent,
+    employee: LifecycleProvisioningEmployeeInput,
+    options: { dryRun?: boolean; dnsLookup?: DnsLookupFn } = {}
+  ) {
+    return dispatchLifecycleProvisioningEvent(tenantId, event, employee, options);
+  }
+}
+
+// ─── Phase 3B: Lifecycle Outbound SCIM Provisioning Fan-Out Helper ─────────
+
+export type LifecycleProvisioningEvent =
+  | "employee.created"
+  | "employee.updated"
+  | "employee.exited";
+
+export interface LifecycleProvisioningEmployeeInput {
+  id: string;
+  employeeCode?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  status?: string | null;
+  position?: string | null;
+  employmentType?: string | null;
+  departmentId?: string | null;
+  branchId?: string | null;
+  designationId?: string | null;
+  department?: { id?: string; name?: string } | null;
+  branch?: { id?: string; name?: string } | null;
+  designation?: { id?: string; name?: string } | null;
+  [key: string]: any;
+}
+
+const LIFECYCLE_TO_SCIM_EVENT_ALIAS: Record<LifecycleProvisioningEvent, string> = {
+  "employee.created": "scim.user.provisioned",
+  "employee.updated": "scim.user.updated",
+  "employee.exited": "scim.user.deprovisioned",
+};
+
+/**
+ * Fans out an HMAC-SHA256 signed provisioning webhook payload to every enabled
+ * Google Workspace / Microsoft 365 / Slack / GitHub webhook configured for the tenant.
+ * Strictly SSRF-guarded, non-PII, logged to the delivery ledger, and fail-safe (never throws).
+ */
+export async function dispatchLifecycleProvisioningEvent(
+  tenantId: string,
+  event: LifecycleProvisioningEvent,
+  employee: LifecycleProvisioningEmployeeInput,
+  options: { dryRun?: boolean; dnsLookup?: DnsLookupFn } = {}
+): Promise<{
+  event: LifecycleProvisioningEvent;
+  scimEventAlias: string;
+  dispatchedCount: number;
+  deliveries: OutboundWebhookDeliveryLog[];
+}> {
+  const scimEventAlias = LIFECYCLE_TO_SCIM_EVENT_ALIAS[event] || event;
+  const deliveries: OutboundWebhookDeliveryLog[] = [];
+
+  try {
+    if (!tenantId || !employee?.id) {
+      return { event, scimEventAlias, dispatchedCount: 0, deliveries };
+    }
+
+    const cfg = await SupergroupsService.getRawScimConfig(tenantId);
+    const fullName =
+      `${employee.firstName || ""} ${employee.lastName || ""}`.trim() ||
+      employee.email ||
+      employee.id;
+    const effectiveStatus =
+      event === "employee.exited" ? "terminated" : String(employee.status || "active");
+    const isActive =
+      event === "employee.exited"
+        ? false
+        : effectiveStatus.toLowerCase() === "active";
+
+    // Strict non-PII provisioning payload (excludes salary, PAN, Aadhaar, bank details)
+    const payload: Record<string, any> = {
+      employeeId: employee.id,
+      employeeCode: employee.employeeCode ?? null,
+      email: employee.email ?? null,
+      firstName: employee.firstName ?? null,
+      lastName: employee.lastName ?? null,
+      fullName,
+      position: employee.position ?? null,
+      employmentType: employee.employmentType ?? null,
+      departmentId: employee.departmentId ?? employee.department?.id ?? null,
+      departmentName: employee.department?.name ?? null,
+      branchId: employee.branchId ?? employee.branch?.id ?? null,
+      branchName: employee.branch?.name ?? null,
+      designationId: employee.designationId ?? employee.designation?.id ?? null,
+      designationName: employee.designation?.name ?? null,
+      status: effectiveStatus,
+      active: isActive,
+      lifecycleEvent: event,
+      scimEvent: scimEventAlias,
+    };
+
+    const isDryRun = options.dryRun ?? process.env.NODE_ENV === "test";
+
+    for (const provider of OUTBOUND_SAAS_PROVIDERS) {
+      const wh = cfg.webhooks[provider];
+      if (!wh?.enabled || !wh.url) continue;
+
+      const subscribed = Array.isArray(wh.events) ? wh.events : [];
+      const matchesEvent =
+        subscribed.length === 0 ||
+        subscribed.includes(event) ||
+        subscribed.includes(scimEventAlias) ||
+        subscribed.includes("*");
+      if (!matchesEvent) continue;
+
+      try {
+        const res = await SupergroupsService.triggerProvisioningWebhook(
+          tenantId,
+          provider,
+          event,
+          payload,
+          {
+            dryRun: isDryRun,
+            dnsLookup: options.dnsLookup,
+          }
+        );
+        if (res?.delivery) {
+          deliveries.push(res.delivery);
+        }
+      } catch {
+        // SSRF blocks and transient delivery failures are already logged to delivery ledger;
+        // never interrupt primary hire/update/exit flow.
+      }
+    }
+  } catch {
+    // Fail-safe boundary: never break employee lifecycle transactions
+  }
+
+  return {
+    event,
+    scimEventAlias,
+    dispatchedCount: deliveries.length,
+    deliveries,
+  };
 }

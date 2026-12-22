@@ -700,6 +700,63 @@ export default function HomeTabScreen() {
               {/* Cloned MasterHRMS Weekly Shift & Attendance Strip */}
               <MasterHrmsAttendanceShiftStrip dashboard={meDashQuery.data} isCheckedIn={isCheckedIn} />
 
+              {/* Phase 3 Quick Access: HR Super Agent Copilot, Pay/FBP & Alumni Archive */}
+              <StaggerReveal index={2}>
+                <GroupedSection header="Copilot, Pay & Career" disableViewToggle>
+                  <GroupedRow
+                    title="HR Super Agent Copilot"
+                    subtitle="Check balances, apply leave with preview & 7-day undo"
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgInfoSoft }]}>
+                        <AppSymbol name="sparkles" size={18} color={theme.accentInfo} weight="semibold" />
+                      </View>
+                    }
+                    onPress={() => router.navigate('/(tabs)/copilot' as never)}
+                    showChevron
+                  />
+                  <GroupedRow
+                    title="Pay, FBP & Multi-Bank Split"
+                    subtitle="Payslips, FBP claims & live paycheck bank splitting"
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                        <AppSymbol name="creditcard" size={18} color={theme.success} weight="semibold" />
+                      </View>
+                    }
+                    onPress={() => router.navigate('/(tabs)/pay' as never)}
+                    showChevron
+                  />
+                  <GroupedRow
+                    title="1:1 Coaching & LMS Learning Plans"
+                    subtitle="Shared 1:1 action items, SCORM courses & quizzes"
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgVioletSoft }]}>
+                        <AppSymbol name="graduationcap" size={18} color={theme.accentViolet} weight="semibold" />
+                      </View>
+                    }
+                    onPress={() => router.push('/learning-plans' as never)}
+                    showChevron
+                  />
+                  <GroupedRow
+                    title="Read-Only Alumni Archive"
+                    subtitle={
+                      ['exited', 'terminated', 'resigned', 'alumni', 'inactive'].includes(
+                        asStr((meDashQuery.data?.employee as Record<string, unknown> | undefined)?.status).toLowerCase()
+                      )
+                        ? 'Exited account · Download Form 16, F&F & relieving letters'
+                        : 'Historical payslips, Form 16, F&F & relieving letters'
+                    }
+                    leading={
+                      <View style={[styles.iconTile, { backgroundColor: theme.bgWarningSoft }]}>
+                        <AppSymbol name="archivebox" size={18} color={theme.warning} weight="semibold" />
+                      </View>
+                    }
+                    onPress={() => router.push('/alumni' as never)}
+                    showChevron
+                    isLast
+                  />
+                </GroupedSection>
+              </StaggerReveal>
+
               {/* Cloned MasterHRMS 3D Employee Modules Quick Grid */}
               <MasterHrmsModulesQuickGrid />
 

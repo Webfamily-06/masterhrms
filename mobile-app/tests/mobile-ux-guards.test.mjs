@@ -62,14 +62,25 @@ test('Native iOS HIG #1-#4 + PEEK 5-tab Sunlit White iOS 26 Liquid Glass capsule
   const hrBlock = tabsSrc.match(/export const HR_TABS[\s\S]*?\] as const;/)?.[0] || '';
   const empCount = (empBlock.match(/href:\s*'\/\(tabs\)\//g) || []).length;
   const hrCount = (hrBlock.match(/href:\s*'\/\(tabs\)\//g) || []).length;
-  assert.equal(empCount, 5, 'EMPLOYEE_TABS must define the 5 PEEK capsule tabs (Home, Explore, Inbox, Profile, Saved)');
-  assert.equal(hrCount, 5, 'HR_TABS must define the 5 PEEK capsule tabs (Home, Explore, Inbox, Profile, Saved)');
-  assert.equal(tabsSrc.includes("name: 'saved'"), true);
+  assert.equal(empCount, 5, 'EMPLOYEE_TABS must define the 5 focused Phase 3 capsule tabs (Home, Time, Pay, Copilot, More)');
+  assert.equal(hrCount, 5, 'HR_TABS must define the 5 focused Phase 3 capsule tabs (Home, Time, Pay, Copilot, More)');
+  assert.equal(tabsSrc.includes("name: 'pay'"), true);
+  assert.equal(tabsSrc.includes("name: 'copilot'"), true);
   assert.equal(tabsSrc.includes('orderTabsByCustomOrder'), true);
 
   const tabLayoutSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'app/(tabs)/_layout.tsx'), 'utf8');
   assert.equal(tabLayoutSrc.includes('useSafeAreaInsets'), true);
+  assert.equal(tabLayoutSrc.includes('name="pay"'), true);
+  assert.equal(tabLayoutSrc.includes('name="copilot"'), true);
   assert.equal(tabLayoutSrc.includes('name="saved"'), true);
+  assert.equal(tabLayoutSrc.includes('name="requests" options={{ href: null'), true);
+  assert.equal(tabLayoutSrc.includes('name="apps" options={{ href: null'), true);
+  assert.equal(tabLayoutSrc.includes('name="search" options={{ href: null'), true);
+  assert.equal(tabLayoutSrc.includes('name="saved" options={{ href: null'), true);
+
+  // Strict reportee privacy guard: 1:1 mobile ESS view must never render managerPrivateNotes
+  const oneOnOneSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'app/one-on-ones.tsx'), 'utf8');
+  assert.equal(oneOnOneSrc.includes('managerPrivateNotes'), false);
 
   const dockSrc = fs.readFileSync(
     path.join(MOBILE_ROOT, 'components/ui/floating-status-dock.tsx'),

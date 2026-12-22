@@ -1,12 +1,19 @@
 import crypto from "crypto";
+import zlib from "zlib";
 import type { NextFunction, Response } from "express";
 import type { AuthRequest } from "../middleware/auth";
 import { getTenantDb } from "../context/tenant-context";
+import { rawPrisma } from "../prisma";
 import { AuditService } from "./audit.service";
 
 // =========================================================================
 // CONSTANTS & TYPES
 // =========================================================================
+
+export const SETTING_GROUP_ALUMNI_ACCESS = "alumni_access";
+export function buildAlumniAccessKey(userId: string): string {
+  return `user:${userId}`;
+}
 
 const SETTING_GROUP_ALUMNI_POST_FNF = "phase3_alumni_post_fnf";
 const SETTING_KEY_POST_FNF_ADJUSTMENTS = "post_fnf_adjustments";
@@ -393,17 +400,77 @@ export async function isAlumniOnlySession(req: AuthRequest): Promise<boolean> {
     return true;
   }
 
-  const tenantId = req.user.tenantId;
+  const tenantId = req.user.tenantId || req.tenantId;
   const userId = req.user.userId || (req.user as any).id;
   if (!tenantId || !userId) return false;
 
+  const resolveDb = () => {
+    try {
+      return getTenantDb(req) as any;
+    } catch {
+      return rawPrisma as any;
+    }
+  };
+
   try {
-    const db = getTenantDb(req) as any;
-    const emp = await db.employee.findFirst({
-      where: { tenantId, userId },
-      select: { id: true, status: true },
-      orderBy: { createdAt: "desc" },
-    });
+    const primaryDb = resolveDb();
+    const fallbackDb = rawPrisma as any;
+
+    // 1. Check persisted alumni_access Setting written by LifecycleService.finalizeExit()
+    const checkAlumniSetting = async (client: any): Promise<boolean | null> => {
+      if (!client?.setting?.findFirst) return null;
+      const row = await client.setting.findFirst({
+        where: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          group: SETTING_GROUP_ALUMNI_ACCESS,
+          key: buildAlumniAccessKey(userId),
+        },
+        select: { valueJson: true },
+      });
+      if (!row || row.valueJson === null || row.valueJson === undefined) return null;
+      const val = row.valueJson as any;
+      if (
+        val === true ||
+        val?.alumniReadOnly === true ||
+        val?.alumniPortalEnabled === true ||
+        val?.readOnly === true ||
+        val?.enabled === true
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    try {
+      const fromPrimary = await checkAlumniSetting(primaryDb);
+      if (fromPrimary === true) return true;
+    } catch {
+      if (fallbackDb && fallbackDb !== primaryDb) {
+        const fromFallback = await checkAlumniSetting(fallbackDb).catch(() => null);
+        if (fromFallback === true) return true;
+      }
+    }
+
+    // 2. Fallback: verify Employee status in tenant
+    const fetchEmp = async (client: any) => {
+      if (!client?.employee?.findFirst) return null;
+      return client.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true, status: true },
+        orderBy: { createdAt: "desc" },
+      });
+    };
+
+    let emp: any = null;
+    try {
+      emp = await fetchEmp(primaryDb);
+    } catch {
+      if (fallbackDb && fallbackDb !== primaryDb) {
+        emp = await fetchEmp(fallbackDb).catch(() => null);
+      }
+    }
+
     if (!emp) return false;
     const status = String(emp.status || "").toLowerCase();
     return status === "terminated" || status === "inactive";
@@ -789,7 +856,29 @@ export class AlumniLmsService {
 
     const empStatus = String(employee.status || "").toLowerCase();
     const roles = extractNormalizedRoles(req);
+    const alumniAccessSetting =
+      employee.userId && db?.setting?.findFirst
+        ? await db.setting
+            .findFirst({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: SETTING_GROUP_ALUMNI_ACCESS,
+                key: buildAlumniAccessKey(employee.userId),
+              },
+              select: { valueJson: true },
+            })
+            .catch(() => null)
+        : null;
+    const alumniSettingVal = alumniAccessSetting?.valueJson as any;
+    const hasAlumniAccessFlag = Boolean(
+      alumniSettingVal === true ||
+        alumniSettingVal?.alumniPortalEnabled === true ||
+        alumniSettingVal?.alumniReadOnly === true ||
+        alumniSettingVal?.enabled === true
+    );
     const isAlumni =
+      hasAlumniAccessFlag ||
       empStatus === "terminated" ||
       empStatus === "inactive" ||
       roles.some((r) => ALUMNI_ROLE_TOKENS.has(r)) ||
@@ -3449,4 +3538,824 @@ export class AlumniLmsService {
     }
     return certs;
   }
+
+  /**
+   * Static convenience wrapper for post-hire Onboarding Learning Plan auto-enrollment.
+   */
+  static async autoEnrollEmployeeInMatchingLearningPlans(
+    tenantId: string,
+    employee: AutoEnrollEmployeeInput,
+    options?: { actorId?: string; req?: any }
+  ) {
+    return autoEnrollEmployeeInMatchingLearningPlans(tenantId, employee, options);
+  }
+
+  /**
+   * Parses an uploaded SCORM `.zip` archive, raw `imsmanifest.xml` text, or SCORM
+   * package metadata to extract SCORM 1.2 vs 2004 version, title, SCO launch href,
+   * and mastery score cleanly.
+   */
+  static parseScormManifest(input: ParseScormManifestInput): ParsedScormManifestResult {
+    return parseScormManifest(input);
+  }
+}
+
+// =========================================================================
+// PHASE 3B: ONBOARDING LEARNING PLAN AUTO-ENROLLMENT ON LIVE HIRE
+// =========================================================================
+
+export interface AutoEnrollEmployeeInput {
+  id: string;
+  employeeCode?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  position?: string | null;
+  status?: string | null;
+  departmentId?: string | null;
+  designationId?: string | null;
+  joinedAt?: Date | string | null;
+  department?: { id?: string; name?: string } | null;
+  designation?: { id?: string; name?: string } | null;
+}
+
+export interface AutoEnrollResult {
+  employeeId: string;
+  matchedPlanIds: string[];
+  newlyEnrolledPlanIds: string[];
+  alreadyEnrolledPlanIds: string[];
+  assignments: LmsPlanAssignment[];
+}
+
+/**
+ * Matches active onboarding / department / designation / role Learning Plans for a
+ * newly hired employee and idempotently creates initial course enrollments with
+ * relative due dates anchored on the employee's `joinedAt` date.
+ * Fail-safe: catches and swallows storage errors so hire transactions are never blocked.
+ */
+export async function autoEnrollEmployeeInMatchingLearningPlans(
+  tenantId: string,
+  employee: AutoEnrollEmployeeInput,
+  options?: { actorId?: string; req?: any }
+): Promise<AutoEnrollResult> {
+  const emptyResult: AutoEnrollResult = {
+    employeeId: employee?.id || "",
+    matchedPlanIds: [],
+    newlyEnrolledPlanIds: [],
+    alreadyEnrolledPlanIds: [],
+    assignments: [],
+  };
+
+  try {
+    if (!tenantId || !employee?.id) return emptyResult;
+    const statusLower = String(employee.status || "active").toLowerCase();
+    if (statusLower === "terminated" || statusLower === "inactive") {
+      return emptyResult;
+    }
+
+    const planStore = await readSettingJson<{ plans: LmsLearningPlan[] }>(
+      tenantId,
+      SETTING_KEY_LMS_PLANS,
+      { plans: [] },
+      options?.req
+    );
+    const activePlans = (planStore?.plans || []).filter(
+      (p) => p && p.isActive !== false && Array.isArray(p.items) && p.items.length > 0
+    );
+    if (activePlans.length === 0) return emptyResult;
+
+    const matched: Array<{ plan: LmsLearningPlan; reason: string }> = [];
+
+    for (const plan of activePlans) {
+      const isOnboardingEligible =
+        plan.triggerType === "onboarding" ||
+        plan.triggerType === "department" ||
+        plan.triggerType === "role" ||
+        Boolean(plan.autoAssignOnOnboarding);
+      if (!isOnboardingEligible) continue;
+
+      const reasons: string[] = [];
+      let passes = true;
+
+      if (Array.isArray(plan.targetDepartmentIds) && plan.targetDepartmentIds.length > 0) {
+        if (employee.departmentId && plan.targetDepartmentIds.includes(employee.departmentId)) {
+          reasons.push(`department:${employee.department?.name || employee.departmentId}`);
+        } else {
+          passes = false;
+        }
+      }
+
+      if (passes && Array.isArray(plan.targetDesignationIds) && plan.targetDesignationIds.length > 0) {
+        if (employee.designationId && plan.targetDesignationIds.includes(employee.designationId)) {
+          reasons.push(`designation:${employee.designation?.name || employee.designationId}`);
+        } else {
+          passes = false;
+        }
+      }
+
+      if (passes && Array.isArray(plan.targetRoles) && plan.targetRoles.length > 0) {
+        const roleHaystack = `${employee.position || ""} ${employee.designation?.name || ""}`.toLowerCase();
+        const hitRole = plan.targetRoles.find((r) => roleHaystack.includes(r.toLowerCase()));
+        if (hitRole) {
+          reasons.push(`role:${hitRole}`);
+        } else {
+          passes = false;
+        }
+      }
+
+      if (!passes) continue;
+
+      if (plan.triggerType === "onboarding" || plan.autoAssignOnOnboarding) {
+        matched.push({
+          plan,
+          reason: reasons.length > 0 ? `onboarding:${reasons.join(";")}` : "onboarding:auto_enroll",
+        });
+      } else if (reasons.length > 0) {
+        matched.push({
+          plan,
+          reason: reasons.join("; "),
+        });
+      }
+    }
+
+    if (matched.length === 0) return emptyResult;
+
+    const assignStore = await readSettingJson<{ assignments: LmsPlanAssignment[] }>(
+      tenantId,
+      SETTING_KEY_LMS_ASSIGNMENTS,
+      { assignments: [] },
+      options?.req
+    );
+    const allAssignments = [...(assignStore?.assignments || [])];
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const joinedDate = employee.joinedAt ? new Date(employee.joinedAt) : now;
+    const validAnchor = Number.isNaN(joinedDate.getTime()) ? now : joinedDate;
+    const actorId = options?.actorId || "system_onboarding";
+
+    const matchedPlanIds: string[] = [];
+    const newlyEnrolledPlanIds: string[] = [];
+    const alreadyEnrolledPlanIds: string[] = [];
+    const employeeAssignments: LmsPlanAssignment[] = [];
+
+    for (const { plan, reason } of matched) {
+      matchedPlanIds.push(plan.id);
+      const existing = allAssignments.find(
+        (a) => a.planId === plan.id && a.employeeId === employee.id
+      );
+      if (existing) {
+        alreadyEnrolledPlanIds.push(plan.id);
+        employeeAssignments.push(existing);
+        continue;
+      }
+
+      const courseDueDates: Record<string, string> = {};
+      for (const item of plan.items) {
+        courseDueDates[item.courseId] = addDaysIso(validAnchor, item.dueDayOffset);
+      }
+
+      const assignment: LmsPlanAssignment = {
+        id: `lpa-${crypto.randomUUID().slice(0, 10)}`,
+        tenantId,
+        planId: plan.id,
+        employeeId: employee.id,
+        matchedReason: reason,
+        assignedBy: actorId,
+        assignedAt: nowIso,
+        courseDueDates,
+      };
+      allAssignments.push(assignment);
+      employeeAssignments.push(assignment);
+      newlyEnrolledPlanIds.push(plan.id);
+    }
+
+    if (newlyEnrolledPlanIds.length > 0) {
+      await writeSettingJson(
+        tenantId,
+        SETTING_GROUP_LMS,
+        SETTING_KEY_LMS_ASSIGNMENTS,
+        { assignments: allAssignments },
+        actorId,
+        options?.req
+      );
+      await AuditService.logMutation({
+        tenantId,
+        actorId,
+        action: "LMS_AUTO_ENROLLED_ON_HIRE",
+        entityType: "Employee",
+        entityId: employee.id,
+        newState: {
+          employeeId: employee.id,
+          newlyEnrolledPlanIds,
+          courseCount: employeeAssignments.reduce(
+            (sum, a) => sum + Object.keys(a.courseDueDates || {}).length,
+            0
+          ),
+        },
+      }).catch(() => {});
+    }
+
+    return {
+      employeeId: employee.id,
+      matchedPlanIds,
+      newlyEnrolledPlanIds,
+      alreadyEnrolledPlanIds,
+      assignments: employeeAssignments,
+    };
+  } catch {
+    return emptyResult;
+  }
+}
+
+// =========================================================================
+// PHASE 3B: SCORM 1.2 / 2004 `.zip` & `imsmanifest.xml` PARSER
+// =========================================================================
+
+export interface ParsedScormSco {
+  identifier: string;
+  title: string;
+  href: string;
+  scormType: string;
+  masteryScore: number | null;
+}
+
+export interface ParsedScormManifestResult {
+  version: ScormVersion;
+  schema: string | null;
+  schemaVersion: string | null;
+  identifier: string;
+  title: string;
+  launchHref: string;
+  entryPoint: string;
+  launchUrl: string;
+  packageUrl: string;
+  masteryScore: number;
+  masteryScoreSource: "adlcp:masteryscore" | "imsss:minNormalizedMeasure" | "metadata" | "default";
+  scos: ParsedScormSco[];
+  sourceFormat: "zip" | "imsmanifest_xml" | "metadata";
+  archiveFiles?: string[];
+  entryPointExistsInZip?: boolean;
+}
+
+export interface ParseScormManifestInput {
+  manifestXml?: string | null;
+  xml?: string | null;
+  imsmanifestXml?: string | null;
+  zipBase64?: string | null;
+  zipBuffer?: Buffer | null;
+  fileName?: string | null;
+  packageUrl?: string | null;
+  metadata?: {
+    version?: string;
+    title?: string;
+    launchHref?: string;
+    entryPoint?: string;
+    launchUrl?: string;
+    packageUrl?: string;
+    identifier?: string;
+    masteryScore?: number;
+  } | null;
+}
+
+const MAX_SCORM_ZIP_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_SCORM_XML_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_SCORM_ZIP_ENTRIES = 500;
+
+function decodeXmlEntities(raw: string): string {
+  return String(raw || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#([0-9]+);/g, (_m, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
+function sanitizeScoHref(rawHref: string | null | undefined): string {
+  const cleaned = decodeXmlEntities(String(rawHref || "")).replace(/\\/g, "/").trim();
+  if (!cleaned) return "";
+  if (/^(?:javascript|vbscript|data):/i.test(cleaned)) {
+    throw new AlumniLmsHttpError(
+      400,
+      "UNSAFE_SCORM_HREF",
+      "Unsafe protocol detected in SCORM SCO launch href."
+    );
+  }
+  if (cleaned.includes("..")) {
+    throw new AlumniLmsHttpError(
+      400,
+      "UNSAFE_SCORM_HREF",
+      "Path traversal ('..') is forbidden in SCORM SCO launch href."
+    );
+  }
+  return cleaned;
+}
+
+function parseXmlAttributes(attrChunk: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRe.exec(attrChunk)) !== null) {
+    attrs[m[1]] = decodeXmlEntities(m[2] ?? m[3] ?? "");
+  }
+  return attrs;
+}
+
+function extractFirstTagText(xml: string, localTagName: string): string | null {
+  const re = new RegExp(
+    `<(?:[a-zA-Z0-9_-]+:)?${localTagName}\\b[^>]*>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_-]+:)?${localTagName}>`,
+    "i"
+  );
+  const m = xml.match(re);
+  if (!m) return null;
+  const cleaned = decodeXmlEntities(m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+  return cleaned || null;
+}
+
+/**
+ * Pure Node.js PKZIP reader (zero third-party dependencies) that safely extracts
+ * `imsmanifest.xml` and lists archive entries from a SCORM `.zip` Buffer.
+ */
+export function extractManifestFromZipBuffer(zipBuffer: Buffer): {
+  manifestXml: string;
+  manifestPath: string;
+  archiveFiles: string[];
+} {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new AlumniLmsHttpError(
+      400,
+      "INVALID_SCORM_ZIP",
+      "Uploaded file is not a valid SCORM .zip archive."
+    );
+  }
+  if (zipBuffer.length > MAX_SCORM_ZIP_BYTES) {
+    throw new AlumniLmsHttpError(
+      413,
+      "SCORM_ZIP_TOO_LARGE",
+      "SCORM .zip archive exceeds the 25 MB limit."
+    );
+  }
+
+  // Locate End of Central Directory (EOCD: 0x06054b50)
+  const minEocdOffset = Math.max(0, zipBuffer.length - 65557);
+  let eocdOffset = -1;
+  for (let i = zipBuffer.length - 22; i >= minEocdOffset; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new AlumniLmsHttpError(
+      400,
+      "INVALID_SCORM_ZIP",
+      "ZIP central directory signature not found."
+    );
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+
+  if (totalEntries > MAX_SCORM_ZIP_ENTRIES) {
+    throw new AlumniLmsHttpError(
+      400,
+      "SCORM_ZIP_TOO_MANY_ENTRIES",
+      `SCORM archive exceeds maximum supported entry count (${MAX_SCORM_ZIP_ENTRIES}).`
+    );
+  }
+  if (cdOffset + cdSize > zipBuffer.length) {
+    throw new AlumniLmsHttpError(400, "INVALID_SCORM_ZIP", "Corrupt ZIP central directory bounds.");
+  }
+
+  interface ZipEntryMeta {
+    name: string;
+    compressionMethod: number;
+    compressedSize: number;
+    uncompressedSize: number;
+    localHeaderOffset: number;
+  }
+
+  const entries: ZipEntryMeta[] = [];
+  let cursor = cdOffset;
+  for (let idx = 0; idx < totalEntries && cursor + 46 <= cdOffset + cdSize; idx++) {
+    if (zipBuffer.readUInt32LE(cursor) !== 0x02014b50) break;
+    const compressionMethod = zipBuffer.readUInt16LE(cursor + 10);
+    const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = zipBuffer.readUInt32LE(cursor + 24);
+    const fileNameLen = zipBuffer.readUInt16LE(cursor + 28);
+    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
+    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(cursor + 42);
+
+    const nameStart = cursor + 46;
+    const nameEnd = nameStart + fileNameLen;
+    if (nameEnd > zipBuffer.length) break;
+    const rawName = zipBuffer.subarray(nameStart, nameEnd).toString("utf8").replace(/\\/g, "/");
+    cursor = nameEnd + extraLen + commentLen;
+
+    if (!rawName || rawName.includes("..") || rawName.startsWith("/")) continue;
+    entries.push({
+      name: rawName,
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
+  }
+
+  const archiveFiles = entries.filter((e) => !e.name.endsWith("/")).map((e) => e.name);
+  const manifestCandidates = entries
+    .filter((e) => /(?:^|\/)imsmanifest\.xml$/i.test(e.name))
+    .sort((a, b) => a.name.split("/").length - b.name.split("/").length);
+
+  if (manifestCandidates.length === 0) {
+    throw new AlumniLmsHttpError(
+      400,
+      "SCORM_MANIFEST_NOT_FOUND",
+      "No imsmanifest.xml found inside the uploaded SCORM .zip package."
+    );
+  }
+
+  const target = manifestCandidates[0];
+  if (target.uncompressedSize > MAX_SCORM_XML_BYTES) {
+    throw new AlumniLmsHttpError(
+      413,
+      "SCORM_MANIFEST_TOO_LARGE",
+      "imsmanifest.xml exceeds the 2 MB maximum size."
+    );
+  }
+
+  const lhOff = target.localHeaderOffset;
+  if (lhOff + 30 > zipBuffer.length || zipBuffer.readUInt32LE(lhOff) !== 0x04034b50) {
+    throw new AlumniLmsHttpError(
+      400,
+      "INVALID_SCORM_ZIP",
+      "Corrupt local file header for imsmanifest.xml."
+    );
+  }
+
+  const localNameLen = zipBuffer.readUInt16LE(lhOff + 26);
+  const localExtraLen = zipBuffer.readUInt16LE(lhOff + 28);
+  const dataStart = lhOff + 30 + localNameLen + localExtraLen;
+  const dataEnd = dataStart + target.compressedSize;
+  if (dataEnd > zipBuffer.length) {
+    throw new AlumniLmsHttpError(
+      400,
+      "INVALID_SCORM_ZIP",
+      "Truncated imsmanifest.xml payload in ZIP archive."
+    );
+  }
+
+  const rawSlice = zipBuffer.subarray(dataStart, dataEnd);
+  let extracted: Buffer;
+  if (target.compressionMethod === 0) {
+    extracted = rawSlice;
+  } else if (target.compressionMethod === 8) {
+    try {
+      extracted = zlib.inflateRawSync(rawSlice, { maxOutputLength: MAX_SCORM_XML_BYTES });
+    } catch {
+      throw new AlumniLmsHttpError(
+        400,
+        "INVALID_SCORM_ZIP",
+        "Failed to decompress imsmanifest.xml from SCORM .zip package."
+      );
+    }
+  } else {
+    throw new AlumniLmsHttpError(
+      400,
+      "UNSUPPORTED_ZIP_COMPRESSION",
+      `Unsupported ZIP compression method (${target.compressionMethod}) for imsmanifest.xml.`
+    );
+  }
+
+  return {
+    manifestXml: extracted.toString("utf8"),
+    manifestPath: target.name,
+    archiveFiles,
+  };
+}
+
+/**
+ * Safely parses raw SCORM 1.2 or SCORM 2004 `imsmanifest.xml` text without DTD/XXE
+ * execution, extracting SCORM spec version, title, SCO entry point, and mastery score.
+ */
+export function parseScormManifestXml(
+  rawXml: string,
+  options?: { packageUrl?: string | null; archiveFiles?: string[]; manifestPath?: string }
+): ParsedScormManifestResult {
+  const xmlInput = String(rawXml || "").trim();
+  if (!xmlInput) {
+    throw new AlumniLmsHttpError(
+      400,
+      "SCORM_MANIFEST_REQUIRED",
+      "imsmanifest.xml content is required."
+    );
+  }
+  if (Buffer.byteLength(xmlInput, "utf8") > MAX_SCORM_XML_BYTES) {
+    throw new AlumniLmsHttpError(
+      413,
+      "SCORM_MANIFEST_TOO_LARGE",
+      "imsmanifest.xml exceeds the 2 MB maximum size."
+    );
+  }
+
+  // Strip comments and DTD/ENTITY declarations (strict XXE hardening)
+  const cleanXml = xmlInput
+    .replace(/^\uFEFF/, "")
+    .replace(/<!DOCTYPE[\s\S]*?(?:\[[\s\S]*?\])?>/gi, "")
+    .replace(/<!ENTITY[\s\S]*?>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+
+  const manifestOpenMatch = cleanXml.match(/<(?:[a-zA-Z0-9_-]+:)?manifest\b([^>]*)>/i);
+  if (!manifestOpenMatch) {
+    throw new AlumniLmsHttpError(
+      400,
+      "INVALID_SCORM_MANIFEST",
+      "Invalid SCORM manifest: missing <manifest> root element."
+    );
+  }
+  const manifestAttrs = parseXmlAttributes(manifestOpenMatch[1] || "");
+
+  // 1. Detect SCORM 1.2 vs SCORM 2004
+  const schema = extractFirstTagText(cleanXml, "schema");
+  const schemaVersion = extractFirstTagText(cleanXml, "schemaversion");
+  const headerProbe = `${manifestOpenMatch[1] || ""} ${schema || ""} ${schemaVersion || ""}`;
+
+  let version: ScormVersion = "1.2";
+  if (
+    /2004|CAM\s*1\.3|\b1\.3\b|adlcp_v1p3|imsss|adlseq|adlnav|scorm\s*2004/i.test(headerProbe) ||
+    /<(?:[a-zA-Z0-9_-]+:)?minNormalizedMeasure\b/i.test(cleanXml) ||
+    /\badlcp:scormType\s*=/i.test(cleanXml) && /\badlcp:scormType\s*=/.test(cleanXml)
+  ) {
+    version = "2004";
+  } else if (/1\.2|adlcp_rootv1p2/i.test(headerProbe)) {
+    version = "1.2";
+  }
+
+  // 2. Extract Course / Organization Title & Items
+  const orgBlockMatch = cleanXml.match(
+    /<(?:[a-zA-Z0-9_-]+:)?organization\b([^>]*)>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?organization>/i
+  );
+  const orgAttrs = orgBlockMatch ? parseXmlAttributes(orgBlockMatch[1] || "") : {};
+  const orgInner = orgBlockMatch ? orgBlockMatch[2] || "" : cleanXml;
+
+  // Map item identifierref -> { title, masteryScore }
+  const itemMetaByRef = new Map<string, { title: string | null; masteryScore: number | null; source: ParsedScormManifestResult["masteryScoreSource"] }>();
+  const itemRe = /<(?:[a-zA-Z0-9_-]+:)?item\b([^>]*)>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?item>/gi;
+  let itemMatch: RegExpExecArray | null;
+  let firstItemTitle: string | null = null;
+  let firstItemRef: string | null = null;
+
+  while ((itemMatch = itemRe.exec(orgInner)) !== null) {
+    const attrs = parseXmlAttributes(itemMatch[1] || "");
+    const body = itemMatch[2] || "";
+    const itemTitle = extractFirstTagText(body, "title");
+    if (!firstItemTitle && itemTitle) firstItemTitle = itemTitle;
+
+    let itemMastery: number | null = null;
+    let itemSource: ParsedScormManifestResult["masteryScoreSource"] = "default";
+    const ms12 = extractFirstTagText(body, "masteryscore");
+    const ms2004 = extractFirstTagText(body, "minNormalizedMeasure");
+    if (ms12 !== null && Number.isFinite(Number(ms12))) {
+      itemMastery = Math.max(0, Math.min(100, Math.round(Number(ms12))));
+      itemSource = "adlcp:masteryscore";
+    } else if (ms2004 !== null && Number.isFinite(Number(ms2004))) {
+      const n = Number(ms2004);
+      itemMastery = Math.max(0, Math.min(100, Math.round(n <= 1 ? n * 100 : n)));
+      itemSource = "imsss:minNormalizedMeasure";
+    }
+
+    const ref = attrs.identifierref || attrs.identifierRef;
+    if (ref) {
+      if (!firstItemRef) firstItemRef = ref;
+      itemMetaByRef.set(ref, { title: itemTitle, masteryScore: itemMastery, source: itemSource });
+    }
+  }
+
+  // Organization title appears before nested items, or fall back to LOM/global title
+  const orgHeadingSlice = orgInner.split(/<(?:[a-zA-Z0-9_-]+:)?item\b/i)[0] || "";
+  const orgTitle =
+    extractFirstTagText(orgHeadingSlice, "title") ||
+    firstItemTitle ||
+    extractFirstTagText(cleanXml, "string") ||
+    extractFirstTagText(cleanXml, "langstring") ||
+    extractFirstTagText(cleanXml, "title") ||
+    manifestAttrs.identifier ||
+    "SCORM Learning Package";
+
+  // 3. Extract <resources> xml:base and <resource> SCO entry points
+  const resourcesOpenMatch = cleanXml.match(/<(?:[a-zA-Z0-9_-]+:)?resources\b([^>]*)>/i);
+  const resourcesAttrs = resourcesOpenMatch ? parseXmlAttributes(resourcesOpenMatch[1] || "") : {};
+  const resourcesBase = sanitizeScoHref(resourcesAttrs["xml:base"] || "");
+
+  const scos: ParsedScormSco[] = [];
+  const resourceRe = /<(?:[a-zA-Z0-9_-]+:)?resource\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?resource>)/gi;
+  let resMatch: RegExpExecArray | null;
+
+  while ((resMatch = resourceRe.exec(cleanXml)) !== null) {
+    const attrs = parseXmlAttributes(resMatch[1] || "");
+    const resId = attrs.identifier || `RES-${scos.length + 1}`;
+    const rawHref = attrs.href || "";
+    if (!rawHref) continue;
+
+    const resBase = sanitizeScoHref(attrs["xml:base"] || "");
+    const cleanHref = sanitizeScoHref(rawHref);
+    const combinedHref = [resourcesBase, resBase, cleanHref]
+      .filter(Boolean)
+      .join("/")
+      .replace(/\/{2,}/g, "/")
+      .replace(/^(https?:)\//i, "$1//");
+
+    const scormType = String(
+      attrs["adlcp:scormType"] ||
+        attrs["adlcp:scormtype"] ||
+        attrs.scormType ||
+        attrs.scormtype ||
+        "sco"
+    ).toLowerCase();
+
+    const itemInfo = itemMetaByRef.get(resId);
+    scos.push({
+      identifier: resId,
+      title: itemInfo?.title || orgTitle,
+      href: combinedHref,
+      scormType,
+      masteryScore: itemInfo?.masteryScore ?? null,
+    });
+  }
+
+  // Choose primary SCO: first item-referenced SCO -> first scormType === "sco" -> first resource with href
+  const primarySco =
+    (firstItemRef ? scos.find((s) => s.identifier === firstItemRef) : null) ||
+    scos.find((s) => s.scormType === "sco") ||
+    scos[0] ||
+    null;
+
+  const launchHref = primarySco?.href || "index.html";
+
+  // 4. Extract global mastery score fallback if not attached to primary item
+  let masteryScore = 80;
+  let masteryScoreSource: ParsedScormManifestResult["masteryScoreSource"] = "default";
+
+  const primaryItemMeta = primarySco ? itemMetaByRef.get(primarySco.identifier) : null;
+  if (primaryItemMeta && primaryItemMeta.masteryScore !== null) {
+    masteryScore = primaryItemMeta.masteryScore;
+    masteryScoreSource = primaryItemMeta.source;
+  } else {
+    const globalMs12 = extractFirstTagText(cleanXml, "masteryscore");
+    const globalMs2004 = extractFirstTagText(cleanXml, "minNormalizedMeasure");
+    if (globalMs12 !== null && Number.isFinite(Number(globalMs12))) {
+      masteryScore = Math.max(0, Math.min(100, Math.round(Number(globalMs12))));
+      masteryScoreSource = "adlcp:masteryscore";
+    } else if (globalMs2004 !== null && Number.isFinite(Number(globalMs2004))) {
+      const n = Number(globalMs2004);
+      masteryScore = Math.max(0, Math.min(100, Math.round(n <= 1 ? n * 100 : n)));
+      masteryScoreSource = "imsss:minNormalizedMeasure";
+    }
+  }
+
+  const identifier =
+    manifestAttrs.identifier ||
+    orgAttrs.identifier ||
+    primarySco?.identifier ||
+    `SCORM-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+  // Resolve launchUrl & packageUrl cleanly
+  const suppliedBase = String(options?.packageUrl || "").trim();
+  const isAbsoluteHref = /^https?:\/\//i.test(launchHref) || launchHref.startsWith("/uploads/");
+  let launchUrl = launchHref;
+  let packageUrl = suppliedBase || `scorm://manifest/${encodeURIComponent(identifier)}/${launchHref}`;
+
+  if (isAbsoluteHref) {
+    launchUrl = launchHref;
+    packageUrl = suppliedBase || launchHref;
+  } else if (suppliedBase && (/^https?:\/\//i.test(suppliedBase) || suppliedBase.startsWith("/uploads/"))) {
+    const baseDir = suppliedBase.endsWith("/") ? suppliedBase : `${suppliedBase.replace(/\/[^/]*$/, "")}/`;
+    launchUrl = `${baseDir}${launchHref.replace(/^\/+/, "")}`;
+    packageUrl = launchUrl;
+  }
+
+  let entryPointExistsInZip: boolean | undefined;
+  if (Array.isArray(options?.archiveFiles)) {
+    const manifestDir =
+      options.manifestPath && options.manifestPath.includes("/")
+        ? options.manifestPath.slice(0, options.manifestPath.lastIndexOf("/") + 1)
+        : "";
+    const normalizedEntry = `${manifestDir}${launchHref.replace(/^\.?\//, "")}`.toLowerCase();
+    entryPointExistsInZip = options.archiveFiles.some(
+      (f) => f.toLowerCase() === normalizedEntry || f.toLowerCase() === launchHref.toLowerCase()
+    );
+  }
+
+  return {
+    version,
+    schema,
+    schemaVersion,
+    identifier,
+    title: orgTitle,
+    launchHref,
+    entryPoint: launchHref,
+    launchUrl,
+    packageUrl,
+    masteryScore,
+    masteryScoreSource,
+    scos,
+    sourceFormat: Array.isArray(options?.archiveFiles) ? "zip" : "imsmanifest_xml",
+    ...(Array.isArray(options?.archiveFiles)
+      ? {
+          archiveFiles: options.archiveFiles.slice(0, 100),
+          entryPointExistsInZip,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Unified entry point parsing SCORM `.zip` Buffer/base64, raw `imsmanifest.xml`,
+ * or direct SCORM package metadata.
+ */
+export function parseScormManifest(input: ParseScormManifestInput): ParsedScormManifestResult {
+  const rawXml = String(input?.manifestXml || input?.xml || input?.imsmanifestXml || "").trim();
+
+  // Case 1: Uploaded ZIP Buffer or Base64 ZIP
+  let zipBuf: Buffer | null = null;
+  if (Buffer.isBuffer(input?.zipBuffer) && input.zipBuffer.length > 0) {
+    zipBuf = input.zipBuffer;
+  } else if (typeof input?.zipBase64 === "string" && input.zipBase64.trim().length > 0) {
+    const stripped = input.zipBase64.trim().replace(/^data:[^;]+;base64,/i, "");
+    zipBuf = Buffer.from(stripped, "base64");
+  }
+
+  if (zipBuf) {
+    const extracted = extractManifestFromZipBuffer(zipBuf);
+    return parseScormManifestXml(extracted.manifestXml, {
+      packageUrl: input.packageUrl,
+      archiveFiles: extracted.archiveFiles,
+      manifestPath: extracted.manifestPath,
+    });
+  }
+
+  // Case 2: Raw imsmanifest.xml text
+  if (rawXml) {
+    return parseScormManifestXml(rawXml, { packageUrl: input.packageUrl });
+  }
+
+  // Case 3: Direct SCORM package metadata JSON
+  const meta = input?.metadata;
+  if (meta && typeof meta === "object") {
+    const version: ScormVersion = String(meta.version || "1.2").includes("2004") ? "2004" : "1.2";
+    const title = String(meta.title || input?.fileName || "SCORM Learning Module").trim();
+    const launchHref = sanitizeScoHref(meta.launchHref || meta.entryPoint || meta.launchUrl || "index.html") || "index.html";
+    const identifier = String(
+      meta.identifier || `SCORM-${crypto.randomBytes(3).toString("hex").toUpperCase()}`
+    ).trim();
+    const rawMastery = Number(meta.masteryScore);
+    const hasMetaMastery = meta.masteryScore !== undefined && Number.isFinite(rawMastery);
+    const masteryScore = hasMetaMastery
+      ? Math.max(0, Math.min(100, Math.round(rawMastery <= 1 && rawMastery > 0 && version === "2004" ? rawMastery * 100 : rawMastery)))
+      : 80;
+    const packageUrl = String(
+      meta.packageUrl || input?.packageUrl || meta.launchUrl || `scorm://package/${encodeURIComponent(identifier)}/${launchHref}`
+    ).trim();
+
+    return {
+      version,
+      schema: "ADL SCORM",
+      schemaVersion: version === "2004" ? "2004 4th Edition" : "1.2",
+      identifier,
+      title,
+      launchHref,
+      entryPoint: launchHref,
+      launchUrl: String(meta.launchUrl || packageUrl).trim(),
+      packageUrl,
+      masteryScore,
+      masteryScoreSource: hasMetaMastery ? "metadata" : "default",
+      scos: [
+        {
+          identifier,
+          title,
+          href: launchHref,
+          scormType: "sco",
+          masteryScore,
+        },
+      ],
+      sourceFormat: "metadata",
+    };
+  }
+
+  throw new AlumniLmsHttpError(
+    400,
+    "SCORM_INPUT_REQUIRED",
+    "Provide manifestXml, zipBase64, an uploaded .zip/.xml file, or SCORM package metadata."
+  );
 }

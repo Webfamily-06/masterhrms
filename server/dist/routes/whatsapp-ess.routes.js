@@ -40,7 +40,19 @@ async function resolveCurrentEmployee(db, tenantId, req) {
             tenantId,
             OR: [...(userId ? [{ userId }] : []), ...(email ? [{ email }] : [])],
         },
-        select: { id: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+        select: {
+            id: true,
+            userId: true,
+            email: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            phone: true,
+            managerId: true,
+            departmentId: true,
+            branchId: true,
+            position: true,
+        },
     });
 }
 // =========================================================================
@@ -93,7 +105,7 @@ exports.hrWhatsappBotRouter.get("/overview", async (req, res) => {
                 totalConversations: logs.length,
                 processedCount: logs.filter((l) => l.executionStatus === "processed").length,
                 leaveActions: logs.filter((l) => ["apply_leave", "manager_approve", "manager_reject"].includes(l.parsedIntent)).length,
-                ticketsCreated: logs.filter((l) => l.parsedIntent === "create_ticket").length,
+                ticketsCreated: logs.filter((l) => ["create_ticket", "raise_ticket"].includes(l.parsedIntent)).length,
             },
             intentCounts,
             logs,
@@ -164,7 +176,19 @@ exports.hrWhatsappBotRouter.post("/simulate", async (req, res) => {
         }
         const employee = await db.employee.findFirst({
             where: { id: employeeId, tenantId },
-            select: { id: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+            select: {
+                id: true,
+                userId: true,
+                email: true,
+                employeeCode: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                managerId: true,
+                departmentId: true,
+                branchId: true,
+                position: true,
+            },
         });
         if (!employee)
             return res.status(404).json({ error: "Employee not found." });
@@ -222,6 +246,8 @@ exports.meWhatsappBotRouter.post("/send", async (req, res) => {
             rawMessage: String(message).trim(),
             fromPhone: emp.phone || "+91-SELF-SANDBOX",
             channel: "sandbox",
+            actorRoles: req.user?.roles,
+            actorPermissions: req.user?.permissions,
         });
         return res.status(201).json(result);
     }
@@ -405,7 +431,20 @@ exports.publicWhatsappWebhookRouter.post("/webhook", async (req, res) => {
                 status: { not: "terminated" },
                 phone: { not: null },
             },
-            select: { id: true, tenantId: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+            select: {
+                id: true,
+                tenantId: true,
+                userId: true,
+                email: true,
+                employeeCode: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                managerId: true,
+                departmentId: true,
+                branchId: true,
+                position: true,
+            },
             take: 500,
         });
         const employee = candidateEmployees.find((e) => normalized10.length === 10 && (0, whatsapp_ess_engine_service_1.normalizeIndianPhoneDigits)(e.phone) === normalized10);

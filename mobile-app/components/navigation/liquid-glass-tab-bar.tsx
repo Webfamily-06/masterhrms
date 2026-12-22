@@ -50,7 +50,7 @@ import {
   PEEK_LENS_SPRING,
 } from '@/utils/gesture-tab-engine';
 import { triggerPeekTaptic } from '@/utils/peek-taptic';
-import { canAccessEssModule, canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
+import { canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 interface QuickActionTile {
@@ -135,7 +135,7 @@ function PeekTabSlot({
   const reorderCurrentSlotRef = useRef(slotIndex);
 
   const measureSelf = useCallback(() => {
-    if (tab.name !== 'saved' || !onMeasureSavedTab) return;
+    if (tab.name !== 'profile' || !onMeasureSavedTab) return;
     const node = slotRef.current as unknown as {
       measureInWindow?: (cb: (x: number, y: number, w: number, h: number) => void) => void;
       getBoundingClientRect?: () => { left: number; top: number; width: number; height: number };
@@ -158,7 +158,7 @@ function PeekTabSlot({
   }, [onMeasureSavedTab, tab.name]);
 
   useEffect(() => {
-    if (tab.name !== 'saved') return;
+    if (tab.name !== 'profile') return;
     const id = setTimeout(measureSelf, 80);
     return () => clearTimeout(id);
   }, [measureSelf, slotIndex, slotWidth, tab.name]);
@@ -219,9 +219,9 @@ function PeekTabSlot({
     totalSlots,
   ]);
 
-  // #6 Tab History Fan (pull up on active tab) & #7 Pull to Peek / #8 Split-Screen Lock (pull up on Inbox)
+  // #6 Tab History Fan (pull up on active tab) & #7 Pull to Peek / #8 Split-Screen Lock (pull up on Time/Inbox)
   const pullUpGesture = useMemo(() => {
-    const isInboxPullTarget = tab.name === 'requests' && !isFocused && peekMode !== 'split';
+    const isInboxPullTarget = tab.name === 'attendance' && !isFocused && peekMode !== 'split';
     const isHistoryPullTarget = isFocused;
     return Gesture.Pan()
       .enabled(!menuOpen && (isInboxPullTarget || isHistoryPullTarget))
@@ -294,7 +294,7 @@ function PeekTabSlot({
 
   const isHighlighted = isFocused || isSplitLit || isSavedHot || isSavedFlashing || isReorderingThis;
   const symbolName: AppSymbolName =
-    tab.name === 'saved' && isSavedFlashing ? 'checkmark' : tab.symbol;
+    tab.name === 'profile' && isSavedFlashing ? 'checkmark' : tab.symbol;
 
   return (
     <GestureDetector gesture={combinedGesture}>
@@ -336,7 +336,7 @@ function PeekTabSlot({
           testID={`liquid-tab-${tab.name}`}
           accessibilityRole="tab"
           accessibilityLabel={
-            tab.name === 'requests' && hasParkedDraft
+            tab.name === 'attendance' && hasParkedDraft
               ? `${tab.label} (Draft parked)`
               : tab.label
           }
@@ -357,11 +357,11 @@ function PeekTabSlot({
             numberOfLines={1}
             style={styles.tabLabel}
           >
-            {tab.name === 'saved' && isSavedFlashing ? 'Saved!' : tab.label}
+            {tab.name === 'profile' && isSavedFlashing ? 'Saved!' : tab.label}
           </AppText>
 
-          {/* #2 Blue Pen Droplet Badge on Inbox when a draft is parked */}
-          {tab.name === 'requests' && hasParkedDraft ? (
+          {/* #2 Blue Pen Droplet Badge on Time/Inbox when a draft is parked */}
+          {tab.name === 'attendance' && hasParkedDraft ? (
             <View
               testID="inbox-parked-draft-badge"
               style={[
@@ -374,7 +374,7 @@ function PeekTabSlot({
             >
               <AppSymbol name="pencil" size={9} color="#FFFFFF" weight="bold" />
             </View>
-          ) : tab.name === 'requests' && unreadCount > 0 ? (
+          ) : tab.name === 'attendance' && unreadCount > 0 ? (
             <View
               testID="inbox-unread-badge"
               style={[
@@ -458,7 +458,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
   }, [activeRouteName, primaryTabs]);
 
   const inboxSlotIndex = useMemo(
-    () => primaryTabs.findIndex((t) => t.name === 'requests'),
+    () => primaryTabs.findIndex((t) => t.name === 'attendance'),
     [primaryTabs]
   );
 
@@ -582,7 +582,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
       if (target.name !== activeRouteName) {
         triggerPeekTaptic('tap');
         navigateToTabSpec(target);
-        if (target.name === 'requests' && usePeekGestureStore.getState().parkedDraft) {
+        if (target.name === 'attendance' && usePeekGestureStore.getState().parkedDraft) {
           setTimeout(() => {
             restoreParkedDraft();
           }, 120);
@@ -599,8 +599,8 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
         return;
       }
 
-      // Retapped active Inbox -> #2 restore draft if parked, else #4 Next Unread Hop
-      if (target.name === 'requests') {
+      // Retapped active Time/Inbox -> #2 restore draft if parked, else #4 Next Unread Hop
+      if (target.name === 'attendance') {
         if (usePeekGestureStore.getState().parkedDraft) {
           restoreParkedDraft();
           return;
@@ -747,23 +747,19 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
     }
 
     const items: QuickActionTile[] = [
+      { key: 'copilot', label: 'Copilot', symbol: 'sparkles', route: '/(tabs)/copilot', accent: true },
       { key: 'punch', label: 'Punch', symbol: 'camera', route: '/ess/smart-punch', accent: true },
-      { key: 'shift', label: 'Shift', symbol: 'clock', route: '/(tabs)/attendance', accent: true },
+      { key: 'leave', label: 'Leave', symbol: 'calendar', route: '/sheets/apply-leave' },
+      { key: 'pay', label: 'Pay & FBP', symbol: 'creditcard', route: '/(tabs)/pay' },
+      { key: 'one-on-ones', label: '1:1 Notes', symbol: 'person.2', route: '/one-on-ones' },
+      { key: 'lms', label: 'Learning', symbol: 'graduationcap', route: '/learning-plans' },
+      { key: 'alumni', label: 'Alumni', symbol: 'archivebox', route: '/alumni' },
       { key: 'search', label: 'Search', symbol: 'magnifyingglass', route: '/(tabs)/search' },
-      { key: 'leave', label: 'Leave', symbol: 'calendar', route: '/ess/leave' },
-      { key: 'payroll', label: 'Payslips', symbol: 'creditcard', route: '/ess/payroll' },
-      ...(canAccessEssModule(user, 'ewa')
-        ? [{ key: 'ewa', label: 'EWA', symbol: 'wallet' as AppSymbolName, route: '/ess/ewa' }]
-        : [{ key: 'timesheet', label: 'Timesheet', symbol: 'timer' as AppSymbolName, route: '/ess/timesheet' }]),
-      { key: 'claims', label: 'Claims', symbol: 'receipt', route: '/ess/expenses' },
       ...(canChat
         ? [{ key: 'chat', label: 'Chat', symbol: 'bubble.and.bubble' as AppSymbolName, route: '/chat', badge: chatUnread }]
         : [{ key: 'docs-alt', label: 'Docs', symbol: 'folder.lock' as AppSymbolName, route: '/ess/documents' }]),
       { key: 'calendar', label: 'Events', symbol: 'bell.badge', route: '/apps/calendar' },
-      ...(isCoreModuleEnabled(user, 'projects')
-        ? [{ key: 'projects', label: 'Projects', symbol: 'kanban' as AppSymbolName, route: '/apps/projects' }]
-        : [{ key: 'tasks', label: 'Checklist', symbol: 'checkmark.square' as AppSymbolName, route: '/apps/tasks' }]),
-      { key: 'people', label: 'People', symbol: 'person.2', route: '/ess/people' },
+      { key: 'apps', label: 'Apps Hub', symbol: 'safari', route: '/(tabs)/apps' },
       canAccessHr
         ? { key: 'hr', label: 'HR Hub', symbol: 'building', route: '/hr', accent: true }
         : { key: 'support', label: 'Help', symbol: 'lifepreserver', route: '/ess/support' },
@@ -1024,7 +1020,7 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
 
                 {primaryTabs.map((tab, index) => {
                   const isFocused = activeRouteName === tab.name;
-                  const isSplitLit = peekMode === 'split' && tab.name === 'requests';
+                  const isSplitLit = peekMode === 'split' && tab.name === 'attendance';
                   return (
                     <PeekTabSlot
                       key={tab.name}
@@ -1036,16 +1032,16 @@ export function LiquidGlassTabBar({ state, navigateToTab }: LiquidGlassTabBarPro
                       isFocused={isFocused}
                       isSplitLit={isSplitLit}
                       isReorderingThis={reorderingTab === tab.name}
-                      isSavedHot={tab.name === 'saved' && dragOverSaved}
-                      isSavedFlashing={tab.name === 'saved' && savedCatchFlash}
-                      hasParkedDraft={tab.name === 'requests' && Boolean(parkedDraft)}
-                      unreadCount={tab.name === 'requests' ? unreadBadgeCount : 0}
+                      isSavedHot={tab.name === 'profile' && dragOverSaved}
+                      isSavedFlashing={tab.name === 'profile' && savedCatchFlash}
+                      hasParkedDraft={tab.name === 'attendance' && Boolean(parkedDraft)}
+                      unreadCount={tab.name === 'attendance' ? unreadBadgeCount : 0}
                       activeColor={activeColor}
                       idleColor={idleColor}
                       isDark={isDark}
                       menuOpen={menuOpen}
                       onTapTab={handleTapTab}
-                      onMeasureSavedTab={tab.name === 'saved' ? setSavedTabRect : undefined}
+                      onMeasureSavedTab={tab.name === 'profile' ? setSavedTabRect : undefined}
                     />
                   );
                 })}

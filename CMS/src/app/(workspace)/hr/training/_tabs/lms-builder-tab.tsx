@@ -48,6 +48,9 @@ import {
   Award,
   Sparkles,
   UserPlus,
+  Upload,
+  FileCode2,
+  CheckCircle2,
 } from "lucide-react";
 
 type LmsSubTab = "courses" | "plans" | "certificates";
@@ -71,7 +74,11 @@ interface LessonDraft {
   articleContent: string;
   scormVersion: "1.2" | "2004";
   scormPackageUrl: string;
+  scormLaunchUrl?: string;
+  scormIdentifier?: string;
+  scormManifestTitle?: string;
   scormMasteryScore: number;
+  scormParsedNote?: string;
   quizPassingScore: number;
   quizShuffleQuestions: boolean;
   quizShuffleOptions: boolean;
@@ -120,6 +127,9 @@ function toLessonDraft(lesson: any): LessonDraft {
     articleContent: lesson.articleContent || "",
     scormVersion: lesson.scorm?.version === "2004" ? "2004" : "1.2",
     scormPackageUrl: lesson.scorm?.packageUrl || "",
+    scormLaunchUrl: lesson.scorm?.launchUrl || "",
+    scormIdentifier: lesson.scorm?.identifier || "",
+    scormManifestTitle: lesson.scorm?.manifestTitle || "",
     scormMasteryScore: Number(lesson.scorm?.masteryScore ?? 80),
     quizPassingScore: Number(lesson.quiz?.passingScore ?? 80),
     quizShuffleQuestions: lesson.quiz?.shuffleQuestions !== false,
@@ -160,6 +170,9 @@ function serializeLessonDraft(draft: LessonDraft, idx: number) {
     base.scorm = {
       version: draft.scormVersion,
       packageUrl: draft.scormPackageUrl.trim(),
+      launchUrl: (draft.scormLaunchUrl || draft.scormPackageUrl).trim(),
+      ...(draft.scormIdentifier ? { identifier: draft.scormIdentifier.trim() } : {}),
+      ...(draft.scormManifestTitle ? { manifestTitle: draft.scormManifestTitle.trim() } : {}),
       masteryScore: draft.scormMasteryScore,
     };
   } else if (draft.type === "quiz") {
@@ -205,6 +218,9 @@ export default function HrLmsBuilderTab() {
   const [courseMandatory, setCourseMandatory] = useState(true);
   const [courseSkillTags, setCourseSkillTags] = useState("");
   const [lessons, setLessons] = useState<LessonDraft[]>([emptyLesson("scorm_package")]);
+  const [manifestPasteIdx, setManifestPasteIdx] = useState<number | null>(null);
+  const [manifestPasteXml, setManifestPasteXml] = useState("");
+  const [parsingManifestIdx, setParsingManifestIdx] = useState<number | null>(null);
 
   // Learning Plan Editor State
   const [planDialogOpen, setPlanDialogOpen] = useState(false);
@@ -461,6 +477,89 @@ export default function HrLmsBuilderTab() {
 
   const updateLesson = (idx: number, patch: Partial<LessonDraft>) => {
     setLessons((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
+  };
+
+  const applyParsedScormManifest = (idx: number, parsed: any) => {
+    const version: "1.2" | "2004" = parsed?.version === "2004" ? "2004" : "1.2";
+    const entry = String(parsed?.launchHref || parsed?.entryPoint || "index.html");
+    const pkgUrl = String(parsed?.packageUrl || parsed?.launchUrl || `scorm://manifest/${entry}`);
+    const mastery = Number(parsed?.masteryScore ?? 80);
+    const title = String(parsed?.title || "").trim();
+
+    setLessons((prev) =>
+      prev.map((l, i) =>
+        i !== idx
+          ? l
+          : {
+              ...l,
+              title: l.title.trim() ? l.title : title || l.title,
+              scormVersion: version,
+              scormPackageUrl: pkgUrl,
+              scormLaunchUrl: String(parsed?.launchUrl || pkgUrl),
+              scormIdentifier: String(parsed?.identifier || ""),
+              scormManifestTitle: title || l.title,
+              scormMasteryScore: mastery,
+              scormParsedNote: `SCORM ${version} · Entry: ${entry} · Mastery: ${mastery}%${
+                parsed?.entryPointExistsInZip === true ? " · ZIP Verified" : ""
+              }`,
+            }
+      )
+    );
+    if (!courseTitle.trim() && title) {
+      setCourseTitle(title);
+    }
+    toast.success(`Parsed SCORM ${version} manifest (${title || entry}, mastery ${mastery}%).`);
+  };
+
+  const handleParseScormFile = async (idx: number, file: File) => {
+    setParsingManifestIdx(idx);
+    try {
+      const isZip = /\.zip$/i.test(file.name);
+      const payload: Record<string, any> = {
+        fileName: file.name,
+        packageUrl: lessons[idx]?.scormPackageUrl?.trim() || undefined,
+      };
+      if (isZip) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Failed to read .zip file"));
+          reader.readAsDataURL(file);
+        });
+        payload.zipBase64 = dataUrl;
+      } else {
+        payload.manifestXml = await file.text();
+      }
+      const res: any = await api.post("/hr/training/lms/scorm/parse-manifest", payload);
+      const data = res?.data ?? res;
+      applyParsedScormManifest(idx, data?.manifest ?? data);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to parse SCORM package or imsmanifest.xml.");
+    } finally {
+      setParsingManifestIdx(null);
+    }
+  };
+
+  const handleParseManifestXmlText = async (idx: number) => {
+    if (!manifestPasteXml.trim()) {
+      toast.error("Paste imsmanifest.xml content first.");
+      return;
+    }
+    setParsingManifestIdx(idx);
+    try {
+      const res: any = await api.post("/hr/training/lms/scorm/parse-manifest", {
+        manifestXml: manifestPasteXml.trim(),
+        packageUrl: lessons[idx]?.scormPackageUrl?.trim() || undefined,
+      });
+      const data = res?.data ?? res;
+      applyParsedScormManifest(idx, data?.manifest ?? data);
+      setManifestPasteIdx(null);
+      setManifestPasteXml("");
+    } catch (err: any) {
+      toast.error(err?.message || "Invalid imsmanifest.xml content.");
+    } finally {
+      setParsingManifestIdx(null);
+    }
   };
 
   const updateQuestion = (
@@ -943,45 +1042,128 @@ export default function HrLmsBuilderTab() {
                   )}
 
                   {lesson.type === "scorm_package" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="space-y-1">
-                        <Label className="text-[11px]">SCORM Spec Version</Label>
-                        <Select
-                          value={lesson.scormVersion}
-                          onValueChange={(v) =>
-                            updateLesson(idx, { scormVersion: v === "2004" ? "2004" : "1.2" })
-                          }
-                        >
-                          <SelectTrigger className="h-8 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="1.2">SCORM 1.2 (window.API)</SelectItem>
-                            <SelectItem value="2004">SCORM 2004 (window.API_1484_11)</SelectItem>
-                          </SelectContent>
-                        </Select>
+                    <div className="space-y-3">
+                      <div className="rounded-lg border border-dashed border-primary/30 bg-background/80 p-2.5 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-foreground">
+                            <Package className="size-3.5 text-primary" />
+                            Auto-extract SCORM 1.2 / 2004 metadata from <code className="font-mono">.zip</code> or <code className="font-mono">imsmanifest.xml</code>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <label className="inline-flex items-center gap-1 rounded-md border bg-background px-2.5 py-1 text-[11px] font-medium cursor-pointer hover:bg-muted">
+                              <Upload className="size-3" />
+                              {parsingManifestIdx === idx ? "Parsing..." : "Upload .zip / .xml"}
+                              <input
+                                type="file"
+                                accept=".zip,.xml,application/zip,text/xml,application/xml"
+                                className="hidden"
+                                disabled={parsingManifestIdx === idx}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) void handleParseScormFile(idx, f);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              className="h-6 gap-1 text-[11px]"
+                              onClick={() => {
+                                setManifestPasteIdx(manifestPasteIdx === idx ? null : idx);
+                                setManifestPasteXml("");
+                              }}
+                            >
+                              <FileCode2 className="size-3" /> Paste XML
+                            </Button>
+                          </div>
+                        </div>
+
+                        {lesson.scormParsedNote && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                            <CheckCircle2 className="size-3.5 shrink-0" />
+                            <span>{lesson.scormParsedNote}</span>
+                          </div>
+                        )}
+
+                        {manifestPasteIdx === idx && (
+                          <div className="space-y-1.5 pt-1">
+                            <Textarea
+                              rows={4}
+                              value={manifestPasteXml}
+                              onChange={(e) => setManifestPasteXml(e.target.value)}
+                              placeholder="<manifest identifier='...'><metadata><schemaversion>1.2</schemaversion></metadata>...</manifest>"
+                              className="text-[11px] font-mono"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setManifestPasteIdx(null)}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="primary"
+                                disabled={parsingManifestIdx === idx}
+                                onClick={() => void handleParseManifestXmlText(idx)}
+                              >
+                                {parsingManifestIdx === idx ? "Parsing..." : "Parse Manifest"}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px]">Manifest / Launch URL *</Label>
-                        <Input
-                          value={lesson.scormPackageUrl}
-                          onChange={(e) => updateLesson(idx, { scormPackageUrl: e.target.value })}
-                          placeholder="scorm://builtin/module or https://.../index.html"
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px]">Mastery Score (%)</Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={lesson.scormMasteryScore}
-                          onChange={(e) =>
-                            updateLesson(idx, { scormMasteryScore: Number(e.target.value || 80) })
-                          }
-                          className="h-8 text-xs"
-                        />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">SCORM Spec Version</Label>
+                          <Select
+                            value={lesson.scormVersion}
+                            onValueChange={(v) =>
+                              updateLesson(idx, { scormVersion: v === "2004" ? "2004" : "1.2" })
+                            }
+                          >
+                            <SelectTrigger className="h-8 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="1.2">SCORM 1.2 (window.API)</SelectItem>
+                              <SelectItem value="2004">SCORM 2004 (window.API_1484_11)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">Manifest / Launch URL *</Label>
+                          <Input
+                            value={lesson.scormPackageUrl}
+                            onChange={(e) =>
+                              updateLesson(idx, {
+                                scormPackageUrl: e.target.value,
+                                scormLaunchUrl: e.target.value,
+                              })
+                            }
+                            placeholder="scorm://builtin/module or https://.../index.html"
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-[11px]">Mastery Score (%)</Label>
+                          <Input
+                            type="number"
+                            min="0"
+                            max="100"
+                            value={lesson.scormMasteryScore}
+                            onChange={(e) =>
+                              updateLesson(idx, { scormMasteryScore: Number(e.target.value || 80) })
+                            }
+                            className="h-8 text-xs"
+                          />
+                        </div>
                       </div>
                     </div>
                   )}

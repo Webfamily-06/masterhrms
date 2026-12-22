@@ -412,7 +412,7 @@ export default function AppsHubScreen() {
   const openModuleRoute = useCallback(
     (label: string, subtitle: string, route: string, badge = 'Explore') => {
       impactLight();
-      usePeekGestureStore.getState().recordHistory('apps', {
+      usePeekGestureStore.getState().recordHistory('profile', {
         id: `apps-${route}`,
         title: label,
         subtitle,

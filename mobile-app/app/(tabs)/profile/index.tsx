@@ -378,7 +378,7 @@ export default function ProfileSettingsTabScreen() {
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
-      <Stack.Screen options={{ title: 'Settings' }} />
+      <Stack.Screen options={{ title: 'More' }} />
       <HeaderToolbar
         placement="right"
         items={[
@@ -614,6 +614,79 @@ export default function ProfileSettingsTabScreen() {
                 </View>
                 <AppSymbol name="chevron.right" size={16} color={theme.textOnBrand} weight="semibold" />
               </SpringPressable>
+            </StaggerReveal>
+
+            {/* 2b. Phase 3 Workspace Hubs (1:1 Coaching, LMS Learning Plans, Alumni Archive, Apps & Search) */}
+            <StaggerReveal index={2}>
+              <GroupedSection header="Growth, Archive & Explore" disableViewToggle>
+                <GroupedRow
+                  title="1:1 Coaching Notes"
+                  subtitle="Recurring check-ins, shared agendas & action items"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="person.2" size={18} color={theme.accentInfo} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/one-on-ones' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="LMS Learning Plans & Quizzes"
+                  subtitle="Assigned courses, SCORM progress & quiz certificates"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgSuccessSoft }]}>
+                      <AppSymbol name="graduationcap" size={18} color={theme.success} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/learning-plans' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Read-Only Alumni Archive"
+                  subtitle="Historical payslips, Form 16, F&F & relieving letters"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgWarningSoft }]}>
+                      <AppSymbol name="archivebox" size={18} color={theme.warning} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/alumni' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Directory & All Apps"
+                  subtitle="Projects, team chat, calendar, mail & HR suites"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgVioletSoft }]}>
+                      <AppSymbol name="safari" size={18} color={theme.accentViolet} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/(tabs)/apps' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Global Search"
+                  subtitle="Search people, payslips, pay runs & workspace actions"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgBrandSoft }]}>
+                      <AppSymbol name="magnifyingglass" size={18} color={theme.brandPrimary} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/(tabs)/search' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Saved Bookmarks"
+                  subtitle="Pinned feed cards & PEEK gesture shortcuts"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="bookmark" size={18} color={theme.accentInfo} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => router.push('/(tabs)/saved' as never)}
+                  showChevron
+                  isLast
+                />
+              </GroupedSection>
             </StaggerReveal>
 
             {/* 3. Role-Gated Organization / Employee Workspace Section */}

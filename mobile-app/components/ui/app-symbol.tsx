@@ -245,6 +245,13 @@ export const APP_SYMBOLS = {
     md: 'badge',
   },
   'doc.badge.ellipsis': { sf: 'doc.badge.ellipsis', md: 'assignment' },
+  sparkles: { sf: 'sparkles', md: 'auto_awesome' },
+  graduationcap: { sf: 'graduationcap', sfFilled: 'graduationcap.fill', md: 'school' },
+  'building.columns': {
+    sf: 'building.columns',
+    sfFilled: 'building.columns.fill',
+    md: 'account_balance',
+  },
 } as const satisfies Record<string, AppSymbolSpec>;
 
 export type AppSymbolName = keyof typeof APP_SYMBOLS;

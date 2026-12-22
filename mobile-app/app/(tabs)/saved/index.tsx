@@ -159,7 +159,7 @@ export default function SavedTabScreen() {
 
             <SpringPressable
               testID="saved-try-history-btn"
-              onPress={() => openHistoryFan('apps')}
+              onPress={() => openHistoryFan('home')}
               style={[styles.quickChip, { backgroundColor: theme.bgSurfaceAlt }]}
             >
               <AppSymbol name="safari" size={14} color={PeekGlassTokens.cobalt} weight="semibold" />

@@ -28,12 +28,14 @@ export default function TabLayout() {
       }}
     >
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
-      <Tabs.Screen name="apps" options={{ title: 'Explore' }} />
-      <Tabs.Screen name="requests" options={{ title: isHrMode ? 'Approvals' : 'Inbox' }} />
-      <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
-      <Tabs.Screen name="saved" options={{ title: 'Saved' }} />
-      <Tabs.Screen name="attendance" options={{ href: null, title: isHrMode ? 'People' : 'Shift' }} />
+      <Tabs.Screen name="attendance" options={{ title: isHrMode ? 'Time & People' : 'Time' }} />
+      <Tabs.Screen name="pay" options={{ title: 'Pay' }} />
+      <Tabs.Screen name="copilot" options={{ title: 'Copilot' }} />
+      <Tabs.Screen name="profile" options={{ title: 'More' }} />
+      <Tabs.Screen name="requests" options={{ href: null, title: isHrMode ? 'Approvals' : 'Inbox' }} />
+      <Tabs.Screen name="apps" options={{ href: null, title: 'Explore' }} />
       <Tabs.Screen name="search" options={{ href: null, title: 'Search' }} />
+      <Tabs.Screen name="saved" options={{ href: null, title: 'Saved' }} />
     </Tabs>
   );
 }

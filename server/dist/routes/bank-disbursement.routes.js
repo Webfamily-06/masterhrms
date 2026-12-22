@@ -104,16 +104,69 @@ exports.bankDisbursementRouter.get('/batches/:id', async (req, res) => {
             ...item,
             accountNumber: bank_payout_service_1.BankPayoutService.maskAccountNumber(item.accountNumber),
         }));
+        const itemCountByEmp = new Map();
+        for (const item of batch.items) {
+            itemCountByEmp.set(item.employeeId, (itemCountByEmp.get(item.employeeId) || 0) + 1);
+        }
+        let splitEmployeeCount = 0;
+        let splitLegCount = 0;
+        for (const c of itemCountByEmp.values()) {
+            if (c > 1) {
+                splitEmployeeCount += 1;
+                splitLegCount += c;
+            }
+        }
+        const multiBankSplitApplied = splitEmployeeCount > 0;
         return res.json({
             batch: {
                 ...batch,
                 debitAccountNumber: bank_payout_service_1.BankPayoutService.maskAccountNumber(batch.debitAccountNumber),
                 items: maskedItems,
             },
+            multiBankSplitApplied,
+            splitLegCount,
+            splitEmployeeCount,
+            metadata: {
+                multiBankSplitApplied,
+                splitLegCount,
+                splitEmployeeCount,
+                totalInstructionRows: maskedItems.length,
+                uniqueEmployeeCount: itemCountByEmp.size,
+            },
         });
     }
     catch (err) {
         return res.status(500).json({ error: err.message || 'Failed to fetch batch details' });
+    }
+});
+/**
+ * 3B. POST /api/payroll/disbursement/batches/preview
+ * Read-only payout batch preview with Multi-Bank Paycheck Split expansion (masked account numbers)
+ */
+exports.bankDisbursementRouter.post('/batches/preview', async (req, res) => {
+    try {
+        const tenantId = req.tenantId || req.user?.tenantId;
+        if (!tenantId)
+            return res.status(400).json({ error: 'Tenant context required' });
+        const { payrollRunId, bankCode = 'HDFC', narration } = req.body || {};
+        if (!payrollRunId) {
+            return res.status(400).json({
+                error: 'Missing required parameter: payrollRunId is mandatory.',
+            });
+        }
+        const preview = await bank_payout_service_1.BankPayoutService.previewPayoutBatch({
+            tenantId,
+            payrollRunId: String(payrollRunId),
+            bankCode: String(bankCode).toUpperCase(),
+            narration,
+        });
+        return res.json({
+            success: true,
+            ...preview,
+        });
+    }
+    catch (err) {
+        return res.status(400).json({ error: err.message || 'Failed to preview payout batch' });
     }
 });
 /**
@@ -148,6 +201,10 @@ exports.bankDisbursementRouter.post('/batches', async (req, res) => {
             eligibleCount: result.eligibleCount,
             skippedCount: result.skippedCount,
             skippedRecords: result.skippedRecords,
+            multiBankSplitApplied: Boolean(result.multiBankSplitApplied),
+            splitLegCount: Number(result.splitLegCount || 0),
+            splitEmployeeCount: Number(result.splitEmployeeCount || 0),
+            splitPreviewMetadata: result.splitPreviewMetadata || null,
         });
     }
     catch (err) {
@@ -194,6 +251,8 @@ exports.bankDisbursementRouter.post('/batches/:id/generate', async (req, res) =>
             fileHash: result.fileHash,
             isDigitallySigned: result.isDigitallySigned,
             signatureDigest: result.signatureDigest,
+            multiBankSplitApplied: Boolean(result.multiBankSplitApplied),
+            splitLegCount: Number(result.splitLegCount || 0),
         });
     }
     catch (err) {

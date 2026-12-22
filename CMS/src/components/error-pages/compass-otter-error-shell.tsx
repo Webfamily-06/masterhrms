@@ -1,8 +1,15 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { ArrowLeft } from "lucide-react";
-import { CompassOtterScene, type CompassOtterController } from "./compass-otter-scene";
+import type { CompassOtterController } from "./compass-otter-scene";
+
+// Lazy-split three.js (~577 KB) out of all workspace/root route entries so WebGL loads only when an error shell mounts
+const CompassOtterScene = dynamic(
+  () => import("./compass-otter-scene").then((m) => m.CompassOtterScene),
+  { ssr: false }
+);
 
 export interface CompassOtterErrorShellProps {
   /** 2–4 character code extruded in 3D cream numerals behind the otter (e.g. "404", "403", "500", "503", "401", "OFF"). */

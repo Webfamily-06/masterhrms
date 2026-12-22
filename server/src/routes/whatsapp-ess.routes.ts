@@ -44,7 +44,19 @@ async function resolveCurrentEmployee(db: any, tenantId: string, req: AuthReques
       tenantId,
       OR: [...(userId ? [{ userId }] : []), ...(email ? [{ email }] : [])],
     },
-    select: { id: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+    select: {
+      id: true,
+      userId: true,
+      email: true,
+      employeeCode: true,
+      firstName: true,
+      lastName: true,
+      phone: true,
+      managerId: true,
+      departmentId: true,
+      branchId: true,
+      position: true,
+    },
   });
 }
 
@@ -103,7 +115,7 @@ hrWhatsappBotRouter.get("/overview", async (req: AuthRequest, res: Response) => 
         totalConversations: logs.length,
         processedCount: logs.filter((l: any) => l.executionStatus === "processed").length,
         leaveActions: logs.filter((l: any) => ["apply_leave", "manager_approve", "manager_reject"].includes(l.parsedIntent)).length,
-        ticketsCreated: logs.filter((l: any) => l.parsedIntent === "create_ticket").length,
+        ticketsCreated: logs.filter((l: any) => ["create_ticket", "raise_ticket"].includes(l.parsedIntent)).length,
       },
       intentCounts,
       logs,
@@ -186,7 +198,19 @@ hrWhatsappBotRouter.post("/simulate", async (req: AuthRequest, res: Response) =>
 
     const employee = await db.employee.findFirst({
       where: { id: employeeId, tenantId },
-      select: { id: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+      select: {
+        id: true,
+        userId: true,
+        email: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        managerId: true,
+        departmentId: true,
+        branchId: true,
+        position: true,
+      },
     });
     if (!employee) return res.status(404).json({ error: "Employee not found." });
 
@@ -247,6 +271,8 @@ meWhatsappBotRouter.post("/send", async (req: AuthRequest, res: Response) => {
       rawMessage: String(message).trim(),
       fromPhone: emp.phone || "+91-SELF-SANDBOX",
       channel: "sandbox",
+      actorRoles: req.user?.roles,
+      actorPermissions: req.user?.permissions,
     });
     return res.status(201).json(result);
   } catch (err: any) {
@@ -455,7 +481,20 @@ publicWhatsappWebhookRouter.post("/webhook", async (req, res: Response) => {
         status: { not: "terminated" },
         phone: { not: null },
       },
-      select: { id: true, tenantId: true, employeeCode: true, firstName: true, lastName: true, phone: true, managerId: true },
+      select: {
+        id: true,
+        tenantId: true,
+        userId: true,
+        email: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        managerId: true,
+        departmentId: true,
+        branchId: true,
+        position: true,
+      },
       take: 500,
     });
 
