@@ -75,7 +75,12 @@ export function AppButton({
   const handlePressOut = useCallback(() => {
     if (reducedMotion) return;
     scale.set(withSpring(1, IOS26_MOTION.pressSpring));
-    sheen.set(withTiming(0, { duration: 220, easing: Easing.out(Easing.quad) }));
+    sheen.set(
+      withTiming(0, {
+        duration: IOS26_MOTION.attentionRevealDuration,
+        easing: IOS26_MOTION.easeOutCurve,
+      })
+    );
   }, [reducedMotion, scale, sheen]);
 
   const handlePress = useCallback(() => {
@@ -91,7 +96,7 @@ export function AppButton({
   const palette = (() => {
     switch (variant) {
       case 'info':
-        return { bg: theme.accentInfo, fg: theme.textOnBrand, glass: false, shadow: Shadows.blueGlow };
+        return { bg: theme.bgSurfaceAlt, fg: theme.textPrimary, glass: true, shadow: undefined };
       case 'success':
         return { bg: theme.success, fg: theme.textOnBrand, glass: false, shadow: undefined };
       case 'danger':
@@ -102,7 +107,7 @@ export function AppButton({
         return { bg: theme.bgBrandSoft, fg: theme.brandPrimary, glass: true, shadow: undefined };
       case 'primary':
       default:
-        return { bg: theme.brandPrimary, fg: theme.textOnBrand, glass: false, shadow: Shadows.orangeGlow };
+        return { bg: theme.brandPrimary, fg: theme.textOnBrand, glass: false, shadow: undefined };
     }
   })();
 

@@ -1002,7 +1002,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
 
       <div className="page-wrapper flex flex-col justify-between">
         <main id="main-content" tabIndex={-1} className="content min-w-0 flex-1 outline-none">
-          {children}
+          <div className="mh-app-grid-shell">{children}</div>
         </main>
         <footer className="mt-auto py-2.5 px-5 border-t border-border/60 text-xs text-muted-foreground flex flex-col sm:flex-row items-center justify-between gap-2" data-testid="super-footer">
           <span data-testid="super-footer-text">

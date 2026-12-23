@@ -1,21 +1,36 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { motion, useReducedMotion } from "motion/react";
 import { api } from "@/lib/api";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
+import { LivePreviewCard } from "@/components/onboarding/LivePreviewCard";
+import {
+  CompanyLogoUploadMatrix,
+  type CompanyLogoSet,
+} from "@/components/onboarding/CompanyLogoUploadMatrix";
 import {
   COUNTRIES,
   CURRENCIES,
   INDUSTRIES,
   TIMEZONES,
 } from "@/lib/reference-data";
+import {
+  DATE_FORMAT_OPTIONS,
+  LANGUAGE_OPTIONS,
+  TIME_FORMAT_OPTIONS,
+  formatDateWithPattern,
+  formatTimeWithPattern,
+  normalizeDateFormat,
+  normalizeTimeFormat,
+  resolveIanaTimezone,
+} from "@/src/lib/constants/system-locale";
+import { formatAmountWithConfig } from "@/src/context/workspace-settings-context";
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -24,60 +39,94 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import {
-  ArrowLeft,
-  ArrowRight,
-  Building2,
-  Globe,
-  ImagePlus,
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  Info,
   Loader2,
-  MapPin,
-  Phone,
-  Receipt,
-  Trash2,
 } from "lucide-react";
 
 const COMPANY_TYPES = [
   { value: "pvt_ltd", label: "Private Limited (Pvt Ltd)" },
   { value: "public_ltd", label: "Public Limited" },
-  { value: "llp", label: "Limited Liability Partnership (LLP)" },
-  { value: "partnership", label: "Partnership Firm" },
+  { value: "llp", label: "LLP" },
+  { value: "partnership", label: "Partnership" },
   { value: "proprietorship", label: "Sole Proprietorship" },
-  { value: "llc", label: "LLC / Corporation" },
-  { value: "non_profit", label: "Non-Profit / Trust" },
+  { value: "llc", label: "LLC / Corp" },
+  { value: "non_profit", label: "Non-Profit" },
 ];
 
-const COMPANY_SIZES = [
-  { value: "1-10", label: "1 – 10 employees" },
-  { value: "10-50", label: "10 – 50 employees" },
-  { value: "50-200", label: "50 – 200 employees" },
-  { value: "200+", label: "200+ employees (Enterprise)" },
-];
+const WORKING_DAY_ITEMS = [
+  { key: "monday", short: "Mon", label: "Monday" },
+  { key: "tuesday", short: "Tue", label: "Tuesday" },
+  { key: "wednesday", short: "Wed", label: "Wednesday" },
+  { key: "thursday", short: "Thu", label: "Thursday" },
+  { key: "friday", short: "Fri", label: "Friday" },
+  { key: "saturday", short: "Sat", label: "Saturday" },
+  { key: "sunday", short: "Sun", label: "Sunday" },
+] as const;
+
+const DEFAULT_WORKING_DAYS: Record<string, boolean> = {
+  monday: true,
+  tuesday: true,
+  wednesday: true,
+  thursday: true,
+  friday: true,
+  saturday: false,
+  sunday: false,
+};
 
 export default function CompanyProfileOnboardingPage() {
   const router = useRouter();
-  const logoInputRef = useRef<HTMLInputElement>(null);
+  const prefersReduced = useReducedMotion();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
   const [adminEmail, setAdminEmail] = useState("");
+  const [fallbackAvatarUrl, setFallbackAvatarUrl] = useState("");
+  const [sampleDate] = useState<Date>(() => new Date());
 
-  // Company Information
+  // 1. Company Logos (Light & Dark × Horizontal & Vertical + Auto-Crop)
+  const [logos, setLogos] = useState<CompanyLogoSet>({
+    logoHorizontalLight: "",
+    logoHorizontalDark: "",
+    logoVerticalLight: "",
+    logoVerticalDark: "",
+  });
+
+  // 2. Company Core Information
   const [companyName, setCompanyName] = useState("");
   const [legalName, setLegalName] = useState("");
-  const [logoUrl, setLogoUrl] = useState("");
+  const [legalNameTouched, setLegalNameTouched] = useState(false);
   const [website, setWebsite] = useState("");
   const [industry, setIndustry] = useState("information_technology_it");
   const [companyType, setCompanyType] = useState("pvt_ltd");
-  const [companySize, setCompanySize] = useState("10-50");
 
-  // Contact Information
+  // 3. Regional, Currency & Date/Time Format Settings (synced to /tenant/settings -> System & Currency)
+  const [currency, setCurrency] = useState("INR");
+  const [symbolPosition, setSymbolPosition] = useState<"prefix" | "suffix">("prefix");
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [defaultLanguage, setDefaultLanguage] = useState("en");
+  const [dateFormat, setDateFormat] = useState("DD/MM/YYYY");
+  const [timeFormat, setTimeFormat] = useState<"12h" | "24h">("12h");
+
+  // 4. Mandatory Workspace & Settings Fields (synced to /tenant/settings -> Working Days, Brand & Company)
+  const [workingDays, setWorkingDays] = useState<Record<string, boolean>>(DEFAULT_WORKING_DAYS);
+  const [titleText, setTitleText] = useState("");
+  const [titleTouched, setTitleTouched] = useState(false);
+  const [emailFromName, setEmailFromName] = useState("");
+  const [emailFromTouched, setEmailFromTouched] = useState(false);
+  const [footerText, setFooterText] = useState("");
+  const [footerTouched, setFooterTouched] = useState(false);
+
+  // 5. Contact Information
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [alternatePhone, setAlternatePhone] = useState("");
 
-  // Registered Business Address
+  // 6. Registered Business Address
   const [addressLine1, setAddressLine1] = useState("");
   const [addressLine2, setAddressLine2] = useState("");
   const [country, setCountry] = useState("India");
@@ -85,12 +134,10 @@ export default function CompanyProfileOnboardingPage() {
   const [city, setCity] = useState("");
   const [pincode, setPincode] = useState("");
 
-  // Additional Business Info
+  // 7. Tax & Statutory IDs (Optional)
   const [gstin, setGstin] = useState("");
   const [pan, setPan] = useState("");
   const [cin, setCin] = useState("");
-  const [currency, setCurrency] = useState("INR");
-  const [timezone, setTimezone] = useState("Asia/Kolkata");
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -119,14 +166,39 @@ export default function CompanyProfileOnboardingPage() {
         }
 
         setAdminEmail(res?.personalProfile?.workEmail || "");
+        setFallbackAvatarUrl(res?.personalProfile?.avatarUrl || "");
         const cp = res?.companyProfile || {};
-        setCompanyName(cp.companyName || res?.tenant?.name || "");
-        setLegalName(cp.legalName || cp.companyName || res?.tenant?.name || "");
-        setLogoUrl(cp.logoUrl || cp.logoLight || "");
+        const initialName = cp.companyName || res?.tenant?.name || "";
+        const yearNow = new Date().getFullYear();
+
+        setCompanyName(initialName);
+        setLegalName(cp.legalName || initialName);
+        setLogos({
+          logoHorizontalLight: cp.logoHorizontalLight || cp.logoLight || cp.logoUrl || res?.tenant?.logoUrl || "",
+          logoHorizontalDark: cp.logoHorizontalDark || cp.logoDark || "",
+          logoVerticalLight: cp.logoVerticalLight || "",
+          logoVerticalDark: cp.logoVerticalDark || "",
+        });
         setWebsite(cp.website || "");
         setIndustry(cp.industry || "information_technology_it");
         setCompanyType(cp.companyType || "pvt_ltd");
-        setCompanySize(cp.companySize || "10-50");
+
+        setCurrency(cp.currency || "INR");
+        setSymbolPosition(cp.symbolPosition === "suffix" ? "suffix" : "prefix");
+        setTimezone(resolveIanaTimezone(cp.timezone || "Asia/Kolkata"));
+        setDefaultLanguage(cp.defaultLanguage || "en");
+        setDateFormat(normalizeDateFormat(cp.dateFormat || "DD/MM/YYYY"));
+        setTimeFormat(normalizeTimeFormat(cp.timeFormat || "12h"));
+
+        if (cp.workingDays && typeof cp.workingDays === "object") {
+          setWorkingDays({ ...DEFAULT_WORKING_DAYS, ...cp.workingDays });
+        }
+        setTitleText(cp.titleText || initialName);
+        setEmailFromName(cp.emailFromName || (initialName ? `${initialName} HR` : ""));
+        setFooterText(
+          cp.footerText || (initialName ? `© ${yearNow} ${initialName}. All rights reserved.` : "")
+        );
+
         setPhone(cp.phone || "");
         setEmail(cp.email || res?.personalProfile?.workEmail || "");
         setAlternatePhone(cp.alternatePhone || "");
@@ -139,8 +211,6 @@ export default function CompanyProfileOnboardingPage() {
         setGstin(cp.gstin || "");
         setPan(cp.pan || "");
         setCin(cp.cin || "");
-        setCurrency(cp.currency || "INR");
-        setTimezone(cp.timezone || "Asia/Kolkata");
       } catch (err: any) {
         if (cancelled) return;
         if (err?.status === 401) {
@@ -158,46 +228,41 @@ export default function CompanyProfileOnboardingPage() {
     };
   }, [router]);
 
-  async function handleLogoSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select a PNG, JPG, WEBP, or SVG logo image.");
-      return;
+  function handleCompanyNameChange(val: string) {
+    setCompanyName(val);
+    const trimmed = val.trim();
+    const yearNow = new Date().getFullYear();
+    if (!legalNameTouched) setLegalName(val);
+    if (!titleTouched) setTitleText(val);
+    if (!emailFromTouched) setEmailFromName(trimmed ? `${trimmed} HR` : "");
+    if (!footerTouched) {
+      setFooterText(trimmed ? `© ${yearNow} ${trimmed}. All rights reserved.` : "");
     }
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Company logo must be smaller than 2 MB.");
-      return;
-    }
+    setErrors((p) => ({ ...p, companyName: "" }));
+  }
 
-    setUploadingLogo(true);
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("Could not read logo file"));
-        reader.readAsDataURL(file);
-      });
-      const res = await api.post("/workspace/system-settings/brand/upload", {
-        assetType: "logoLight",
-        imageDataUrl: dataUrl,
-      });
-      if (res?.url) {
-        setLogoUrl(res.url);
-        toast.success("Company logo uploaded!");
+  function toggleWorkingDay(dayKey: string) {
+    setWorkingDays((prev) => {
+      const activeCount = Object.values(prev).filter(Boolean).length;
+      if (prev[dayKey] && activeCount <= 1) {
+        toast.info("Keep at least one official working day enabled.");
+        return prev;
       }
-    } catch (err: any) {
-      toast.error(err?.message || "Logo upload failed.");
-    } finally {
-      setUploadingLogo(false);
-      if (logoInputRef.current) logoInputRef.current.value = "";
-    }
+      return { ...prev, [dayKey]: !prev[dayKey] };
+    });
   }
 
   function validate(): boolean {
     const next: Record<string, string> = {};
     if (companyName.trim().length < 2) next.companyName = "Official company name is required.";
     if (!industry.trim()) next.industry = "Please select an industry category.";
+    if (legalName.trim().length < 2) next.legalName = "Legal entity name is required.";
+    if (titleText.trim().length < 2) next.titleText = "Workspace title text is required.";
+    if (emailFromName.trim().length < 2) next.emailFromName = "Email 'From' name is required.";
+    if (footerText.trim().length < 3) next.footerText = "Workspace footer text is required.";
+    if (Object.values(workingDays).filter(Boolean).length === 0) {
+      next.workingDays = "Select at least one working day.";
+    }
     if (phone.trim().replace(/\D/g, "").length < 7) next.phone = "Valid company phone number is required.";
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       next.email = "Valid official company email is required.";
@@ -215,24 +280,45 @@ export default function CompanyProfileOnboardingPage() {
     return true;
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  const selectedCurrencyMeta = CURRENCIES.find((c) => c.code === currency) || {
+    code: currency,
+    symbol: currency === "INR" ? "₹" : "$",
+    name: currency,
+  };
+
+  async function handleSubmit(e?: React.FormEvent) {
+    if (e) e.preventDefault();
     if (!validate()) return;
 
     setSaving(true);
     try {
+      const primaryLogo =
+        logos.logoHorizontalLight ||
+        logos.logoHorizontalDark ||
+        logos.logoVerticalLight ||
+        logos.logoVerticalDark ||
+        "";
+
       const res = await api.put("/onboarding/company-profile", {
         companyName: companyName.trim(),
         legalName: legalName.trim() || companyName.trim(),
-        logoUrl: logoUrl || "",
-        logoLight: logoUrl || "",
+        logoUrl: primaryLogo,
+        logoLight: logos.logoHorizontalLight || primaryLogo,
+        logoDark: logos.logoHorizontalDark || primaryLogo,
+        logoHorizontalLight: logos.logoHorizontalLight,
+        logoHorizontalDark: logos.logoHorizontalDark,
+        logoVerticalLight: logos.logoVerticalLight,
+        logoVerticalDark: logos.logoVerticalDark,
+        favicon: logos.logoVerticalLight || primaryLogo,
         website: website.trim(),
         industry,
         companyType,
-        companySize,
         phone: phone.trim(),
         alternatePhone: alternatePhone.trim(),
         email: email.trim(),
+        emailFromName: emailFromName.trim(),
+        titleText: titleText.trim(),
+        footerText: footerText.trim(),
         addressLine1: addressLine1.trim(),
         addressLine2: addressLine2.trim(),
         country: country.trim(),
@@ -243,9 +329,15 @@ export default function CompanyProfileOnboardingPage() {
         pan: pan.trim().toUpperCase(),
         cin: cin.trim().toUpperCase(),
         currency,
+        currencySymbol: selectedCurrencyMeta.symbol,
+        currencyName: selectedCurrencyMeta.name,
+        symbolPosition,
         timezone,
+        dateFormat,
+        timeFormat,
+        defaultLanguage,
+        workingDays,
       });
-      toast.success("Company profile saved! Starting workspace initialization...");
       router.push(res?.nextRoute || "/onboarding/initializing");
     } catch (err: any) {
       toast.error(err?.message || "Failed to save company profile.");
@@ -254,282 +346,531 @@ export default function CompanyProfileOnboardingPage() {
     }
   }
 
+  const locationSummary = [city, stateProvince, country].filter(Boolean).join(", ");
+  const industryLabel = INDUSTRIES.find((i) => i.value === industry)?.label || "Enterprise";
+  const selectedLangLabel = LANGUAGE_OPTIONS.find((l) => l.code === defaultLanguage)?.label || "English";
+  const effectiveLightLogo =
+    logos.logoHorizontalLight || logos.logoVerticalLight || fallbackAvatarUrl || undefined;
+  const effectiveDarkLogo =
+    logos.logoHorizontalDark || logos.logoVerticalDark || effectiveLightLogo;
+  const uploadedLogoCount = Object.values(logos).filter(Boolean).length;
+
+  const activeDayShorts = WORKING_DAY_ITEMS.filter((d) => workingDays[d.key]).map((d) => d.short);
+  const workingDaysSummary =
+    activeDayShorts.length === 5 &&
+    workingDays.monday &&
+    workingDays.tuesday &&
+    workingDays.wednesday &&
+    workingDays.thursday &&
+    workingDays.friday
+      ? "Mon–Fri (5d)"
+      : activeDayShorts.length === 6 && !workingDays.sunday
+        ? "Mon–Sat (6d)"
+        : `${activeDayShorts.length} working days`;
+
+  const liveFormattedDate = formatDateWithPattern(sampleDate, dateFormat, timezone);
+  const liveFormattedTime = formatTimeWithPattern(sampleDate, timeFormat, timezone);
+  const liveFormattedAmount = formatAmountWithConfig(125000, {
+    defaultCurrency: selectedCurrencyMeta.code,
+    symbol: selectedCurrencyMeta.symbol,
+    currencyName: selectedCurrencyMeta.name,
+    decimalPlaces: 2,
+    symbolPosition,
+    decimalSeparator: ".",
+    thousandsSeparator: ",",
+    showDecimals: true,
+    addSpace: false,
+  });
+
+  const footerBar = !loading ? (
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <Info className="size-3.5 shrink-0" />
+        <span>All branding, regional, and workspace settings sync directly to Workspace Settings.</span>
+      </div>
+      <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => router.push("/onboarding/personal-profile")}
+          className="min-h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 px-4 text-sm font-medium gap-1"
+          data-testid="company-profile-back-btn"
+        >
+          <ChevronLeft className="size-4" />
+          Back
+        </Button>
+        <Button
+          type="button"
+          onClick={() => handleSubmit()}
+          disabled={saving}
+          className="min-h-10 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 px-5 text-sm font-semibold gap-1.5 shadow-2xs"
+          data-testid="company-profile-continue-btn"
+        >
+          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+          Save &amp; Continue
+          <ChevronRight className="size-4" />
+        </Button>
+      </div>
+    </div>
+  ) : undefined;
+
   return (
-    <OnboardingShell activeStep="company" tenantName={companyName} adminEmail={adminEmail}>
+    <OnboardingShell
+      activeStep="company"
+      tenantName={companyName}
+      tenantLogoUrl={effectiveLightLogo}
+      adminEmail={adminEmail}
+      stepCaption="Company Profile"
+      footer={footerBar}
+    >
       {loading ? (
         <div className="py-24 flex flex-col items-center justify-center gap-3">
-          <Loader2 className="size-7 animate-spin text-primary" />
-          <p className="text-sm font-medium text-muted-foreground">Loading company setup...</p>
+          <Loader2 className="size-6 animate-spin text-zinc-900 dark:text-white" />
+          <p className="text-sm text-zinc-500">Loading company profile…</p>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6" data-testid="onboarding-company-profile-page">
-          <div className="space-y-1.5">
-            <Badge variant="soft" className="text-xs font-semibold">
-              Step 2 of 4 &bull; Company Registration
-            </Badge>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              Configure Your Company Profile
-            </h1>
-            <p className="text-sm sm:text-base text-muted-foreground">
-              Your company identity, brand logo, and registered address power payslips, invoices, and compliance filings.
-            </p>
-          </div>
+        <form
+          onSubmit={handleSubmit}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start"
+          data-testid="onboarding-company-profile-page"
+        >
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-7 space-y-6"
+          >
+            <div className="space-y-1">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                Set Up Your Company Profile
+              </h1>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                Displayed across payslips, offer letters, and employee portals. Update anytime in Settings.
+              </p>
+            </div>
 
-          {/* Section 1: Company Information & Logo */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="border-b border-border/60 pb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                  <Building2 className="size-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-base">Company Information</CardTitle>
-                  <CardDescription className="text-xs">Official organization name, logo, category, and size.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-6 space-y-5">
-              {/* Company Logo Uploader with Preview, Replace, Remove */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-5 border-b border-border/60">
-                <div className="relative h-20 w-36 rounded-xl border border-dashed border-border bg-muted/30 flex items-center justify-center overflow-hidden shrink-0 p-2">
-                  {logoUrl ? (
-                    <img src={logoUrl} alt="Company Logo" className="max-h-full max-w-full object-contain" />
-                  ) : (
-                    <div className="flex flex-col items-center gap-1 text-muted-foreground">
-                      <Building2 className="size-6 opacity-60" />
-                      <span className="text-[10px] font-medium">No Logo</span>
-                    </div>
-                  )}
-                  {uploadingLogo && (
-                    <div className="absolute inset-0 bg-background/75 flex items-center justify-center">
-                      <Loader2 className="size-5 animate-spin text-primary" />
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-2 flex-1">
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">Company Logo</p>
-                    <p className="text-xs text-muted-foreground">
-                      Displayed across your sidebar, login screen, payslips, and offer letters (PNG, SVG, JPG, WEBP, max 2 MB).
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      ref={logoInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                      onChange={handleLogoSelected}
-                      className="hidden"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={uploadingLogo}
-                      onClick={() => logoInputRef.current?.click()}
-                      className="gap-1.5 min-h-9"
-                      data-testid="company-logo-upload-btn"
-                    >
-                      <ImagePlus className="size-3.5" />
-                      {logoUrl ? "Replace Logo" : "Upload Logo"}
-                    </Button>
-                    {logoUrl && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={uploadingLogo}
-                        onClick={() => {
-                          setLogoUrl("");
-                          toast.info("Logo removed.");
-                        }}
-                        className="gap-1.5 min-h-9 text-destructive hover:text-destructive"
-                        data-testid="company-logo-remove-btn"
-                      >
-                        <Trash2 className="size-3.5" />
-                        Remove
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
+            {/* 1. LIGHT & DARK MODE · HORIZONTAL & VERTICAL LOGOS + AUTO-CROP */}
+            <CompanyLogoUploadMatrix logos={logos} onChange={setLogos} />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 2. COMPANY CORE IDENTITY */}
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-company-name" className="text-sm font-semibold">
-                    Official Company Name <span className="text-destructive">*</span>
+                  <Label htmlFor="cp-company-name" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Official company name <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     id="cp-company-name"
                     value={companyName}
-                    onChange={(e) => {
-                      setCompanyName(e.target.value);
-                      if (!legalName || legalName === companyName) setLegalName(e.target.value);
-                      setErrors((p) => ({ ...p, companyName: "" }));
-                    }}
-                    placeholder="e.g. Acme Global Technologies Pvt Ltd"
-                    className="min-h-11 text-base"
+                    onChange={(e) => handleCompanyNameChange(e.target.value)}
+                    placeholder="e.g. Nova Horizon Technologies"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
                   {errors.companyName && <p className="text-xs text-destructive">{errors.companyName}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-website" className="text-sm font-semibold">
-                    Company Website <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                  <Label htmlFor="cp-website" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Company website <span className="font-normal text-zinc-400">(Optional)</span>
                   </Label>
-                  <div className="relative">
-                    <Globe className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <Input
-                      id="cp-website"
-                      value={website}
-                      onChange={(e) => setWebsite(e.target.value)}
-                      placeholder="https://www.company.com"
-                      className="min-h-11 pl-9 text-base"
-                    />
-                  </div>
+                  <Input
+                    id="cp-website"
+                    type="url"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    placeholder="https://company.com"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <Label className="text-sm font-semibold">
-                    Industry / Business Category <span className="text-destructive">*</span>
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Industry / category <span className="text-red-500">*</span>
                   </Label>
                   <SearchableCombobox
+                    options={INDUSTRIES.map((i) => ({ value: i.value, label: i.label }))}
                     value={industry}
-                    onValueChange={(v) => setIndustry(v)}
-                    options={INDUSTRIES.map((ind) => ({
-                      value: ind.value,
-                      label: ind.label,
-                    }))}
+                    onValueChange={setIndustry}
                     placeholder="Select industry"
-                    searchPlaceholder="Search industries..."
+                    searchPlaceholder="Search industries…"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-sm font-semibold">Company Type</Label>
-                    <Select value={companyType} onValueChange={setCompanyType}>
-                      <SelectTrigger className="min-h-11">
-                        <SelectValue placeholder="Select type" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {COMPANY_TYPES.map((t) => (
-                          <SelectItem key={t.value} value={t.value}>
-                            {t.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-sm font-semibold">Team Size</Label>
-                    <Select value={companySize} onValueChange={setCompanySize}>
-                      <SelectTrigger className="min-h-11">
-                        <SelectValue placeholder="Select size" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {COMPANY_SIZES.map((s) => (
-                          <SelectItem key={s.value} value={s.value}>
-                            {s.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Section 2: Contact Information */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="border-b border-border/60 pb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                  <Phone className="size-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-base">Contact Information</CardTitle>
-                  <CardDescription className="text-xs">Official communication lines for employees and billing.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-phone" className="text-sm font-semibold">
-                    Company Phone Number <span className="text-destructive">*</span>
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Company type
+                  </Label>
+                  <Select value={companyType} onValueChange={setCompanyType}>
+                    <SelectTrigger className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COMPANY_TYPES.map((t) => (
+                        <SelectItem key={t.value} value={t.value}>
+                          {t.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. REGIONAL, CURRENCY, DATE & TIME FORMAT (from /tenant/settings System & Currency) */}
+            <div
+              className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-4"
+              data-testid="company-regional-locale-section"
+            >
+              <div>
+                <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  Currency, date &amp; time format <span className="text-red-500">*</span>
+                </p>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                  Applied across payroll, attendance logs, invoices, and calendar schedules.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Default currency <span className="text-red-500">*</span>
+                  </Label>
+                  <SearchableCombobox
+                    options={CURRENCIES.map((c) => ({
+                      value: c.code,
+                      label: `${c.code} (${c.symbol}) — ${c.name}`,
+                    }))}
+                    value={currency}
+                    onValueChange={setCurrency}
+                    placeholder="Select currency"
+                    searchPlaceholder="Search currencies…"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Workspace timezone <span className="text-red-500">*</span>
+                  </Label>
+                  <SearchableCombobox
+                    options={TIMEZONES.map((tz) => ({ value: tz.value, label: tz.label }))}
+                    value={timezone}
+                    onValueChange={setTimezone}
+                    placeholder="Select timezone"
+                    searchPlaceholder="Search timezones…"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Default language <span className="text-red-500">*</span>
+                  </Label>
+                  <Select value={defaultLanguage} onValueChange={setDefaultLanguage}>
+                    <SelectTrigger className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-64">
+                      {LANGUAGE_OPTIONS.map((lang) => (
+                        <SelectItem key={lang.code} value={lang.code}>
+                          {lang.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Currency symbol placement
+                  </Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSymbolPosition("prefix")}
+                      className={cn(
+                        "h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer",
+                        symbolPosition === "prefix"
+                          ? "border-zinc-900 dark:border-white bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"
+                          : "border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50"
+                      )}
+                      data-testid="currency-pos-prefix"
+                    >
+                      {selectedCurrencyMeta.symbol}1,000
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSymbolPosition("suffix")}
+                      className={cn(
+                        "h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer",
+                        symbolPosition === "suffix"
+                          ? "border-zinc-900 dark:border-white bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"
+                          : "border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50"
+                      )}
+                      data-testid="currency-pos-suffix"
+                    >
+                      1,000{selectedCurrencyMeta.symbol}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Date Format Pills (Reference 1 pill-row styling) */}
+              <div className="space-y-2">
+                <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Date format <span className="text-red-500">*</span>
+                </Label>
+                <div className="flex flex-wrap gap-2" data-testid="date-format-pills">
+                  {DATE_FORMAT_OPTIONS.map((df) => {
+                    const active = dateFormat === df.value;
+                    return (
+                      <motion.button
+                        key={df.value}
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        onClick={() => setDateFormat(df.value)}
+                        className={cn(
+                          "rounded-full border px-3.5 py-1.5 text-xs transition-all cursor-pointer inline-flex items-center gap-1.5",
+                          active
+                            ? "border-zinc-900/20 dark:border-white/25 bg-zinc-200/85 dark:bg-zinc-800 text-zinc-950 dark:text-white font-semibold"
+                            : "border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-900 font-medium"
+                        )}
+                        data-testid={`date-format-${df.value}`}
+                      >
+                        <span>{df.label}</span>
+                        <span className="text-[11px] opacity-65">{df.example}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Time Format Radio Cards */}
+              <div className="space-y-2">
+                <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Time format <span className="text-red-500">*</span>
+                </Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-testid="time-format-radios">
+                  {TIME_FORMAT_OPTIONS.map((tf) => {
+                    const selected = timeFormat === tf.value;
+                    return (
+                      <button
+                        key={tf.value}
+                        type="button"
+                        onClick={() => setTimeFormat(tf.value as "12h" | "24h")}
+                        className={cn(
+                          "rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer flex items-center gap-2.5",
+                          selected
+                            ? "border-zinc-900 dark:border-white bg-zinc-50/75 dark:bg-zinc-900 ring-1 ring-zinc-900/10 dark:ring-white/15"
+                            : "border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 hover:border-zinc-300 dark:hover:border-zinc-700"
+                        )}
+                        data-testid={`time-format-${tf.value}`}
+                      >
+                        <span
+                          className={cn(
+                            "size-4 rounded-full border flex items-center justify-center shrink-0 transition-colors",
+                            selected
+                              ? "border-[4.5px] border-zinc-900 dark:border-white bg-white dark:bg-zinc-950"
+                              : "border-zinc-300 dark:border-zinc-600"
+                          )}
+                        />
+                        <span className="text-xs font-semibold text-zinc-950 dark:text-white">
+                          {tf.label}
+                        </span>
+                        <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {tf.example}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Live Locale Preview Strip */}
+              <div
+                className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-zinc-900/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                data-testid="live-locale-preview-strip"
+              >
+                <span className="inline-flex items-center gap-1.5 text-zinc-500 dark:text-zinc-400 font-medium">
+                  <CalendarClock className="size-3.5 shrink-0" />
+                  Live workspace preview
+                </span>
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {liveFormattedDate} · {liveFormattedTime} · {liveFormattedAmount}
+                </span>
+              </div>
+            </div>
+
+            {/* 4. MANDATORY WORKSPACE SETTINGS (Working Days, Legal Entity, Brand Title, Email From & Footer) */}
+            <div
+              className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-4"
+              data-testid="company-mandatory-settings-section"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Official working days <span className="text-red-500">*</span>
+                  </Label>
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    {workingDaysSummary}
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1.5" data-testid="working-days-selector">
+                  {WORKING_DAY_ITEMS.map((day) => {
+                    const active = Boolean(workingDays[day.key]);
+                    return (
+                      <button
+                        key={day.key}
+                        type="button"
+                        onClick={() => toggleWorkingDay(day.key)}
+                        aria-pressed={active}
+                        className={cn(
+                          "h-10 rounded-xl border text-xs font-semibold transition-all cursor-pointer",
+                          active
+                            ? "border-zinc-900 dark:border-white bg-zinc-900 text-white dark:bg-white dark:text-zinc-950"
+                            : "border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/40 text-zinc-500 dark:text-zinc-400 hover:border-zinc-300"
+                        )}
+                        data-testid={`working-day-${day.key}`}
+                      >
+                        {day.short}
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.workingDays && <p className="text-xs text-destructive">{errors.workingDays}</p>}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="cp-legal-name" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Legal entity name <span className="text-red-500">*</span>
                   </Label>
                   <Input
-                    id="cp-phone"
-                    type="tel"
-                    value={phone}
+                    id="cp-legal-name"
+                    value={legalName}
                     onChange={(e) => {
-                      setPhone(e.target.value);
-                      setErrors((p) => ({ ...p, phone: "" }));
+                      setLegalNameTouched(true);
+                      setLegalName(e.target.value);
+                      setErrors((p) => ({ ...p, legalName: "" }));
                     }}
-                    placeholder="+91 98765 43210"
-                    className="min-h-11 text-base"
+                    placeholder="e.g. Nova Horizon Technologies Pvt Ltd"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
-                  {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
+                  {errors.legalName && <p className="text-xs text-destructive">{errors.legalName}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-email" className="text-sm font-semibold">
-                    Official Company Email <span className="text-destructive">*</span>
+                  <Label htmlFor="cp-title-text" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Workspace title text <span className="text-red-500">*</span>
                   </Label>
                   <Input
-                    id="cp-email"
-                    type="email"
-                    value={email}
+                    id="cp-title-text"
+                    value={titleText}
                     onChange={(e) => {
-                      setEmail(e.target.value);
-                      setErrors((p) => ({ ...p, email: "" }));
+                      setTitleTouched(true);
+                      setTitleText(e.target.value);
+                      setErrors((p) => ({ ...p, titleText: "" }));
                     }}
-                    placeholder="hr@company.com"
-                    className="min-h-11 text-base"
+                    placeholder="Shown in browser tab & document headers"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
-                  {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
+                  {errors.titleText && <p className="text-xs text-destructive">{errors.titleText}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-alt-phone" className="text-sm font-semibold">
-                    Alternate Contact Number <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                  <Label htmlFor="cp-email-from-name" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    System email &ldquo;From&rdquo; name <span className="text-red-500">*</span>
                   </Label>
                   <Input
-                    id="cp-alt-phone"
-                    type="tel"
-                    value={alternatePhone}
-                    onChange={(e) => setAlternatePhone(e.target.value)}
-                    placeholder="+91 422 200 1234"
-                    className="min-h-11 text-base"
+                    id="cp-email-from-name"
+                    value={emailFromName}
+                    onChange={(e) => {
+                      setEmailFromTouched(true);
+                      setEmailFromName(e.target.value);
+                      setErrors((p) => ({ ...p, emailFromName: "" }));
+                    }}
+                    placeholder="e.g. Nova Horizon HR Team"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                    required
                   />
+                  {errors.emailFromName && <p className="text-xs text-destructive">{errors.emailFromName}</p>}
                 </div>
-              </div>
-            </CardContent>
-          </Card>
 
-          {/* Section 3: Registered Business Address */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="border-b border-border/60 pb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                  <MapPin className="size-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-base">Registered Business Address</CardTitle>
-                  <CardDescription className="text-xs">Used on statutory documents, tax invoices, and your primary HQ branch.</CardDescription>
+                <div className="space-y-1.5">
+                  <Label htmlFor="cp-footer-text" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Workspace &amp; payslip footer <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="cp-footer-text"
+                    value={footerText}
+                    onChange={(e) => {
+                      setFooterTouched(true);
+                      setFooterText(e.target.value);
+                      setErrors((p) => ({ ...p, footerText: "" }));
+                    }}
+                    placeholder="© 2026 Company Name. All rights reserved."
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                    required
+                  />
+                  {errors.footerText && <p className="text-xs text-destructive">{errors.footerText}</p>}
                 </div>
               </div>
-            </CardHeader>
-            <CardContent className="p-6 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="cp-addr1" className="text-sm font-semibold">
-                    Address Line 1 <span className="text-destructive">*</span>
+            </div>
+
+            {/* 5. COMPANY CONTACT */}
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="cp-phone" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Company phone <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="cp-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setErrors((p) => ({ ...p, phone: "" }));
+                  }}
+                  placeholder="+91 44 2345 6789"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  required
+                />
+                {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="cp-email" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Official company email <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="cp-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setErrors((p) => ({ ...p, email: "" }));
+                  }}
+                  placeholder="hello@company.com"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  required
+                />
+                {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
+              </div>
+            </div>
+
+            {/* 6. REGISTERED BUSINESS ADDRESS */}
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-4">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                Registered business address
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="cp-addr1" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Address line 1 <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     id="cp-addr1"
@@ -538,47 +879,42 @@ export default function CompanyProfileOnboardingPage() {
                       setAddressLine1(e.target.value);
                       setErrors((p) => ({ ...p, addressLine1: "" }));
                     }}
-                    placeholder="Building, Street Name, Floor"
-                    className="min-h-11 text-base"
+                    placeholder="Building, street name, business park"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
                   {errors.addressLine1 && <p className="text-xs text-destructive">{errors.addressLine1}</p>}
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="cp-addr2" className="text-sm font-semibold">
-                    Address Line 2 <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="cp-addr2" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Address line 2 <span className="font-normal text-zinc-400">(Optional)</span>
                   </Label>
                   <Input
                     id="cp-addr2"
                     value={addressLine2}
                     onChange={(e) => setAddressLine2(e.target.value)}
-                    placeholder="Business Park, Landmark, Area"
-                    className="min-h-11 text-base"
+                    placeholder="Floor, suite, landmark"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                   />
                 </div>
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="space-y-1.5">
-                  <Label className="text-sm font-semibold">
-                    Country <span className="text-destructive">*</span>
+                  <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Country <span className="text-red-500">*</span>
                   </Label>
                   <SearchableCombobox
+                    options={COUNTRIES.map((c) => ({ value: c.name, label: c.name, sublabel: c.code }))}
                     value={country}
-                    onValueChange={(v) => setCountry(v)}
-                    options={COUNTRIES.map((c) => ({
-                      value: c.name,
-                      label: `${c.name} (${c.code})`,
-                    }))}
+                    onValueChange={setCountry}
                     placeholder="Select country"
-                    searchPlaceholder="Search country..."
+                    searchPlaceholder="Search countries…"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-state" className="text-sm font-semibold">
-                    State / Province <span className="text-destructive">*</span>
+                  <Label htmlFor="cp-state" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    State / province <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     id="cp-state"
@@ -588,15 +924,15 @@ export default function CompanyProfileOnboardingPage() {
                       setErrors((p) => ({ ...p, state: "" }));
                     }}
                     placeholder="e.g. Tamil Nadu"
-                    className="min-h-11 text-base"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
                   {errors.state && <p className="text-xs text-destructive">{errors.state}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-city" className="text-sm font-semibold">
-                    City <span className="text-destructive">*</span>
+                  <Label htmlFor="cp-city" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    City <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     id="cp-city"
@@ -605,16 +941,16 @@ export default function CompanyProfileOnboardingPage() {
                       setCity(e.target.value);
                       setErrors((p) => ({ ...p, city: "" }));
                     }}
-                    placeholder="e.g. Coimbatore"
-                    className="min-h-11 text-base"
+                    placeholder="e.g. Chennai"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
                   {errors.city && <p className="text-xs text-destructive">{errors.city}</p>}
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-pincode" className="text-sm font-semibold">
-                    Pincode / ZIP Code <span className="text-destructive">*</span>
+                  <Label htmlFor="cp-pincode" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Pincode / ZIP <span className="text-red-500">*</span>
                   </Label>
                   <Input
                     id="cp-pincode"
@@ -623,125 +959,95 @@ export default function CompanyProfileOnboardingPage() {
                       setPincode(e.target.value);
                       setErrors((p) => ({ ...p, pincode: "" }));
                     }}
-                    placeholder="e.g. 641001"
-                    className="min-h-11 text-base"
+                    placeholder="600113"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
                     required
                   />
                   {errors.pincode && <p className="text-xs text-destructive">{errors.pincode}</p>}
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
 
-          {/* Section 4: Additional Business & Regional Info */}
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="border-b border-border/60 pb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
-                  <Receipt className="size-4" />
-                </span>
-                <div>
-                  <CardTitle className="text-base">Statutory, Tax & Regional Preferences</CardTitle>
-                  <CardDescription className="text-xs">Optional tax registration IDs plus workspace currency & timezone.</CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            {/* 7. STATUTORY & TAX IDS (Optional) */}
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-3">
+              <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                Tax &amp; statutory IDs <span className="font-normal text-zinc-400">(Optional — can be added later)</span>
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-gstin" className="text-sm font-semibold">
-                    GSTIN / Tax ID <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                  <Label htmlFor="cp-gstin" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    GSTIN / VAT ID
                   </Label>
                   <Input
                     id="cp-gstin"
                     value={gstin}
                     onChange={(e) => setGstin(e.target.value.toUpperCase())}
                     placeholder="33AABCU9603R1ZM"
-                    className="min-h-11 font-mono uppercase text-sm"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 font-mono text-xs uppercase"
                   />
                 </div>
-
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-pan" className="text-sm font-semibold">
-                    PAN <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                  <Label htmlFor="cp-pan" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    PAN / Tax ID
                   </Label>
                   <Input
                     id="cp-pan"
                     value={pan}
                     onChange={(e) => setPan(e.target.value.toUpperCase())}
                     placeholder="AABCU9603R"
-                    className="min-h-11 font-mono uppercase text-sm"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 font-mono text-xs uppercase"
                   />
                 </div>
-
                 <div className="space-y-1.5">
-                  <Label htmlFor="cp-cin" className="text-sm font-semibold">
-                    CIN / Reg. No <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
+                  <Label htmlFor="cp-cin" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    CIN / Reg. No
                   </Label>
                   <Input
                     id="cp-cin"
                     value={cin}
                     onChange={(e) => setCin(e.target.value.toUpperCase())}
-                    placeholder="U72900TN2024PTC..."
-                    className="min-h-11 font-mono uppercase text-sm"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-sm font-semibold">Currency</Label>
-                  <SearchableCombobox
-                    value={currency}
-                    onValueChange={(v) => setCurrency(v)}
-                    options={CURRENCIES.map((c) => ({
-                      value: c.code,
-                      label: `${c.symbol} ${c.code} — ${c.name}`,
-                    }))}
-                    placeholder="Currency"
-                    searchPlaceholder="Search currency..."
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-sm font-semibold">Timezone</Label>
-                  <SearchableCombobox
-                    value={timezone}
-                    onValueChange={(v) => setTimezone(v)}
-                    options={TIMEZONES.map((tz) => ({
-                      value: tz.value,
-                      label: tz.label,
-                    }))}
-                    placeholder="Timezone"
-                    searchPlaceholder="Search timezone..."
+                    placeholder="U72900TN2026PTC"
+                    className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 font-mono text-xs uppercase"
                   />
                 </div>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </motion.div>
 
-          {/* Bottom Navigation Bar */}
-          <div className="flex flex-col-reverse sm:flex-row items-center justify-between gap-3 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push("/onboarding/personal-profile")}
-              disabled={saving}
-              className="w-full sm:w-auto min-h-11 px-5 gap-2"
-              data-testid="company-profile-back-btn"
-            >
-              <ArrowLeft className="size-4" />
-              Back to Personal Profile
-            </Button>
-
-            <Button
-              type="submit"
-              disabled={saving}
-              className="w-full sm:w-auto min-h-11 px-7 font-semibold gap-2"
-              data-testid="company-profile-continue-btn"
-            >
-              {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-              Save & Initialize Workspace
-              <ArrowRight className="size-4" />
-            </Button>
+          {/* STICKY RIGHT LIVE PREVIEW CARD WITH LIGHT/DARK LOGO SWITCHER */}
+          <div className="lg:col-span-5 lg:sticky lg:top-8">
+            <LivePreviewCard
+              mode="company"
+              allowThemePreviewToggle
+              title={companyName.trim() || "Your Company Name"}
+              subtitle={`${industryLabel} · ${selectedCurrencyMeta.code} (${selectedCurrencyMeta.symbol})`}
+              imageUrl={effectiveLightLogo}
+              darkImageUrl={effectiveDarkLogo}
+              verticalImageUrl={logos.logoVerticalLight || undefined}
+              verticalDarkImageUrl={logos.logoVerticalDark || undefined}
+              fallbackInitials={(companyName || "CO").slice(0, 2).toUpperCase()}
+              details={[
+                { icon: "phone", text: phone },
+                { icon: "email", text: email },
+                { icon: "location", text: locationSummary || "Enter city, state & country" },
+                ...(website ? [{ icon: "globe" as const, text: website }] : []),
+              ]}
+              primarySectionLabel="Locale & Schedule"
+              primaryPills={[
+                `${selectedCurrencyMeta.code} (${selectedCurrencyMeta.symbol})`,
+                dateFormat,
+                timeFormat === "12h" ? "12-Hour" : "24-Hour",
+                workingDaysSummary,
+                selectedLangLabel,
+              ]}
+              secondarySectionLabel="Brand & Compliance"
+              secondaryPills={[
+                uploadedLogoCount > 0 ? `${uploadedLogoCount}/4 logos uploaded` : "Default branding",
+                timezone.split("/").pop()?.replace(/_/g, " ") || timezone,
+                ...(gstin ? [`GSTIN ${gstin.slice(0, 8)}…`] : []),
+              ]}
+            />
           </div>
         </form>
       )}

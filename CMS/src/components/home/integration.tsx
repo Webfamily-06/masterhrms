@@ -7,9 +7,9 @@ import Link from 'next/link';
 
 const Integration = () => {
   return (
-    <section className="relative pt-20 md:pt-25 lg:pt-39">
+    <section className="relative py-24 lg:py-32">
       <div className="main-container relative overflow-hidden">
-        <div className="space-y-12">
+        <div className="space-y-14">
           <div className="space-y-6 text-center">
             <RevealAnimation delay={0.1}>
               <BadgePrimary>Integrations Ecosystem</BadgePrimary>
@@ -40,18 +40,18 @@ const Integration = () => {
           </div>
 
           <RevealAnimation delay={0.45}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
               {HRMS_INTEGRATIONS.slice(0, 8).map((item) => (
                 <div
                   key={item.name}
-                  className="border-stroke-1 flex flex-col justify-between rounded-[20px] border bg-white p-6 transition-all duration-300 hover:border-secondary/30"
+                  className="border-stroke-1 flex flex-col justify-between rounded-2xl border bg-white p-6 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-secondary/35"
                 >
-                  <div className="space-y-2">
-                    <span className="text-tagline-3 text-primary-600 inline-block rounded-full bg-primary-50 px-3 py-1 font-medium">
+                  <div className="space-y-2.5">
+                    <span className="border-stroke-1 text-tagline-3 inline-block rounded-full border bg-[#FAFBFD] px-3 py-1 font-medium text-slate-700">
                       {item.category}
                     </span>
-                    <h3 className="text-heading-6 text-secondary pt-1">{item.name}</h3>
-                    <p className="text-tagline-2 text-background-14/60">{item.description}</p>
+                    <h3 className="pt-1 text-slate-950">{item.name}</h3>
+                    <p className="text-sm leading-relaxed text-slate-600">{item.description}</p>
                   </div>
                 </div>
               ))}

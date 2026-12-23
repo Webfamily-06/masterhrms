@@ -170,9 +170,10 @@ body {
   display: block !important;
   visibility: visible !important;
   opacity: 1 !important;
-  font-family: var(--font-public-sans), var(--font-inter), "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-weight: 500;
-  -webkit-font-smoothing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
@@ -207,7 +208,7 @@ textarea,
 }
 
 @theme inline {
-  --font-sans: var(--font-public-sans), var(--font-inter), "Public Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -1180,7 +1181,7 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
   }
 
   .content {
-    padding: 16px 20px !important;
+    padding: 28px 32px !important;
     width: 100% !important;
     max-width: 100% !important;
     min-width: 0 !important;
@@ -1188,9 +1189,9 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
     box-sizing: border-box !important;
   }
 
-  /* Compact edge-to-edge padding for Super Admin console (zero excessive whitespace) */
+  /* Generous single-grid breathing room for Super Admin console */
   .super-shell .content {
-    padding: 16px 20px !important;
+    padding: 28px 32px !important;
   }
 
   /* Controls visibility on desktop */
@@ -1905,7 +1906,7 @@ html:not(.dark) .sidebar .sidebar-logo img.dark\:block.hidden,
 
 
 :root {
-  --font-sans: 'Public Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
   --font-family-primary: var(--font-sans) !important;
   --default-font-family: var(--font-sans) !important;

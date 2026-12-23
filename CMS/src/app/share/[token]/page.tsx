@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { API_BASE } from "@/lib/api";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { toast } from "sonner";
 import {
   Download,
@@ -147,6 +148,26 @@ export default function PublicSharePage({
     }
   };
 
+  if (!loading && error) {
+    return (
+      <CompassOtterErrorShell
+        code="404"
+        testId="share-invalid-token"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Share link unavailable"
+        subcopy={
+          error ||
+          "The owner may have revoked access or this time-limited share link has expired."
+        }
+        primaryLabel="Take me home"
+        primaryHref="/"
+      />
+    );
+  }
+
   return (
     <div
       style={{ fontFamily: SYSTEM_FONT_STACK }}
@@ -170,22 +191,6 @@ export default function PublicSharePage({
           <div className="text-center space-y-3">
             <Loader2 className="size-8 animate-spin text-blue-600 mx-auto" />
             <p className="text-xs text-slate-500">Accessing secure file link...</p>
-          </div>
-        ) : error ? (
-          /* Error / Expired State */
-          <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center shadow-lg space-y-4">
-            <div className="size-14 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 mx-auto flex items-center justify-center">
-              <AlertTriangle className="size-7" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Link Unavailable or Expired
-              </h2>
-              <p className="text-xs text-slate-500 mt-1.5">{error}</p>
-            </div>
-            <p className="text-[11px] text-slate-400">
-              The owner may have revoked access or the time-limited link has passed its expiration date.
-            </p>
           </div>
         ) : requiresPassword ? (
           /* Password Prompt State */

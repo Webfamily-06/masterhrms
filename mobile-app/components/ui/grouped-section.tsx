@@ -14,7 +14,7 @@ import {
   type ListViewMode,
   ViewModeToggle,
 } from '@/components/ui/liquid-glass';
-import { SpringPressable } from '@/components/ui/motion-primitives';
+import { IOS26_MOTION, SpringPressable } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { Radius } from '@/theme/tokens';
 import { APP_SYMBOLS, AppSymbol, type AppSymbolName } from './app-symbol';
@@ -101,9 +101,9 @@ export function GroupedSection({
     morphOpacity.set(0.76);
     morphScale.set(0.984);
     morphY.set(6);
-    morphOpacity.set(withTiming(1, { duration: 190, easing: Easing.out(Easing.cubic) }));
-    morphScale.set(withTiming(1, { duration: 210, easing: Easing.out(Easing.cubic) }));
-    morphY.set(withTiming(0, { duration: 210, easing: Easing.out(Easing.cubic) }));
+    morphOpacity.set(withTiming(1, { duration: IOS26_MOTION.attentionRevealDuration, easing: IOS26_MOTION.easeOutCurve }));
+    morphScale.set(withTiming(1, { duration: IOS26_MOTION.attentionRevealDuration, easing: IOS26_MOTION.easeOutCurve }));
+    morphY.set(withTiming(0, { duration: IOS26_MOTION.attentionRevealDuration, easing: IOS26_MOTION.easeOutCurve }));
   }, [isGrid, morphOpacity, morphScale, morphY, reducedMotion]);
 
   const morphStyle = useAnimatedStyle(() => ({
@@ -442,10 +442,10 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
   },
   row: {
-    minHeight: 52,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 6,
+    minHeight: 56,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    gap: 8,
     justifyContent: 'center',
   },
   structuredRow: {

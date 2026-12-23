@@ -1,6 +1,6 @@
 'use client';
 
-import contactMapImg from '@/public/images/opai-img-21.png';
+import contactMapImg from '@/public/images/product/enterprise-auth-portal.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import ContactForm from '@/src/components/contact/contact-form';
@@ -68,9 +68,9 @@ const ContactUs = () => {
           <RevealAnimation
             delay={0.1}
             asChild={false}
-            className="group relative w-full rounded-2xl bg-[url('/images/opai-img-138.jpg')] bg-cover bg-center bg-no-repeat p-5 md:p-8"
+            className="group relative w-full rounded-2xl border border-slate-200 bg-slate-50 p-5 md:p-8"
           >
-            <div className="relative z-20 space-y-10 rounded-xl bg-white/75 p-5 backdrop-blur-[30px] md:space-y-14 md:p-8">
+            <div className="relative z-20 space-y-10 rounded-xl border border-slate-200 bg-white p-5 md:space-y-14 md:p-8">
               <div className="flex flex-col items-stretch justify-center gap-x-12 gap-y-10 lg:flex-row">
                 <ContactForm mode="contact" />
 
@@ -78,13 +78,13 @@ const ContactUs = () => {
                   <RevealAnimation
                     asChild={false}
                     delay={0.2}
-                    className="h-[340px] w-full rounded-[14px] ring-8 ring-white/70"
+                    className="h-[340px] w-full overflow-hidden rounded-[14px] border border-slate-200 bg-slate-50"
                   >
                     <figure className="relative size-full overflow-hidden rounded-lg">
                       <Image
                         src={contactMapImg}
-                        alt="MasterHRMS India Headquarters"
-                        className="size-full object-cover"
+                        alt="MasterHRMS Enterprise Workspace Portal"
+                        className="size-full object-cover object-top"
                         fill
                         sizes="(max-width: 1024px) 100vw, 45vw"
                       />

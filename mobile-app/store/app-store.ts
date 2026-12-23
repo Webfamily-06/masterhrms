@@ -268,7 +268,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   systemStatus: null,
   isLocked: false,
   biometricEnabled: true,
-  themeMode: 'system',
+  themeMode: 'light',
   isOnline: true,
   mfaPending: null,
   pendingDeepLink: null,
@@ -343,7 +343,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           },
           biometricEnabled: bioRaw !== 'false',
           isLocked: false,
-          themeMode: (themeRaw as ThemeMode) || 'system',
+          themeMode: (themeRaw as ThemeMode) || 'light',
           offlineQueue: [],
         });
         return;
@@ -379,7 +379,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         activeWorkspaceMode: resolvedWorkspaceMode,
         biometricEnabled,
         isLocked: hasSession && biometricEnabled,
-        themeMode: (themeRaw as ThemeMode) || 'system',
+        themeMode: (themeRaw as ThemeMode) || 'light',
         offlineQueue: Array.isArray(queue) ? queue : [],
       });
     } catch {

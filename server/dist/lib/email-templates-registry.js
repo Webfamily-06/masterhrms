@@ -121,7 +121,7 @@ exports.SAMPLE_VARS = {
     // Universal Email Design System Branding Variables
     tenant_logo_url: "",
     tenant_tagline: "Enterprise Workforce Solutions",
-    tenant_brand_color: "#1d4ed8",
+    tenant_brand_color: "#059669",
     platform_logo_url: "/logo.webp",
     platform_support_email: "support@masterhrms.com",
     platform_website: "https://masterhrms.com",

@@ -75,8 +75,8 @@ export default function CustomersPage() {
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {visibleCustomers.map((story) => {
               const media = CUSTOMER_MEDIA[story.company] || {
-                cover: '/images/ns-img-16.jpg',
-                avatar: '/images/ns-avatar-4.jpg',
+                cover: '/images/product/onboarding-company-setup.png',
+                avatar: '/images/product/mobile-core-tabs.png',
               };
               return (
               <div

@@ -44,8 +44,8 @@ const Footer = () => {
   }
   return (
     <footer className="footer bg-background-13 relative z-0 overflow-hidden">
-      <div className="main-container px-5">
-        <div className="grid grid-cols-12 justify-between gap-x-0 gap-y-14 pb-12 pt-28 lg:pt-39">
+      <div className="main-container">
+        <div className="grid grid-cols-12 justify-between gap-x-0 gap-y-14 pb-12 pt-24 lg:pt-32">
           <div className="col-span-12 xl:col-span-3">
             <RevealAnimation delay={0.1}>
               <div className="max-w-[306px]">

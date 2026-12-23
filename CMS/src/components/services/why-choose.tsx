@@ -1,7 +1,7 @@
-import avatarImgOne from '@/public/images/ns-avatar-11.jpg';
-import avatarImgTwo from '@/public/images/ns-avatar-12.jpg';
-import avatarImgThree from '@/public/images/ns-avatar-13.jpg';
-import featureImg from '@/public/images/opai-img-5.jpg';
+import avatarImgOne from '@/public/images/product/onboarding-company-setup.png';
+import avatarImgTwo from '@/public/images/product/mobile-core-tabs.png';
+import avatarImgThree from '@/public/images/product/enterprise-auth-portal.png';
+import featureImg from '@/public/images/product/mobile-ess-modules.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
@@ -19,24 +19,24 @@ const WhyChoose = () => {
         <RevealAnimation
           asChild={false}
           delay={0.2}
-          className="relative grid w-full grid-cols-1 gap-8 overflow-hidden rounded-2xl bg-[url('/images/opai-img-138.jpg')] bg-cover bg-center bg-no-repeat p-4 md:grid-cols-2 md:p-8 lg:grid-cols-4"
+          className="relative grid w-full grid-cols-1 gap-8 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-2 md:p-8 lg:grid-cols-4"
         >
-          <RevealAnimation delay={0.2} className="overflow-hidden rounded-xl">
-            <figure>
+          <RevealAnimation delay={0.2} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <figure className="h-full">
               <Image
                 src={avatarImgOne}
-                alt="MasterHRMS Payroll Specialist"
-                className="size-full object-cover"
+                alt="MasterHRMS Company Setup Workspace"
+                className="size-full object-cover object-top"
               />
             </figure>
           </RevealAnimation>
 
-          <RevealAnimation delay={0.3} className="overflow-hidden rounded-xl">
-            <figure>
+          <RevealAnimation delay={0.3} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <figure className="h-full">
               <Image
                 src={avatarImgTwo}
-                alt="MasterHRMS Implementation Lead"
-                className="size-full object-cover"
+                alt="MasterHRMS Mobile Core Workforce App"
+                className="size-full object-cover object-top"
               />
             </figure>
           </RevealAnimation>
@@ -44,7 +44,7 @@ const WhyChoose = () => {
           <RevealAnimation
             asChild={false}
             delay={0.4}
-            className="flex flex-col justify-end rounded-xl bg-white p-5"
+            className="flex flex-col justify-end rounded-xl border border-slate-200 bg-white p-6"
           >
             <TextReveal delay={0.2}>
               <h3 className="text-heading-5 text-secondary/90">
@@ -56,7 +56,7 @@ const WhyChoose = () => {
           <RevealAnimation
             asChild={false}
             delay={0.5}
-            className="flex flex-col justify-end rounded-xl bg-white p-5"
+            className="flex flex-col justify-end rounded-xl border border-slate-200 bg-white p-6"
           >
             <TextReveal delay={0.3}>
               <h3 className="text-heading-5 text-secondary/90">
@@ -68,7 +68,7 @@ const WhyChoose = () => {
           <RevealAnimation
             asChild={false}
             delay={0.2}
-            className="flex flex-col justify-end rounded-xl bg-white p-5"
+            className="flex flex-col justify-end rounded-xl border border-slate-200 bg-white p-6"
           >
             <TextReveal delay={0.4}>
               <h3 className="text-heading-5 text-secondary/90">
@@ -80,7 +80,7 @@ const WhyChoose = () => {
           <RevealAnimation
             asChild={false}
             delay={0.3}
-            className="flex flex-col justify-end rounded-xl bg-white p-5"
+            className="flex flex-col justify-end rounded-xl border border-slate-200 bg-white p-6"
           >
             <TextReveal delay={0.5}>
               <h3 className="text-heading-5 text-secondary/90">
@@ -89,22 +89,22 @@ const WhyChoose = () => {
             </TextReveal>
           </RevealAnimation>
 
-          <RevealAnimation delay={0.4} className="overflow-hidden rounded-xl">
-            <figure>
+          <RevealAnimation delay={0.4} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <figure className="h-full">
               <Image
                 src={featureImg}
-                alt="MasterHRMS Enterprise Onboarding"
-                className="size-full object-cover"
+                alt="MasterHRMS Mobile Employee Self-Service"
+                className="size-full object-cover object-top"
               />
             </figure>
           </RevealAnimation>
 
-          <RevealAnimation delay={0.5} className="overflow-hidden rounded-xl">
-            <figure>
+          <RevealAnimation delay={0.5} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <figure className="h-full">
               <Image
                 src={avatarImgThree}
-                alt="MasterHRMS Support Engineer"
-                className="size-full object-cover"
+                alt="MasterHRMS Enterprise Workspace Sign-in"
+                className="size-full object-cover object-top"
               />
             </figure>
           </RevealAnimation>

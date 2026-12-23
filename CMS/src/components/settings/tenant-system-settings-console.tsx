@@ -371,7 +371,7 @@ export function TenantSystemSettingsConsole({
     onSuccess: (_res, vars) => {
       toast.success("Settings saved and applied across workspace.");
       if (vars.section === "brand") {
-        applyBrandThemeToDom(vars.payload, system.defaultLanguage);
+        applyBrandThemeToDom(vars.payload, system.defaultLanguage, { forceTheme: true });
       }
       queryClient.invalidateQueries({ queryKey: ["tenant-system-settings"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-system-settings-public"] });
@@ -390,7 +390,7 @@ export function TenantSystemSettingsConsole({
       assetType,
       imageDataUrl,
     }: {
-      assetType: "logoDark" | "logoLight" | "favicon";
+      assetType: BrandAssetType;
       imageDataUrl: string;
     }) => {
       return await api.post("/workspace/system-settings/brand/upload", { assetType, imageDataUrl });
@@ -426,7 +426,7 @@ export function TenantSystemSettingsConsole({
 
   const handleBrandFileSelect = (
     file: File,
-    assetType: "logoDark" | "logoLight" | "favicon"
+    assetType: BrandAssetType
   ) => {
     if (!file) return;
     if (file.size > 4 * 1024 * 1024) {
@@ -566,7 +566,7 @@ export function TenantSystemSettingsConsole({
     const next = updater(brandRef.current);
     brandRef.current = next;
     setBrand(next);
-    applyBrandThemeToDom(next as any, system.defaultLanguage);
+    applyBrandThemeToDom(next as any, system.defaultLanguage, { forceTheme: true });
   };
 
   const selectedCountry = getCountryByCode(company.country);

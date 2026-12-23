@@ -40,7 +40,7 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        "flex flex-col gap-4 border-b border-border/70 pb-4 sm:flex-row sm:items-center sm:justify-between",
+        "flex flex-col gap-5 border-b border-border/70 pb-6 sm:flex-row sm:items-center sm:justify-between",
         className,
       )}
       {...props}
@@ -94,7 +94,7 @@ export function PageHeader({
                   })}
             </span>
           )}
-          <h1 className="text-2xl font-black tracking-tight text-foreground">
+          <h1 className="text-[28px] leading-[1.12] font-bold tracking-[-0.03em] text-foreground">
             {title}
           </h1>
           {badge && <div className="inline-flex items-center">{badge}</div>}
@@ -102,7 +102,7 @@ export function PageHeader({
 
         {/* Optional description */}
         {description && (
-          <p className="text-xs text-muted-foreground leading-relaxed max-w-3xl">
+          <p className="text-sm text-muted-foreground leading-relaxed max-w-3xl">
             {description}
           </p>
         )}

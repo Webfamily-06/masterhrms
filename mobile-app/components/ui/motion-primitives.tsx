@@ -90,8 +90,10 @@ export const useSharedTransitionStore = create<SharedTransitionState>((set, get)
 export const IOS26_MOTION = {
   pressDownDuration: 90,
   pressScale: 0.962,
-  enterDuration: 280,
-  exitDuration: 150,
+  enterDuration: 700,
+  attentionRevealDuration: 700,
+  easeOutCurve: Easing.bezier(0.16, 1, 0.3, 1),
+  exitDuration: 220,
   reducedDuration: 140,
   pressSpring: { damping: 16, stiffness: 380, mass: 0.75 },
   pillSpring: { damping: 20, stiffness: 310, mass: 0.8 },

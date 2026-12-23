@@ -3,30 +3,35 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { motion, useReducedMotion } from "motion/react";
 import { api } from "@/lib/api";
 import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { LivePreviewCard } from "@/components/onboarding/LivePreviewCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import {
-  ArrowRight,
-  Briefcase,
-  Camera,
+  CheckCircle2,
+  ChevronRight,
+  Info,
   Loader2,
-  Mail,
-  Phone,
-  ShieldCheck,
-  Trash2,
   User,
 } from "lucide-react";
+
+const ROLE_PRESETS = [
+  "Founder & CEO",
+  "Managing Director",
+  "HR Director",
+  "Operations Head",
+  "Workspace Administrator",
+];
 
 export default function PersonalProfileOnboardingPage() {
   const router = useRouter();
   const qc = useQueryClient();
+  const prefersReduced = useReducedMotion();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(true);
@@ -34,6 +39,7 @@ export default function PersonalProfileOnboardingPage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const [tenantName, setTenantName] = useState("");
+  const [tenantLogoUrl, setTenantLogoUrl] = useState("");
   const [workEmail, setWorkEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [designation, setDesignation] = useState("Workspace Administrator");
@@ -63,6 +69,7 @@ export default function PersonalProfileOnboardingPage() {
         }
 
         setTenantName(res?.tenant?.name || "");
+        setTenantLogoUrl(res?.tenant?.logoUrl || res?.companyProfile?.logoUrl || "");
         const pp = res?.personalProfile || {};
         setWorkEmail(pp.workEmail || "");
         setFullName(pp.fullName || "");
@@ -107,10 +114,10 @@ export default function PersonalProfileOnboardingPage() {
         reader.onerror = () => reject(new Error("Could not read image file"));
         reader.readAsDataURL(file);
       });
+
       const res = await api.post("/auth/profile/avatar", { imageDataUrl: dataUrl });
       if (res?.avatarUrl) {
         setAvatarUrl(res.avatarUrl);
-        toast.success("Profile photo uploaded!");
       }
     } catch (err: any) {
       toast.error(err?.message || "Avatar upload failed.");
@@ -125,7 +132,6 @@ export default function PersonalProfileOnboardingPage() {
     try {
       await api.delete("/auth/profile/avatar");
       setAvatarUrl("");
-      toast.success("Profile photo removed.");
     } catch {
       setAvatarUrl("");
     } finally {
@@ -147,8 +153,8 @@ export default function PersonalProfileOnboardingPage() {
     return Object.keys(next).length === 0;
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(e?: React.FormEvent) {
+    if (e) e.preventDefault();
     if (!validate()) return;
 
     setSaving(true);
@@ -161,7 +167,6 @@ export default function PersonalProfileOnboardingPage() {
         avatarUrl: avatarUrl || "",
       });
       qc.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
-      toast.success("Personal profile saved!");
       router.push(res?.nextRoute || "/onboarding/company-profile");
     } catch (err: any) {
       toast.error(err?.message || "Failed to save personal profile.");
@@ -177,255 +182,242 @@ export default function PersonalProfileOnboardingPage() {
     .join("")
     .toUpperCase();
 
+  const footerBar = !loading ? (
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <Info className="size-3.5 shrink-0" />
+        <span>Your administrator profile is saved automatically and editable anytime in Settings.</span>
+      </div>
+      <Button
+        type="button"
+        onClick={() => handleSubmit()}
+        disabled={saving}
+        className="w-full sm:w-auto min-h-10 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 px-5 text-sm font-semibold gap-1.5 shadow-2xs"
+        data-testid="personal-profile-continue-btn"
+      >
+        {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+        Save &amp; Continue
+        <ChevronRight className="size-4" />
+      </Button>
+    </div>
+  ) : undefined;
+
   return (
-    <OnboardingShell activeStep="personal" tenantName={tenantName} adminEmail={workEmail}>
+    <OnboardingShell
+      activeStep="personal"
+      tenantName={tenantName}
+      tenantLogoUrl={tenantLogoUrl || avatarUrl || undefined}
+      adminEmail={workEmail}
+      stepCaption="Personal Profile"
+      footer={footerBar}
+    >
       {loading ? (
         <div className="py-24 flex flex-col items-center justify-center gap-3">
-          <Loader2 className="size-7 animate-spin text-primary" />
-          <p className="text-sm font-medium text-muted-foreground">Loading your administrator profile...</p>
+          <Loader2 className="size-6 animate-spin text-zinc-900 dark:text-white" />
+          <p className="text-sm text-zinc-500">Loading your administrator profile…</p>
         </div>
       ) : (
-        <div className="space-y-6" data-testid="onboarding-personal-profile-page">
-          {/* Page Intro */}
-          <div className="space-y-1.5">
-            <Badge variant="soft" className="text-xs font-semibold">
-              Step 1 of 4 &bull; Administrator Profile
-            </Badge>
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              Set Up Your Administrator Profile
-            </h1>
-            <p className="text-sm sm:text-base text-muted-foreground">
-              Confirm your details as the primary Tenant Administrator for{" "}
-              <strong className="text-foreground">{tenantName || "your organization"}</strong>.
-            </p>
-          </div>
+        <div
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start"
+          data-testid="onboarding-personal-profile-page"
+        >
+          <motion.form
+            onSubmit={handleSubmit}
+            initial={prefersReduced ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-7 space-y-6"
+          >
+            <div className="space-y-1">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                Set Up Your Administrator Profile
+              </h1>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">
+                Displayed on approval workflows, offer letters, and workspace records for{" "}
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">{tenantName || "your organization"}</span>.
+              </p>
+            </div>
 
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Main Form Card */}
-            <Card className="lg:col-span-8 border-border/80 shadow-xs">
-              <CardHeader className="border-b border-border/60 pb-4">
-                <CardTitle className="text-base">Administrator Details</CardTitle>
-                <CardDescription className="text-xs">
-                  This profile appears on approvals, official letters, and workspace administration records.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-6 space-y-5">
-                {/* Avatar Uploader Row */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-5 border-b border-border/60">
-                  <div className="relative size-20 rounded-2xl border border-border bg-primary/10 text-primary flex items-center justify-center text-xl font-bold overflow-hidden shrink-0">
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt={fullName || "Avatar"} className="size-full object-cover" />
-                    ) : (
-                      initials
-                    )}
-                    {uploadingAvatar && (
-                      <div className="absolute inset-0 bg-background/70 flex items-center justify-center">
-                        <Loader2 className="size-5 animate-spin text-primary" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="space-y-2 flex-1">
-                    <div>
-                      <p className="text-sm font-semibold text-foreground">Profile Picture</p>
-                      <p className="text-xs text-muted-foreground">
-                        Upload a square photo (PNG, JPG or WEBP, max 3 MB). Optional.
-                      </p>
+            <div className="space-y-2.5">
+              <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                Profile photo
+              </Label>
+              <div className="flex items-center gap-4">
+                <div className="relative size-14 rounded-full border border-zinc-200/90 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 flex items-center justify-center text-base font-semibold overflow-hidden shrink-0">
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt={fullName || "Avatar"} className="size-full object-cover" />
+                  ) : (
+                    initials || <User className="size-5" />
+                  )}
+                  {uploadingAvatar && (
+                    <div className="absolute inset-0 bg-white/75 dark:bg-zinc-950/75 flex items-center justify-center">
+                      <Loader2 className="size-4 animate-spin text-zinc-900 dark:text-white" />
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handleAvatarSelected}
-                        className="hidden"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploadingAvatar}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="gap-1.5 min-h-9"
-                      >
-                        <Camera className="size-3.5" />
-                        {avatarUrl ? "Replace Photo" : "Upload Photo"}
-                      </Button>
-                      {avatarUrl && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={uploadingAvatar}
-                          onClick={handleRemoveAvatar}
-                          className="gap-1.5 min-h-9 text-destructive hover:text-destructive"
-                        >
-                          <Trash2 className="size-3.5" />
-                          Remove
-                        </Button>
-                      )}
-                    </div>
-                  </div>
+                  )}
                 </div>
-
-                {/* Fields Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pp-full-name" className="text-sm font-semibold">
-                      Full Name <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="relative">
-                      <User className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <Input
-                        id="pp-full-name"
-                        value={fullName}
-                        onChange={(e) => {
-                          setFullName(e.target.value);
-                          setErrors((prev) => ({ ...prev, fullName: "" }));
-                        }}
-                        placeholder="e.g. Rajesh Kumar"
-                        className="min-h-11 pl-9 text-base"
-                        required
-                      />
-                    </div>
-                    {errors.fullName && <p className="text-xs text-destructive">{errors.fullName}</p>}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pp-designation" className="text-sm font-semibold">
-                      Designation / Title <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="relative">
-                      <Briefcase className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <Input
-                        id="pp-designation"
-                        value={designation}
-                        onChange={(e) => {
-                          setDesignation(e.target.value);
-                          setErrors((prev) => ({ ...prev, designation: "" }));
-                        }}
-                        placeholder="e.g. Founder & CEO, HR Director"
-                        className="min-h-11 pl-9 text-base"
-                        required
-                      />
-                    </div>
-                    {errors.designation && <p className="text-xs text-destructive">{errors.designation}</p>}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pp-phone" className="text-sm font-semibold">
-                      Contact Number <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="relative">
-                      <Phone className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <Input
-                        id="pp-phone"
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => {
-                          setPhone(e.target.value);
-                          setErrors((prev) => ({ ...prev, phone: "" }));
-                        }}
-                        placeholder="+91 98765 43210"
-                        className="min-h-11 pl-9 text-base"
-                        required
-                      />
-                    </div>
-                    {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pp-personal-email" className="text-sm font-semibold">
-                      Personal / Recovery Email <span className="text-xs font-normal text-muted-foreground">(Optional)</span>
-                    </Label>
-                    <div className="relative">
-                      <Mail className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <Input
-                        id="pp-personal-email"
-                        type="email"
-                        value={personalEmail}
-                        onChange={(e) => {
-                          setPersonalEmail(e.target.value);
-                          setErrors((prev) => ({ ...prev, personalEmail: "" }));
-                        }}
-                        placeholder="personal@example.com"
-                        className="min-h-11 pl-9 text-base"
-                      />
-                    </div>
-                    {errors.personalEmail && <p className="text-xs text-destructive">{errors.personalEmail}</p>}
-                  </div>
-                </div>
-
-                {/* Read-only Verified Work Email */}
-                <div className="rounded-xl border border-border/70 bg-muted/30 p-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ShieldCheck className="size-4 text-emerald-600 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Verified Administrator Work Email
-                      </p>
-                      <p className="text-sm font-semibold text-foreground truncate">{workEmail}</p>
-                    </div>
-                  </div>
-                  <Badge variant="success" className="text-[10px] shrink-0">
-                    Verified
-                  </Badge>
-                </div>
-
-                <div className="pt-4 border-t border-border/60 flex items-center justify-between gap-3">
-                  <p className="text-xs text-muted-foreground">
-                    Progress is saved automatically to your workspace.
-                  </p>
-                  <Button
-                    type="submit"
-                    disabled={saving}
-                    className="min-h-11 px-6 font-semibold gap-2"
-                    data-testid="personal-profile-continue-btn"
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleAvatarSelected}
+                  className="hidden"
+                />
+                <div className="flex items-center gap-3 text-xs font-semibold">
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      disabled={uploadingAvatar}
+                      onClick={handleRemoveAvatar}
+                      className="text-zinc-900 dark:text-zinc-200 hover:text-destructive transition-colors cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-blue-600 dark:text-blue-400 hover:underline transition-colors cursor-pointer"
                   >
-                    {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-                    Save & Continue
-                    <ArrowRight className="size-4" />
-                  </Button>
+                    {avatarUrl ? "Update" : "Upload photo"}
+                  </button>
+                  <span className="text-[11px] font-normal text-zinc-400">PNG, JPG or WEBP · Max 3 MB</span>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
 
-            {/* Right Context Preview */}
-            <Card className="lg:col-span-4 border-border/80 shadow-xs lg:sticky lg:top-24">
-              <CardContent className="p-5 space-y-4">
-                <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                  Administrator Card Preview
-                </p>
-                <div className="rounded-xl border border-border bg-muted/30 p-4 flex items-center gap-3">
-                  <div className="size-12 rounded-xl bg-primary text-primary-foreground font-bold flex items-center justify-center overflow-hidden shrink-0">
-                    {avatarUrl ? (
-                      <img src={avatarUrl} alt="Preview" className="size-full object-cover" />
-                    ) : (
-                      initials
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-foreground truncate">
-                      {fullName.trim() || "Workspace Administrator"}
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {designation.trim() || "Primary Admin"}
-                    </p>
-                    <p className="text-[11px] text-primary font-medium truncate mt-0.5">
-                      {tenantName || "Organization"}
-                    </p>
-                  </div>
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-full-name" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Full name <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="pp-full-name"
+                  value={fullName}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    setErrors((prev) => ({ ...prev, fullName: "" }));
+                  }}
+                  placeholder="e.g. Kavya Nair"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  required
+                />
+                {errors.fullName && <p className="text-xs text-destructive">{errors.fullName}</p>}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-phone" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Contact number <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="pp-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    setErrors((prev) => ({ ...prev, phone: "" }));
+                  }}
+                  placeholder="+91 98765 43210"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  required
+                />
+                {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
+              </div>
+            </div>
+
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-designation" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Designation / Title <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  id="pp-designation"
+                  value={designation}
+                  onChange={(e) => {
+                    setDesignation(e.target.value);
+                    setErrors((prev) => ({ ...prev, designation: "" }));
+                  }}
+                  placeholder="e.g. Founder & CEO, HR Director"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                  required
+                />
+                {errors.designation && <p className="text-xs text-destructive">{errors.designation}</p>}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {ROLE_PRESETS.map((preset) => {
+                  const selected = designation.trim().toLowerCase() === preset.toLowerCase();
+                  return (
+                    <motion.button
+                      key={preset}
+                      type="button"
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      onClick={() => {
+                        setDesignation(preset);
+                        setErrors((prev) => ({ ...prev, designation: "" }));
+                      }}
+                      className={
+                        selected
+                          ? "rounded-full border border-zinc-900 dark:border-white bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 px-3 py-1 text-xs font-medium cursor-pointer transition-colors"
+                          : "rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 px-3 py-1 text-xs font-medium cursor-pointer transition-colors"
+                      }
+                    >
+                      {preset}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-5 border-t border-dashed border-zinc-200/90 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Verified work email
+                </Label>
+                <div className="h-10 rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-zinc-900/50 px-3 flex items-center justify-between gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+                  <span className="truncate">{workEmail || "—"}</span>
+                  <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
                 </div>
-                <div className="space-y-2 text-xs text-muted-foreground">
-                  <p className="font-semibold text-foreground">What happens next?</p>
-                  <ol className="list-decimal pl-4 space-y-1.5 leading-relaxed">
-                    <li>Complete your Company Profile & branding logo.</li>
-                    <li>We initialize your workspace modules & RBAC roles.</li>
-                    <li>Optional interactive product tour before opening your dashboard.</li>
-                  </ol>
-                </div>
-              </CardContent>
-            </Card>
-          </form>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="pp-personal-email" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                  Recovery email <span className="font-normal text-zinc-400">(Optional)</span>
+                </Label>
+                <Input
+                  id="pp-personal-email"
+                  type="email"
+                  value={personalEmail}
+                  onChange={(e) => {
+                    setPersonalEmail(e.target.value);
+                    setErrors((prev) => ({ ...prev, personalEmail: "" }));
+                  }}
+                  placeholder="personal@example.com"
+                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
+                />
+                {errors.personalEmail && <p className="text-xs text-destructive">{errors.personalEmail}</p>}
+              </div>
+            </div>
+          </motion.form>
+
+          <div className="lg:col-span-5 lg:sticky lg:top-8">
+            <LivePreviewCard
+              mode="personal"
+              title={fullName.trim() || "Workspace Administrator"}
+              subtitle={designation.trim() || "Primary Tenant Admin"}
+              imageUrl={avatarUrl || tenantLogoUrl || undefined}
+              fallbackInitials={initials}
+              details={[
+                { icon: "email", text: workEmail },
+                { icon: "phone", text: phone },
+                { icon: "shield", text: tenantName ? `${tenantName} · Owner Access` : "Tenant Owner Access" },
+              ]}
+              primarySectionLabel="Permissions Scope"
+              primaryPills={["Full Workspace Admin", "RBAC & Roles", "Billing & Plan", "HR Approvals"]}
+              secondarySectionLabel="Up Next"
+              secondaryPills={["Company Profile", "Live Initialization", "Workspace Launch"]}
+            />
+          </div>
         </div>
       )}
     </OnboardingShell>

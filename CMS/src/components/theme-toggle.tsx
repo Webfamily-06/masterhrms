@@ -19,7 +19,7 @@ function resolveRenderedDark(pref: WorkspaceThemePreference): boolean {
 }
 
 export function readStoredThemePreference(): WorkspaceThemePreference {
-  if (typeof window === "undefined") return "dark";
+  if (typeof window === "undefined") return "light";
   try {
     const cs = localStorage.getItem("color-scheme");
     if (cs === "light" || cs === "dark") return cs;
@@ -29,7 +29,7 @@ export function readStoredThemePreference(): WorkspaceThemePreference {
   } catch {
     // ignore storage restriction
   }
-  return "system";
+  return "light";
 }
 
 function commitThemeDom(pref: WorkspaceThemePreference) {
@@ -135,8 +135,8 @@ export function ThemeToggle({
   showLabel?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
-  const [preference, setPreference] = useState<WorkspaceThemePreference>("dark");
-  const [isDark, setIsDark] = useState(true);
+  const [preference, setPreference] = useState<WorkspaceThemePreference>("light");
+  const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
     const initialPref = readStoredThemePreference();
@@ -185,12 +185,8 @@ export function ThemeToggle({
       x: e.clientX || rect.left + rect.width / 2,
       y: e.clientY || rect.top + rect.height / 2,
     };
-    // Follow modern dark-mode-toggle two-state override semantics:
-    // switch to the opposite of what is currently rendered; if that matches system, revert to system.
     const targetDark = !isDark;
-    const systemDark = getSystemPrefersDark();
-    const nextPref: WorkspaceThemePreference =
-      targetDark === systemDark ? "system" : targetDark ? "dark" : "light";
+    const nextPref: WorkspaceThemePreference = targetDark ? "dark" : "light";
 
     setPreference(nextPref);
     setIsDark(targetDark);

@@ -3,23 +3,22 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import confetti from "canvas-confetti";
 import { api } from "@/lib/api";
 import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
+import { VerificationTickLottie } from "@/components/onboarding/VerificationTickLottie";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
-  CheckCircle2,
+  ChevronRight,
   Loader2,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 
 interface InitTask {
@@ -34,190 +33,103 @@ const DEFAULT_TASKS: InitTask[] = [
   { id: "verify_admin", label: "Verifying administrator account", status: "pending" },
   { id: "validate_company", label: "Validating company information", status: "pending" },
   { id: "init_workspace", label: "Initializing tenant workspace", status: "pending" },
-  { id: "configure_roles", label: "Configuring roles & security policies", status: "pending" },
-  { id: "prepare_modules", label: "Preparing application modules & storage", status: "pending" },
+  { id: "configure_roles", label: "Configuring roles and security policies", status: "pending" },
+  { id: "prepare_modules", label: "Preparing active modules", status: "pending" },
   { id: "finalize_access", label: "Finalizing workspace access", status: "pending" },
 ];
 
-function WorkspaceInitIllustration({ phase }: { phase: "running" | "success" | "failed" }) {
-  return (
-    <div className="relative mx-auto flex items-center justify-center w-44 h-44">
-      {/* Subtle pulsing orbital ring */}
-      <motion.div
-        animate={
-          phase === "running"
-            ? { scale: [1, 1.07, 1], opacity: [0.45, 0.85, 0.45] }
-            : { scale: 1, opacity: 0.7 }
-        }
-        transition={{ duration: 2.4, repeat: phase === "running" ? Infinity : 0, ease: "easeInOut" }}
-        className={`absolute inset-2 rounded-full border-2 ${
-          phase === "success"
-            ? "border-emerald-500/40 bg-emerald-500/10"
-            : phase === "failed"
-              ? "border-destructive/40 bg-destructive/10"
-              : "border-primary/30 bg-primary/5"
-        }`}
-      />
-      {/* Rotating dashed sync ring during active provisioning */}
-      {phase === "running" && (
-        <motion.svg
-          viewBox="0 0 180 180"
-          className="absolute inset-0 w-full h-full"
-          animate={{ rotate: 360 }}
-          transition={{ duration: 14, repeat: Infinity, ease: "linear" }}
-        >
-          <circle
-            cx="90"
-            cy="90"
-            r="82"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeDasharray="10 10"
-            className="text-primary/40"
-          />
-        </motion.svg>
-      )}
-
-      {/* Center SVG Vector Graphic */}
-      <AnimatePresence mode="wait">
-        {phase === "success" ? (
-          <motion.div
-            key="success"
-            initial={{ scale: 0.6, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.8, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 260, damping: 18 }}
-            className="relative z-10 size-24 rounded-3xl bg-emerald-600 text-white shadow-lg flex items-center justify-center"
-          >
-            <svg viewBox="0 0 48 48" className="size-12" fill="none">
-              <motion.path
-                d="M11 25L20 34L37 15"
-                stroke="currentColor"
-                strokeWidth="4.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
-                animate={{ pathLength: 1 }}
-                transition={{ duration: 0.55, delay: 0.1, ease: "easeOut" }}
-              />
-            </svg>
-          </motion.div>
-        ) : phase === "failed" ? (
-          <motion.div
-            key="failed"
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="relative z-10 size-24 rounded-3xl bg-destructive text-white shadow-lg flex items-center justify-center"
-          >
-            <AlertTriangle className="size-11" />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="running"
-            initial={{ scale: 0.9, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="relative z-10 size-24 rounded-3xl bg-gradient-to-br from-slate-900 to-slate-800 dark:from-slate-800 dark:to-slate-900 border border-primary/30 text-white shadow-xl flex items-center justify-center"
-          >
-            {/* Cloud Workspace & Organization Building Vector */}
-            <svg viewBox="0 0 64 64" className="size-14" fill="none">
-              <motion.path
-                d="M18 44H47C52.5 44 57 39.8 57 34.5C57 29.6 53.2 25.6 48.3 25.1C46.7 17.6 40 12 32 12C22.8 12 15.3 19.4 15.3 28.6C10.6 29.4 7 33.4 7 38.3C7 41.5 10 44 18 44Z"
-                stroke="#f26522"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                fill="rgba(242,101,34,0.12)"
-              />
-              {/* Building bars inside cloud */}
-              <rect x="24" y="27" width="16" height="17" rx="2" fill="#ffffff" fillOpacity="0.95" />
-              <rect x="27" y="30" width="3" height="3" rx="0.6" fill="#0f172a" />
-              <rect x="34" y="30" width="3" height="3" rx="0.6" fill="#0f172a" />
-              <rect x="27" y="35" width="3" height="3" rx="0.6" fill="#0f172a" />
-              <rect x="34" y="35" width="3" height="3" rx="0.6" fill="#0f172a" />
-              <rect x="30.5" y="40" width="3" height="4" rx="0.6" fill="#f26522" />
-            </svg>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-export default function WorkspaceInitializingPage() {
+export default function OnboardingInitializingPage() {
   const router = useRouter();
   const qc = useQueryClient();
-
-  const [checking, setChecking] = useState(true);
-  const [tenantName, setTenantName] = useState("");
-  const [adminEmail, setAdminEmail] = useState("");
-  const [tasks, setTasks] = useState<InitTask[]>(DEFAULT_TASKS);
-  const [phase, setPhase] = useState<"running" | "success" | "failed">("running");
-  const [errorMsg, setErrorMsg] = useState("");
-  const [retrying, setRetrying] = useState(false);
+  const prefersReduced = useReducedMotion();
 
   const startedRef = useRef(false);
-  const celebratedRef = useRef(false);
+  const confettiFiredRef = useRef(false);
 
-  const celebrateOnce = useCallback(() => {
-    if (celebratedRef.current) return;
-    celebratedRef.current = true;
+  const [tenantName, setTenantName] = useState("Your Workspace");
+  const [tenantLogoUrl, setTenantLogoUrl] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [tasks, setTasks] = useState<InitTask[]>(DEFAULT_TASKS);
+  const [progressPct, setProgressPct] = useState(0);
+  const [phase, setPhase] = useState<"checking" | "running" | "ready" | "error">("checking");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const fireCelebration = useCallback(() => {
+    if (confettiFiredRef.current || prefersReduced) return;
+    confettiFiredRef.current = true;
     try {
       confetti({
-        particleCount: 65,
+        particleCount: 64,
         spread: 68,
-        origin: { y: 0.55 },
-        colors: ["#f26522", "#10b981", "#0ea5e9", "#f59e0b"],
+        origin: { y: 0.56 },
+        colors: ["#18181b", "#10b981", "#3b82f6", "#f59e0b"],
       });
     } catch {
-      // Ignore in headless/non-canvas environments
+      // non-blocking
     }
-  }, []);
+  }, [prefersReduced]);
 
-  const triggerInitialization = useCallback(async () => {
+  const runInitialization = useCallback(async () => {
     setPhase("running");
-    setErrorMsg("");
-    setRetrying(false);
+    setErrorMessage("");
 
-    // Poll real backend initialization status while POST /onboarding/initialize executes
-    const pollInterval = setInterval(async () => {
-      try {
-        const st = await api.get("/onboarding/initialize/status");
-        if (Array.isArray(st?.initialization?.tasks) && st.initialization.tasks.length > 0) {
-          setTasks(st.initialization.tasks);
+    let pollActive = true;
+    const poll = async () => {
+      while (pollActive) {
+        try {
+          const st = await api.get("/onboarding/initialize/status");
+          if (!pollActive) break;
+          if (Array.isArray(st?.initialization?.tasks) && st.initialization.tasks.length > 0) {
+            setTasks(st.initialization.tasks);
+          }
+          if (typeof st?.progressPct === "number") {
+            setProgressPct(st.progressPct);
+          }
+        } catch {
+          // ignore transient poll hiccups
         }
-      } catch {
-        // ignore transient poll hiccups while POST is in-flight
+        await new Promise((r) => setTimeout(r, 420));
       }
-    }, 550);
+    };
+
+    const pollPromise = poll();
 
     try {
       const res = await api.post("/onboarding/initialize", {});
-      clearInterval(pollInterval);
-      if (Array.isArray(res?.initialization?.tasks) && res.initialization.tasks.length > 0) {
+      pollActive = false;
+      await pollPromise;
+
+      if (Array.isArray(res?.initialization?.tasks)) {
         setTasks(res.initialization.tasks);
       }
+      setProgressPct(100);
+      setPhase("ready");
       qc.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
-      setPhase("success");
-      celebrateOnce();
+      fireCelebration();
     } catch (err: any) {
-      clearInterval(pollInterval);
-      if (Array.isArray(err?.data?.initialization?.tasks)) {
-        setTasks(err.data.initialization.tasks);
+      pollActive = false;
+      await pollPromise;
+
+      const payload = err?.data || {};
+      if (Array.isArray(payload?.initialization?.tasks)) {
+        setTasks(payload.initialization.tasks);
+        const done = payload.initialization.tasks.filter((t: InitTask) => t.status === "completed").length;
+        setProgressPct(Math.round((done / payload.initialization.tasks.length) * 100));
       }
-      setPhase("failed");
-      const msg = err?.message || "Workspace initialization encountered an issue. You can safely retry.";
-      setErrorMsg(msg);
+      const msg = payload?.error || err?.message || "Workspace initialization failed. You can safely retry.";
+      setErrorMessage(msg);
+      setPhase("error");
       toast.error(msg);
     }
-  }, [qc, celebrateOnce]);
+  }, [qc, fireCelebration]);
 
   useEffect(() => {
-    let cancelled = false;
+    if (startedRef.current) return;
+    startedRef.current = true;
+
     (async () => {
       try {
         const res = await api.get("/onboarding/state");
-        if (cancelled) return;
         if (!res?.canOnboard) {
           router.replace("/me/dashboard");
           return;
@@ -235,288 +147,276 @@ export default function WorkspaceInitializingPage() {
           return;
         }
 
-        setTenantName(res?.tenant?.name || "");
+        setTenantName(res?.tenant?.name || "Your Workspace");
+        setTenantLogoUrl(
+          res?.tenant?.logoUrl ||
+            res?.companyProfile?.logoUrl ||
+            res?.companyProfile?.logoLight ||
+            res?.personalProfile?.avatarUrl ||
+            ""
+        );
         setAdminEmail(res?.personalProfile?.workEmail || "");
 
         if (Array.isArray(res?.initialization?.tasks) && res.initialization.tasks.length > 0) {
           setTasks(res.initialization.tasks);
+          const done = res.initialization.tasks.filter((t: InitTask) => t.status === "completed").length;
+          setProgressPct(Math.round((done / res.initialization.tasks.length) * 100));
         }
 
-        setChecking(false);
-
         if (res?.status === "INITIALIZED") {
-          setPhase("success");
-          celebrateOnce();
+          setProgressPct(100);
+          setPhase("ready");
+          fireCelebration();
           return;
         }
 
-        if (!startedRef.current) {
-          startedRef.current = true;
-          void triggerInitialization();
-        }
+        await runInitialization();
       } catch (err: any) {
-        if (cancelled) return;
         if (err?.status === 401) {
           router.replace("/login");
           return;
         }
-        setChecking(false);
-        setPhase("failed");
-        setErrorMsg(err?.message || "Could not load workspace initialization state.");
+        setErrorMessage(err?.message || "Could not verify workspace setup status.");
+        setPhase("error");
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [router, triggerInitialization, celebrateOnce]);
+  }, [router, runInitialization, fireCelebration]);
 
   const completedCount = tasks.filter((t) => t.status === "completed").length;
-  const realProgressPct =
-    phase === "success"
-      ? 100
-      : tasks.length > 0
-        ? Math.round((completedCount / tasks.length) * 100)
-        : 0;
 
   return (
-    <OnboardingShell activeStep="initializing" tenantName={tenantName} adminEmail={adminEmail} fullBleed>
-      <div
-        className="relative flex-1 w-full flex items-center justify-center overflow-hidden px-4 py-10 sm:py-14 bg-gradient-to-b from-slate-50 via-white to-slate-100/90 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950"
-        data-testid="onboarding-initializing-page"
-      >
-        {/* Subtle Animated Ambient Gradient Orbs */}
-        <motion.div
-          aria-hidden="true"
-          animate={{ x: [0, 24, 0], y: [0, -18, 0] }}
-          transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute -top-24 -left-24 size-96 rounded-full bg-primary/10 blur-3xl"
-        />
-        <motion.div
-          aria-hidden="true"
-          animate={{ x: [0, -24, 0], y: [0, 20, 0] }}
-          transition={{ duration: 14, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute -bottom-28 -right-24 size-96 rounded-full bg-emerald-500/10 blur-3xl"
-        />
-
-        {checking ? (
-          <div className="relative z-10 flex flex-col items-center gap-3 text-center">
-            <Loader2 className="size-8 animate-spin text-primary" />
-            <p className="text-sm font-semibold text-muted-foreground">Preparing workspace initializer...</p>
-          </div>
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
-            className="relative z-10 w-full max-w-2xl rounded-3xl border border-border/80 bg-card/95 backdrop-blur-xl shadow-xl p-6 sm:p-10 space-y-7"
-          >
-            {/* Illustration & Heading */}
-            <div className="text-center space-y-4">
-              <WorkspaceInitIllustration phase={phase} />
-
-              <div className="space-y-2">
-                <div className="flex justify-center">
-                  <Badge
-                    variant={phase === "success" ? "success" : phase === "failed" ? "destructive" : "soft"}
-                    className="text-xs font-semibold px-3 py-1 gap-1.5"
-                  >
-                    {phase === "success" ? (
-                      <>
-                        <Sparkles className="size-3.5" />
-                        Initialization Complete
-                      </>
-                    ) : phase === "failed" ? (
-                      <>
-                        <AlertTriangle className="size-3.5" />
-                        Initialization Interrupted
-                      </>
-                    ) : (
-                      <>
-                        <Loader2 className="size-3.5 animate-spin" />
-                        Initializing Live Workspace
-                      </>
-                    )}
-                  </Badge>
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-                  {phase === "success"
-                    ? "Your Workspace Is Ready!"
-                    : phase === "failed"
-                      ? "Workspace Setup Needs a Quick Retry"
-                      : `Setting up ${tenantName || "your organization"}...`}
-                </h1>
-                <p className="text-sm sm:text-base text-muted-foreground max-w-lg mx-auto">
-                  {phase === "success"
-                    ? `All backend services, roles, company settings, and modules for ${tenantName || "your workspace"} are live and verified.`
-                    : phase === "failed"
-                      ? "No duplicate records were created. Review the error below and retry safely."
-                      : "We are provisioning your tenant database configuration, RBAC policies, and active modules in real time."}
-                </p>
-              </div>
-            </div>
-
-            {/* Real Backend Progress Meter */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
-                <span className="text-muted-foreground">
-                  {completedCount} of {tasks.length} server tasks completed
-                </span>
-                <span
-                  className={
-                    phase === "success"
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : phase === "failed"
-                        ? "text-destructive"
-                        : "text-primary"
-                  }
-                  data-testid="init-progress-pct"
+    <OnboardingShell
+      activeStep="initializing"
+      tenantName={tenantName}
+      tenantLogoUrl={tenantLogoUrl || undefined}
+      adminEmail={adminEmail}
+      stepCaption="Workspace Initialization"
+      fullBleed
+    >
+      <div className="w-full max-w-[620px] space-y-6" data-testid="onboarding-initializing-page">
+        <div className="flex flex-col items-center text-center space-y-4">
+          <div className="relative size-24 flex items-center justify-center">
+            {phase === "running" || phase === "checking" ? (
+              <>
+                <motion.svg
+                  viewBox="0 0 112 112"
+                  className="absolute inset-0 size-full text-zinc-900/20 dark:text-white/20"
+                  animate={prefersReduced ? undefined : { rotate: 360 }}
+                  transition={{ repeat: Infinity, duration: 10, ease: "linear" }}
                 >
-                  {realProgressPct}%
-                </span>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-muted overflow-hidden">
+                  <circle
+                    cx="56"
+                    cy="56"
+                    r="50"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeDasharray="6 6"
+                  />
+                </motion.svg>
                 <motion.div
-                  className={`h-full rounded-full ${
-                    phase === "success"
-                      ? "bg-emerald-500"
-                      : phase === "failed"
-                        ? "bg-destructive"
-                        : "bg-primary"
-                  }`}
-                  initial={{ width: 0 }}
-                  animate={{ width: `${realProgressPct}%` }}
-                  transition={{ duration: 0.4, ease: "easeOut" }}
-                />
+                  animate={prefersReduced ? undefined : { scale: [1, 1.04, 1] }}
+                  transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut" }}
+                  className="size-16 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-zinc-900 shadow-xs flex items-center justify-center"
+                >
+                  <Loader2 className="size-7 animate-spin text-zinc-900 dark:text-white" />
+                </motion.div>
+              </>
+            ) : phase === "ready" ? (
+              <VerificationTickLottie size={96} />
+            ) : (
+              <div className="size-16 rounded-2xl border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 flex items-center justify-center">
+                <AlertTriangle className="size-8" />
               </div>
-            </div>
+            )}
+          </div>
 
-            {/* Live Server Task List */}
-            <div className="space-y-2.5" data-testid="init-task-list">
-              {tasks.map((task, idx) => (
+          <AnimatePresence mode="wait">
+            {phase === "ready" ? (
+              <motion.div
+                key="ready-copy"
+                initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                className="space-y-1.5"
+              >
+                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                  Your Workspace Is Ready!
+                </h1>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
+                  All backend services, roles, company settings, and active modules for{" "}
+                  <strong className="font-semibold text-zinc-900 dark:text-zinc-100">{tenantName}</strong> are live.
+                </p>
+              </motion.div>
+            ) : phase === "error" ? (
+              <motion.div key="error-copy" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-1.5">
+                <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                  Initialization Paused
+                </h1>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
+                  {errorMessage || "A backend task encountered an error. Completed steps are preserved—retry safely."}
+                </p>
+              </motion.div>
+            ) : (
+              <motion.div key="running-copy" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-1.5">
+                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+                  Setting up {tenantName}…
+                </h1>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
+                  Provisioning tenant database settings, RBAC policies, and enabled modules in real time.
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs font-medium">
+            <span className="text-zinc-500 dark:text-zinc-400">
+              {completedCount} of {tasks.length} server tasks completed
+            </span>
+            <span
+              className={cn(
+                "font-semibold tabular-nums",
+                phase === "ready" ? "text-emerald-600 dark:text-emerald-400" : "text-zinc-900 dark:text-white"
+              )}
+              data-testid="init-progress-pct"
+            >
+              {progressPct}%
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden border border-zinc-200/70 dark:border-zinc-700/70">
+            <motion.div
+              className={cn(
+                "h-full rounded-full transition-colors",
+                phase === "ready"
+                  ? "bg-emerald-500"
+                  : phase === "error"
+                    ? "bg-red-500"
+                    : "bg-zinc-900 dark:bg-white"
+              )}
+              initial={{ width: "0%" }}
+              animate={{ width: `${Math.max(phase === "running" ? 8 : 0, progressPct)}%` }}
+              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-[#FAFAFB] dark:bg-zinc-900/50 p-2">
+          <div
+            className="rounded-xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-[#151821] divide-y divide-dashed divide-zinc-200/90 dark:divide-zinc-800"
+            data-testid="init-task-list"
+          >
+            {tasks.map((task, idx) => {
+              const isDone = task.status === "completed";
+              const isRunning = task.status === "running";
+              const isFailed = task.status === "failed";
+              return (
                 <motion.div
                   key={task.id}
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: idx * 0.04 }}
-                  className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 transition-colors ${
-                    task.status === "completed"
-                      ? "border-emerald-500/25 bg-emerald-500/5"
-                      : task.status === "running"
-                        ? "border-primary/40 bg-primary/5"
-                        : task.status === "failed"
-                          ? "border-destructive/40 bg-destructive/5"
-                          : "border-border/60 bg-muted/20"
-                  }`}
+                  initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: idx * 0.04, duration: 0.28 }}
+                  className="flex items-center justify-between gap-3 px-4 py-3"
                   data-testid={`init-task-${task.id}`}
-                  data-status={task.status}
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span
-                      className={`mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full ${
-                        task.status === "completed"
-                          ? "bg-emerald-600 text-white"
-                          : task.status === "running"
-                            ? "bg-primary/15 text-primary"
-                            : task.status === "failed"
-                              ? "bg-destructive text-white"
-                              : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {task.status === "completed" ? (
-                        <Check className="size-3" />
-                      ) : task.status === "running" ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : task.status === "failed" ? (
-                        <AlertTriangle className="size-3" />
-                      ) : (
-                        <span className="text-[10px] font-bold">{idx + 1}</span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={cn(
+                        "size-6 rounded-full flex items-center justify-center shrink-0 text-[11px] font-semibold transition-colors",
+                        isDone && "bg-emerald-600 text-white",
+                        isRunning && "border border-zinc-900 dark:border-white text-zinc-900 dark:text-white",
+                        isFailed && "bg-red-600 text-white",
+                        !isDone && !isRunning && !isFailed && "bg-zinc-100 dark:bg-zinc-800 text-zinc-400"
                       )}
-                    </span>
+                    >
+                      {isDone ? (
+                        <Check className="size-3.5 stroke-[2.5]" />
+                      ) : isRunning ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : isFailed ? (
+                        <AlertTriangle className="size-3.5" />
+                      ) : (
+                        idx + 1
+                      )}
+                    </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-foreground">{task.label}</p>
+                      <p
+                        className={cn(
+                          "text-sm truncate",
+                          isDone || isRunning
+                            ? "font-semibold text-zinc-900 dark:text-white"
+                            : isFailed
+                              ? "font-semibold text-red-600 dark:text-red-400"
+                              : "font-medium text-zinc-400 dark:text-zinc-500"
+                        )}
+                      >
+                        {task.label}
+                      </p>
                       {task.detail && (
-                        <p
-                          className={`text-xs mt-0.5 ${
-                            task.status === "failed" ? "text-destructive font-medium" : "text-muted-foreground"
-                          }`}
-                        >
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
                           {task.detail}
                         </p>
                       )}
                     </div>
                   </div>
-                  <span className="text-[11px] font-semibold uppercase tracking-wider shrink-0 mt-0.5">
-                    {task.status === "completed" ? (
-                      <span className="text-emerald-600 dark:text-emerald-400">Done</span>
-                    ) : task.status === "running" ? (
-                      <span className="text-primary">Running</span>
-                    ) : task.status === "failed" ? (
-                      <span className="text-destructive">Failed</span>
-                    ) : (
-                      <span className="text-muted-foreground">Queued</span>
+
+                  <span
+                    className={cn(
+                      "text-[10px] font-semibold uppercase tracking-wider shrink-0 rounded-full px-2 py-0.5",
+                      isDone && "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                      isRunning && "bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white",
+                      isFailed && "bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300",
+                      !isDone && !isRunning && !isFailed && "text-zinc-400"
                     )}
+                  >
+                    {isDone ? "Done" : isRunning ? "Running" : isFailed ? "Failed" : "Queued"}
                   </span>
                 </motion.div>
-              ))}
-            </div>
+              );
+            })}
+          </div>
+        </div>
 
-            {/* Error Banner + Safe Retry OR Ready CTA */}
-            {phase === "failed" && (
-              <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 space-y-3">
-                <p className="text-sm font-medium text-destructive">{errorMsg}</p>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    disabled={retrying}
-                    onClick={() => {
-                      setRetrying(true);
-                      void triggerInitialization();
-                    }}
-                    className="min-h-11 px-6 font-semibold gap-2"
-                    data-testid="retry-initialization-btn"
-                  >
-                    <RefreshCw className="size-4" />
-                    Retry Initialization
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => router.push("/onboarding/company-profile")}
-                    className="min-h-11"
-                  >
-                    Review Company Profile
-                  </Button>
-                </div>
-              </div>
-            )}
+        <div className="pt-1 flex flex-col items-center gap-3">
+          {phase === "error" && (
+            <Button
+              type="button"
+              onClick={runInitialization}
+              className="min-h-11 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 px-6 text-sm font-semibold gap-2"
+              data-testid="retry-initialization-btn"
+            >
+              <RefreshCw className="size-4" />
+              Retry Workspace Initialization
+            </Button>
+          )}
 
-            {phase === "success" && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-border/60"
+          {phase === "ready" && (
+            <motion.div
+              initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3 }}
+              className="w-full sm:w-auto"
+            >
+              <Button
+                type="button"
+                onClick={() => router.push("/onboarding/welcome")}
+                className="w-full sm:w-auto min-h-11 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 px-7 text-sm font-semibold gap-2 shadow-sm"
+                data-testid="continue-to-masterhrms-btn"
               >
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <ShieldCheck className="size-4 text-emerald-600 shrink-0" />
-                  <span>Tenant isolation, permissions & modules verified.</span>
-                </div>
-                <Button
-                  type="button"
-                  size="lg"
-                  onClick={() => router.push("/onboarding/welcome")}
-                  className="w-full sm:w-auto min-h-12 px-7 text-base font-semibold gap-2"
-                  data-testid="continue-to-masterhrms-btn"
-                >
-                  <CheckCircle2 className="size-4" />
-                  Continue to MasterHRMS
-                  <ArrowRight className="size-4" />
-                </Button>
-              </motion.div>
-            )}
-          </motion.div>
-        )}
+                Continue to MasterHRMS
+                <ChevronRight className="size-4" />
+              </Button>
+            </motion.div>
+          )}
+
+          {phase === "running" && (
+            <p className="text-xs text-zinc-400 flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5 text-emerald-500" />
+              Idempotent server provisioning — safe to refresh or retry anytime.
+            </p>
+          )}
+        </div>
       </div>
     </OnboardingShell>
   );

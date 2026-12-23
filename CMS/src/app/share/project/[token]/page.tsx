@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -56,14 +57,18 @@ export default function PublicProjectSharePage() {
 
   if (error || !data?.project) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-6">
-        <Card className="max-w-md w-full border border-border/80 rounded-xl p-6 text-center space-y-2">
-          <h1 className="text-lg font-bold text-foreground">Project Share Link Unavailable</h1>
-          <p className="text-xs text-muted-foreground">
-            This public project link has expired, been regenerated, or is no longer active.
-          </p>
-        </Card>
-      </div>
+      <CompassOtterErrorShell
+        code="404"
+        testId="project-share-invalid-token"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Project share link unavailable"
+        subcopy="This public project token has expired, been regenerated, or is no longer active."
+        primaryLabel="Take me home"
+        primaryHref="/"
+      />
     );
   }
 

@@ -775,7 +775,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               </span>
             </div>
           )}
-          <h1 className="text-xl font-bold text-title mb-1">
+          <h1 className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] text-title mb-2">
             {isMfaStep
               ? 'Two-Factor Authentication'
               : mode === 'forgot'
@@ -1361,69 +1361,57 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
         </div>
       </div>
 
-      {/* Right Brand Showcase Panel — Balanced, compact vertical rhythm without empty voids */}
-      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-slate-950 text-white p-8 xl:p-12 items-center justify-center">
-        {/* Subtle Root Primary & Cyan Ambient Glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 size-96 rounded-full bg-primary/25 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -left-24 size-80 rounded-full bg-cyan-500/15 blur-3xl"
-        />
-
-        <div className="relative z-10 w-full max-w-xl mx-auto space-y-6">
+      {/* Right Brand Showcase Panel — Clean flat executive surface, zero ambient glow, 1 accent */}
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-slate-950 text-white p-10 xl:p-16 items-center justify-center border-l border-slate-800">
+        <div className="relative z-10 w-full max-w-xl mx-auto space-y-8">
           {/* Top Highlight Pill */}
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-200 backdrop-blur-sm">
-              <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
-                Enterprise
-              </span>
-              <span>Payroll, attendance &amp; people operations in one platform</span>
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-1.5 text-[13px] font-medium text-slate-200">
+              <span className="size-2 rounded-full bg-primary" />
+              <span>Enterprise Workforce Operations</span>
             </span>
           </div>
 
-          {/* Command Suite Preview Card */}
-          <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md shadow-2xl space-y-4">
+          {/* Command Suite Real Workspace Preview Card */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 space-y-5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-primary-foreground/80">
+              <span className="text-[13px] font-semibold tracking-tight text-slate-200">
                 {resolvedTenantName ? `${resolvedTenantName} Workspace` : `${appName} Command Suite`}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 border border-primary/30 px-2.5 py-0.5 text-[13px] font-medium text-emerald-300">
                 <span className="size-1.5 rounded-full bg-emerald-400" />
                 Live Sync
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
-                <p className="text-[11px] text-slate-400">Workforce</p>
-                <p className="text-lg font-bold text-white mt-1">Unified HRIS</p>
-                <p className="text-[11px] text-emerald-300 mt-0.5">Directory &amp; Org</p>
+            <div className="grid grid-cols-3 gap-4">
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-[13px] text-slate-400">Workforce</p>
+                <p className="text-[20px] font-semibold tracking-[-0.025em] text-white mt-1">HRIS</p>
+                <p className="text-[13px] text-slate-400 mt-1">Directory &amp; Org</p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
-                <p className="text-[11px] text-slate-400">Attendance</p>
-                <p className="text-lg font-bold text-white mt-1">GPS &amp; Shifts</p>
-                <p className="text-[11px] text-sky-300 mt-0.5">Biometric Ready</p>
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-[13px] text-slate-400">Attendance</p>
+                <p className="text-[20px] font-semibold tracking-[-0.025em] text-white mt-1">Biometric</p>
+                <p className="text-[13px] text-slate-400 mt-1">GPS &amp; Shifts</p>
               </div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3.5">
-                <p className="text-[11px] text-slate-400">Payroll</p>
-                <p className="text-lg font-bold text-white mt-1">Statutory</p>
-                <p className="text-[11px] text-cyan-300 mt-0.5">PF · ESI · TDS</p>
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-[13px] text-slate-400">Payroll</p>
+                <p className="text-[20px] font-semibold tracking-[-0.025em] text-white mt-1">Statutory</p>
+                <p className="text-[13px] text-slate-400 mt-1">PF · ESI · TDS</p>
               </div>
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            <h2 className="text-2xl xl:text-3xl font-bold tracking-tight text-white leading-tight">
-              Everything your people team needs, in one place.
+          <div className="space-y-3">
+            <h2 className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] text-white">
+              Everything your people team needs, in one calm workspace.
             </h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <p className="text-[16px] text-slate-300 leading-relaxed">
               Directory, attendance, shifts, payroll, leave, documents, and performance — connected in real time so HR can focus on people instead of spreadsheets.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {[
               { num: "1", label: "Onboard new hires in minutes" },
               { num: "2", label: "Attendance & payroll in sync" },
@@ -1431,9 +1419,9 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             ].map((item) => (
               <div
                 key={item.num}
-                className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-200"
+                className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-[13px] text-slate-200"
               >
-                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-white/10 text-[13px] font-semibold text-white">
                   {item.num}
                 </span>
                 <span className="leading-snug">{item.label}</span>
@@ -1442,7 +1430,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
           </div>
 
           {/* Security Footer Line */}
-          <div className="flex items-center justify-between text-xs text-slate-400 border-t border-white/10 pt-4">
+          <div className="flex items-center justify-between text-[13px] text-slate-400 border-t border-white/10 pt-5">
             <span>Multi-Tenant Enterprise Security</span>
             <span>Role-Based Access &amp; Tenant Isolation</span>
           </div>

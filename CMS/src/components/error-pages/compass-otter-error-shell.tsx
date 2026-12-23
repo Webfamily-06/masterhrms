@@ -39,6 +39,8 @@ export interface CompassOtterErrorShellProps {
   fullScreen?: boolean;
   /** Vertical placement of the otter's feet (default 0.74; lower values leave more bottom space for extra cards) */
   feetYFraction?: number;
+  /** Optional data-testid attribute for E2E verification */
+  testId?: string;
 }
 
 const STAGE_BG_STYLE: React.CSSProperties = {
@@ -82,6 +84,7 @@ export function CompassOtterErrorShell({
   brandName = "MasterHRMS",
   fullScreen = true,
   feetYFraction = 0.74,
+  testId,
 }: CompassOtterErrorShellProps) {
   const brandRef = useRef<HTMLAnchorElement | null>(null);
   const topActionRef = useRef<HTMLButtonElement | null>(null);
@@ -131,9 +134,10 @@ export function CompassOtterErrorShell({
       className={wrapperClass}
       style={{
         backgroundColor: "#FFFFFF",
-        fontFamily: "var(--font-inter), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+        fontFamily: "var(--font-public-sans), 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
       }}
       data-compass-otter-error={code}
+      data-testid={testId}
     >
       {/* Sunlit honey wall transitioning into a crisp white studio floor */}
       <div
@@ -176,7 +180,7 @@ export function CompassOtterErrorShell({
           </svg>
           <span
             className="text-[20px] sm:text-[22px] font-extrabold leading-none tracking-[-0.03em]"
-            style={{ fontFamily: "var(--font-sora), var(--font-public-sans), sans-serif" }}
+            style={{ fontFamily: "var(--font-public-sans), 'Public Sans', sans-serif" }}
           >
             {brandName}
           </span>

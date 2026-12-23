@@ -18,6 +18,87 @@ const tenant_onboarding_service_1 = require("../services/tenant-onboarding.servi
 const db = prisma_1.rawPrisma || prisma_1.prisma;
 exports.tenantOnboardingRouter = (0, express_1.Router)();
 const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
+const ALLOWED_DATE_FORMATS = new Set([
+    "YYYY-MM-DD",
+    "MM-DD-YYYY",
+    "DD-MM-YYYY",
+    "YYYY/MM/DD",
+    "MM/DD/YYYY",
+    "DD/MM/YYYY",
+]);
+const DEFAULT_WORKING_DAYS = {
+    monday: true,
+    tuesday: true,
+    wednesday: true,
+    thursday: true,
+    friday: true,
+    saturday: false,
+    sunday: false,
+};
+const CURRENCY_META_MAP = {
+    INR: { symbol: "₹", name: "Indian Rupee" },
+    USD: { symbol: "$", name: "US Dollar" },
+    EUR: { symbol: "€", name: "Euro" },
+    GBP: { symbol: "£", name: "British Pound" },
+    AED: { symbol: "د.إ", name: "UAE Dirham" },
+    SGD: { symbol: "S$", name: "Singapore Dollar" },
+    AUD: { symbol: "A$", name: "Australian Dollar" },
+    CAD: { symbol: "C$", name: "Canadian Dollar" },
+    SAR: { symbol: "﷼", name: "Saudi Riyal" },
+    QAR: { symbol: "ر.ق", name: "Qatari Riyal" },
+    MYR: { symbol: "RM", name: "Malaysian Ringgit" },
+    JPY: { symbol: "¥", name: "Japanese Yen" },
+};
+function normalizeOnboardingDateFormat(input) {
+    const raw = String(input || "").trim();
+    if (ALLOWED_DATE_FORMATS.has(raw))
+        return raw;
+    return "DD/MM/YYYY";
+}
+function normalizeOnboardingTimeFormat(input) {
+    const raw = String(input || "").trim().toLowerCase();
+    return raw === "24h" ? "24h" : "12h";
+}
+async function upsertTenantSystemSettingSection(tenantId, sectionKey, patch, updatedBy) {
+    const existing = await db.setting
+        ?.findFirst?.({
+        where: {
+            scope: "TENANT",
+            scopeId: tenantId,
+            group: "tenant_system_settings",
+            key: sectionKey,
+        },
+    })
+        .catch(() => null);
+    const mergedVal = {
+        ...(existing?.valueJson || {}),
+        ...patch,
+    };
+    if (existing?.id) {
+        await db.setting
+            .update({
+            where: { id: existing.id },
+            data: { valueJson: mergedVal, valueType: "json", updatedBy: updatedBy || null },
+        })
+            .catch(() => { });
+    }
+    else {
+        await db.setting
+            .create({
+            data: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                group: "tenant_system_settings",
+                key: sectionKey,
+                valueJson: mergedVal,
+                valueType: "json",
+                isSecret: false,
+                updatedBy: updatedBy || null,
+            },
+        })
+            .catch(() => { });
+    }
+}
 async function isAuthorizedTenantAdmin(req) {
     const userId = req.user?.userId;
     const tenantId = req.user?.tenantId;
@@ -358,7 +439,7 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
             return res.status(403).json({ error: "Workspace context required." });
         }
         const canOnboard = await isAuthorizedTenantAdmin(req);
-        const [tenant, profile, companyProfile, gstReg, brandPage, state] = await Promise.all([
+        const [tenant, profile, companyProfile, gstReg, brandPage, sysSettingRows, state] = await Promise.all([
             db.tenant.findUnique({
                 where: { id: tenantId },
                 select: {
@@ -385,6 +466,12 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
                 ?.findFirst?.({ where: { tenantId, isPrimary: true }, select: { gstin: true } })
                 .catch(() => null) ?? Promise.resolve(null),
             db.cmsPage.findUnique({ where: { slug: `tenant-${tenantId}-settings` }, select: { content: true } }).catch(() => null),
+            db.setting
+                ?.findMany?.({
+                where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings" },
+                select: { key: true, valueJson: true },
+            })
+                .catch(() => []) ?? Promise.resolve([]),
             (0, tenant_onboarding_service_1.getTenantOnboardingState)(tenantId),
         ]);
         if (!tenant) {
@@ -393,6 +480,45 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
         const brandContent = brandPage?.content && typeof brandPage.content === "object" && !Array.isArray(brandPage.content)
             ? brandPage.content
             : {};
+        const sysSettingsMap = {};
+        if (Array.isArray(sysSettingRows)) {
+            for (const row of sysSettingRows) {
+                if (row?.key && row.valueJson && typeof row.valueJson === "object") {
+                    sysSettingsMap[row.key] = row.valueJson;
+                }
+            }
+        }
+        const sysSystem = sysSettingsMap.system || {};
+        const sysBrand = sysSettingsMap.brand || {};
+        const sysCurrency = sysSettingsMap.currency || {};
+        const sysCompany = sysSettingsMap.company || {};
+        const sysWorkingDays = sysSettingsMap.working_days || DEFAULT_WORKING_DAYS;
+        const resolvedHorizontalLight = state.companyProfile?.logoHorizontalLight ||
+            sysBrand.logoDark ||
+            state.companyProfile?.logoLight ||
+            brandContent.logoLight ||
+            state.companyProfile?.logoUrl ||
+            tenant.logoUrl ||
+            "";
+        const resolvedHorizontalDark = state.companyProfile?.logoHorizontalDark ||
+            sysBrand.logoLight ||
+            state.companyProfile?.logoDark ||
+            brandContent.logoDark ||
+            "";
+        const resolvedVerticalLight = state.companyProfile?.logoVerticalLight ||
+            sysBrand.logoVerticalLight ||
+            brandContent.logoVerticalLight ||
+            "";
+        const resolvedVerticalDark = state.companyProfile?.logoVerticalDark ||
+            sysBrand.logoVerticalDark ||
+            brandContent.logoVerticalDark ||
+            "";
+        const resolvedCompanyName = state.companyProfile?.companyName || tenant.name || "";
+        const resolvedCurrency = state.companyProfile?.currency || sysCurrency.defaultCurrency || tenant.currency || "INR";
+        const resolvedCurrencyMeta = CURRENCY_META_MAP[resolvedCurrency.toUpperCase()] || {
+            symbol: sysCurrency.symbol || resolvedCurrency,
+            name: sysCurrency.currencyName || resolvedCurrency,
+        };
         const requiredRoute = (0, tenant_onboarding_service_1.resolveRouteForOnboardingStatus)(state.status);
         return res.json({
             canOnboard,
@@ -404,7 +530,8 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
                 id: tenant.id,
                 name: tenant.name,
                 slug: tenant.slug,
-                logoUrl: tenant.logoUrl || brandContent.logoLight || brandContent.logoUrl || "",
+                logoUrl: resolvedHorizontalLight || tenant.logoUrl || resolvedHorizontalDark || resolvedVerticalLight || "",
+                logoDark: resolvedHorizontalDark || resolvedHorizontalLight || tenant.logoUrl || "",
                 isOnboarded: Boolean(tenant.isOnboarded),
             },
             steps: state.steps,
@@ -419,12 +546,20 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
                 avatarUrl: state.personalProfile?.avatarUrl || profile?.avatarUrl || "",
             },
             companyProfile: {
-                companyName: state.companyProfile?.companyName || tenant.name || "",
-                legalName: state.companyProfile?.legalName || companyProfile?.legalName || tenant.name || "",
-                logoUrl: state.companyProfile?.logoUrl || tenant.logoUrl || brandContent.logoLight || "",
-                logoLight: state.companyProfile?.logoLight || brandContent.logoLight || tenant.logoUrl || "",
-                logoDark: state.companyProfile?.logoDark || brandContent.logoDark || "",
-                favicon: state.companyProfile?.favicon || brandContent.favicon || "",
+                companyName: resolvedCompanyName,
+                legalName: state.companyProfile?.legalName || companyProfile?.legalName || resolvedCompanyName,
+                logoUrl: resolvedHorizontalLight || resolvedHorizontalDark || resolvedVerticalLight || "",
+                logoLight: resolvedHorizontalLight,
+                logoDark: resolvedHorizontalDark,
+                logoHorizontalLight: resolvedHorizontalLight,
+                logoHorizontalDark: resolvedHorizontalDark,
+                logoVerticalLight: resolvedVerticalLight,
+                logoVerticalDark: resolvedVerticalDark,
+                favicon: state.companyProfile?.favicon ||
+                    sysBrand.favicon ||
+                    brandContent.favicon ||
+                    resolvedVerticalLight ||
+                    "",
                 website: state.companyProfile?.website || companyProfile?.website || "",
                 industry: state.companyProfile?.industry || tenant.industry || "information_technology_it",
                 companyType: state.companyProfile?.companyType || companyProfile?.businessType || "pvt_ltd",
@@ -432,6 +567,16 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
                 phone: state.companyProfile?.phone || companyProfile?.phone || tenant.phone || "",
                 alternatePhone: state.companyProfile?.alternatePhone || "",
                 email: state.companyProfile?.email || companyProfile?.email || profile?.email || req.user?.email || "",
+                emailFromName: state.companyProfile?.emailFromName ||
+                    sysCompany.emailFromName ||
+                    (resolvedCompanyName ? `${resolvedCompanyName} HR` : "MasterHRMS"),
+                titleText: state.companyProfile?.titleText ||
+                    sysBrand.titleText ||
+                    brandContent.titleText ||
+                    resolvedCompanyName,
+                footerText: state.companyProfile?.footerText ||
+                    sysBrand.footerText ||
+                    (resolvedCompanyName ? `© ${new Date().getFullYear()} ${resolvedCompanyName}. All rights reserved.` : ""),
                 addressLine1: state.companyProfile?.addressLine1 || companyProfile?.registeredAddress || tenant.address || "",
                 addressLine2: state.companyProfile?.addressLine2 || "",
                 country: state.companyProfile?.country || companyProfile?.registeredCountry || "India",
@@ -441,8 +586,20 @@ exports.tenantOnboardingRouter.get("/state", auth_1.requireAuth, async (req, res
                 gstin: state.companyProfile?.gstin || gstReg?.gstin || "",
                 pan: state.companyProfile?.pan || companyProfile?.pan || "",
                 cin: state.companyProfile?.cin || companyProfile?.cin || "",
-                currency: state.companyProfile?.currency || tenant.currency || "INR",
-                timezone: state.companyProfile?.timezone || tenant.timezone || "Asia/Kolkata",
+                currency: resolvedCurrency,
+                currencySymbol: state.companyProfile?.currencySymbol || resolvedCurrencyMeta.symbol,
+                currencyName: state.companyProfile?.currencyName || resolvedCurrencyMeta.name,
+                symbolPosition: state.companyProfile?.symbolPosition ||
+                    (sysCurrency.symbolPosition === "suffix" ? "suffix" : "prefix"),
+                timezone: state.companyProfile?.timezone || sysSystem.defaultTimezone || tenant.timezone || "Asia/Kolkata",
+                dateFormat: normalizeOnboardingDateFormat(state.companyProfile?.dateFormat || sysSystem.dateFormat),
+                timeFormat: normalizeOnboardingTimeFormat(state.companyProfile?.timeFormat || sysSystem.timeFormat),
+                defaultLanguage: state.companyProfile?.defaultLanguage || sysSystem.defaultLanguage || "en",
+                workingDays: {
+                    ...DEFAULT_WORKING_DAYS,
+                    ...(sysWorkingDays || {}),
+                    ...(state.companyProfile?.workingDays || {}),
+                },
             },
         });
     }
@@ -546,6 +703,10 @@ const CompanyProfileOnboardingSchema = zod_1.z.object({
     logoUrl: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
     logoLight: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
     logoDark: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
+    logoHorizontalLight: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
+    logoHorizontalDark: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
+    logoVerticalLight: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
+    logoVerticalDark: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
     favicon: zod_1.z.string().trim().max(2048).optional().or(zod_1.z.literal("")),
     website: zod_1.z.string().trim().max(255).optional().or(zod_1.z.literal("")),
     industry: zod_1.z.string().trim().min(1, "Industry / business category is required.").max(100),
@@ -554,6 +715,9 @@ const CompanyProfileOnboardingSchema = zod_1.z.object({
     phone: zod_1.z.string().trim().min(7, "Company phone number is required.").max(25),
     alternatePhone: zod_1.z.string().trim().max(25).optional().or(zod_1.z.literal("")),
     email: zod_1.z.string().trim().email("Official company email is required."),
+    emailFromName: zod_1.z.string().trim().max(120).optional().or(zod_1.z.literal("")),
+    titleText: zod_1.z.string().trim().max(160).optional().or(zod_1.z.literal("")),
+    footerText: zod_1.z.string().trim().max(240).optional().or(zod_1.z.literal("")),
     addressLine1: zod_1.z.string().trim().min(3, "Address Line 1 is required.").max(255),
     addressLine2: zod_1.z.string().trim().max(255).optional().or(zod_1.z.literal("")),
     country: zod_1.z.string().trim().min(2, "Country is required.").max(100),
@@ -564,7 +728,14 @@ const CompanyProfileOnboardingSchema = zod_1.z.object({
     pan: zod_1.z.string().trim().max(20).optional().or(zod_1.z.literal("")),
     cin: zod_1.z.string().trim().max(30).optional().or(zod_1.z.literal("")),
     currency: zod_1.z.string().trim().min(3).max(10).optional(),
+    currencySymbol: zod_1.z.string().trim().max(8).optional(),
+    currencyName: zod_1.z.string().trim().max(80).optional(),
+    symbolPosition: zod_1.z.enum(["prefix", "suffix"]).optional(),
     timezone: zod_1.z.string().trim().min(2).max(80).optional(),
+    dateFormat: zod_1.z.string().trim().max(20).optional(),
+    timeFormat: zod_1.z.enum(["12h", "24h"]).optional(),
+    defaultLanguage: zod_1.z.string().trim().min(2).max(10).optional(),
+    workingDays: zod_1.z.record(zod_1.z.string(), zod_1.z.boolean()).optional(),
 });
 exports.tenantOnboardingRouter.put("/company-profile", auth_1.requireAuth, async (req, res) => {
     try {
@@ -584,7 +755,31 @@ exports.tenantOnboardingRouter.put("/company-profile", auth_1.requireAuth, async
             });
         }
         const data = parsed.data;
-        const effectiveLogo = data.logoUrl || data.logoLight || data.logoDark || "";
+        const logoHorizontalLight = data.logoHorizontalLight ?? data.logoLight ?? data.logoUrl ?? "";
+        const logoHorizontalDark = data.logoHorizontalDark ?? data.logoDark ?? "";
+        const logoVerticalLight = data.logoVerticalLight ?? "";
+        const logoVerticalDark = data.logoVerticalDark ?? "";
+        const effectiveLogo = logoHorizontalLight || logoHorizontalDark || logoVerticalLight || logoVerticalDark || data.logoUrl || "";
+        const effectiveFavicon = data.favicon || logoVerticalLight || effectiveLogo || "";
+        const resolvedDateFormat = normalizeOnboardingDateFormat(data.dateFormat);
+        const resolvedTimeFormat = normalizeOnboardingTimeFormat(data.timeFormat);
+        const resolvedLanguage = (data.defaultLanguage || "en").trim().toLowerCase();
+        const resolvedCurrency = (data.currency || "INR").trim().toUpperCase();
+        const currencyMeta = CURRENCY_META_MAP[resolvedCurrency] || {
+            symbol: data.currencySymbol || resolvedCurrency,
+            name: data.currencyName || resolvedCurrency,
+        };
+        const resolvedSymbol = data.currencySymbol || currencyMeta.symbol;
+        const resolvedCurrencyName = data.currencyName || currencyMeta.name;
+        const resolvedSymbolPosition = data.symbolPosition === "suffix" ? "suffix" : "prefix";
+        const resolvedTimezone = (data.timezone || "Asia/Kolkata").trim();
+        const resolvedTitleText = (data.titleText || data.companyName).trim();
+        const resolvedFooterText = (data.footerText || `© ${new Date().getFullYear()} ${data.companyName}. All rights reserved.`).trim();
+        const resolvedEmailFromName = (data.emailFromName || `${data.companyName} HR`).trim();
+        const resolvedWorkingDays = {
+            ...DEFAULT_WORKING_DAYS,
+            ...(data.workingDays || {}),
+        };
         const combinedAddress = [data.addressLine1, data.addressLine2].filter(Boolean).join(", ");
         const fullDisplayAddress = [combinedAddress, data.city, data.state, data.pincode, data.country]
             .filter(Boolean)
@@ -598,8 +793,8 @@ exports.tenantOnboardingRouter.put("/company-profile", auth_1.requireAuth, async
                 address: fullDisplayAddress,
                 industry: data.industry,
                 ...(data.companySize ? { companySize: data.companySize } : {}),
-                ...(data.currency ? { currency: data.currency } : {}),
-                ...(data.timezone ? { timezone: data.timezone } : {}),
+                currency: resolvedCurrency,
+                timezone: resolvedTimezone,
                 ...(effectiveLogo !== undefined ? { logoUrl: effectiveLogo || null } : {}),
             },
         });
@@ -682,10 +877,13 @@ exports.tenantOnboardingRouter.put("/company-profile", auth_1.requireAuth, async
                 content: {
                     ...prevContent,
                     logoUrl: effectiveLogo || "",
-                    logoLight: data.logoLight || effectiveLogo || "",
-                    logoDark: data.logoDark || effectiveLogo || "",
-                    favicon: data.favicon || effectiveLogo || "",
-                    titleText: data.companyName,
+                    logoLight: logoHorizontalLight || effectiveLogo || "",
+                    logoDark: logoHorizontalDark || effectiveLogo || "",
+                    logoVerticalLight,
+                    logoVerticalDark,
+                    favicon: effectiveFavicon,
+                    titleText: resolvedTitleText,
+                    footerText: resolvedFooterText,
                 },
             },
             update: {
@@ -693,18 +891,92 @@ exports.tenantOnboardingRouter.put("/company-profile", auth_1.requireAuth, async
                 content: {
                     ...prevContent,
                     logoUrl: effectiveLogo || "",
-                    logoLight: data.logoLight || effectiveLogo || "",
-                    logoDark: data.logoDark || effectiveLogo || "",
-                    favicon: data.favicon || effectiveLogo || "",
-                    titleText: data.companyName,
+                    logoLight: logoHorizontalLight || effectiveLogo || "",
+                    logoDark: logoHorizontalDark || effectiveLogo || "",
+                    logoVerticalLight,
+                    logoVerticalDark,
+                    favicon: effectiveFavicon,
+                    titleText: resolvedTitleText,
+                    footerText: resolvedFooterText,
                 },
             },
         })
             .catch(() => { });
+        // 5. Sync directly into authoritative Tenant System Settings (System, Company, Brand, Currency, Working Days)
+        // Note: in tenant_system_settings.brand, `logoDark` = light-surface dark-ink logo, `logoLight` = dark-surface light-ink logo
+        const digitsOnlyPhone = data.phone.replace(/\D/g, "");
+        await Promise.all([
+            upsertTenantSystemSettingSection(tenantId, "system", {
+                defaultLanguage: resolvedLanguage,
+                dateFormat: resolvedDateFormat,
+                timeFormat: resolvedTimeFormat,
+                defaultTimezone: resolvedTimezone,
+            }, userId),
+            upsertTenantSystemSettingSection(tenantId, "company", {
+                companyName: data.companyName,
+                registrationNumber: data.cin ? data.cin.toUpperCase() : "",
+                companyAddress: combinedAddress,
+                countryName: data.country,
+                state: data.state,
+                city: data.city,
+                zipCode: data.pincode,
+                telephone: digitsOnlyPhone,
+                companyEmail: data.email,
+                emailFromName: resolvedEmailFromName,
+                taxNumberEnabled: Boolean(cleanGstin),
+                taxType: "GST",
+                taxNumber: cleanGstin,
+            }, userId),
+            upsertTenantSystemSettingSection(tenantId, "brand", {
+                logoDark: logoHorizontalLight || effectiveLogo || "",
+                logoLight: logoHorizontalDark || effectiveLogo || "",
+                logoVerticalLight,
+                logoVerticalDark,
+                favicon: effectiveFavicon,
+                titleText: resolvedTitleText,
+                companyName: data.companyName,
+                footerText: resolvedFooterText,
+                companyMobile: data.phone,
+                companyEmail: data.email,
+                companyAddress: fullDisplayAddress,
+                taxNumber: cleanGstin,
+            }, userId),
+            upsertTenantSystemSettingSection(tenantId, "currency", {
+                defaultCurrency: resolvedCurrency,
+                symbol: resolvedSymbol,
+                currencyName: resolvedCurrencyName,
+                symbolPosition: resolvedSymbolPosition,
+                decimalPlaces: 2,
+                decimalSeparator: ".",
+                thousandsSeparator: ",",
+                showDecimals: true,
+                addSpace: false,
+            }, userId),
+            upsertTenantSystemSettingSection(tenantId, "working_days", resolvedWorkingDays, userId),
+        ]);
         const nowIso = new Date().toISOString();
         state.companyProfile = {
             ...data,
             logoUrl: effectiveLogo,
+            logoLight: logoHorizontalLight,
+            logoDark: logoHorizontalDark,
+            logoHorizontalLight,
+            logoHorizontalDark,
+            logoVerticalLight,
+            logoVerticalDark,
+            favicon: effectiveFavicon,
+            titleText: resolvedTitleText,
+            footerText: resolvedFooterText,
+            emailFromName: resolvedEmailFromName,
+            currency: resolvedCurrency,
+            currencySymbol: resolvedSymbol,
+            currencyName: resolvedCurrencyName,
+            symbolPosition: resolvedSymbolPosition,
+            timezone: resolvedTimezone,
+            dateFormat: resolvedDateFormat,
+            timeFormat: resolvedTimeFormat,
+            defaultLanguage: resolvedLanguage,
+            workingDays: resolvedWorkingDays,
             gstin: cleanGstin || undefined,
         };
         state.steps.companyProfileCompletedAt = nowIso;

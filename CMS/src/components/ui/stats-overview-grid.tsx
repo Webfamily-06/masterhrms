@@ -25,7 +25,7 @@ export function StatsOverviewGrid({
 
   return (
     <div
-      className={cn("grid gap-2 sm:gap-4", colClass, className)}
+      className={cn("grid gap-4 sm:gap-6", colClass, className)}
       {...props}
     >
       {children}

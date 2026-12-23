@@ -27,9 +27,9 @@ type RevealAnimationProps = {
 export default function RevealAnimation({
   asChild = false,
   children,
-  duration = 0.6,
+  duration = 0.7,
   delay = 0,
-  offset = 60,
+  offset = 32,
   instant = false,
   start = 'top 90%',
   end = 'top 50%',
@@ -66,7 +66,7 @@ export default function RevealAnimation({
         filter: 'blur(0)',
         duration,
         delay,
-        ease: useSpring && spring ? spring : 'power2.out',
+        ease: useSpring && spring ? spring : 'power3.out',
         scale,
       };
 
@@ -79,7 +79,7 @@ export default function RevealAnimation({
         filter: 'none',
         duration,
         delay,
-        ease: useSpring && spring ? spring : 'power2.out',
+        ease: useSpring && spring ? spring : 'power3.out',
       };
 
       if (rotation !== 0) {

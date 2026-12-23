@@ -18,7 +18,7 @@ import { useEffect, useState } from 'react';
 import { hasActiveAuthSession } from '@/src/lib/api';
 
 const navLinkClass =
-  'hover:border-stroke-2 text-tagline-1 text-secondary/70 hover:text-secondary flex items-center gap-1 rounded-full border border-transparent px-4 py-2 font-normal transition-all duration-200';
+  'hover:border-stroke-2 text-tagline-2 text-secondary/75 hover:text-secondary flex items-center gap-1 rounded-full border border-transparent px-4 py-2 font-medium transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]';
 
 const Navbar = () => {
   const pathname = usePathname();
@@ -51,11 +51,11 @@ const Navbar = () => {
     <header onMouseLeave={() => setMenuDropdownId(null)}>
       <div
         className={cn(
-          'lp:max-w-[1290px]! fixed left-1/2 z-50 mx-auto w-full max-w-[350px] -translate-x-1/2 rounded-full backdrop-blur-[25px] transition-all duration-500 ease-in-out min-[425px]:max-w-[375px] min-[500px]:max-w-[450px] sm:max-w-[540px] md:max-w-[720px] lg:max-w-[960px] xl:max-w-[1140px]',
-          scroll.isScrolled ? 'top-2' : 'top-5'
+          'fixed left-1/2 z-50 mx-auto w-[calc(100%-2.5rem)] max-w-[1280px] -translate-x-1/2 rounded-full border border-stroke-1/90 bg-white/95 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] lg:w-[calc(100%-4rem)]',
+          scroll.isScrolled ? 'top-3' : 'top-5'
         )}
       >
-        <div className="flex w-full items-center justify-between rounded-full bg-white px-2.5 py-2.5 xl:py-0">
+        <div className="flex w-full items-center justify-between rounded-full px-4 py-2.5 lg:px-6 xl:py-1">
           <div className="px-2 py-1">
             <Link href="/" className="flex items-center" aria-label="MasterHRMS Home">
               <span className="relative flex h-9 w-auto max-w-[198px] items-center sm:h-10">

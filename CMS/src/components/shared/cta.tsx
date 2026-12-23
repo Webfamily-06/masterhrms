@@ -1,12 +1,10 @@
 'use client';
 
-import globeImg from '@/public/images/ns-img-26.svg';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
 import { ButtonPrimary, ButtonWhite } from '@/src/components/shared/ui/button';
 import { useCmsPage } from '@/src/hooks/use-cms-page';
-import Image from 'next/image';
 import Link from 'next/link';
 
 const CTA = () => {
@@ -26,59 +24,34 @@ const CTA = () => {
   const buttonUrl = cta.button_url && cta.button_url !== '/contact' ? cta.button_url : '/book-demo';
 
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
-      <RevealAnimation delay={0.1}>
+    <section className="py-24 lg:py-32">
+      <RevealAnimation duration={0.7} delay={0.08}>
         <div className="main-container">
-          <div className="relative overflow-hidden rounded-2xl bg-white px-5 pt-20 pb-20 md:px-16 md:pt-32 md:pb-32 lg:pt-48">
-            <RevealAnimation
-              delay={0.2}
-              className="absolute top-15 left-1/2 z-10 size-[639px] -translate-x-1/2"
-            >
-              <figure>
-                <Image src={globeImg} alt="" className="size-full object-cover" />
-              </figure>
-            </RevealAnimation>
-
-            <div className="relative z-20 space-y-8">
-              <div className="space-y-5 text-center">
-                <RevealAnimation delay={0.3}>
-                  <BadgePrimary>{eyebrow}</BadgePrimary>
-                </RevealAnimation>
-
-                <div className="space-y-3">
-                  <TextReveal delay={0.4}>
-                    <h2 className="mx-auto max-w-[700px]">{title}</h2>
+          <div className="border-stroke-1 relative overflow-hidden rounded-2xl border bg-white px-6 py-20 md:px-16 md:py-28">
+            <div className="relative z-20 mx-auto max-w-[680px] space-y-8 text-center">
+              <div className="space-y-5">
+                <BadgePrimary>{eyebrow}</BadgePrimary>
+                <div className="space-y-4">
+                  <TextReveal delay={0.14}>
+                    <h2>{title}</h2>
                   </TextReveal>
-                  <TextReveal delay={0.5}>
-                    <p className="text-background-14/65 mx-auto max-w-[580px]">{description}</p>
+                  <TextReveal delay={0.2}>
+                    <p className="mx-auto max-w-[560px] text-base leading-relaxed text-slate-600">
+                      {description}
+                    </p>
                   </TextReveal>
                 </div>
               </div>
 
-              <RevealAnimation delay={0.6}>
-                <div className="flex flex-wrap justify-center gap-4">
-                  <Link href={buttonUrl}>
-                    <ButtonPrimary
-                      className="mx-auto md:mx-0 md:w-fit!"
-                      textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
-                    >
-                      {buttonText}
-                    </ButtonPrimary>
-                  </Link>
-                  <Link href="/login">
-                    <ButtonWhite>Sign In</ButtonWhite>
-                  </Link>
-                </div>
-              </RevealAnimation>
+              <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
+                <Link href={buttonUrl}>
+                  <ButtonPrimary>{buttonText}</ButtonPrimary>
+                </Link>
+                <Link href="/login">
+                  <ButtonWhite>Sign In</ButtonWhite>
+                </Link>
+              </div>
             </div>
-
-            <div
-              className="absolute bottom-0 left-0 z-10 h-[300px] w-full rounded-b-[20px] lg:h-[390px]"
-              style={{
-                background:
-                  'linear-gradient(180deg, rgba(255, 255, 255, 0) -59.75%, rgba(255, 255, 255, 0.5) -10.1%, rgba(255, 255, 255, 0.8) 30.12%, #fff 70.98%)',
-              }}
-            />
           </div>
         </div>
       </RevealAnimation>

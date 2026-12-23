@@ -15,9 +15,9 @@ const Features = () => {
   const activeModule = HRMS_MODULES.find((m) => m.slug === activeSlug) || HRMS_MODULES[0];
 
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
+    <section className="py-24 lg:py-32">
       <div className="main-container">
-        <div className="space-y-12 lg:space-y-16">
+        <div className="space-y-14 lg:space-y-16">
           <div className="space-y-6 text-center">
             <RevealAnimation delay={0.1}>
               <BadgePrimary>Interactive Product Explorer</BadgePrimary>
@@ -48,7 +48,7 @@ const Features = () => {
                       type="button"
                       onClick={() => setActiveSlug(mod.slug)}
                       className={cn(
-                        'text-tagline-2 cursor-pointer rounded-full border px-4 py-2 font-normal transition-all duration-300',
+                        'text-tagline-2 cursor-pointer rounded-full border px-4 py-2 font-medium transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
                         isActive
                           ? 'border-secondary bg-secondary text-white'
                           : 'border-stroke-1 text-secondary/75 hover:border-secondary/40 hover:text-secondary bg-white'

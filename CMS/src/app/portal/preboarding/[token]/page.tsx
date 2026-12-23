@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, use } from "react";
-import { AlertCircle, BadgeCheck, Loader2, PenLine, Save } from "lucide-react";
+import { BadgeCheck, Loader2, PenLine, Save } from "lucide-react";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { AnimatedFileUpload } from "@/components/file-upload";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -190,15 +191,18 @@ export default function PublicCandidatePreboardingPortalPage({
 
   if (errorMsg || !caseRec) {
     return (
-      <main id="main-content" className="min-h-screen bg-muted/30 flex items-center justify-center p-6">
-        <Card className="max-w-md w-full border border-border/80 rounded-xl bg-card shadow-xs">
-          <CardContent className="p-6 text-center space-y-3">
-            <AlertCircle className="size-10 text-amber-500 mx-auto" aria-hidden="true" />
-            <h1 className="text-lg font-bold text-foreground">Pre-boarding Link Unavailable</h1>
-            <p className="text-sm text-muted-foreground">{errorMsg || "Invalid or expired invitation token."}</p>
-          </CardContent>
-        </Card>
-      </main>
+      <CompassOtterErrorShell
+        code="404"
+        testId="preboarding-invalid-token"
+        brandName={companyName || "MasterHRMS"}
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Pre-boarding link unavailable"
+        subcopy={errorMsg || "This pre-boarding token is invalid, expired, or has already been completed."}
+        primaryLabel="Take me home"
+        primaryHref="/"
+      />
     );
   }
 

@@ -52,42 +52,35 @@ const variantStyles: Record<
     iconText: "text-muted-foreground",
   },
   accent: {
-    iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-    iconText: "text-amber-600 dark:text-amber-400",
+    iconBg: "bg-muted text-foreground/80",
+    iconText: "text-foreground/80",
   },
   primary: {
     iconBg: "bg-primary/10 text-primary",
     iconText: "text-primary",
   },
   success: {
-    iconBg: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-    iconText: "text-emerald-600 dark:text-emerald-400",
-    border: "border-emerald-500/20",
-    valueText: "text-emerald-600 dark:text-emerald-400",
+    iconBg: "bg-muted text-foreground/80",
+    iconText: "text-foreground/80",
+    valueText: "text-emerald-700 dark:text-emerald-400",
   },
   warning: {
-    iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-    iconText: "text-amber-600 dark:text-amber-400",
-    border: "border-amber-500/20",
-    valueText: "text-amber-600 dark:text-amber-400",
+    iconBg: "bg-muted text-foreground/80",
+    iconText: "text-foreground/80",
+    valueText: "text-amber-700 dark:text-amber-400",
   },
   info: {
-    iconBg: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
-    iconText: "text-blue-600 dark:text-blue-400",
-    border: "border-blue-500/20",
-    valueText: "text-blue-600 dark:text-blue-400",
+    iconBg: "bg-muted text-foreground/80",
+    iconText: "text-foreground/80",
   },
   purple: {
-    iconBg: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
-    iconText: "text-purple-600 dark:text-purple-400",
-    border: "border-purple-500/20",
-    valueText: "text-purple-600 dark:text-purple-400",
+    iconBg: "bg-muted text-foreground/80",
+    iconText: "text-foreground/80",
   },
   rose: {
-    iconBg: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
-    iconText: "text-rose-600 dark:text-rose-400",
-    border: "border-rose-500/20",
-    valueText: "text-rose-600 dark:text-rose-400",
+    iconBg: "bg-rose-500/10 text-rose-700 dark:text-rose-400",
+    iconText: "text-rose-700 dark:text-rose-400",
+    valueText: "text-rose-700 dark:text-rose-400",
   },
 };
 
@@ -110,16 +103,16 @@ export function StatCard({
   return (
     <Card
       className={cn(
-        "p-2.5 sm:p-4 border shadow-2xs bg-card transition-all duration-200 hover:shadow-xs",
+        "p-5 sm:p-6 border border-border/80 shadow-none bg-card transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-border",
         vStyle.border,
         className,
       )}
       {...props}
     >
-      <div className="flex items-start justify-between gap-2 sm:gap-3">
-        <div className="space-y-0.5 sm:space-y-1 min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs font-semibold text-muted-foreground truncate">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-1.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[13px] font-medium text-muted-foreground truncate">
               {displayTitle}
             </span>
             {badge && <div className="inline-flex shrink-0">{badge}</div>}
@@ -127,12 +120,12 @@ export function StatCard({
 
           {isLoading ? (
             <div className="py-1">
-              <Skeleton className="h-7 w-24" />
+              <Skeleton className="h-8 w-24" />
             </div>
           ) : (
             <div
               className={cn(
-                "text-lg sm:text-2xl font-black tabular-nums tracking-tight text-foreground truncate",
+                "text-[28px] leading-[1.15] font-bold tabular-nums tracking-[-0.03em] text-foreground truncate",
                 vStyle.valueText,
               )}
             >
@@ -141,24 +134,24 @@ export function StatCard({
           )}
 
           {description && !isLoading && (
-            <p className="text-[11px] text-muted-foreground leading-tight truncate">
+            <p className="text-[13px] text-muted-foreground leading-snug truncate">
               {description}
             </p>
           )}
 
           {trend && !isLoading && (
-            <div className="pt-0.5">
+            <div className="pt-1">
               {React.isValidElement(trend) ? (
                 trend
               ) : typeof trend === "object" && "value" in trend ? (
-                <div className="flex items-center gap-1 text-[11px] font-medium">
+                <div className="flex items-center gap-1.5 text-[13px] font-medium">
                   <Badge
                     variant="outline"
                     className={cn(
-                      "text-[10px] h-4.5 px-1 font-bold",
+                      "text-[13px] px-2 py-0.5 font-semibold",
                       trend.isPositive
-                        ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
-                        : "bg-rose-500/10 text-rose-600 border-rose-500/20",
+                        ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/20"
+                        : "bg-rose-500/10 text-rose-700 border-rose-500/20",
                     )}
                   >
                     {trend.isPositive ? "+" : ""}
@@ -176,7 +169,7 @@ export function StatCard({
         {icon && (
           <div
             className={cn(
-              "size-8 sm:size-10 rounded-lg sm:rounded-xl grid place-items-center shrink-0 shadow-2xs",
+              "size-10 rounded-xl grid place-items-center shrink-0",
               vStyle.iconBg,
             )}
           >

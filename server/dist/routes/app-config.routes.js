@@ -206,7 +206,7 @@ exports.appConfigRouter.get("/app-config", async (req, res) => {
                 ? {
                     userId: authenticatedUserId,
                     primaryColor: userPrimaryColor,
-                    themeMode: userGroupResult?.values?.["user.theme_mode"] || "system",
+                    themeMode: userGroupResult?.values?.["user.theme_mode"] || "light",
                     timezone: userTimezoneOverride,
                     locale: userGroupResult?.values?.["user.locale"] || "en-US",
                 }

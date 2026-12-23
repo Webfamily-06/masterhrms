@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -467,17 +468,18 @@ export function PublicBookingClient({
 
   if (metaError || !meta) {
     return (
-      <div className="mx-auto flex min-h-[70vh] max-w-lg items-center justify-center px-4 py-12">
-        <div className="w-full rounded-2xl border bg-card p-8 text-center shadow-sm">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-600">
-            <AlertCircle className="h-6 w-6" />
-          </div>
-          <h1 className="text-xl font-semibold text-foreground">Booking Unavailable</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {metaError?.message || "This scheduling page could not be found."}
-          </p>
-        </div>
-      </div>
+      <CompassOtterErrorShell
+        code="404"
+        testId="public-booking-invalid-link"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Booking page unavailable"
+        subcopy={metaError?.message || "This scheduling link could not be found or is no longer active."}
+        primaryLabel="Take me home"
+        primaryHref="/"
+      />
     );
   }
 

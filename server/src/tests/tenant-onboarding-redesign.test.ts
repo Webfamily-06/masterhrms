@@ -57,6 +57,17 @@ const {
         }
         return null;
       }),
+      findMany: vi.fn(async ({ where }: any) => {
+        const out: any[] = [];
+        for (const rec of memSettings.values()) {
+          if (where?.scope !== undefined && rec.scope !== where.scope) continue;
+          if (where?.scopeId !== undefined && (rec.scopeId ?? null) !== (where.scopeId ?? null)) continue;
+          if (where?.key !== undefined && rec.key !== where.key) continue;
+          if (where?.group !== undefined && rec.group !== where.group) continue;
+          out.push(rec);
+        }
+        return out;
+      }),
       create: vi.fn(async ({ data }: any) => {
         const rec = { id: `set-${memSettings.size + 1}`, ...data, scopeId: data.scopeId ?? null };
         memSettings.set(settingMapKey(rec.scope, rec.scopeId, rec.key), rec);
@@ -222,12 +233,22 @@ vi.mock("../lib/otp", () => ({
 vi.mock("../lib/email", () => ({
   sendTenantInvitationEmail: vi.fn(async (opts: any) => {
     mockEmailCalls.push({ type: "invitation", ...opts });
-    return { success: true, messageId: "msg-invite-1" };
+    return { success: true, messageId: "msg-invite-1", mode: "outbox" };
   }),
   sendEmailVerificationEmail: vi.fn(async (opts: any) => {
     mockEmailCalls.push({ type: "otp", ...opts });
     return { success: true, messageId: "msg-otp-1" };
   }),
+  renderTenantOnboardingInvitationMail: vi.fn(async (opts: any) => ({
+    subject: `Activate Your ${opts.companyName} Workspace on MasterHRMS`,
+    html: `<!DOCTYPE html><html><body><h1>Activate ${opts.companyName}</h1><a href="${opts.activationUrl}">Verify &amp; Activate Workspace</a></body></html>`,
+    text: `Activate ${opts.companyName}: ${opts.activationUrl}`,
+    templateId: "tenant-onboarding-invitation",
+    fromName: "MasterHRMS",
+    fromEmail: "noreply@masterhrms.com",
+    supportEmail: "support@masterhrms.com",
+    variables: { company_name: opts.companyName, activation_url: opts.activationUrl },
+  })),
 }));
 
 vi.mock("../services/whatsapp-template.service", () => ({
@@ -397,8 +418,8 @@ describe("MasterHRMS — Complete Tenant Onboarding & Workspace Initialization R
       expect(mockEmailCalls[0].activationUrl).toBe(issued.activationUrl);
 
       expect(mockWaCalls).toHaveLength(1);
-      expect(mockWaCalls[0].eventKey).toBe("tenant.welcome");
-      expect(mockWaCalls[0].variables.login_url).toBe(issued.activationUrl);
+      expect(mockWaCalls[0].eventKey).toBe("tenant.onboarding_invitation");
+      expect(mockWaCalls[0].variables.activation_url).toBe(issued.activationUrl);
 
       expect(issued.delivery.email.ok).toBe(true);
       expect(issued.delivery.whatsapp.ok).toBe(true);
@@ -632,30 +653,83 @@ describe("MasterHRMS — Complete Tenant Onboarding & Workspace Initialization R
       const skipInitRes = await request(app).post("/api/onboarding/initialize");
       expect(skipInitRes.status).toBe(400);
 
-      // Step 2: Complete Company Profile (with Logo + Tax + Address)
+      // Step 2: Complete Company Profile (with Light/Dark Horizontal/Vertical Logos + Regional & Mandatory Settings)
       const cpRes = await request(app).put("/api/onboarding/company-profile").send({
         companyName: "Acme Global Technologies",
         legalName: "Acme Global Technologies Pvt Ltd",
-        logoUrl: "https://cdn.example.com/acme-logo.png",
+        logoHorizontalLight: "/uploads/branding/acme-light-h.png",
+        logoHorizontalDark: "/uploads/branding/acme-dark-h.png",
+        logoVerticalLight: "/uploads/branding/acme-light-v.png",
+        logoVerticalDark: "/uploads/branding/acme-dark-v.png",
         industry: "information_technology_it",
         companyType: "pvt_ltd",
-        companySize: "50-200",
         phone: "+914422334455",
         email: "hello@acme-corp.test",
+        emailFromName: "Acme Global HR",
+        titleText: "Acme Global Workspace",
+        footerText: "© 2026 Acme Global Technologies. All rights reserved.",
         addressLine1: "42 Tech Park Road",
         country: "India",
         state: "Tamil Nadu",
         city: "Chennai",
         pincode: "600001",
         gstin: "33AABCU9603R1ZM",
-        currency: "INR",
-        timezone: "Asia/Kolkata",
+        currency: "USD",
+        symbolPosition: "prefix",
+        timezone: "America/New_York",
+        dateFormat: "MM/DD/YYYY",
+        timeFormat: "12h",
+        defaultLanguage: "en",
+        workingDays: {
+          monday: true,
+          tuesday: true,
+          wednesday: true,
+          thursday: true,
+          friday: true,
+          saturday: true,
+          sunday: false,
+        },
       });
       expect(cpRes.status).toBe(200);
       expect(cpRes.body.status).toBe("COMPANY_PROFILE");
       expect(cpRes.body.nextRoute).toBe("/onboarding/initializing");
       // Tenant is NOT marked isOnboarded until initialization completes!
       expect(memTenants.get(TENANT_ID).isOnboarded).toBe(false);
+
+      // Verify authoritative tenant_system_settings sections were synced!
+      const sysSystemSetting = memSettings.get(settingMapKey("TENANT", TENANT_ID, "system"));
+      const sysBrandSetting = memSettings.get(settingMapKey("TENANT", TENANT_ID, "brand"));
+      const sysCurrencySetting = memSettings.get(settingMapKey("TENANT", TENANT_ID, "currency"));
+      const sysWorkingDaysSetting = memSettings.get(settingMapKey("TENANT", TENANT_ID, "working_days"));
+      const sysCompanySetting = memSettings.get(settingMapKey("TENANT", TENANT_ID, "company"));
+
+      expect(sysSystemSetting?.valueJson?.dateFormat).toBe("MM/DD/YYYY");
+      expect(sysSystemSetting?.valueJson?.timeFormat).toBe("12h");
+      expect(sysSystemSetting?.valueJson?.defaultTimezone).toBe("America/New_York");
+      expect(sysBrandSetting?.valueJson?.logoDark).toBe("/uploads/branding/acme-light-h.png");
+      expect(sysBrandSetting?.valueJson?.logoLight).toBe("/uploads/branding/acme-dark-h.png");
+      expect(sysBrandSetting?.valueJson?.logoVerticalLight).toBe("/uploads/branding/acme-light-v.png");
+      expect(sysBrandSetting?.valueJson?.logoVerticalDark).toBe("/uploads/branding/acme-dark-v.png");
+      expect(sysBrandSetting?.valueJson?.titleText).toBe("Acme Global Workspace");
+      expect(sysBrandSetting?.valueJson?.footerText).toBe("© 2026 Acme Global Technologies. All rights reserved.");
+      expect(sysCurrencySetting?.valueJson?.defaultCurrency).toBe("USD");
+      expect(sysCurrencySetting?.valueJson?.symbol).toBe("$");
+      expect(sysWorkingDaysSetting?.valueJson?.saturday).toBe(true);
+      expect(sysCompanySetting?.valueJson?.emailFromName).toBe("Acme Global HR");
+
+      // Verify GET /api/onboarding/state hydrates all new logo variants and locale/mandatory fields back cleanly
+      const hydratedStateRes = await request(app).get("/api/onboarding/state");
+      expect(hydratedStateRes.status).toBe(200);
+      expect(hydratedStateRes.body.companyProfile.logoHorizontalLight).toBe("/uploads/branding/acme-light-h.png");
+      expect(hydratedStateRes.body.companyProfile.logoHorizontalDark).toBe("/uploads/branding/acme-dark-h.png");
+      expect(hydratedStateRes.body.companyProfile.logoVerticalLight).toBe("/uploads/branding/acme-light-v.png");
+      expect(hydratedStateRes.body.companyProfile.logoVerticalDark).toBe("/uploads/branding/acme-dark-v.png");
+      expect(hydratedStateRes.body.companyProfile.dateFormat).toBe("MM/DD/YYYY");
+      expect(hydratedStateRes.body.companyProfile.timeFormat).toBe("12h");
+      expect(hydratedStateRes.body.companyProfile.currency).toBe("USD");
+      expect(hydratedStateRes.body.companyProfile.workingDays.saturday).toBe(true);
+      expect(hydratedStateRes.body.companyProfile.emailFromName).toBe("Acme Global HR");
+      expect(hydratedStateRes.body.companyProfile.titleText).toBe("Acme Global Workspace");
 
       // Step 3A: Simulate transient failure on task 4 (configure_roles) -> must NOT fake 100%, must allow safe retry!
       mockState.failTaskOnce = "configure_roles";
@@ -797,6 +871,53 @@ describe("MasterHRMS — Complete Tenant Onboarding & Workspace Initialization R
       expect(shellSrc).toContain('data-testid="onboarding-redirect-guard"');
       expect(shellSrc).toContain("<GuidedProductTour");
       expect(shellSrc).toContain("Help &amp; Guided Tour");
+    });
+
+    it("registers onboarding Email & WhatsApp templates in Super Admin template registries without a separate demo mail UI", async () => {
+      const { UNIVERSAL_SUPER_ADMIN_TEMPLATES } = await import("../lib/email-design-system/super-templates");
+      const emailTpl = UNIVERSAL_SUPER_ADMIN_TEMPLATES.find((t) => t.id === "tenant-onboarding-invitation");
+      expect(emailTpl).toBeDefined();
+      expect(emailTpl?.category).toBe("Onboarding");
+      expect(emailTpl?.html_body).toContain("{{activation_url}}");
+
+      const waSvcSrc = fs.readFileSync(
+        path.resolve(__dirname, "../services/whatsapp-template.service.ts"),
+        "utf-8"
+      );
+      expect(waSvcSrc).toContain('id: "tenant-onboarding-invitation"');
+      expect(waSvcSrc).toContain('eventKey: "tenant.onboarding_invitation"');
+      expect(waSvcSrc).toContain('metaTemplateName: "tenant_onboarding_activation"');
+
+      // Standalone Demo Mail UI is removed — templates live strictly in Super Admin Email & WhatsApp Templates
+      expect(fs.existsSync(path.join(cmsRoot, "app/onboarding/mail-demo/page.tsx"))).toBe(false);
+      expect(fs.existsSync(path.join(cmsRoot, "components/onboarding/LivePreviewCard.tsx"))).toBe(true);
+    });
+
+    it("renders the Compass Otter 404 animation on invalid-token pages and defaults the app to Light Mode", () => {
+      const invalidTokenPages = [
+        "app/tenant/activate/page.tsx",
+        "app/tenant/setup-password/page.tsx",
+        "app/portal/preboarding/[token]/page.tsx",
+        "app/share/[token]/page.tsx",
+        "app/share/project/[token]/page.tsx",
+        "app/forms/project/[token]/page.tsx",
+        "app/portal/proposals/[id]/page.tsx",
+        "app/portal/invoices/[id]/page.tsx",
+        "components/calendar/public-booking-client.tsx",
+      ];
+      for (const rel of invalidTokenPages) {
+        const src = fs.readFileSync(path.join(cmsRoot, rel), "utf-8");
+        expect(src, `${rel} should use CompassOtterErrorShell`).toContain("CompassOtterErrorShell");
+        expect(src, `${rel} should render 404 code`).toContain('code="404"');
+      }
+
+      const layoutSrc = fs.readFileSync(path.join(cmsRoot, "app/layout.tsx"), "utf-8");
+      expect(layoutSrc).toContain('data-theme="light"');
+      expect(layoutSrc).toContain("const isDark = pref === 'dark' ? true : pref === 'system' ? sysDark : false;");
+
+      const toggleSrc = fs.readFileSync(path.join(cmsRoot, "components/theme-toggle.tsx"), "utf-8");
+      expect(toggleSrc).toContain('useState<WorkspaceThemePreference>("light")');
+      expect(toggleSrc).toContain("useState(false)");
     });
   });
 });

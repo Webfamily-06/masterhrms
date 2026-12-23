@@ -192,3 +192,19 @@ test('Native iOS HIG #9, #16, #18, #19, #20: 44pt targets, 3D recessed sheets, i
   }
   assert.deepEqual(alertViolations, []);
 });
+
+test('Designing For Attention 7-Principle Guard: 0.7s ease-out, tighter headings, 4 font sizes, single Emerald accent, unified LayoutGrid', () => {
+  const tokensSrc = fs.readFileSync(path.join(MOBILE_ROOT, 'theme/tokens.ts'), 'utf8');
+  assert.equal(tokensSrc.includes('revealDuration: 700'), true);
+  assert.equal(tokensSrc.includes('easeOutBezier: [0.16, 1, 0.3, 1]'), true);
+  assert.equal(tokensSrc.includes('letterSpacing: -0.98'), true);
+  assert.equal(tokensSrc.includes("brandPrimary: '#059669'"), true);
+  assert.equal(tokensSrc.includes('export const LayoutGrid ='), true);
+
+  // Extract all Typography fontSize values and assert strictly 4 unique sizes (28, 20, 16, 13)
+  const typoBlock = tokensSrc.match(/export const Typography = \{[\s\S]*?\} as const/)?.[0] || '';
+  const uniqueSizes = new Set(
+    Array.from(typoBlock.matchAll(/fontSize:\s*(\d+)/g)).map((m) => Number(m[1]))
+  );
+  assert.equal(uniqueSizes.size, 4, `Expected strictly 4 font sizes, found: ${Array.from(uniqueSizes).join(', ')}`);
+});

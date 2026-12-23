@@ -2,24 +2,30 @@ import { ColorValue, DynamicColorIOS, Platform, TextStyle } from 'react-native';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
-// Talento 1:1 Primary & Accent Palette (sampled directly from Talento Figma renders)
+// MasterHRMS Unified Single Brand Accent (Emerald — used rarely on primary actions & active indicators)
 export const BrandColors = {
-  indigo: '#5B4EE6',
-  indigoLight: '#7E73FF',
-  indigoPressed: '#4C3FD4',
-  indigoSoftLight: '#F1EFFF',
-  indigoSoftDark: '#232046',
-  orange: '#5B4EE6',
-  orangePressed: '#4C3FD4',
-  orangeSoftLight: '#F1EFFF',
-  orangeSoftDark: '#232046',
-  blue: '#246BFD',
-  blueDark: '#1D58D6',
-  blueSoftLight: '#EEF4FF',
-  blueSoftDark: '#122244',
-  violet: '#6D28D9',
-  violetSoftLight: '#F3F1FF',
-  violetSoftDark: '#241E4B',
+  emerald: '#059669',
+  emeraldLight: '#10B981',
+  emeraldPressed: '#047857',
+  emeraldSoftLight: '#ECFDF5',
+  emeraldSoftDark: '#0D2920',
+  // Legacy aliases mapped cleanly onto the single Emerald accent (Rule 5: One Accent Colour, Rarely)
+  indigo: '#059669',
+  indigoLight: '#10B981',
+  indigoPressed: '#047857',
+  indigoSoftLight: '#ECFDF5',
+  indigoSoftDark: '#0D2920',
+  orange: '#059669',
+  orangePressed: '#047857',
+  orangeSoftLight: '#ECFDF5',
+  orangeSoftDark: '#0D2920',
+  blue: '#059669',
+  blueDark: '#047857',
+  blueSoftLight: '#ECFDF5',
+  blueSoftDark: '#0D2920',
+  violet: '#059669',
+  violetSoftLight: '#ECFDF5',
+  violetSoftDark: '#0D2920',
 } as const;
 
 // Talento 8-Card Attendance Status Border Colors (Screens 18–22)
@@ -124,16 +130,16 @@ export const LightTheme: StringThemePalette = {
   bgSurface: '#FFFFFF',
   bgSurfaceAlt: '#F2EFE9',
   bgElevated: '#FFFFFF',
-  bgBrandSoft: '#EFECE6',
-  bgInfoSoft: '#EDF4FF',
-  bgSuccessSoft: '#EAFBF3',
+  bgBrandSoft: '#ECFDF5',
+  bgInfoSoft: '#F2EFE9',
+  bgSuccessSoft: '#ECFDF5',
   bgWarningSoft: '#FFF7E8',
   bgDangerSoft: '#FFF0F2',
-  bgVioletSoft: '#F3EEFF',
-  brandPrimary: '#171512',
-  brandPressed: '#2B2824',
-  accentInfo: '#005EC4',
-  accentViolet: '#6D28D9',
+  bgVioletSoft: '#F2EFE9',
+  brandPrimary: '#059669',
+  brandPressed: '#047857',
+  accentInfo: '#059669',
+  accentViolet: '#059669',
   success: '#047857',
   warning: '#B45309',
   danger: '#BE123C',
@@ -178,23 +184,23 @@ export const DarkTheme: StringThemePalette = {
   bgSurface: '#171920',
   bgSurfaceAlt: '#22252F',
   bgElevated: '#1F222C',
-  bgBrandSoft: '#252834',
-  bgInfoSoft: '#162442',
-  bgSuccessSoft: '#102C21',
+  bgBrandSoft: '#0D2920',
+  bgInfoSoft: '#1E2430',
+  bgSuccessSoft: '#0D2920',
   bgWarningSoft: '#322410',
   bgDangerSoft: '#351920',
-  bgVioletSoft: '#261E42',
-  brandPrimary: '#FFFFFF',
-  brandPressed: '#E2E4EC',
-  accentInfo: '#60A5FA',
-  accentViolet: '#A78BFA',
+  bgVioletSoft: '#1E2430',
+  brandPrimary: '#10B981',
+  brandPressed: '#059669',
+  accentInfo: '#10B981',
+  accentViolet: '#10B981',
   success: '#34D399',
   warning: '#FBBF24',
   danger: '#FB7185',
   textPrimary: '#F8FAFC',
   textSecondary: '#C2C7D6',
   textMuted: '#8E94A6',
-  textOnBrand: '#141519',
+  textOnBrand: '#FFFFFF',
   border: '#2A2D39',
   borderSubtle: '#1E212B',
   icon: '#A4A9B8',
@@ -256,62 +262,69 @@ export const FontFamily = {
   extraBold: 'PublicSans_800ExtraBold',
 } as const;
 
+/**
+ * Strict 4-Size Type Scale + Tighter Headings (-2% to -4%):
+ * Tier 1: 28pt (Display, -3.5%)
+ * Tier 2: 20pt (Headings h1/h2, -2.5% to -2.8%)
+ * Tier 3: 16pt (Subheadings, Card Titles & Body)
+ * Tier 4: 13pt (Captions & Metadata)
+ */
 export const Typography = {
   display: {
     fontFamily: FontFamily.extraBold,
-    fontSize: 30,
-    lineHeight: 36,
-    letterSpacing: -0.6,
+    fontSize: 28,
+    lineHeight: 32,
+    letterSpacing: -0.98,
   },
   h1: {
     fontFamily: FontFamily.bold,
-    fontSize: 22,
-    lineHeight: 28,
-    letterSpacing: -0.4,
+    fontSize: 20,
+    lineHeight: 26,
+    letterSpacing: -0.56,
   },
   h2: {
     fontFamily: FontFamily.bold,
-    fontSize: 18,
-    lineHeight: 24,
-    letterSpacing: -0.3,
+    fontSize: 20,
+    lineHeight: 26,
+    letterSpacing: -0.44,
   },
   h3: {
     fontFamily: FontFamily.semiBold,
     fontSize: 16,
     lineHeight: 22,
-    letterSpacing: -0.2,
+    letterSpacing: -0.32,
   },
   cardTitle: {
     fontFamily: FontFamily.semiBold,
-    fontSize: 15,
-    lineHeight: 20,
-    letterSpacing: -0.1,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: -0.32,
   },
   body: {
     fontFamily: FontFamily.regular,
     fontSize: 16,
-    lineHeight: 22,
+    lineHeight: 24,
   },
   bodySemiBold: {
     fontFamily: FontFamily.semiBold,
     fontSize: 16,
-    lineHeight: 22,
+    lineHeight: 24,
   },
   caption: {
     fontFamily: FontFamily.regular,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   captionSemiBold: {
     fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   micro: {
     fontFamily: FontFamily.semiBold,
-    fontSize: 11,
-    lineHeight: 14,
-    letterSpacing: 0.2,
+    fontSize: 13,
+    lineHeight: 18,
+    letterSpacing: 0.1,
   },
 } as const satisfies Record<string, TextStyle>;
 
@@ -322,6 +335,17 @@ export const Spacing = {
   lg: 16,
   xl: 20,
   xxl: 24,
+  section: 28,
+} as const;
+
+/** Unified 8pt spatial grid for every mobile screen (Rule 4 & Rule 7) */
+export const LayoutGrid = {
+  unit: 8,
+  gutter: 20,
+  sectionGap: 28,
+  cardPadding: 18,
+  columnGap: 12,
+  maxContentWidth: 680,
 } as const;
 
 export const Radius = {
@@ -378,8 +402,11 @@ export const Shadows = {
 } as const;
 
 export const Motion = {
+  revealDuration: 700,
+  uiDuration: 280,
+  easeOutBezier: [0.16, 1, 0.3, 1] as const,
   pressScale: 0.97,
-  pressDuration: 110,
-  springSettle: { damping: 22, stiffness: 260, mass: 0.9 },
-  springBounce: { damping: 16, stiffness: 240, mass: 0.85 },
+  pressDuration: 140,
+  springSettle: { damping: 24, stiffness: 220, mass: 0.95 },
+  springBounce: { damping: 20, stiffness: 200, mass: 0.9 },
 } as const;

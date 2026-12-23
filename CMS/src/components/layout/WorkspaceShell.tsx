@@ -1481,7 +1481,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             {canAccessPos && (
               <Link
                 to="/pos"
-                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-2xs transition-colors shrink-0"
+                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium border border-border/80 bg-card hover:bg-muted/70 text-foreground transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] shrink-0"
                 title="Open POS Terminal"
               >
                 <i className="ph-duotone ph-shopping-cart text-sm"></i>
@@ -1869,7 +1869,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 isAddonActive: (slug: string) => isSuperAdmin || isEntitled(slug),
               }}
             >
-              {children}
+              <div className={cn(!isChatRoute && "mh-app-grid-shell")}>{children}</div>
             </CommonAppRouteGuard>
           )}
         </main>

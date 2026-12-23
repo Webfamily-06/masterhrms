@@ -431,12 +431,14 @@ async function issueAndDispatchTenantInvitation(params) {
             }).catch((err) => ({ success: false, error: err?.message || "Email dispatch failed" })),
             params.adminPhone
                 ? whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
-                    eventKey: "tenant.welcome",
+                    eventKey: "tenant.onboarding_invitation",
                     toPhone: params.adminPhone,
                     variables: {
                         admin_name: params.adminName,
                         company_name: params.tenantName,
                         plan_name: params.planName || "Enterprise Plan",
+                        activation_url: activationUrl,
+                        admin_email: params.adminEmail,
                         login_url: activationUrl,
                         login_email: params.adminEmail,
                         username: params.adminEmail,

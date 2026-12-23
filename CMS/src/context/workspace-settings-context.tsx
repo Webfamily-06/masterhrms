@@ -26,6 +26,8 @@ export interface WorkspaceCurrencyConfig {
 export interface WorkspaceBrandConfig {
   logoDark: string;
   logoLight: string;
+  logoVerticalLight?: string;
+  logoVerticalDark?: string;
   favicon: string;
   titleText: string;
   companyName: string;
@@ -151,7 +153,8 @@ function isTranslatableText(str: string): boolean {
 
 export function applyBrandThemeToDom(
   brand: Partial<WorkspaceBrandConfig>,
-  defaultLanguage: string = "en"
+  defaultLanguage: string = "en",
+  options?: { forceTheme?: boolean }
 ) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -202,19 +205,33 @@ export function applyBrandThemeToDom(
   }
 
   if (brand.themeMode) {
-    const prefersDark =
-      typeof window !== "undefined" &&
-      window.matchMedia &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches;
-    const useDark =
-      brand.themeMode === "dark" || (brand.themeMode === "system" && prefersDark);
-    root.classList.toggle("dark", useDark);
-    root.setAttribute("data-theme", useDark ? "dark" : "light");
-    root.setAttribute("data-theme-mode", useDark ? "dark" : "light");
+    let hasUserThemeOverride = false;
     try {
-      window.localStorage.setItem("theme", useDark ? "dark" : "light");
+      const existingPref = window.localStorage.getItem("color-scheme") || window.localStorage.getItem("theme");
+      hasUserThemeOverride = existingPref === "light" || existingPref === "dark";
     } catch {
       // Ignore
+    }
+    if (options?.forceTheme || !hasUserThemeOverride) {
+      const prefersDark =
+        typeof window !== "undefined" &&
+        window.matchMedia &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const useDark =
+        brand.themeMode === "dark" || (brand.themeMode === "system" && prefersDark);
+      const themeStr = useDark ? "dark" : "light";
+      root.classList.toggle("dark", useDark);
+      root.setAttribute("data-theme", themeStr);
+      root.setAttribute("data-theme-mode", themeStr);
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+      if (meta) meta.content = themeStr;
+      try {
+        window.localStorage.setItem("theme", themeStr);
+        window.localStorage.setItem("color-scheme", themeStr);
+      } catch {
+        // Ignore
+      }
+      window.dispatchEvent(new CustomEvent("theme-change", { detail: { isDark: useDark, preference: themeStr } }));
     }
   }
 

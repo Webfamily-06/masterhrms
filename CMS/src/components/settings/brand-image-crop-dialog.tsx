@@ -11,7 +11,211 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-export type BrandAssetType = "logoDark" | "logoLight" | "favicon";
+export type BrandAssetType =
+  | "logoDark"
+  | "logoLight"
+  | "logoVerticalLight"
+  | "logoVerticalDark"
+  | "favicon";
+
+export interface BrandAssetSpec {
+  outputWidth: number;
+  outputHeight: number;
+  previewWidth: number;
+  previewHeight: number;
+  isDarkCanvas: boolean;
+  orientation: "horizontal" | "vertical" | "square";
+  title: string;
+}
+
+export const BRAND_ASSET_SPECS: Record<BrandAssetType, BrandAssetSpec> = {
+  logoDark: {
+    outputWidth: 540,
+    outputHeight: 150,
+    previewWidth: 420,
+    previewHeight: 117,
+    isDarkCanvas: false,
+    orientation: "horizontal",
+    title: "Crop & Fit Horizontal Logo (Light Mode)",
+  },
+  logoLight: {
+    outputWidth: 540,
+    outputHeight: 150,
+    previewWidth: 420,
+    previewHeight: 117,
+    isDarkCanvas: true,
+    orientation: "horizontal",
+    title: "Crop & Fit Horizontal Logo (Dark Mode)",
+  },
+  logoVerticalLight: {
+    outputWidth: 240,
+    outputHeight: 300,
+    previewWidth: 192,
+    previewHeight: 240,
+    isDarkCanvas: false,
+    orientation: "vertical",
+    title: "Crop & Fit Vertical Logo (Light Mode)",
+  },
+  logoVerticalDark: {
+    outputWidth: 240,
+    outputHeight: 300,
+    previewWidth: 192,
+    previewHeight: 240,
+    isDarkCanvas: true,
+    orientation: "vertical",
+    title: "Crop & Fit Vertical Logo (Dark Mode)",
+  },
+  favicon: {
+    outputWidth: 128,
+    outputHeight: 128,
+    previewWidth: 220,
+    previewHeight: 220,
+    isDarkCanvas: false,
+    orientation: "square",
+    title: "Crop & Fit Favicon (Square Icon)",
+  },
+};
+
+/**
+ * Corner-aware bounding-box detection:
+ * - If image corners are transparent, trims transparent padding ONLY (preserves pure-white dark-mode logos!).
+ * - If corners are solid near-white, trims near-white background padding.
+ * - If corners are solid near-black, trims near-black background padding.
+ */
+function detectArtworkBounds(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  const sampleAt = (x: number, y: number) => {
+    const idx = (y * width + x) * 4;
+    return { r: data[idx], g: data[idx + 1], b: data[idx + 2], a: data[idx + 3] };
+  };
+
+  const corners = [
+    sampleAt(0, 0),
+    sampleAt(Math.max(0, width - 1), 0),
+    sampleAt(0, Math.max(0, height - 1)),
+    sampleAt(Math.max(0, width - 1), Math.max(0, height - 1)),
+  ];
+
+  const transparentCorners = corners.filter((c) => c.a < 20).length >= 2;
+  const whiteCorners =
+    !transparentCorners &&
+    corners.filter((c) => c.a >= 235 && c.r > 240 && c.g > 240 && c.b > 240).length >= 3;
+  const blackCorners =
+    !transparentCorners &&
+    corners.filter((c) => c.a >= 235 && c.r < 24 && c.g < 24 && c.b < 24).length >= 3;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let py = 0; py < height; py++) {
+    for (let px = 0; px < width; px++) {
+      const idx = (py * width + px) * 4;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+      const a = data[idx + 3];
+
+      let isBg = a < 15;
+      if (!isBg && whiteCorners && r > 242 && g > 242 && b > 242 && a > 235) {
+        isBg = true;
+      } else if (!isBg && blackCorners && r < 22 && g < 22 && b < 22 && a > 235) {
+        isBg = true;
+      }
+
+      if (!isBg) {
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Pure client-side Canvas Auto-Crop helper.
+ * Trims surrounding whitespace / transparent margins using corner-aware detection
+ * and centers the logo cleanly into the target Horizontal (540x150), Vertical (240x300),
+ * or Square (128x128) PNG canvas with an 8% breathing margin.
+ */
+export async function autoCropLogoDataUrl(
+  sourceDataUrl: string,
+  assetType: BrandAssetType
+): Promise<string> {
+  const spec = BRAND_ASSET_SPECS[assetType];
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const srcW = Math.max(1, img.naturalWidth || img.width);
+        const srcH = Math.max(1, img.naturalHeight || img.height);
+        const tmp = document.createElement("canvas");
+        tmp.width = srcW;
+        tmp.height = srcH;
+        const tctx = tmp.getContext("2d");
+        if (!tctx) {
+          resolve(sourceDataUrl);
+          return;
+        }
+        tctx.drawImage(img, 0, 0, srcW, srcH);
+
+        let sx = 0;
+        let sy = 0;
+        let sw = srcW;
+        let sh = srcH;
+        try {
+          const imgData = tctx.getImageData(0, 0, srcW, srcH);
+          const bounds = detectArtworkBounds(imgData.data, srcW, srcH);
+          if (bounds) {
+            sx = bounds.minX;
+            sy = bounds.minY;
+            sw = bounds.maxX - bounds.minX + 1;
+            sh = bounds.maxY - bounds.minY + 1;
+          }
+        } catch {
+          // Fallback to full source bounds if canvas is tainted
+        }
+
+        const out = document.createElement("canvas");
+        out.width = spec.outputWidth;
+        out.height = spec.outputHeight;
+        const ctx = out.getContext("2d");
+        if (!ctx) {
+          resolve(sourceDataUrl);
+          return;
+        }
+
+        const padX = Math.round(spec.outputWidth * 0.06);
+        const padY = Math.round(spec.outputHeight * 0.08);
+        const availW = spec.outputWidth - padX * 2;
+        const availH = spec.outputHeight - padY * 2;
+        const scale = Math.min(availW / sw, availH / sh);
+        const drawW = Math.max(1, Math.round(sw * scale));
+        const drawH = Math.max(1, Math.round(sh * scale));
+        const dx = Math.round((spec.outputWidth - drawW) / 2);
+        const dy = Math.round((spec.outputHeight - drawH) / 2);
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(tmp, sx, sy, sw, sh, dx, dy, drawW, drawH);
+        resolve(out.toDataURL("image/png"));
+      } catch {
+        resolve(sourceDataUrl);
+      }
+    };
+    img.onerror = () => resolve(sourceDataUrl);
+    img.src = sourceDataUrl;
+  });
+}
 
 interface BrandImageCropDialogProps {
   open: boolean;
@@ -23,8 +227,8 @@ interface BrandImageCropDialogProps {
 }
 
 /**
- * Interactive Canvas Cropper + Auto-Trim for Sidebar Logos (540x150 wide) & Favicon (128x128 square).
- * Lets Tenant Admins zoom, drag/reposition, or auto-fit their logo so it fills the sidebar cleanly.
+ * Interactive Canvas Cropper + Corner-Aware Auto-Trim for Horizontal (540x150),
+ * Vertical (240x300), and Favicon (128x128) brand logos.
  */
 export function BrandImageCropDialog({
   open,
@@ -34,11 +238,8 @@ export function BrandImageCropDialog({
   onClose,
   onConfirm,
 }: BrandImageCropDialogProps) {
-  const isSquare = assetType === "favicon";
-  const outputWidth = isSquare ? 128 : 540;
-  const outputHeight = isSquare ? 128 : 150;
-  const previewWidth = isSquare ? 220 : 420;
-  const previewHeight = isSquare ? 220 : 117;
+  const spec = BRAND_ASSET_SPECS[assetType] || BRAND_ASSET_SPECS.logoDark;
+  const { outputWidth, outputHeight, previewWidth, previewHeight, isDarkCanvas, title } = spec;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -50,13 +251,13 @@ export function BrandImageCropDialog({
   const dragStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 });
   const [imgLoaded, setImgLoaded] = useState(false);
 
-  // Load image whenever sourceDataUrl changes
   useEffect(() => {
     if (!sourceDataUrl || !open) {
       setImgLoaded(false);
       return;
     }
     const img = new Image();
+    img.crossOrigin = "anonymous";
     img.onload = () => {
       imgRef.current = img;
       setZoom(1);
@@ -67,7 +268,6 @@ export function BrandImageCropDialog({
     img.src = sourceDataUrl;
   }, [sourceDataUrl, open]);
 
-  // Draw preview canvas whenever zoom/pan/image changes
   useEffect(() => {
     if (!imgLoaded || !imgRef.current || !canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -88,7 +288,7 @@ export function BrandImageCropDialog({
     ctx.drawImage(img, x, y, drawW, drawH);
   }, [imgLoaded, zoom, offsetX, offsetY, assetType]);
 
-  // Auto-Trim transparent/white margins so the logo fills 95% of the sidebar frame
+  // Corner-aware Auto-Trim so transparent or solid margins trim cleanly for BOTH light & dark logos
   const handleAutoFit = () => {
     const img = imgRef.current;
     if (!img) return;
@@ -98,37 +298,37 @@ export function BrandImageCropDialog({
     const tctx = tmp.getContext("2d");
     if (!tctx) return;
     tctx.drawImage(img, 0, 0);
-    const { data, width, height } = tctx.getImageData(0, 0, tmp.width, tmp.height);
 
-    let minX = width, minY = height, maxX = 0, maxY = 0;
-    for (let py = 0; py < height; py++) {
-      for (let px = 0; px < width; px++) {
-        const idx = (py * width + px) * 4;
-        const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
-        const isTransparent = a < 15;
-        const isPureWhite = r > 248 && g > 248 && b > 248 && a > 240;
-        if (!isTransparent && !isPureWhite) {
-          if (px < minX) minX = px;
-          if (py < minY) minY = py;
-          if (px > maxX) maxX = px;
-          if (py > maxY) maxY = py;
-        }
-      }
+    let bounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+    try {
+      const { data, width, height } = tctx.getImageData(0, 0, tmp.width, tmp.height);
+      bounds = detectArtworkBounds(data, width, height);
+    } catch {
+      bounds = null;
     }
 
-    if (maxX <= minX || maxY <= minY) {
+    if (!bounds) {
       setZoom(1.15);
       setOffsetX(0);
       setOffsetY(0);
       return;
     }
 
-    const contentW = maxX - minX + 1;
-    const contentH = maxY - minY + 1;
-    const scaleRatio = Math.min(img.width / contentW, img.height / contentH) * 0.94;
-    setZoom(Math.min(3, Math.max(1, Number(scaleRatio.toFixed(2)))));
-    setOffsetX(0);
-    setOffsetY(0);
+    const contentW = bounds.maxX - bounds.minX + 1;
+    const contentH = bounds.maxY - bounds.minY + 1;
+    const contentCenterX = bounds.minX + contentW / 2;
+    const contentCenterY = bounds.minY + contentH / 2;
+
+    const baseScale = Math.min(previewWidth / img.width, previewHeight / img.height);
+    const targetScale = Math.min((previewWidth * 0.88) / contentW, (previewHeight * 0.84) / contentH);
+    const nextZoom = Math.min(3, Math.max(0.8, Number((targetScale / baseScale).toFixed(2))));
+
+    const shiftX = (img.width / 2 - contentCenterX) * baseScale * nextZoom;
+    const shiftY = (img.height / 2 - contentCenterY) * baseScale * nextZoom;
+
+    setZoom(nextZoom);
+    setOffsetX(Math.round(shiftX));
+    setOffsetY(Math.round(shiftY));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -170,23 +370,16 @@ export function BrandImageCropDialog({
     onConfirm(out.toDataURL("image/png"));
   };
 
-  const titleLabel =
-    assetType === "logoDark"
-      ? "Crop & Fit Logo Dark (Sidebar Banner)"
-      : assetType === "logoLight"
-      ? "Crop & Fit Logo Light (Dark Sidebar)"
-      : "Crop & Fit Favicon (Square Icon)";
-
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-base font-bold flex items-center gap-2">
             <i className="ph ph-crop text-primary" />
-            {titleLabel}
+            {title}
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Drag to reposition and use the zoom slider or Auto-Fit so your logo fills the sidebar header cleanly ({outputWidth}×{outputHeight}px).
+            Drag to reposition and use Zoom or Auto-Fit to trim extra whitespace cleanly ({outputWidth}×{outputHeight}px).
           </DialogDescription>
         </DialogHeader>
 
@@ -194,7 +387,7 @@ export function BrandImageCropDialog({
           <div className="flex justify-center">
             <div
               className={`rounded-xl border-2 border-dashed border-primary/50 overflow-hidden shadow-inner ${
-                assetType === "logoLight" ? "bg-slate-950" : "bg-white"
+                isDarkCanvas ? "bg-slate-950" : "bg-white"
               }`}
               style={{ width: previewWidth, height: previewHeight }}
             >
@@ -257,7 +450,7 @@ export function BrandImageCropDialog({
             className="bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
           >
             <i className={isUploading ? "ph ph-spinner-gap animate-spin" : "ph ph-check-circle"} />
-            Crop & Upload
+            Crop &amp; Upload
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -203,9 +203,9 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
     currency === 'INR' ? inr : Math.max(1, Math.round(inr / USD_RATE));
 
   return (
-    <section className="pt-8 pb-8 md:pt-12 lg:pt-14">
+    <section className="py-24 lg:py-32">
       <div className="main-container">
-        <div className="space-y-7">
+        <div className="space-y-12">
           {/* Header */}
           <div className="space-y-6 text-center">
             <div className="space-y-3">
@@ -281,8 +281,8 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
             </div>
           </div>
 
-          {/* 3-Column Flat Plan Comparison Cards (Von Restorff: ONLY Growth CTA button uses brand accent) */}
-          <div className="mx-auto grid max-w-[1140px] grid-cols-1 items-stretch gap-7 lg:grid-cols-3">
+          {/* 3-Column Flat Plan Comparison Cards — Locked onto the 1280px Master Grid */}
+          <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-3 lg:gap-8">
             {plans.map((plan) => {
               const isHighlighted = Boolean(plan.isPopular);
               const extraEmployees = showEstimator
@@ -381,7 +381,7 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
                     <Link
                       href={actionUrl}
                       className={cn(
-                        'flex min-h-12 w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-semibold transition-colors',
+                        'flex min-h-12 w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-semibold transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
                         isHighlighted
                           ? 'bg-primary-600 hover:bg-primary-700 text-white'
                           : 'border-stroke-1 text-secondary hover:bg-secondary border bg-white hover:text-white'

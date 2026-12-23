@@ -609,4 +609,92 @@ export const UNIVERSAL_SUPER_ADMIN_TEMPLATES: SuperUniversalEmailTemplate[] = [
       TEMPLATE_PLACEHOLDER_BRANDING
     ),
   },
+  {
+    id: "tenant-onboarding-invitation",
+    name: "Tenant Administrator Onboarding & Activation Invitation",
+    subject: "Activate Your {{company_name}} Workspace on MasterHRMS",
+    category: "Onboarding",
+    variables: [
+      "{{tenant_logo_url}}",
+      "{{company_name}}",
+      "{{admin_name}}",
+      "{{admin_email}}",
+      "{{plan_name}}",
+      "{{workspace_url}}",
+      "{{activation_url}}",
+      "{{expires_in_hours}}",
+      "{{support_email}}",
+    ],
+    html_body: renderUniversalEmail(
+      {
+        id: "tenant-onboarding-invitation",
+        subject: "Activate Your {{company_name}} Workspace on MasterHRMS",
+        category: "Tenant Workspace Activation",
+        heroTitle: "Activate Your Organization Workspace",
+        heroSubtitle: "Complete your secure onboarding for {{company_name}} before launching your dashboard",
+        statusBadge: { label: "Action Required · {{expires_in_hours}}h Link", tone: "info" },
+        greeting: "Hello {{admin_name}},",
+        messages: [
+          "Your dedicated <strong>{{company_name}}</strong> workspace on the <strong>{{plan_name}}</strong> plan has been provisioned by a Platform Administrator.",
+          "For enterprise security, please verify your email identity, create your administrator password, and complete your company profile setup using the secure activation link below.",
+        ],
+        customBlockHtml: `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin: 18px 0 22px 0; border: 1px dashed #cbd5e1; border-radius: 10px; background-color: #f8fafc;">
+  <tr>
+    <td style="padding: 16px 18px;">
+      <div style="font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 13px; font-weight: 600; color: #64748b; margin-bottom: 12px;">
+        Your Guided Onboarding Roadmap (4 Quick Steps)
+      </div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+        <tr>
+          <td width="25%" valign="top" style="padding-right: 8px; font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <div style="display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 6px; background-color: #0f172a; color: #ffffff; font-size: 13px; font-weight: 700; margin-bottom: 6px;">1</div>
+            <div style="font-size: 13px; font-weight: 700; color: #0f172a;">Verify Email</div>
+            <div style="font-size: 13px; color: #64748b; line-height: 1.4;">6-digit OTP security check</div>
+          </td>
+          <td width="25%" valign="top" style="padding-right: 8px; font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <div style="display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 6px; background-color: #e2e8f0; color: #0f172a; font-size: 13px; font-weight: 700; margin-bottom: 6px;">2</div>
+            <div style="font-size: 13px; font-weight: 700; color: #0f172a;">Set Password</div>
+            <div style="font-size: 13px; color: #64748b; line-height: 1.4;">Create your admin password</div>
+          </td>
+          <td width="25%" valign="top" style="padding-right: 8px; font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <div style="display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 6px; background-color: #e2e8f0; color: #0f172a; font-size: 13px; font-weight: 700; margin-bottom: 6px;">3</div>
+            <div style="font-size: 13px; font-weight: 700; color: #0f172a;">Company Setup</div>
+            <div style="font-size: 13px; color: #64748b; line-height: 1.4;">Profile, logo &amp; compliance</div>
+          </td>
+          <td width="25%" valign="top" style="font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <div style="display: inline-block; width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 6px; background-color: #e2e8f0; color: #0f172a; font-size: 13px; font-weight: 700; margin-bottom: 6px;">4</div>
+            <div style="font-size: 13px; font-weight: 700; color: #0f172a;">Launch Live</div>
+            <div style="font-size: 13px; color: #64748b; line-height: 1.4;">Workspace init &amp; tour</div>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>`,
+        detailsTitle: "Provisioned Workspace Details",
+        details: [
+          { label: "Organization", value: "{{company_name}}" },
+          { label: "Primary Administrator", value: "{{admin_name}}" },
+          { label: "Registered Email", value: "{{admin_email}}" },
+          { label: "Subscription Plan", value: "{{plan_name}}", badgeTone: "success" },
+          { label: "Workspace URL", value: "{{workspace_url}}" },
+          { label: "Link Validity", value: "Expires in {{expires_in_hours}} hours", badgeTone: "warning" },
+        ],
+        reminder: {
+          title: "Zero Plaintext Passwords — Single-Use Secure Invitation",
+          message:
+            "This activation link is cryptographically signed, tied to {{admin_email}}, and becomes invalid immediately after you configure your password or after {{expires_in_hours}} hours.",
+          tone: "info",
+        },
+        primaryAction: {
+          label: "Verify & Activate Workspace →",
+          url: "{{activation_url}}",
+          tone: "dark",
+        },
+        supportingNote:
+          "Button not working? Copy and paste this secure activation URL into your browser: <br /><span style=\"font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; color: #0f172a; word-break: break-all;\">{{activation_url}}</span>",
+      },
+      TEMPLATE_PLACEHOLDER_BRANDING
+    ),
+  },
 ];

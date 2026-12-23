@@ -1,10 +1,8 @@
 'use client';
 
-import benefitRoiImg from '@/public/images/ns-img-23.jpg';
 import CounterNumberOnScroll from '@/src/components/animation/counter-number-on-scroll';
-import { ArrowUpIcon } from '@/src/components/shared/icon';
+import { ArrowUpRight } from 'lucide-react';
 import { cn } from '@/src/utils/cn';
-import Image from 'next/image';
 import type { HTMLAttributes } from 'react';
 
 export type BenefitRoiCardProps = HTMLAttributes<HTMLDivElement>;
@@ -13,39 +11,44 @@ export const BenefitRoiCard = ({ className, ...props }: BenefitRoiCardProps) => 
   return (
     <div
       className={cn(
-        'relative flex h-[350px] flex-col items-center justify-end overflow-hidden rounded-[20px] p-6 md:h-[550px]',
+        'bg-secondary relative flex h-[350px] flex-col justify-between overflow-hidden rounded-2xl p-8 text-white md:h-[550px]',
         className
       )}
       {...props}
     >
-      <Image
-        src={benefitRoiImg}
-        alt="MasterHRMS Payroll & HR ROI"
-        fill
-        className="object-cover object-center"
-        sizes="(max-width: 768px) 100vw, 25vw"
-      />
+      <div className="flex items-center justify-between">
+        <span className="rounded-full border border-white/15 bg-white/5 px-3 py-1 text-sm font-medium text-white/85">
+          Measured Payroll ROI
+        </span>
+        <span className="bg-primary-600 flex size-10 items-center justify-center rounded-full text-white">
+          <ArrowUpRight className="size-4" />
+        </span>
+      </div>
 
-      <div className="bg-accent/5 relative z-10 w-full space-y-6 rounded-2xl p-6 backdrop-blur-xl">
-        <h3 className="text-heading-5 text-accent">
-          <CounterNumberOnScroll value={70} />
-          <span>% Faster Pay Runs</span>
-        </h3>
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <p className="text-[44px] leading-none font-semibold tracking-[-0.035em] text-white tabular-nums">
+            <CounterNumberOnScroll value={70} />%
+          </p>
+          <p className="text-base font-medium text-white/90">Faster monthly pay runs</p>
+          <p className="text-sm leading-relaxed text-white/65">
+            Automated attendance-to-payroll reconciliation with zero manual Excel formulas.
+          </p>
+        </div>
 
-        <div className="flex items-center justify-between">
-          <span className="font-inter-tight text-tagline-3 text-accent font-normal">
-            <span>+</span>
-            <CounterNumberOnScroll value={18} /> hrs/wk
-          </span>
-
-          <span className="bg-primary-500 flex h-[37px] w-7 items-center justify-center rounded-[24px] px-2 py-2.5">
-            <ArrowUpIcon className="h-[18px] w-4 fill-white" />
-          </span>
-
-          <span className="font-inter-tight text-tagline-3 text-accent font-normal">
-            <CounterNumberOnScroll value={99} />
-            <span>.9% SLA</span>
-          </span>
+        <div className="grid grid-cols-2 gap-4 border-t border-white/15 pt-5">
+          <div>
+            <p className="text-base font-semibold text-white tabular-nums">
+              +<CounterNumberOnScroll value={18} /> hrs/wk
+            </p>
+            <p className="text-sm text-white/65">HR time saved</p>
+          </div>
+          <div>
+            <p className="text-base font-semibold text-white tabular-nums">
+              <CounterNumberOnScroll value={99} />.9% SLA
+            </p>
+            <p className="text-sm text-white/65">Uptime guarantee</p>
+          </div>
         </div>
       </div>
     </div>

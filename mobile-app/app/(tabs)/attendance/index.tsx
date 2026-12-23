@@ -41,7 +41,7 @@ import { hrmsApi, type TeamApprovalItem, type TeamApprovalKind } from '@/service
 import { useAppStore } from '@/store/app-store';
 import { usePeekGestureStore } from '@/store/peek-gesture-store';
 import { useSheetStore } from '@/store/sheet-store';
-import { concentricRadius, PeekGlassTokens, Radius } from '@/theme/tokens';
+import { concentricRadius, LayoutGrid, PeekGlassTokens, Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
@@ -843,12 +843,12 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   mt4: { marginTop: 4 },
   scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingHorizontal: LayoutGrid.gutter,
+    paddingTop: 14,
     paddingBottom: 112,
-    gap: 14,
+    gap: 20,
   },
-  stackGap: { gap: 14 },
+  stackGap: { gap: 20 },
   heroCard: { gap: 14 },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },

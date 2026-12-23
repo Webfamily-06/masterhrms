@@ -95,7 +95,7 @@ export function MasterHrmsGreetingSyncCard({
 
   return (
     <StaggerReveal index={0}>
-      <AppCard padding={12} style={styles.greetingCard}>
+      <AppCard padding={18} style={styles.greetingCard}>
         <View style={styles.greetingRow}>
           <MasterHrmsAssetIcon
             name={asset}
@@ -132,9 +132,9 @@ export function MasterHrmsGreetingSyncCard({
         </View>
 
         {birthday ? (
-          <View style={[styles.birthdayStrip, { backgroundColor: theme.bgVioletSoft }]}>
+          <View style={[styles.birthdayStrip, { backgroundColor: theme.bgSurfaceAlt }]}>
             <MasterHrmsAssetIcon name="team" size={18} />
-            <AppText variant="captionSemiBold" color={theme.accentViolet} style={styles.flex} numberOfLines={2}>
+            <AppText variant="captionSemiBold" color={theme.textPrimary} style={styles.flex} numberOfLines={2}>
               {birthday.isToday
                 ? `Wish ${birthday.fullName} a Happy Birthday today!`
                 : `${birthday.fullName}'s birthday is in ${birthday.daysAhead ?? 1} day(s)`}
@@ -144,7 +144,7 @@ export function MasterHrmsGreetingSyncCard({
               onPress={() => router.push('/ess/people?tab=kudos' as never)}
               style={[styles.miniPillBtn, { backgroundColor: theme.bgSurface }]}
             >
-              <AppText variant="micro" color={theme.accentViolet}>
+              <AppText variant="micro" color={theme.brandPrimary}>
                 Celebrate
               </AppText>
             </Pressable>
@@ -182,14 +182,14 @@ export function MasterHrmsAttendanceShiftStrip({
 
   return (
     <StaggerReveal index={1}>
-      <AppCard padding={14} style={styles.sectionCard}>
+      <AppCard padding={18} style={styles.sectionCard}>
         <View style={styles.rowBetween}>
           <View style={styles.rowGap}>
             <MasterHrmsAssetIcon
               name="time"
               size={22}
               containerSize={36}
-              backgroundColor={theme.bgInfoSoft}
+              backgroundColor={theme.bgSurfaceAlt}
               radius={8}
             />
             <View style={styles.flex}>

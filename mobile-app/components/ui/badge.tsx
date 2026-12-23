@@ -20,17 +20,15 @@ export function AppBadge({
   const colors = (() => {
     switch (tone) {
       case 'info':
-        return { bg: theme.bgInfoSoft, fg: theme.accentInfo };
+      case 'violet':
+      case 'neutral':
+        return { bg: theme.bgSurfaceAlt, fg: theme.textSecondary };
       case 'success':
         return { bg: theme.bgSuccessSoft, fg: theme.success };
       case 'warning':
         return { bg: theme.bgWarningSoft, fg: theme.warning };
       case 'danger':
         return { bg: theme.bgDangerSoft, fg: theme.danger };
-      case 'violet':
-        return { bg: theme.bgVioletSoft, fg: theme.accentViolet };
-      case 'neutral':
-        return { bg: theme.bgSurfaceAlt, fg: theme.textSecondary };
       case 'brand':
       default:
         return { bg: theme.bgBrandSoft, fg: theme.brandPrimary };

@@ -48,7 +48,7 @@ import { useChatStore } from '@/store/chat-store';
 import { canUseChatWorkspace } from '@/types/chat';
 import { showFloatingNotice } from '@/store/floating-dock-store';
 import { usePeekGestureStore } from '@/store/peek-gesture-store';
-import { concentricRadius, Radius, TalentoStatusColors } from '@/theme/tokens';
+import { concentricRadius, LayoutGrid, Radius, TalentoStatusColors } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
@@ -837,13 +837,13 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 110,
-    gap: 20,
+    paddingHorizontal: LayoutGrid.gutter,
+    paddingTop: 14,
+    paddingBottom: 112,
+    gap: 22,
   },
   sectionStack: {
-    gap: 20,
+    gap: 22,
   },
   quickPunchBar: {
     flexDirection: 'row',

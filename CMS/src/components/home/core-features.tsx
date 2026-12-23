@@ -1,154 +1,117 @@
-import autoRemindersImg from '@/public/images/ns-img-19.svg';
-import scaleWithoutComplexityImg from '@/public/images/ns-img-20.svg';
-import multiStepAutomationImg from '@/public/images/ns-img-21.png';
-import timezoneImg from '@/public/images/ns-img-22.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
-import { GradientCircleIcon } from '@/src/components/shared/icon';
+import {
+  BiometricPlantArtifact,
+  EnterpriseSecurityArtifact,
+  StatutoryCoreArtifact,
+  WhatsappVernacularArtifact,
+} from '@/src/components/home/real-product-showcase';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
-import Image from 'next/image';
+import { Check } from 'lucide-react';
 import Link from 'next/link';
+
+const DIFFERENTIATORS = [
+  {
+    colSpan: 'lg:col-span-5',
+    title: 'India Statutory Core',
+    description:
+      'EPF ECR, ESIC, PT, LWF, Form 16, POSH/ICC, CLRA registers, and FTE appointment letters ready out of the box.',
+    Artifact: StatutoryCoreArtifact,
+  },
+  {
+    colSpan: 'lg:col-span-7',
+    title: 'Biometric, Kiosk & Plant Operations',
+    description:
+      'Unify ZKTeco and eSSL terminals, GPS selfie check-ins, rotational shift rosters, gate passes, and canteen subsidies.',
+    Artifact: BiometricPlantArtifact,
+  },
+  {
+    colSpan: 'lg:col-span-7',
+    title: 'WhatsApp ESS & 6-Language Worker Mode',
+    description:
+      'Deliver instant payslips and leave approvals on WhatsApp alongside vernacular ESS in Hindi, Tamil, Telugu, Kannada, Marathi, and Bengali.',
+    Artifact: WhatsappVernacularArtifact,
+  },
+  {
+    colSpan: 'lg:col-span-5',
+    title: 'Multi-Tenant RBAC & Enterprise Security',
+    description:
+      'Strict tenant isolation, custom subdomains, TOTP 2FA, instant exit session revocation, and bank-grade audit logging.',
+    Artifact: EnterpriseSecurityArtifact,
+  },
+];
 
 const CoreFeatures = () => {
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
+    <section className="py-24 lg:py-32">
       <div className="main-container">
-        <div className="space-y-10 lg:space-y-18">
-          <div className="space-y-8">
-            <div className="space-y-5 text-center">
-              <RevealAnimation delay={0.1}>
-                <BadgePrimary>Enterprise Differentiators</BadgePrimary>
-              </RevealAnimation>
+        <div className="space-y-14 lg:space-y-16">
+          <div className="space-y-7 text-center">
+            <RevealAnimation duration={0.7} delay={0.08}>
+              <BadgePrimary>Enterprise Differentiators</BadgePrimary>
+            </RevealAnimation>
 
-              <div className="space-y-3">
-                <TextReveal delay={0.2}>
-                  <h2>Engineered for India compliance &amp; frontline scale</h2>
-                </TextReveal>
-                <TextReveal delay={0.3}>
-                  <p className="text-background-14/60 mx-auto max-w-[540px]">
-                    Go beyond basic HR records with India 4 Labour Codes, biometric kiosks,
-                    WhatsApp ESS, vernacular regional screens, and bank-grade multi-tenant security.
-                  </p>
-                </TextReveal>
-              </div>
-
-              <RevealAnimation delay={0.4}>
-                <ul className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
-                  <li className="flex items-center justify-center gap-x-1">
-                    <GradientCircleIcon />
-                    <span className="text-tagline-2 text-secondary font-inter-tight font-normal italic">
-                      India Statutory Compliance.
-                    </span>
-                  </li>
-                  <li className="flex items-center justify-center gap-x-1">
-                    <GradientCircleIcon />
-                    <span className="text-tagline-2 text-secondary font-inter-tight font-normal italic">
-                      Modular Enterprise Add-ons.
-                    </span>
-                  </li>
-                  <li className="flex items-center justify-center gap-x-1">
-                    <GradientCircleIcon />
-                    <span className="text-tagline-2 text-secondary font-inter-tight font-normal italic">
-                      Zero Per-Module Lock-In.
-                    </span>
-                  </li>
-                </ul>
-              </RevealAnimation>
+            <div className="space-y-4">
+              <TextReveal delay={0.14}>
+                <h2 className="mx-auto max-w-[740px]">
+                  Engineered for India compliance &amp; frontline scale
+                </h2>
+              </TextReveal>
+              <TextReveal delay={0.2}>
+                <p className="mx-auto max-w-[580px] text-base text-slate-600">
+                  Go beyond basic HR records with India 4 Labour Codes, biometric kiosks, WhatsApp
+                  ESS, vernacular regional screens, and bank-grade multi-tenant security.
+                </p>
+              </TextReveal>
             </div>
 
-            <RevealAnimation delay={0.5} className="flex items-center justify-center">
+            <RevealAnimation duration={0.7} delay={0.24}>
+              <ul className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-sm font-medium text-slate-700">
+                {[
+                  'India Statutory Compliance',
+                  'Modular Enterprise Add-ons',
+                  'Zero Per-Module Lock-In',
+                ].map((item) => (
+                  <li key={item} className="inline-flex items-center gap-2">
+                    <Check className="text-primary-600 size-4 shrink-0" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </RevealAnimation>
+
+            <RevealAnimation duration={0.7} delay={0.28} className="flex justify-center pt-1">
               <Link href="/enterprise-addons">
-                <ButtonWhite
-                  className="mx-auto w-[80%]! md:w-fit!"
-                  textClassName="text-center text-nowrap max-sm:flex-1 max-sm:pr-8!"
-                >
-                  Explore Enterprise Add-ons
-                </ButtonWhite>
+                <ButtonWhite>Explore Enterprise Add-ons</ButtonWhite>
               </Link>
             </RevealAnimation>
           </div>
 
-          <div className="grid grid-cols-12 items-center justify-center gap-y-5 md:gap-4">
-            <RevealAnimation delay={0.1} className="col-span-12 md:col-span-6 lg:col-span-5">
-              <div className="h-[425px] space-y-5 rounded-[20px] bg-white p-5 md:space-y-8 lg:p-8 xl:h-[510px]">
-                <figure className="h-[290px] w-full max-[376px]:h-[250px] md:h-[250px] lg:h-[265px] xl:h-[340px]">
-                  <Image
-                    src={autoRemindersImg}
-                    alt="India Statutory Payroll and Labour Code Alerts"
-                    className="size-full object-cover"
-                  />
-                </figure>
-
-                <div className="space-y-1">
-                  <h3 className="text-heading-5">India Statutory Core</h3>
-                  <p className="text-background-14/60 line-clamp-2">
-                    EPF ECR, ESIC, PT, LWF, Form 16, POSH/ICC, CLRA registers, and FTE appointment
-                    letters out of the box.
-                  </p>
-                </div>
-              </div>
-            </RevealAnimation>
-
-            <RevealAnimation delay={0.2} className="col-span-12 md:col-span-6 lg:col-span-7">
-              <div className="h-[425px] rounded-[20px] bg-white p-5 max-xl:space-y-8 lg:p-8 xl:h-[510px]">
-                <figure className="h-[265px] w-full max-[376px]:h-[235px] lg:h-[265px] xl:h-[365px]">
-                  <Image
-                    src={multiStepAutomationImg}
-                    alt="Biometric Sync, Smart Selfie and Plant Operations"
-                    className="size-full object-cover"
-                  />
-                </figure>
-
-                <div className="space-y-1">
-                  <h3 className="text-heading-5">Biometric, Kiosk &amp; Plant Operations</h3>
-                  <p className="text-background-14/60 line-clamp-2">
-                    Unify ZKTeco/eSSL terminals, GPS selfie check-ins, rotational shift rosters,
-                    visitor gate passes, canteen subsidies, and PPE logs.
-                  </p>
-                </div>
-              </div>
-            </RevealAnimation>
-
-            <RevealAnimation delay={0.3} className="col-span-12 md:col-span-6 lg:col-span-7">
-              <div className="lp:space-y-4 h-[425px] rounded-[20px] bg-white p-5 lg:p-8 xl:h-[510px]">
-                <figure className="h-[310px] w-full lg:h-[275px] xl:h-[360px]">
-                  <Image
-                    src={scaleWithoutComplexityImg}
-                    alt="WhatsApp ESS Bot and 6-Language Vernacular Worker Mode"
-                    className="size-full object-cover"
-                  />
-                </figure>
-
-                <div className="space-y-1">
-                  <h3 className="text-heading-5">WhatsApp ESS &amp; 6-Language Worker Mode</h3>
-                  <p className="text-background-14/60 line-clamp-2">
-                    Deliver instant payslips and approvals on WhatsApp plus simplified ESS in Hindi,
-                    Tamil, Telugu, Kannada, Marathi, and Bengali.
-                  </p>
-                </div>
-              </div>
-            </RevealAnimation>
-
-            <RevealAnimation delay={0.4} className="col-span-12 md:col-span-6 lg:col-span-5">
-              <div className="lp:space-y-8 h-[425px] space-y-5 rounded-[20px] bg-white p-5 lg:p-8 xl:h-[510px]">
-                <figure className="h-[265px] w-full lg:h-[250px] xl:h-[340px]">
-                  <Image
-                    src={timezoneImg}
-                    alt="Multi-Tenant RBAC, 2FA and High-Concurrency Security"
-                    className="size-full object-cover"
-                  />
-                </figure>
-
-                <div className="space-y-1">
-                  <h3 className="text-heading-5">Multi-Tenant RBAC &amp; Enterprise Security</h3>
-                  <p className="text-background-14/60 line-clamp-2">
-                    Strict tenant isolation, custom domains, TOTP 2FA, instant exit session
-                    revocation, and 1,000+ concurrent login readiness.
-                  </p>
-                </div>
-              </div>
-            </RevealAnimation>
+          {/* 12-Column Symmetric Bento Grid with Real Product UI Artifacts (Zero Template SVGs) */}
+          <div className="grid grid-cols-12 gap-6 lg:gap-8">
+            {DIFFERENTIATORS.map((card, idx) => {
+              const Artifact = card.Artifact;
+              return (
+                <RevealAnimation
+                  key={card.title}
+                  duration={0.7}
+                  delay={0.08 * (idx + 1)}
+                  offset={24}
+                  className={`col-span-12 md:col-span-6 ${card.colSpan}`}
+                >
+                  <div className="border-stroke-1 flex h-full flex-col justify-between gap-6 rounded-2xl border bg-white p-6 lg:p-8">
+                    <div className="min-h-[260px] flex-1">
+                      <Artifact />
+                    </div>
+                    <div className="space-y-2">
+                      <h3>{card.title}</h3>
+                      <p className="text-sm leading-relaxed text-slate-600">{card.description}</p>
+                    </div>
+                  </div>
+                </RevealAnimation>
+              );
+            })}
           </div>
         </div>
       </div>

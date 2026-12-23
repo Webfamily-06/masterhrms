@@ -97,6 +97,10 @@ export interface TenantOnboardingLifecycleState {
     logoUrl?: string;
     logoLight?: string;
     logoDark?: string;
+    logoHorizontalLight?: string;
+    logoHorizontalDark?: string;
+    logoVerticalLight?: string;
+    logoVerticalDark?: string;
     favicon?: string;
     website?: string;
     industry?: string;
@@ -105,6 +109,9 @@ export interface TenantOnboardingLifecycleState {
     phone?: string;
     alternatePhone?: string;
     email?: string;
+    emailFromName?: string;
+    titleText?: string;
+    footerText?: string;
     addressLine1?: string;
     addressLine2?: string;
     country?: string;
@@ -115,7 +122,14 @@ export interface TenantOnboardingLifecycleState {
     cin?: string;
     pan?: string;
     currency?: string;
+    currencySymbol?: string;
+    currencyName?: string;
+    symbolPosition?: "prefix" | "suffix";
     timezone?: string;
+    dateFormat?: string;
+    timeFormat?: "12h" | "24h";
+    defaultLanguage?: string;
+    workingDays?: Record<string, boolean>;
   };
   initialization: {
     startedAt: string | null;
@@ -619,12 +633,14 @@ export async function issueAndDispatchTenantInvitation(params: {
       }).catch((err: any) => ({ success: false, error: err?.message || "Email dispatch failed" })),
       params.adminPhone
         ? WhatsAppTemplateService.dispatchEventTemplate({
-            eventKey: "tenant.welcome",
+            eventKey: "tenant.onboarding_invitation",
             toPhone: params.adminPhone,
             variables: {
               admin_name: params.adminName,
               company_name: params.tenantName,
               plan_name: params.planName || "Enterprise Plan",
+              activation_url: activationUrl,
+              admin_email: params.adminEmail,
               login_url: activationUrl,
               login_email: params.adminEmail,
               username: params.adminEmail,

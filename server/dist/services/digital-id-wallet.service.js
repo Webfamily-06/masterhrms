@@ -48,7 +48,7 @@ function resolvePemEnv(envName) {
     return null;
 }
 function hexToRgbTuple(hex) {
-    const clean = String(hex || "#6C61FE").replace(/^#/, "").trim();
+    const clean = String(hex || "#059669").replace(/^#/, "").trim();
     if (/^[0-9a-fA-F]{6}$/.test(clean)) {
         return [
             parseInt(clean.slice(0, 2), 16),
@@ -56,11 +56,11 @@ function hexToRgbTuple(hex) {
             parseInt(clean.slice(4, 6), 16),
         ];
     }
-    return [108, 97, 254];
+    return [5, 150, 105];
 }
 function normalizeHex(hex) {
-    const clean = String(hex || "#6C61FE").replace(/^#/, "").trim();
-    return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toUpperCase()}` : "#6C61FE";
+    const clean = String(hex || "#059669").replace(/^#/, "").trim();
+    return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean.toUpperCase()}` : "#059669";
 }
 function tintHexWithWhite(hex, whiteRatio) {
     const [r, g, b] = hexToRgbTuple(hex);

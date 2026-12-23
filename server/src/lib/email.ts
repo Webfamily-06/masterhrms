@@ -2067,6 +2067,130 @@ export async function sendWelcomeEmail(options: {
 }
 
 /**
+ * Compiles the canonical MasterHRMS Tenant Administrator Activation Invitation Email
+ * using the Universal Email Design System (and honors any Super Admin CMS override
+ * saved under `system-email-templates` with id `tenant-onboarding-invitation`).
+ * Shared by both production tenant creation/resend AND the Demo Mail Generation Studio.
+ */
+export async function renderTenantOnboardingInvitationMail(options: {
+  toEmail: string;
+  adminName: string;
+  companyName: string;
+  activationUrl: string;
+  workspaceUrl?: string;
+  planName?: string;
+  expiresInHours?: number;
+  tenantId?: string | null;
+  brandColor?: string | null;
+  logoUrl?: string | null;
+  scope?: "PLATFORM" | "TENANT";
+}): Promise<{
+  subject: string;
+  html: string;
+  text: string;
+  templateId: string;
+  fromName: string;
+  fromEmail: string;
+  supportEmail: string;
+  variables: Record<string, string>;
+}> {
+  const {
+    toEmail,
+    adminName,
+    companyName,
+    activationUrl,
+    workspaceUrl,
+    planName = "Enterprise Plan",
+    expiresInHours = 72,
+    tenantId,
+    brandColor,
+    logoUrl,
+    scope = "PLATFORM",
+  } = options;
+
+  const config = await getDynamicEmailConfig({ scope, tenantId });
+  const appName = config.appName || "MasterHRMS";
+  const supportEmail = config.smtpFromEmail || `support@${getBaseDomain()}`;
+  const cleanWorkspaceUrl = workspaceUrl || `https://${getBaseDomain()}`;
+
+  const safeAdmin = adminName.replace(/[<>&"]/g, "");
+  const safeCompany = companyName.replace(/[<>&"]/g, "");
+  const safePlan = planName.replace(/[<>&"]/g, "");
+
+  const vars: Record<string, string> = {
+    company_name: safeCompany,
+    tenant_name: safeCompany,
+    admin_name: safeAdmin,
+    admin_email: toEmail,
+    plan_name: safePlan,
+    workspace_url: cleanWorkspaceUrl,
+    activation_url: activationUrl,
+    expires_in_hours: String(expiresInHours),
+    support_email: supportEmail,
+    app_name: appName,
+    tenant_logo_url: logoUrl || config.logoUrl || "",
+    tenant_brand_color: brandColor || "#18181b",
+    tenant_tagline: `${safePlan} · Enterprise Workforce Suite`,
+    platform_name: appName,
+    platform_logo_url: config.logoUrl || "",
+    platform_tagline: "Smart HR. Better Workforce.",
+    platform_support_email: supportEmail,
+    platform_website: `https://${getBaseDomain()}`,
+    platform_website_label: getBaseDomain(),
+    platform_copyright: `© ${new Date().getFullYear()} ${appName}. All rights reserved.`,
+  };
+
+  let rawSubject = `Activate Your {{company_name}} Workspace on ${appName}`;
+  let rawHtml = "";
+
+  // 1. Honor customized Super Admin CMS template if present
+  try {
+    const page = await prisma.cmsPage.findFirst({ where: { slug: "system-email-templates" } });
+    if (page?.content) {
+      const c = typeof page.content === "string" ? JSON.parse(page.content) : (page.content as any);
+      if (Array.isArray(c.templates)) {
+        const match = c.templates.find((t: any) => t.id === "tenant-onboarding-invitation");
+        if (match?.html_body) {
+          rawSubject = match.subject || rawSubject;
+          rawHtml = match.html_body;
+        }
+      }
+    }
+  } catch {
+    // Fall back gracefully to canonical Universal template
+  }
+
+  // 2. Fallback to Universal Email Design System template
+  if (!rawHtml) {
+    const { UNIVERSAL_SUPER_ADMIN_TEMPLATES } = await import("./email-design-system/super-templates");
+    const canonical = UNIVERSAL_SUPER_ADMIN_TEMPLATES.find((t) => t.id === "tenant-onboarding-invitation");
+    if (canonical) {
+      rawSubject = canonical.subject;
+      rawHtml = canonical.html_body;
+    }
+  }
+
+  const { substituteUniversalEmailVars } = await import("./email-design-system");
+  const subject = substituteTemplateVariables(rawSubject, vars);
+  const html = rawHtml
+    ? substituteUniversalEmailVars(rawHtml, vars)
+    : `<p>Hello ${safeAdmin}, activate your ${safeCompany} workspace: <a href="${activationUrl}">${activationUrl}</a></p>`;
+
+  const text = `Hello ${adminName},\n\nYour organization workspace for ${companyName} (${planName}) on ${appName} is ready for activation.\n\nOnboarding Steps:\n1. Verify Email (6-digit OTP)\n2. Create Administrator Password\n3. Set Up Personal & Company Profile\n4. Live Workspace Initialization & Guided Tour\n\nActivate your administrator account:\n${activationUrl}\n\nOrganization: ${companyName}\nAdministrator Email: ${toEmail}\nWorkspace URL: ${cleanWorkspaceUrl}\nLink Validity: Expires in ${expiresInHours} hours\n\nNeed help? Contact ${supportEmail}.`;
+
+  return {
+    subject,
+    html,
+    text,
+    templateId: "tenant-onboarding-invitation",
+    fromName: config.smtpFromName || appName,
+    fromEmail: config.smtpFromEmail || supportEmail,
+    supportEmail,
+    variables: vars,
+  };
+}
+
+/**
  * Send Tenant Administrator Activation Invitation Email (unique time-limited activation URL).
  * Uses a per-dispatch nonce in idempotencyKey so Super Admin resend-invitation always delivers.
  */
@@ -2096,71 +2220,18 @@ export async function sendTenantInvitationEmail(options: {
   } = options;
 
   const config = await getDynamicEmailConfig({ scope, tenantId });
-  const appName = config.appName || "MasterHRMS";
-  const supportEmail = config.smtpFromEmail || `support@${getBaseDomain()}`;
-  const subject = `Activate Your ${companyName} Workspace on ${appName}`;
-
-  const safeAdmin = adminName.replace(/[<>&"]/g, "");
-  const safeCompany = companyName.replace(/[<>&"]/g, "");
-  const safePlan = planName.replace(/[<>&"]/g, "");
-
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
-          <tr>
-            <td style="padding:28px 32px;background:#0f172a;color:#ffffff;">
-              <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#fdba74;">Workspace Activation Invitation</p>
-              <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Welcome to ${appName}, ${safeAdmin}</h1>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:28px 32px;">
-              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#334155;">
-                Your organization workspace for <strong>${safeCompany}</strong> (${safePlan}) has been provisioned by a Platform Administrator. Complete your secure activation and guided company setup before entering your dashboard.
-              </p>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 24px 0;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-                <tr>
-                  <td style="padding:16px 20px;font-size:13px;line-height:1.7;color:#334155;">
-                    <div><strong>Organization:</strong> ${safeCompany}</div>
-                    <div><strong>Administrator Email:</strong> ${toEmail}</div>
-                    ${workspaceUrl ? `<div><strong>Workspace URL:</strong> ${workspaceUrl}</div>` : ""}
-                    <div><strong>Link Validity:</strong> Expires in ${expiresInHours} hours</div>
-                  </td>
-                </tr>
-              </table>
-              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 24px 0;">
-                <tr>
-                  <td style="border-radius:10px;background:#f26522;">
-                    <a href="${activationUrl}" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;">
-                      Verify &amp; Activate Workspace &rarr;
-                    </a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:0 0 8px 0;font-size:12px;color:#64748b;">
-                Or copy and paste this secure activation link into your browser:
-              </p>
-              <p style="margin:0 0 20px 0;font-size:12px;word-break:break-all;color:#0f172a;background:#f1f5f9;padding:10px 12px;border-radius:8px;font-family:monospace;">
-                ${activationUrl}
-              </p>
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#64748b;">
-                If you did not expect this invitation, please ignore this email or contact <a href="mailto:${supportEmail}" style="color:#f26522;">${supportEmail}</a>.
-              </p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
-
-  const text = `Hello ${adminName},\n\nYour organization workspace for ${companyName} (${planName}) on ${appName} is ready for activation.\n\nActivate your administrator account and complete onboarding:\n${activationUrl}\n\nAdministrator Email: ${toEmail}\nThis link expires in ${expiresInHours} hours.\n\nNeed help? Contact ${supportEmail}.`;
+  const compiled = await renderTenantOnboardingInvitationMail({
+    toEmail,
+    adminName,
+    companyName,
+    activationUrl,
+    workspaceUrl,
+    planName,
+    expiresInHours,
+    tenantId,
+    scope,
+  });
+  const { subject, html, text } = compiled;
 
   let hasResend = false;
   try {

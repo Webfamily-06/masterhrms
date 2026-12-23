@@ -114,25 +114,25 @@ class ConferencingInvitationService {
             const subject = `[${appName}] ${actionVerb}: ${meeting.title}`;
             const acceptUrl = `${rootUrl}/api/video-conferencing/invitations/${encodeURIComponent(inv.rsvpToken)}/respond?status=accepted&tenantId=${encodeURIComponent(meeting.tenantId)}`;
             const declineUrl = `${rootUrl}/api/video-conferencing/invitations/${encodeURIComponent(inv.rsvpToken)}/respond?status=declined&tenantId=${encodeURIComponent(meeting.tenantId)}`;
-            const html = `<!DOCTYPE html><html><body style="font-family:Inter,Arial,sans-serif;background:#f8fafc;padding:24px;color:#0f172a;">
-        <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;">
-          <p style="font-size:12px;text-transform:uppercase;letter-spacing:0.06em;color:#475569;margin:0 0 8px 0;">${escapeHtml(appName)} · ${escapeHtml(providerLabel)}</p>
-          <h1 style="font-size:20px;margin:0 0 12px 0;color:#0f172a;">${escapeHtml(actionVerb)}: ${escapeHtml(meeting.title)}</h1>
-          <p style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 16px 0;">Hello ${escapeHtml(inv.name)},</p>
-          <table style="width:100%;font-size:14px;color:#334155;border-collapse:collapse;margin-bottom:16px;">
-            <tr><td style="padding:6px 0;font-weight:600;width:130px;">Start:</td><td>${escapeHtml(meeting.startIso)} (${escapeHtml(meeting.timezone)})</td></tr>
-            <tr><td style="padding:6px 0;font-weight:600;">Duration:</td><td>${meeting.durationMinutes} minutes</td></tr>
-            <tr><td style="padding:6px 0;font-weight:600;">Format:</td><td>${escapeHtml(meeting.mode)} · ${escapeHtml(providerLabel)}</td></tr>
-            ${meeting.passcode ? `<tr><td style="padding:6px 0;font-weight:600;">Passcode:</td><td><code>${escapeHtml(meeting.passcode)}</code></td></tr>` : ""}
-            ${meeting.cancelReason ? `<tr><td style="padding:6px 0;font-weight:600;">Reason:</td><td>${escapeHtml(meeting.cancelReason)}</td></tr>` : ""}
+            const html = `<!DOCTYPE html><html><body style="font-family:'Public Sans',Inter,Arial,sans-serif;background:#f8fafc;padding:32px 16px;color:#0f172a;">
+        <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:36px;">
+          <p style="font-size:13px;font-weight:600;color:#64748b;margin:0 0 10px 0;">${escapeHtml(appName)} · ${escapeHtml(providerLabel)}</p>
+          <h1 style="font-size:28px;line-height:1.18;letter-spacing:-0.032em;margin:0 0 16px 0;color:#0f172a;">${escapeHtml(actionVerb)}: ${escapeHtml(meeting.title)}</h1>
+          <p style="font-size:15px;line-height:1.65;color:#334155;margin:0 0 20px 0;">Hello ${escapeHtml(inv.name)},</p>
+          <table style="width:100%;font-size:15px;color:#334155;border-collapse:collapse;margin-bottom:24px;">
+            <tr><td style="padding:8px 0;font-weight:600;width:130px;color:#64748b;">Start</td><td>${escapeHtml(meeting.startIso)} (${escapeHtml(meeting.timezone)})</td></tr>
+            <tr><td style="padding:8px 0;font-weight:600;color:#64748b;">Duration</td><td>${meeting.durationMinutes} minutes</td></tr>
+            <tr><td style="padding:8px 0;font-weight:600;color:#64748b;">Format</td><td>${escapeHtml(meeting.mode)} · ${escapeHtml(providerLabel)}</td></tr>
+            ${meeting.passcode ? `<tr><td style="padding:8px 0;font-weight:600;color:#64748b;">Passcode</td><td><code>${escapeHtml(meeting.passcode)}</code></td></tr>` : ""}
+            ${meeting.cancelReason ? `<tr><td style="padding:8px 0;font-weight:600;color:#64748b;">Reason</td><td>${escapeHtml(meeting.cancelReason)}</td></tr>` : ""}
           </table>
           ${kind !== "cancel" && meeting.joinUrl
-                ? `<div style="margin:20px 0;"><a href="${escapeHtml(meeting.joinUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 24px;border-radius:8px;">Join ${escapeHtml(providerLabel)}</a></div>`
+                ? `<div style="margin:24px 0;"><a href="${escapeHtml(meeting.joinUrl)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:13px 26px;border-radius:10px;">Join ${escapeHtml(providerLabel)}</a></div>`
                 : ""}
           ${kind !== "cancel"
-                ? `<div style="margin-top:16px;padding-top:16px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">
-                   RSVP: <a href="${escapeHtml(acceptUrl)}" style="color:#059669;font-weight:600;">Accept</a> ·
-                   <a href="${escapeHtml(declineUrl)}" style="color:#dc2626;font-weight:600;">Decline</a>
+                ? `<div style="margin-top:20px;padding-top:20px;border-top:1px solid #e2e8f0;font-size:13px;color:#475569;">
+                   RSVP: <a href="${escapeHtml(acceptUrl)}" style="color:#059669;font-weight:600;text-decoration:none;">Accept</a> ·
+                   <a href="${escapeHtml(declineUrl)}" style="color:#475569;font-weight:600;text-decoration:none;">Decline</a>
                  </div>`
                 : ""}
         </div>

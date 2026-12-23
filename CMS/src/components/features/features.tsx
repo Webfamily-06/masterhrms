@@ -1,7 +1,7 @@
-import avatarImgOne from '@/public/images/ns-avatar-13.jpg';
-import avatarImgTwo from '@/public/images/ns-avatar-14.jpg';
-import featureImgOne from '@/public/images/opai-img-126.jpg';
-import featureImgTwo from '@/public/images/opai-img-127.jpg';
+import avatarImgOne from '@/public/images/product/enterprise-auth-portal.png';
+import avatarImgTwo from '@/public/images/product/mobile-core-tabs.png';
+import featureImgOne from '@/public/images/product/onboarding-company-setup.png';
+import featureImgTwo from '@/public/images/product/mobile-ess-modules.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
@@ -86,17 +86,17 @@ const FeaturesSection = () => {
         <RevealAnimation
           delay={0.1}
           asChild={false}
-          className="relative grid w-full grid-cols-1 gap-8 overflow-hidden rounded-2xl bg-[url('/images/opai-img-138.jpg')] bg-cover bg-center bg-no-repeat p-4 md:grid-cols-2 md:p-8 lg:grid-cols-4"
+          className="relative grid w-full grid-cols-1 gap-8 overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-2 md:p-8 lg:grid-cols-4"
         >
           {featureCards.map((item) => {
             if (item.type === 'image') {
               return (
-                <div key={item.src.src} className="overflow-hidden rounded-xl">
+                <div key={item.src.src} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                   <Image
                     src={item.src}
                     alt={item.alt}
                     sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 25vw"
-                    className="size-full object-cover"
+                    className="size-full object-cover object-top"
                   />
                 </div>
               );
@@ -107,17 +107,17 @@ const FeaturesSection = () => {
             return (
               <div
                 key={item.title}
-                className={`flex flex-col justify-between rounded-xl p-8 lg:p-10 ${
-                  isAccent ? 'bg-background-4' : 'bg-white'
+                className={`flex flex-col justify-between rounded-xl border p-8 lg:p-10 ${
+                  isAccent ? 'border-slate-900 bg-slate-950 text-white' : 'border-slate-200 bg-white'
                 }`}
               >
                 <TextReveal delay={0.1}>
-                  <h2 className={`text-heading-4 ${isAccent ? '' : 'text-secondary/85'}`}>
+                  <h2 className={`text-heading-4 ${isAccent ? 'text-white' : 'text-slate-900'}`}>
                     {item.title}
                   </h2>
                 </TextReveal>
                 <TextReveal delay={0.2}>
-                  <p className={`text-tagline-2 mt-4 ${isAccent ? '' : 'text-secondary/60'}`}>
+                  <p className={`text-tagline-2 mt-4 ${isAccent ? 'text-slate-300' : 'text-slate-600'}`}>
                     {item.description}
                   </p>
                 </TextReveal>

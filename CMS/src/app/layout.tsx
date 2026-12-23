@@ -161,13 +161,20 @@ export default function RootLayout({
   children: ReactNode;
 }>) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={fontVariables}
+      data-theme="light"
+      data-theme-mode="light"
+      data-scroll-behavior="smooth"
+      suppressHydrationWarning
+    >
       <head suppressHydrationWarning>
-        <meta name="color-scheme" content="light dark" />
+        <meta name="color-scheme" content="light" />
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(() => { try { const root = document.documentElement; const cs = localStorage.getItem('color-scheme'); const legacy = localStorage.getItem('theme'); const pref = cs || legacy; const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; const isDark = pref === 'light' ? false : pref === 'dark' ? true : (pref === 'system' ? sysDark : true); const themeStr = isDark ? 'dark' : 'light'; root.classList.toggle('dark', isDark); root.setAttribute('data-theme', themeStr); root.setAttribute('data-theme-mode', themeStr); const meta = document.querySelector('meta[name=\"color-scheme\"]'); if (meta) meta.setAttribute('content', pref === 'light' || pref === 'dark' ? pref : 'light dark'); const stripExtAttrs = (el) => { if (!el || el.nodeType !== 1) return; if (el.hasAttribute('bis_skin_checked')) el.removeAttribute('bis_skin_checked'); if (el.hasAttribute('bis_register')) el.removeAttribute('bis_register'); }; const mo = new MutationObserver((muts) => { for (const m of muts) { if (m.type === 'attributes') stripExtAttrs(m.target); else if (m.addedNodes) { for (const n of m.addedNodes) { stripExtAttrs(n); if (n.querySelectorAll) n.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); } } } }); mo.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['bis_skin_checked', 'bis_register'] }); window.addEventListener('load', () => { document.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); setTimeout(() => mo.disconnect(), 4000); }, { once: true }); } catch {} })();",
+              "(() => { try { const root = document.documentElement; const cs = localStorage.getItem('color-scheme'); const legacy = localStorage.getItem('theme'); const pref = cs || legacy; const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches; const isDark = pref === 'dark' ? true : pref === 'system' ? sysDark : false; const themeStr = isDark ? 'dark' : 'light'; root.classList.toggle('dark', isDark); root.setAttribute('data-theme', themeStr); root.setAttribute('data-theme-mode', themeStr); const meta = document.querySelector('meta[name=\"color-scheme\"]'); if (meta) meta.setAttribute('content', pref === 'dark' ? 'dark' : pref === 'system' ? 'light dark' : 'light'); const stripExtAttrs = (el) => { if (!el || el.nodeType !== 1) return; if (el.hasAttribute('bis_skin_checked')) el.removeAttribute('bis_skin_checked'); if (el.hasAttribute('bis_register')) el.removeAttribute('bis_register'); }; const mo = new MutationObserver((muts) => { for (const m of muts) { if (m.type === 'attributes') stripExtAttrs(m.target); else if (m.addedNodes) { for (const n of m.addedNodes) { stripExtAttrs(n); if (n.querySelectorAll) n.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); } } } }); mo.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['bis_skin_checked', 'bis_register'] }); window.addEventListener('load', () => { document.querySelectorAll('[bis_skin_checked],[bis_register]').forEach(stripExtAttrs); setTimeout(() => mo.disconnect(), 4000); }, { once: true }); } catch {} })();",
           }}
         />
         <script
@@ -176,7 +183,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }}
         />
       </head>
-      <body className={`${fontVariables} antialiased font-sans`} suppressHydrationWarning>
+      <body className="antialiased font-sans" suppressHydrationWarning>
         <noscript>
           <div className="bg-slate-900 px-4 py-2 text-center text-xs text-white">
             MasterHRMS works best with JavaScript enabled for interactive calculators, dashboards, and live workforce workflows.

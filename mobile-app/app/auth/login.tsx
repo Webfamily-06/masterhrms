@@ -49,10 +49,10 @@ const PRIVACY_POLICY_URL = 'https://www.masterhrms.com/legal/privacy-policy';
 const TERMS_OF_SERVICE_URL = 'https://www.masterhrms.com/legal/terms-of-service';
 
 const ORBIT_DOTS = [
-  { id: 'dot-blue', color: '#2563EB', angleDeg: -158, radius: 112, size: 9.5 },
-  { id: 'dot-orange', color: '#F97316', angleDeg: -36, radius: 147, size: 9.5 },
-  { id: 'dot-violet', color: '#9333EA', angleDeg: 144, radius: 79, size: 9.5 },
-  { id: 'dot-peach', color: '#FB923C', angleDeg: 54, radius: 79, size: 9.5 },
+  { id: 'dot-accent', color: '#059669', angleDeg: -158, radius: 112, size: 9.5 },
+  { id: 'dot-slate-1', color: '#CBD5E1', angleDeg: -36, radius: 147, size: 8 },
+  { id: 'dot-slate-2', color: '#94A3B8', angleDeg: 144, radius: 79, size: 8 },
+  { id: 'dot-slate-3', color: '#CBD5E1', angleDeg: 54, radius: 79, size: 8 },
 ] as const;
 
 function AppleGlyph({ color }: { color: string }) {
@@ -109,12 +109,12 @@ function LastUsedBadge({ dark = false }: { dark?: boolean }) {
         styles.lastUsedBadge,
         dark
           ? { backgroundColor: 'rgba(255,255,255,0.18)' }
-          : { backgroundColor: theme.bgInfoSoft, borderColor: '#BFDBFE', borderWidth: StyleSheet.hairlineWidth },
+          : { backgroundColor: theme.bgBrandSoft, borderColor: 'rgba(5, 150, 105, 0.24)', borderWidth: StyleSheet.hairlineWidth },
       ]}
     >
       <AppText
         variant="micro"
-        color={dark ? '#FFFFFF' : '#1D4ED8'}
+        color={dark ? '#FFFFFF' : theme.brandPrimary}
         style={styles.lastUsedBadgeText}
       >
         Last used

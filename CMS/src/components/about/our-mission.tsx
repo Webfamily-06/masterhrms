@@ -1,4 +1,4 @@
-import missionImg from '@/public/images/ns-img-30.jpg';
+import missionImg from '@/public/images/product/onboarding-company-setup.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
@@ -57,8 +57,12 @@ const OurMission = () => {
           </div>
 
           <RevealAnimation delay={0.3} offset={80}>
-            <figure className="max-h-[650px] overflow-hidden rounded-[20px]">
-              <Image src={missionImg} alt="MasterHRMS mission" className="size-full object-cover" />
+            <figure className="max-h-[650px] overflow-hidden rounded-[20px] border border-slate-200 bg-slate-50 shadow-sm">
+              <Image
+                src={missionImg}
+                alt="MasterHRMS real company setup and workspace configuration"
+                className="size-full object-cover object-top"
+              />
             </figure>
           </RevealAnimation>
         </div>

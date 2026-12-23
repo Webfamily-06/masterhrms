@@ -31,6 +31,7 @@ function buildBranding(tenantCompanyName, options = {}) {
             logoUrl: options.platformLogoUrl || "",
             supportEmail: options.supportEmail || DEFAULT_SUPPORT_EMAIL,
             websiteUrl: options.websiteUrl || DEFAULT_WEBSITE_URL,
+            websiteLabel: (0, email_design_system_1.formatPublicWebsiteLabel)(options.websiteUrl || DEFAULT_WEBSITE_URL),
             copyrightText: `© ${year} MasterHRMS. All rights reserved.`,
         },
     };
@@ -45,9 +46,9 @@ function renderEmailVerificationTemplate(params) {
     <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px; margin: 18px 0 20px 0; text-align: center;">
       <tr>
         <td style="padding: 18px 20px;">
-          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 700; color: #64748b; margin-bottom: 8px;">Or Enter This 6-Digit Verification Code</div>
-          <div style="font-family: 'Courier New', Courier, monospace; font-size: 28px; font-weight: 800; color: #1d4ed8; letter-spacing: 6px;">${otpCode}</div>
-          <div style="font-size: 12px; color: #64748b; margin-top: 6px;">Valid for ${expiryMinutes} minutes</div>
+          <div style="font-size: 13px; font-weight: 600; color: #64748b; margin-bottom: 10px;">Or enter this 6-digit verification code</div>
+          <div style="font-family: 'Courier New', Courier, monospace; font-size: 28px; font-weight: 800; color: #059669; letter-spacing: 6px;">${otpCode}</div>
+          <div style="font-size: 13px; color: #64748b; margin-top: 8px;">Valid for ${expiryMinutes} minutes</div>
         </td>
       </tr>
     </table>`;
@@ -67,7 +68,7 @@ function renderEmailVerificationTemplate(params) {
             url: verificationUrl,
             tone: "primary",
         },
-        supportingNote: `If the button does not work, copy and paste this URL into your browser: <a href="${verificationUrl}" style="color: #1d4ed8; word-break: break-all;">${verificationUrl}</a>. If you did not register for ${appName}, you may safely ignore this email.`,
+        supportingNote: `If the button does not work, copy and paste this URL into your browser: <a href="${verificationUrl}" style="color: #059669; word-break: break-all;">${verificationUrl}</a>. If you did not register for ${appName}, you may safely ignore this email.`,
     }, buildBranding(appName, options));
 }
 /**

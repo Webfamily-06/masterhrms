@@ -55,7 +55,7 @@ export default function IndustriesDirectoryPage() {
                   <div className="space-y-4">
                     <div className="relative h-44 w-full overflow-hidden rounded-2xl bg-background-4">
                       <Image
-                        src={INDUSTRY_MEDIA[ind.slug] || '/images/ns-img-16.jpg'}
+                        src={INDUSTRY_MEDIA[ind.slug] || '/images/product/onboarding-company-setup.png'}
                         alt={ind.name}
                         fill
                         className="object-cover transition-transform duration-500 group-hover:scale-105"

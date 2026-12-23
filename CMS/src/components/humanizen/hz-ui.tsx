@@ -12,7 +12,7 @@ import { Calendar, Check, ChevronDown, ArrowRight } from "lucide-react";
  * Theme Color Helpers — follows authoritative `:root` `--primary` system/tenant color
  * rather than any hardcoded brand hex.
  */
-export function resolveRootPrimaryHex(fallback = "#0d6efd"): string {
+export function resolveRootPrimaryHex(fallback = "#059669"): string {
   if (typeof window === "undefined") return fallback;
   const raw = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
   if (!raw) return fallback;
@@ -30,7 +30,7 @@ export function resolveRootPrimaryHex(fallback = "#0d6efd"): string {
   }
 }
 
-export function useRootPrimaryHex(fallback = "#0d6efd"): string {
+export function useRootPrimaryHex(fallback = "#059669"): string {
   const [hex, setHex] = React.useState<string>(() => resolveRootPrimaryHex(fallback));
 
   React.useEffect(() => {
@@ -48,21 +48,21 @@ export function useRootPrimaryHex(fallback = "#0d6efd"): string {
 }
 
 export const HZ_COLORS = {
-  brand: "var(--primary, #0d6efd)",
-  brandDark: "var(--primary, #0d6efd)",
-  brandLight: "color-mix(in srgb, var(--primary, #0d6efd) 35%, transparent)",
-  brandSubtle: "color-mix(in srgb, var(--primary, #0d6efd) 10%, transparent)",
-  brandTint: "color-mix(in srgb, var(--primary, #0d6efd) 16%, transparent)",
-  cyan: "#06B6D4",
-  sky: "#0369A1",
-  skySubtle: "#F0F9FF",
-  emerald: "#047857",
+  brand: "var(--primary, #059669)",
+  brandDark: "var(--primary, #059669)",
+  brandLight: "color-mix(in srgb, var(--primary, #059669) 35%, transparent)",
+  brandSubtle: "color-mix(in srgb, var(--primary, #059669) 10%, transparent)",
+  brandTint: "color-mix(in srgb, var(--primary, #059669) 16%, transparent)",
+  cyan: "#334155",
+  sky: "#475569",
+  skySubtle: "#F8FAFC",
+  emerald: "#059669",
   emeraldBright: "#10B981",
   emeraldSubtle: "#ECFDF5",
-  amber: "#F5A524",
+  amber: "#B45309",
   amberSubtle: "#FFFBEB",
   rose: "#B91C1C",
-  roseBright: "#E11D48",
+  roseBright: "#DC2626",
   slate900: "#0F172A",
   slate600: "#475569",
   slate500: "#5B6B80",
@@ -76,33 +76,33 @@ const TONE_BADGE_MAP: Record<HzTone, string> = {
   brand:
     "bg-primary/10 text-primary border-primary/25 dark:bg-primary/15 dark:text-primary dark:border-primary/30",
   success:
-    "bg-[#ECFDF5] text-[#047857] border-emerald-500/25 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+    "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
   warning:
-    "bg-[#FFFBEB] text-[#B45309] border-amber-500/25 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
+    "bg-amber-500/10 text-amber-800 border-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30",
   danger:
-    "bg-rose-50 text-[#B91C1C] border-rose-500/25 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+    "bg-rose-500/10 text-rose-700 border-rose-500/20 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
   info:
-    "bg-[#F0F9FF] text-[#0369A1] border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30",
+    "bg-muted/80 text-foreground/80 border-border/80",
   neutral:
     "bg-muted/70 text-muted-foreground border-border/80",
 };
 
 const TONE_DOT_MAP: Record<HzTone, string> = {
   brand: "bg-primary",
-  success: "bg-[#047857] dark:bg-emerald-400",
-  warning: "bg-[#F5A524]",
-  danger: "bg-[#B91C1C] dark:bg-rose-400",
-  info: "bg-[#0369A1] dark:bg-sky-400",
+  success: "bg-emerald-600 dark:bg-emerald-400",
+  warning: "bg-amber-600 dark:bg-amber-400",
+  danger: "bg-rose-600 dark:bg-rose-400",
+  info: "bg-foreground/60",
   neutral: "bg-muted-foreground/70",
 };
 
 const TONE_ICON_MAP: Record<HzTone, string> = {
   brand: "bg-primary/10 text-primary border border-primary/20 dark:bg-primary/15 dark:text-primary",
-  success: "bg-[#ECFDF5] text-[#047857] border border-emerald-500/20 dark:bg-emerald-500/15 dark:text-emerald-300",
-  warning: "bg-[#FFFBEB] text-[#B45309] border border-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300",
-  danger: "bg-rose-50 text-[#B91C1C] border border-rose-500/20 dark:bg-rose-500/15 dark:text-rose-300",
-  info: "bg-[#F0F9FF] text-[#0369A1] border border-sky-500/20 dark:bg-sky-500/15 dark:text-sky-300",
-  neutral: "bg-muted/60 text-muted-foreground border border-border/70",
+  success: "bg-muted/70 text-foreground/80 border border-border/70",
+  warning: "bg-muted/70 text-foreground/80 border border-border/70",
+  danger: "bg-rose-500/10 text-rose-700 border border-rose-500/20 dark:bg-rose-500/15 dark:text-rose-300",
+  info: "bg-muted/70 text-foreground/80 border border-border/70",
+  neutral: "bg-muted/70 text-muted-foreground border border-border/70",
 };
 
 export function HzPageShell({
@@ -182,7 +182,7 @@ export function HzTabBar({
               type="button"
               onClick={() => onChange(tab.id)}
               className={cn(
-                "inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors duration-150 cursor-pointer",
+                "inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-[14px] font-semibold transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] cursor-pointer",
                 isActive
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
@@ -193,7 +193,7 @@ export function HzTabBar({
               {typeof tab.count === "number" && (
                 <span
                   className={cn(
-                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                    "rounded-full px-2 py-0.5 text-[13px] font-semibold leading-none",
                     isActive
                       ? "bg-white/20 text-white"
                       : "bg-muted text-muted-foreground"
@@ -312,19 +312,19 @@ export function HzKpiCard({
   const inner = (
     <div
       className={cn(
-        "group relative flex flex-col justify-between rounded-[20px] border border-border bg-card p-3 transition-colors duration-150",
-        href && "hover:border-primary/50 cursor-pointer"
+        "group relative flex flex-col justify-between rounded-[20px] border border-border bg-card p-5 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]",
+        href && "hover:border-primary/40 hover:-translate-y-0.5 cursor-pointer"
       )}
     >
-      <div className="flex items-start justify-between gap-2.5">
-        <div className="min-w-0 space-y-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1.5">
+          <p className="text-[13px] font-medium text-muted-foreground truncate">
             {label}
           </p>
           {isLoading ? (
-            <div className="h-7 w-24 rounded-lg bg-muted" />
+            <div className="h-8 w-24 rounded-lg bg-muted" />
           ) : (
-            <div className="text-2xl font-bold tracking-tight text-foreground truncate">
+            <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground truncate">
               {value}
             </div>
           )}
@@ -332,7 +332,7 @@ export function HzKpiCard({
         {icon && (
           <div
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-lg",
+              "flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]",
               TONE_ICON_MAP[tone]
             )}
           >
@@ -342,11 +342,11 @@ export function HzKpiCard({
       </div>
 
       {(delta || subtitle) && (
-        <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+        <div className="mt-4 flex items-center gap-2 flex-wrap">
           {delta && (
             <span
               className={cn(
-                "inline-flex items-center rounded-lg border px-1.5 py-0.5 text-[11px] font-semibold",
+                "inline-flex items-center rounded-lg border px-2 py-0.5 text-[13px] font-medium",
                 TONE_BADGE_MAP[deltaTone]
               )}
             >
@@ -354,7 +354,7 @@ export function HzKpiCard({
             </span>
           )}
           {subtitle && (
-            <span className="text-[11px] text-muted-foreground truncate">{subtitle}</span>
+            <span className="text-[13px] text-muted-foreground truncate">{subtitle}</span>
           )}
         </div>
       )}
@@ -386,7 +386,7 @@ export function HzKpiStrip({
       : columns === 3
         ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
         : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4";
-  return <div className={cn("grid gap-4", gridCols, className)}>{children}</div>;
+  return <div className={cn("grid gap-5", gridCols, className)}>{children}</div>;
 }
 
 export function HzSectionCard({
@@ -409,23 +409,23 @@ export function HzSectionCard({
   return (
     <div
       className={cn(
-        "rounded-[20px] border border-border bg-card overflow-hidden",
+        "rounded-[20px] border border-border bg-card overflow-hidden transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]",
         className
       )}
     >
       {(title || actions) && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 px-4 py-3.5">
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 px-5 sm:px-6 py-4">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
               {title && (
-                <h3 className="text-sm font-semibold tracking-tight text-foreground">
+                <h3 className="text-[20px] leading-[1.25] font-semibold tracking-[-0.025em] text-foreground">
                   {title}
                 </h3>
               )}
               {badge}
             </div>
             {description && (
-              <p className="text-xs text-muted-foreground">{description}</p>
+              <p className="text-[13px] text-muted-foreground">{description}</p>
             )}
           </div>
           {actions && (
@@ -433,7 +433,7 @@ export function HzSectionCard({
           )}
         </div>
       )}
-      <div className={cn("p-3", contentClassName)}>{children}</div>
+      <div className={cn("p-5 sm:p-6", contentClassName)}>{children}</div>
     </div>
   );
 }
@@ -452,7 +452,7 @@ export function HzStatusPill({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px] font-medium capitalize whitespace-nowrap transition-colors duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]",
         TONE_BADGE_MAP[tone],
         className
       )}
@@ -478,8 +478,8 @@ export function HzProgressBar({
 }) {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(percentage) ? percentage : 0));
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 text-[13px]">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="size-2 rounded-full shrink-0"
@@ -487,14 +487,14 @@ export function HzProgressBar({
           />
           <span className="font-medium text-foreground truncate">{label}</span>
           {sublabel && (
-            <span className="text-[11px] text-muted-foreground truncate">{sublabel}</span>
+            <span className="text-[13px] text-muted-foreground truncate">{sublabel}</span>
           )}
         </div>
-        <span className="font-semibold text-foreground shrink-0">{valueLabel}</span>
+        <span className="font-semibold text-foreground shrink-0 tabular-nums">{valueLabel}</span>
       </div>
       <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
         <div
-          className="h-full rounded-full transition-all duration-300"
+          className="h-full rounded-full transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]"
           style={{ width: `${clamped}%`, backgroundColor: color }}
         />
       </div>
@@ -567,13 +567,13 @@ export function HzQuickModuleCard({
   return (
     <Link
       to={href as any}
-      className="group flex flex-col justify-between rounded-[20px] border border-border bg-card p-3 transition-colors duration-150 hover:border-primary/50 no-underline"
+      className="group flex flex-col justify-between rounded-[20px] border border-border bg-card p-5 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-primary/40 hover:-translate-y-0.5 no-underline"
     >
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div
             className={cn(
-              "flex size-9 items-center justify-center rounded-lg",
+              "flex size-10 items-center justify-center rounded-xl",
               TONE_ICON_MAP[tone]
             )}
           >
@@ -581,18 +581,18 @@ export function HzQuickModuleCard({
           </div>
           {badge && <HzStatusPill label={badge} tone="neutral" showDot={false} />}
         </div>
-        <div className="space-y-1">
-          <h4 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
+        <div className="space-y-1.5">
+          <h4 className="text-[16px] font-semibold tracking-[-0.02em] text-foreground group-hover:text-primary transition-colors duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]">
             {title}
           </h4>
-          <p className="text-xs text-muted-foreground leading-relaxed line-clamp-2">
+          <p className="text-[13px] text-muted-foreground leading-relaxed line-clamp-2">
             {description}
           </p>
         </div>
       </div>
-      <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5 text-xs font-semibold text-primary">
+      <div className="mt-4 flex items-center justify-between border-t border-border/60 pt-3 text-[13px] font-semibold text-primary">
         <span>Open workspace</span>
-        <ArrowRight className="size-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+        <ArrowRight className="size-4 transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-1" />
       </div>
     </Link>
   );
@@ -610,13 +610,13 @@ export function HzEmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg px-4 py-8 text-center">
-      <div className="mb-2.5 flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary dark:bg-primary/15 dark:text-primary">
+    <div className="flex flex-col items-center justify-center rounded-xl px-6 py-12 text-center">
+      <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
         {icon}
       </div>
-      <h4 className="text-sm font-semibold text-foreground">{title}</h4>
-      <p className="mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
-      {action && <div className="mt-3">{action}</div>}
+      <h4 className="text-[16px] font-semibold tracking-[-0.02em] text-foreground">{title}</h4>
+      <p className="mt-1.5 max-w-md text-[13px] text-muted-foreground leading-relaxed">{description}</p>
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }

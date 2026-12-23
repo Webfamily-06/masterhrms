@@ -1,0 +1,172 @@
+/* ==========================================================================
+   MASTERHRMS — DESIGNING FOR ATTENTION (7 CORE PRINCIPLES)
+   Applied universally across Website (.marketing-scope) & Web App (CMS)
+   1. Eased Motion (0.7s ease-out)       5. One Accent Colour, Rarely
+   2. Tighter Headings (-2% to -4%)      6. Real Work, Not Stock
+   3. 4 Font Sizes, Not 9                7. Everything on One Grid
+   4. More Space
+   ========================================================================== */
+
+:root {
+  /* 0. Authoritative Default Font — Public Sans across entire Website, Dashboards, Auth & Mobile */
+  --font-sans: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter-tight: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sora: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ibm-plex-mono: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  /* 1. Eased Motion — intentional deceleration, never linear software feel */
+  --ease-attention: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-attention: 0.7s;
+  --duration-interactive: 0.28s;
+
+  /* 2. Tighter Headings (-2% to -4%) */
+  --tracking-display: -0.035em;
+  --tracking-heading: -0.028em;
+  --tracking-subheading: -0.022em;
+
+  /* 3. Strict 4-Size Type Scale (App Workspace) */
+  --app-size-display: 1.75rem;   /* 28px — Page Title & Hero KPI */
+  --app-size-heading: 1.25rem;   /* 20px — Section & Card Titles */
+  --app-size-body: 1rem;         /* 16px — Body, Inputs & Controls */
+  --app-size-meta: 0.8125rem;    /* 13px — Captions, Badges & Metadata */
+
+  /* 3b. Strict 4-Size Type Scale (Marketing Website) */
+  --site-size-display: clamp(2.25rem, 4.2vw, 3.25rem); /* 36px – 52px */
+  --site-size-heading: clamp(1.625rem, 2.4vw, 2rem);   /* 26px – 32px */
+  --site-size-body: 1rem;                              /* 16px */
+  --site-size-meta: 0.875rem;                          /* 14px */
+
+  /* 4. More Space — generous vertical & internal breathing room */
+  --space-section-y: clamp(5.5rem, 8.5vw, 7.5rem); /* 88px – 120px */
+  --space-app-gutter: 2rem;                        /* 32px */
+  --space-card-pad: 1.5rem;                        /* 24px */
+
+  /* 5. One Accent Colour, Rarely (MasterHRMS Emerald — tenant override respected) */
+  --accent-single: var(--primary, #059669);
+  --accent-single-hover: #047857;
+
+  /* 7. One Master Alignment Grid */
+  --grid-site-max: 1280px;
+  --grid-app-max: 1440px;
+  --grid-gutter-desktop: 2rem;
+  --grid-gutter-mobile: 1.25rem;
+}
+
+/* ── 1. Eased Motion across page entrances, reveals, interactive controls ── */
+.page-enter {
+  animation: page-enter var(--duration-attention) var(--ease-attention) both !important;
+}
+
+.mh-live-reveal {
+  transition:
+    opacity var(--duration-attention) var(--ease-attention),
+    translate var(--duration-attention) var(--ease-attention),
+    display 200ms !important;
+}
+
+.attention-ease {
+  transition-timing-function: var(--ease-attention);
+  transition-duration: var(--duration-attention);
+}
+
+/* Smooth eased interaction default across buttons, cards, and nav links */
+button,
+a,
+[role="tab"],
+[role="menuitem"] {
+  transition-timing-function: var(--ease-attention);
+}
+
+/* ── 2. Tighter Headings (-2% to -4%) globally across Website & Web App ── */
+@layer base {
+  h1 {
+    letter-spacing: var(--tracking-display);
+    line-height: 1.1;
+  }
+
+  h2 {
+    letter-spacing: var(--tracking-heading);
+    line-height: 1.18;
+  }
+
+  h3,
+  h4 {
+    letter-spacing: var(--tracking-subheading);
+    line-height: 1.24;
+  }
+}
+
+/* ── 3 & 7. Marketing Website: 4 Font Sizes, Tighter Headings, Generous Room, One Grid ── */
+.marketing-scope {
+  --secondary: #0f172a !important;
+  --color-secondary: #0f172a !important;
+}
+
+.marketing-scope .main-container {
+  max-width: var(--grid-site-max) !important;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--grid-gutter-mobile);
+  padding-right: var(--grid-gutter-mobile);
+}
+
+@media (min-width: 1024px) {
+  .marketing-scope .main-container {
+    padding-left: var(--grid-gutter-desktop);
+    padding-right: var(--grid-gutter-desktop);
+  }
+}
+
+.marketing-scope h1 {
+  font-size: var(--site-size-display) !important;
+  letter-spacing: var(--tracking-display) !important;
+  line-height: 1.06 !important;
+  font-weight: 600 !important;
+}
+
+.marketing-scope h2 {
+  font-size: var(--site-size-heading) !important;
+  letter-spacing: var(--tracking-heading) !important;
+  line-height: 1.14 !important;
+  font-weight: 600 !important;
+}
+
+.marketing-scope h3,
+.marketing-scope h4,
+.marketing-scope h5,
+.marketing-scope h6 {
+  font-size: var(--site-size-body) !important;
+  letter-spacing: -0.018em !important;
+  line-height: 1.35 !important;
+  font-weight: 600 !important;
+}
+
+.marketing-scope p {
+  font-size: var(--site-size-body);
+  line-height: 1.65;
+  color: #475569;
+}
+
+/* ── 4 & 7. Workspace App Unified Grid Container & Generous Section Rhythm ── */
+.mh-app-grid-shell {
+  width: 100%;
+  max-width: var(--grid-app-max);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.dashboard-scope .page-wrapper .content > .page-enter,
+.dashboard-scope .page-wrapper .content > div > .page-enter {
+  max-width: var(--grid-app-max);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter,
+  .mh-live-reveal,
+  .attention-ease {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -2,21 +2,24 @@
 All the variables are added here
 =========================== */
 @theme {
-  /* =============== FONTS =============== */
-  --font-inter-tight: "Inter Tight", sans-serif;
-  /* =============== COLORS =============== */
-  --color-primary-50: #f4f2fe;
-  --color-primary-100: #ece8ff;
-  --color-primary-200: #dcd4ff;
-  --color-primary-300: #c3b1ff;
-  --color-primary-400: #a585ff;
-  --color-primary-500: #864ffe;
-  --color-primary-600: #7c31f6;
-  --color-primary-700: #6d1fe2;
-  --color-primary-800: #5a19be;
-  --color-secondary: var(--secondary, #1a1a1c);
-  --color-accent: var(--accent, #fcfcfc);
-  --color-split-text: #1a1a1c;
+  /* =============== FONTS (UNIFIED PUBLIC SANS ACROSS ENTIRE APPLICATION) =============== */
+  --font-sans: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-inter-tight: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sora: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-ibm-plex-mono: var(--font-public-sans), "Public Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* =============== COLORS (ONE ACCENT: MASTERHRMS EMERALD, RARELY) =============== */
+  --color-primary-50: #ecfdf5;
+  --color-primary-100: #d1fae5;
+  --color-primary-200: #a7f3d0;
+  --color-primary-300: #6ee7b7;
+  --color-primary-400: #34d399;
+  --color-primary-500: #10b981;
+  --color-primary-600: #059669;
+  --color-primary-700: #047857;
+  --color-primary-800: #065f46;
+  --color-secondary: var(--secondary, #0f172a);
+  --color-accent: var(--accent, #ffffff);
+  --color-split-text: #0f172a;
   --color-background-1: #fcfcfd;
   --color-background-2: #f9fafb;
   --color-background-3: #f4f5f8;
@@ -53,20 +56,20 @@ All the variables are added here
   --color-ns-ivory: #f4efe7;
   --color-ns-linen: #beab9a;
 
-  --color-gradient-1: linear-gradient(135deg, #a585ff 0%, #ffc2ad 100%);
-  --color-gradient-2: linear-gradient(135deg, #f9eb57 0%, #f99988 100%);
-  --color-gradient-3: linear-gradient(135deg, #83e7ee 0%, #f9eb57 100%);
-  --color-gradient-4: linear-gradient(135deg, #864ffe 0%, #23eed6 100%);
+  --color-gradient-1: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  --color-gradient-2: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  --color-gradient-3: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  --color-gradient-4: linear-gradient(180deg, #ecfdf5 0%, #ffffff 100%);
   --color-gradient-5: linear-gradient(
     165deg,
     rgba(255, 255, 255, 0.5) 0.51%,
     rgba(255, 255, 255, 0) 64.43%
   );
-  --color-gradient-6: linear-gradient(#83e7ee 0%, #c6f56f 100%);
-  --color-gradient-7: linear-gradient(#ffffff 0%, #83e7ee 100%);
-  --color-gradient-8: linear-gradient(156deg, #ffffff 32.92%, #a585ff 91%);
-  --color-gradient-9: linear-gradient(156deg, #dfb0ff 32.92%, #fdbedc 91%);
-  --color-gradient-10: linear-gradient(135deg, #83e7ee 0%, #c6f56f 100%);
+  --color-gradient-6: linear-gradient(#f8fafc 0%, #ffffff 100%);
+  --color-gradient-7: linear-gradient(#ffffff 0%, #f8fafc 100%);
+  --color-gradient-8: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  --color-gradient-9: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  --color-gradient-10: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
   --color-gradient-11: linear-gradient(
     179deg,
     rgba(255, 255, 255, 0) 0.68%,
@@ -74,43 +77,43 @@ All the variables are added here
   );
   --color-gradient-12: radial-gradient(
     73.01% 80.77% at 19.23% 47.79%,
-    #83e7ee 0%,
-    rgba(134, 79, 254, 0) 100%
+    rgba(5, 150, 105, 0.08) 0%,
+    rgba(5, 150, 105, 0) 100%
   );
 
-  --color-gradient-13: linear-gradient(156deg, #fff 32.92%, #ecc5a2 91%);
+  --color-gradient-13: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
 
-  --color-gradient-14: linear-gradient(180deg, #daff95 0%, #bfee67 100%);
+  --color-gradient-14: linear-gradient(180deg, #059669 0%, #047857 100%);
 
-  /* =============== TYPOGRAPHY =============== */
-  --text-heading-1: 4.25rem;
-  --text-heading-1--line-height: 110%;
-  --text-heading-2: 3.25rem;
-  --text-heading-2--line-height: 120%;
-  --text-heading-3: 2.5rem;
-  --text-heading-3--line-height: 120%;
+  /* =============== TYPOGRAPHY (STRICT 4-SIZE SCALE) =============== */
+  --text-heading-1: 3.25rem;
+  --text-heading-1--line-height: 106%;
+  --text-heading-2: 2rem;
+  --text-heading-2--line-height: 114%;
+  --text-heading-3: 2rem;
+  --text-heading-3--line-height: 116%;
   --text-heading-4: 2rem;
-  --text-heading-4--line-height: 130%;
-  --text-heading-5: 1.5rem;
-  --text-heading-5--line-height: 140%;
-  --text-heading-6: 1.25rem;
-  --text-heading-6--line-height: 140%;
+  --text-heading-4--line-height: 118%;
+  --text-heading-5: 1rem;
+  --text-heading-5--line-height: 135%;
+  --text-heading-6: 1rem;
+  --text-heading-6--line-height: 135%;
   --text-tagline-1: 1rem;
-  --text-tagline-1--line-height: 150%;
+  --text-tagline-1--line-height: 160%;
   --text-tagline-2: 0.875rem;
-  --text-tagline-2--line-height: 150%;
-  --text-tagline-3: 0.75rem;
+  --text-tagline-2--line-height: 155%;
+  --text-tagline-3: 0.875rem;
   --text-tagline-3--line-height: 150%;
 
   /* tagline new  */
-  --text-tagline-new: 1.125rem;
-  --text-tagline-new--line-height: 150%;
+  --text-tagline-new: 1rem;
+  --text-tagline-new--line-height: 160%;
 
   /* blur  */
-  --blur-ns-badge-blur: 17.228288650512695px;
+  --blur-ns-badge-blur: 16px;
 
-  /* =============== ease =============== */
-  --team-ease-1: cubic-bezier(10.34, 10.56, 0.64, 40);
+  /* =============== ease (0.7s intentional ease-out) =============== */
+  --team-ease-1: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* ==========BREAKPOINTS========== */
   --breakpoint-lp: 1440px;

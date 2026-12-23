@@ -55,8 +55,8 @@ export function TextReveal({
         {
           yPercent: 0,
           opacity: 1,
-          duration: 0.75,
-          stagger: 0.07,
+          duration: 0.7,
+          stagger: 0.06,
           ease: 'power3.out',
           delay,
           scrollTrigger: {

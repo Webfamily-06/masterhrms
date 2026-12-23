@@ -1,7 +1,7 @@
 'use client';
 
 import newArrowWhite from '@/public/images/icons/new-arrow-white.svg';
-import whatsNewImage from '@/public/images/ns-img-422.jpg';
+import whatsNewImage from '@/public/images/product/mobile-ess-modules.png';
 import {
   AnalyticsIconV2,
   BlogIcon,
@@ -58,11 +58,11 @@ export const ResourcesMenu = ({ menuDropdownId, setMenuDropdownId }: ResourcesMe
 
   return (
     <div>
-      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-300 lg:w-[1160px]" />
+      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-700 ease-out lg:w-[1160px]" />
       <div
         id={MENU_RESOURCES_ID}
         className={cn(
-          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 w-full -translate-x-1/2 rounded-[20px] border bg-white p-4 transition-all duration-300 lg:w-[1160px]',
+          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 w-full -translate-x-1/2 rounded-[20px] border bg-white p-4 transition-all duration-700 ease-out lg:w-[1160px]',
           isOpen && 'active'
         )}
       >
@@ -97,41 +97,43 @@ export const ResourcesMenu = ({ menuDropdownId, setMenuDropdownId }: ResourcesMe
           <div className="col-span-12 lg:col-span-3">
             <p className="text-tagline-2 text-secondary/60 px-1 pt-2 pb-2 font-medium">Free India Payroll Tool</p>
             <Link href="/tools/ctc-payroll-calculator" onClick={handleClose} className="block">
-              <figure className="group relative min-h-[176px] w-full overflow-hidden rounded-[14px]">
-                <Image
-                  src={whatsNewImage}
-                  alt="India CTC & In-Hand Salary Calculator"
-                  fill
-                  className="rounded-[14px] object-cover"
-                  sizes="280px"
-                />
-                <div className="absolute inset-0 flex flex-col justify-between p-4">
+              <article className="group border-stroke-1 space-y-3 rounded-2xl border bg-white p-3">
+                <figure className="relative h-[120px] w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                  <Image
+                    src={whatsNewImage}
+                    alt="MasterHRMS Employee Self-Service & Payroll Tools"
+                    fill
+                    className="rounded-lg object-cover object-top transition-transform duration-700 ease-out group-hover:scale-105"
+                    sizes="280px"
+                  />
+                </figure>
+                <div className="space-y-3">
                   <div>
                     <p className="text-tagline-1 text-secondary font-medium">CTC &amp; Tax Calculator</p>
-                    <p className="text-tagline-2 text-secondary/70 mt-1 max-w-[190px] font-normal">
+                    <p className="text-tagline-2 text-secondary/70 mt-1 font-normal">
                       Compare Old vs New Tax Regime, EPF, ESIC &amp; Take-Home instantly.
                     </p>
                   </div>
-                  <span className="bg-secondary group-hover:bg-primary-500 relative flex h-9.5 w-16 items-center justify-center overflow-hidden rounded-[40px] px-5 py-2 ring-[6px] ring-white transition-all duration-500 ease-in-out">
+                  <span className="bg-secondary group-hover:bg-primary-500 ring-background-12 relative flex h-9.5 w-16 items-center justify-center overflow-hidden rounded-full px-5 py-2 ring-[6px] transition-all duration-700 ease-out">
                     <span className="relative flex size-6 items-center justify-center overflow-hidden">
                       <Image
                         src={newArrowWhite}
                         alt=""
                         width={24}
                         height={24}
-                        className="absolute inset-0 size-full -translate-x-6 object-cover transition-transform duration-400 ease-in-out group-hover:translate-x-1"
+                        className="absolute inset-0 size-full -translate-x-6 object-cover transition-transform duration-700 ease-out group-hover:translate-x-1"
                       />
                       <Image
                         src={newArrowWhite}
                         alt=""
                         width={24}
                         height={24}
-                        className="size-full object-cover transition-transform duration-400 ease-in-out group-hover:translate-x-6"
+                        className="size-full object-cover transition-transform duration-700 ease-out group-hover:translate-x-6"
                       />
                     </span>
                   </span>
                 </div>
-              </figure>
+              </article>
             </Link>
           </div>
         </div>

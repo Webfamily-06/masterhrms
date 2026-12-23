@@ -1,6 +1,6 @@
 'use client';
 
-import whatsNewImage from '@/public/images/ns-img-419.jpg';
+import whatsNewImage from '@/public/images/product/enterprise-auth-portal.png';
 import {
   AboutIcon,
   AffiliateProgramIcon,
@@ -81,11 +81,11 @@ export const CompanyMenu = ({ menuDropdownId, setMenuDropdownId }: CompanyMenuPr
 
   return (
     <div>
-      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-300 lg:w-[960px]" />
+      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-700 ease-out lg:w-[960px]" />
       <div
         id={MENU_COMPANY_ID}
         className={cn(
-          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 flex w-full -translate-x-1/2 items-start gap-y-6 rounded-[20px] border bg-white p-4 transition-all duration-300 md:gap-x-6 lg:w-[960px]',
+          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 flex w-full -translate-x-1/2 items-start gap-y-6 rounded-[20px] border bg-white p-4 transition-all duration-700 ease-out md:gap-x-6 lg:w-[960px]',
           isOpen && 'active'
         )}
       >
@@ -108,21 +108,23 @@ export const CompanyMenu = ({ menuDropdownId, setMenuDropdownId }: CompanyMenuPr
         <div className="w-full flex-1 space-y-3">
           <p className="text-tagline-2 text-secondary/60 pt-1 font-medium">What&apos;s New</p>
           <Link href="/changelog" onClick={handleClose} className="block">
-            <figure className="group relative min-h-[210px] w-full max-w-full overflow-hidden rounded-[14px]">
-              <Image
-                src={whatsNewImage}
-                alt="MasterHRMS Changelog"
-                fill
-                className="rounded-[14px] object-cover transition-all duration-500 ease-in-out group-hover:scale-105"
-                sizes="320px"
-              />
-              <div className="absolute top-4 left-4 right-4 space-y-1.5 transition-all duration-500 ease-in-out group-hover:top-5">
-                <p className="text-tagline-1 font-medium text-white">MasterHRMS Changelog</p>
-                <p className="text-tagline-3 max-w-[220px] font-normal text-white/75">
+            <article className="group border-stroke-1 space-y-3 rounded-2xl border bg-white p-3">
+              <figure className="relative h-[135px] w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                <Image
+                  src={whatsNewImage}
+                  alt="MasterHRMS Enterprise Workspace Changelog"
+                  fill
+                  className="rounded-lg object-cover object-top transition-transform duration-700 ease-out group-hover:scale-105"
+                  sizes="320px"
+                />
+              </figure>
+              <div className="space-y-1">
+                <p className="text-tagline-1 text-secondary font-medium">MasterHRMS Changelog</p>
+                <p className="text-tagline-2 text-secondary/70 font-normal">
                   India 4 Labour Codes, Enterprise Power Add-ons, WhatsApp ESS &amp; Plant Ops.
                 </p>
               </div>
-            </figure>
+            </article>
           </Link>
         </div>
       </div>

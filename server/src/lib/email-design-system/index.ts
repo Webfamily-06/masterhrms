@@ -108,21 +108,21 @@ export interface UniversalEmailTemplateConfig {
 }
 
 export const DESIGN_TOKENS = {
-  masterBlue: "#1d4ed8",
-  masterBlueLight: "#eff6ff",
-  masterBlueBorder: "#bfdbfe",
+  masterBlue: "#059669",
+  masterBlueLight: "#f8fafc",
+  masterBlueBorder: "#e2e8f0",
   navyFooter: "#0b162c",
   navyFooterBorder: "#1e293b",
   navySurface: "#13213c",
   inkPrimary: "#0f172a",
   inkSecondary: "#334155",
   inkMuted: "#64748b",
-  pageBg: "#f1f5f9",
+  pageBg: "#f8fafc",
   cardBg: "#ffffff",
   subtleBg: "#f8fafc",
   borderSubtle: "#e2e8f0",
   fontStack:
-    "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    "'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
 } as const;
 
 export function formatPublicWebsiteLabel(url?: string | null): string {
@@ -182,7 +182,7 @@ function getBadgeStyle(tone: EmailBadgeTone = "info"): { bg: string; color: stri
       return { bg: "#f1f5f9", color: "#334155", border: "#cbd5e1" };
     case "info":
     default:
-      return { bg: "#eff6ff", color: "#1d4ed8", border: "#bfdbfe" };
+      return { bg: "#f8fafc", color: "#334155", border: "#e2e8f0" };
   }
 }
 
@@ -221,11 +221,11 @@ function getBannerStyle(tone: EmailBannerTone = "info"): {
     case "info":
     default:
       return {
-        bg: "#eff6ff",
-        border: "#bfdbfe",
-        accent: "#1d4ed8",
-        titleColor: "#1e3a8a",
-        textColor: "#1e40af",
+        bg: "#f8fafc",
+        border: "#e2e8f0",
+        accent: "#059669",
+        titleColor: "#0f172a",
+        textColor: "#334155",
       };
   }
 }
@@ -285,24 +285,24 @@ export function TenantEmailHeader(tenant: TenantEmailBranding): string {
 
   const taglineHtml =
     tagline && !tagline.includes("{{tenant_tagline}}")
-      ? `<div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 12px; line-height: 1.4; color: ${DESIGN_TOKENS.inkMuted}; margin-top: 2px; text-align: right; word-break: break-word;">${tagline}</div>`
+      ? `<div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 13px; line-height: 1.45; color: ${DESIGN_TOKENS.inkMuted}; margin-top: 2px; text-align: right; word-break: break-word;">${tagline}</div>`
       : isPlaceholderLogo
-      ? `<!--TENANT_TAGLINE_START--><div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 12px; line-height: 1.4; color: ${DESIGN_TOKENS.inkMuted}; margin-top: 2px; text-align: right; word-break: break-word;">{{tenant_tagline}}</div><!--TENANT_TAGLINE_END-->`
+      ? `<!--TENANT_TAGLINE_START--><div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 13px; line-height: 1.45; color: ${DESIGN_TOKENS.inkMuted}; margin-top: 2px; text-align: right; word-break: break-word;">{{tenant_tagline}}</div><!--TENANT_TAGLINE_END-->`
       : "";
 
   return `
     <!-- Tenant Header Brand Accent -->
     <tr>
-      <td style="height: 4px; background-color: ${brandColor}; font-size: 0; line-height: 0;">&nbsp;</td>
+      <td style="height: 3px; background-color: ${brandColor}; font-size: 0; line-height: 0;">&nbsp;</td>
     </tr>
     <!-- Tenant Company Header -->
     <tr>
-      <td style="background-color: #ffffff; padding: 16px 32px; border-bottom: 1px solid ${DESIGN_TOKENS.borderSubtle};">
+      <td style="background-color: #ffffff; padding: 24px 36px; border-bottom: 1px solid ${DESIGN_TOKENS.borderSubtle};">
         <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
           <tr>
             ${logoCell}
             <td align="right" valign="middle" style="min-width: 0; text-align: right; vertical-align: middle;">
-              <div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 17px; font-weight: 700; line-height: 1.3; color: ${DESIGN_TOKENS.inkPrimary}; letter-spacing: -0.2px; text-align: right; word-break: break-word;">
+              <div style="font-family: ${DESIGN_TOKENS.fontStack}; font-size: 20px; font-weight: 700; line-height: 1.25; color: ${DESIGN_TOKENS.inkPrimary}; letter-spacing: -0.025em; text-align: right; word-break: break-word;">
                 ${companyName}
               </div>
               ${taglineHtml}
@@ -330,13 +330,13 @@ export function EmailHero(props: {
   const badgeHtml = props.statusBadge ? EmailStatusBadge(props.statusBadge) : "";
 
   return `
-    <!-- Notification Hero -->
+    <!-- Notification Hero (Flat Neutral Surface, Tighter Heading, 4 Font Sizes) -->
     <tr>
-      <td style="background-color: ${DESIGN_TOKENS.masterBlueLight}; background: linear-gradient(180deg, #eff6ff 0%, #f8fbff 100%); padding: 24px 32px; border-bottom: 1px solid #dbeafe;">
+      <td style="background-color: #ffffff; padding: 32px 36px 24px 36px; border-bottom: 1px solid ${DESIGN_TOKENS.borderSubtle};">
         <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
           <tr>
-            <td style="padding-bottom: 8px;">
-              <span style="display: inline-block; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: ${accent};">
+            <td style="padding-bottom: 10px;">
+              <span style="display: inline-block; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 13px; font-weight: 600; color: ${DESIGN_TOKENS.inkMuted};">
                 ${props.category}
               </span>
               ${badgeHtml ? `&nbsp;&nbsp;${badgeHtml}` : ""}
@@ -344,12 +344,12 @@ export function EmailHero(props: {
           </tr>
           <tr>
             <td>
-              <h1 style="margin: 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 21px; font-weight: 700; line-height: 1.3; color: ${DESIGN_TOKENS.inkPrimary}; letter-spacing: -0.3px;">
+              <h1 style="margin: 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 28px; font-weight: 700; line-height: 1.18; color: ${DESIGN_TOKENS.inkPrimary}; letter-spacing: -0.032em;">
                 ${props.title}
               </h1>
               ${
                 props.subtitle
-                  ? `<p style="margin: 6px 0 0 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 13px; line-height: 1.5; color: ${DESIGN_TOKENS.inkMuted};">${props.subtitle}</p>`
+                  ? `<p style="margin: 10px 0 0 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 15px; line-height: 1.55; color: ${DESIGN_TOKENS.inkSecondary};">${props.subtitle}</p>`
                   : ""
               }
             </td>
@@ -381,7 +381,7 @@ export function EmailMessage(messages?: string[]): string {
   return valid
     .map(
       (msg) => `
-    <p style="margin: 0 0 16px 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 14px; line-height: 1.65; color: ${DESIGN_TOKENS.inkSecondary};">
+    <p style="margin: 0 0 18px 0; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 15px; line-height: 1.65; color: ${DESIGN_TOKENS.inkSecondary};">
       ${msg}
     </p>`
     )
@@ -394,7 +394,7 @@ export function EmailMessage(messages?: string[]): string {
 export function EmailStatusBadge(props?: EmailStatusBadgeProps): string {
   if (!props || !props.label || !props.label.trim()) return "";
   const style = getBadgeStyle(props.tone);
-  return `<span style="display: inline-block; padding: 3px 10px; border-radius: 999px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; background-color: ${style.bg}; color: ${style.color}; border: 1px solid ${style.border}; vertical-align: middle;">${props.label}</span>`;
+  return `<span style="display: inline-block; padding: 3px 10px; border-radius: 999px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 13px; font-weight: 600; background-color: ${style.bg}; color: ${style.color}; border: 1px solid ${style.border}; vertical-align: middle;">${props.label}</span>`;
 }
 
 /**
@@ -517,8 +517,8 @@ export function EmailPrimaryAction(
   const bg = getActionBg(props.tone, sanitizeColor(brandColor, DESIGN_TOKENS.masterBlue));
 
   return `
-    <td align="center" style="border-radius: 8px; background-color: ${bg};">
-      <a href="${props.url}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 12px 24px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 14px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px; border: 1px solid ${bg};">
+    <td align="center" style="border-radius: 10px; background-color: ${bg};">
+      <a href="${props.url}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 13px 26px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 15px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 10px; border: 1px solid ${bg};">
         ${props.label}
       </a>
     </td>`;
@@ -531,8 +531,8 @@ export function EmailSecondaryAction(props?: EmailActionProps): string {
   if (!props || !props.label || !props.url) return "";
 
   return `
-    <td align="center" style="border-radius: 8px; background-color: #ffffff; border: 1px solid #cbd5e1;">
-      <a href="${props.url}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 11px 20px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 14px; font-weight: 600; color: ${DESIGN_TOKENS.inkPrimary}; text-decoration: none; border-radius: 8px;">
+    <td align="center" style="border-radius: 10px; background-color: #ffffff; border: 1px solid #cbd5e1;">
+      <a href="${props.url}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 12px 22px; font-family: ${DESIGN_TOKENS.fontStack}; font-size: 15px; font-weight: 600; color: ${DESIGN_TOKENS.inkPrimary}; text-decoration: none; border-radius: 10px;">
         ${props.label}
       </a>
     </td>`;
@@ -795,6 +795,7 @@ export function renderUniversalEmail(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>${config.subject}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body style="margin: 0; padding: 0; background-color: ${DESIGN_TOKENS.pageBg}; font-family: ${DESIGN_TOKENS.fontStack}; color: ${DESIGN_TOKENS.inkPrimary}; -webkit-font-smoothing: antialiased;">
   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${DESIGN_TOKENS.pageBg}; padding: 28px 12px;">

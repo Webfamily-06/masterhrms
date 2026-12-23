@@ -1,7 +1,6 @@
 'use client';
 
-import gradientImg from '@/public/images/gradient/opai-29.png';
-import aboutHeroImg from '@/public/images/ns-img-29.jpg';
+import aboutHeroImg from '@/public/images/product/mobile-core-tabs.png';
 import CounterNumberOnScroll from '@/src/components/animation/counter-number-on-scroll';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
@@ -53,20 +52,17 @@ const AboutHero = () => {
               delay={0.1}
               direction="left"
               offset={80}
-              className="relative col-span-12 h-[500px] w-full overflow-hidden rounded-[20px] p-8 md:col-span-6 lg:col-span-4 lg:max-w-[380px]"
+              className="relative col-span-12 h-[500px] w-full overflow-hidden rounded-[20px] border border-slate-200 bg-slate-50 p-4 md:col-span-6 lg:col-span-4 lg:max-w-[380px]"
             >
-              <figure className="absolute inset-0 size-full" aria-hidden="true">
+              <figure className="relative size-full overflow-hidden rounded-xl" aria-hidden="true">
                 <Image
                   src={aboutHeroImg}
-                  alt="MasterHRMS engineering and HR product team"
-                  className="size-full object-cover"
+                  alt="MasterHRMS real mobile workforce workspace"
+                  fill
+                  className="object-cover object-top"
                   priority
                 />
               </figure>
-              <div
-                className="from-background-14/70 pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[180px] bg-linear-to-t to-transparent"
-                aria-hidden="true"
-              />
             </RevealAnimation>
 
             <RevealAnimation
@@ -92,16 +88,11 @@ const AboutHero = () => {
               delay={0.3}
               direction="right"
               offset={80}
-              className="bg-background-5 relative col-span-12 flex w-full flex-col justify-between overflow-hidden rounded-[20px] p-8 md:col-span-6 md:h-[300px] md:p-12 lg:col-span-4"
+              className="relative col-span-12 flex w-full flex-col justify-between overflow-hidden rounded-[20px] border border-slate-900 bg-slate-950 p-8 md:col-span-6 md:h-[300px] md:p-12 lg:col-span-4"
             >
-              <div
-                className="pointer-events-none absolute -top-28 left-[165px] z-0 h-[330px] w-[300px] rotate-60"
-                aria-hidden="true"
-              >
-                <Image src={gradientImg} alt="" className="size-full object-cover blur-[10px]" />
+              <div className="inline-flex w-fit items-center rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-medium text-emerald-300">
+                Verified Accuracy
               </div>
-
-              <div className="ns-shape-47 text-[40px] text-white max-md:mb-2 md:text-[56px]" />
 
               <div className="relative z-10 space-y-2">
                 <p className="text-tagline-2 text-white/85">Payroll &amp; statutory accuracy</p>

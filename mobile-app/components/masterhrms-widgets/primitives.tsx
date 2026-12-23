@@ -15,29 +15,32 @@ import { StaggerReveal } from '@/components/ui/motion-primitives';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { resolveMediaUrl } from '@/utils/media-url';
 
-/** Apple iOS system accent tokens for MasterHrms data visuals (light & dark tuned). */
+/** Single-accent Emerald + calm monochrome palette for MasterHrms mobile widgets. */
 export function useMasterHrmsColors() {
   const theme = useAppTheme();
   const dark = theme.mode === 'dark';
+  const emerald = dark ? '#10B981' : '#059669';
+  const slate = dark ? '#CBD5E1' : '#334155';
+  const slateMuted = dark ? '#94A3B8' : '#64748B';
   return {
-    blue: dark ? '#0A84FF' : '#007AFF',
-    green: dark ? '#30D158' : '#34C759',
-    greenText: dark ? '#30D158' : '#299F47',
-    greenDeep: '#1E8E3E',
-    red: dark ? '#FF453A' : '#FF3B30',
-    orange: dark ? '#FF9F0A' : '#FF9500',
-    orangeText: dark ? '#FF9F0A' : '#C97500',
-    yellow: dark ? '#FFD60A' : '#FFCC00',
-    purple: dark ? '#BF5AF2' : '#AF52DE',
-    pink: dark ? '#FF375F' : '#FF2D55',
-    teal: dark ? '#40C8E0' : '#30B0C7',
-    tealText: dark ? '#40C8E0' : '#2997AB',
-    indigo: dark ? '#5E5CE6' : '#5856D6',
-    mint: dark ? '#63E6E2' : '#00C7BE',
-    fillSoft: dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.055)',
-    fillTrack: dark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)',
-    fillSubtle: dark ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.032)',
-    ringBorder: dark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.06)',
+    blue: emerald,
+    green: emerald,
+    greenText: emerald,
+    greenDeep: '#047857',
+    red: dark ? '#F87171' : '#DC2626',
+    orange: dark ? '#FBBF24' : '#B45309',
+    orangeText: dark ? '#FBBF24' : '#B45309',
+    yellow: slateMuted,
+    purple: slate,
+    pink: slate,
+    teal: emerald,
+    tealText: emerald,
+    indigo: slate,
+    mint: emerald,
+    fillSoft: dark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.05)',
+    fillTrack: dark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)',
+    fillSubtle: dark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.03)',
+    ringBorder: dark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.07)',
     chipOnAccent: theme.textOnBrand,
   };
 }
@@ -141,7 +144,7 @@ export function MasterHrmsHeader({
   );
 }
 
-const AVATAR_TINTS = ['#0EA5E9', '#6366F1', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#14B8A6', '#F97316'];
+const AVATAR_TINTS = ['#0F172A', '#334155', '#059669', '#475569', '#1E293B', '#047857'];
 
 function hashTint(seed: string): string {
   let h = 0;

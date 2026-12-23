@@ -44,7 +44,7 @@ import { paydeskApi } from '@/services/paydesk-api';
 import { getJsonItem, setJsonItem, setSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
-import { BrandColors, CallSurfaceTokens, Radius, ThemeMode } from '@/theme/tokens';
+import { BrandColors, CallSurfaceTokens, LayoutGrid, Radius, ThemeMode } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
@@ -94,7 +94,7 @@ function AnimatedThemeGlyph({ isDark }: { isDark: boolean }) {
     <View
       style={[
         styles.themeGlyphBox,
-        { backgroundColor: isDark ? theme.bgVioletSoft : theme.bgWarningSoft },
+        { backgroundColor: theme.bgSurfaceAlt },
       ]}
     >
       <Animated.View style={[styles.themeGlyphLayer, sunStyle]}>
@@ -946,9 +946,9 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 110,
+    paddingHorizontal: LayoutGrid.gutter,
+    paddingTop: 14,
+    paddingBottom: 112,
     gap: 24,
   },
   idCard: {
@@ -959,7 +959,7 @@ const styles = StyleSheet.create({
   profileHero: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
-    padding: 16,
+    padding: LayoutGrid.cardPadding,
     gap: 14,
   },
   heroAvatarRing: {

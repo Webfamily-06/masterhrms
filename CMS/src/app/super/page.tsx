@@ -145,7 +145,7 @@ interface InsightsOverview {
   measuredAt: string;
 }
 
-const BASE_PLAN_COLORS = ["#06B6D4", "#10B981", "#F5A524", "#0369A1", "#E11D48"];
+const BASE_PLAN_COLORS = ["#0F172A", "#475569", "#64748B", "#94A3B8", "#CBD5E1"];
 
 function formatINR(amount: number, decimals = 0): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -184,7 +184,7 @@ function DeltaBadge({ delta }: { delta: number | null | undefined }) {
   );
 }
 
-function SparklineBar({ data, color = "#0d6efd" }: { data: number[]; color?: string }) {
+function SparklineBar({ data, color = "#059669" }: { data: number[]; color?: string }) {
   if (!data || data.length === 0) return null;
   const max = Math.max(...data, 1);
   return (
@@ -194,7 +194,7 @@ function SparklineBar({ data, color = "#0d6efd" }: { data: number[]; color?: str
         return (
           <div
             key={idx}
-            className="w-1.5 rounded-xs transition-all duration-300"
+            className="w-1.5 rounded-xs transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]"
             style={{
               height: `${heightPct}%`,
               backgroundColor: color,
@@ -563,14 +563,14 @@ export default function SuperDashboard() {
         </Card>
       )}
 
-      {/* ─── Welcome Summary Strip (HumaniZen Dark Navy-Purple Gradient) ─── */}
-      <Card className="border border-primary/25 rounded-2xl bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 text-white p-5 sm:p-6 shadow-xs overflow-hidden relative">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div className="space-y-1">
-            <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+      {/* ─── Welcome Summary Strip (Flat Executive Surface) ─── */}
+      <Card className="border border-slate-800 rounded-2xl bg-slate-950 text-white p-6 sm:p-8 shadow-none overflow-hidden relative">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 relative z-10">
+          <div className="space-y-1.5">
+            <h2 className="text-[20px] leading-[1.25] font-semibold tracking-[-0.025em] text-white">
               Welcome back, {adminGreetingName}
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300">
+            <p className="text-[13px] text-slate-300 leading-relaxed">
               {isLoading ? (
                 "Syncing workspace registrations..."
               ) : (
@@ -585,22 +585,22 @@ export default function SuperDashboard() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button asChild size="sm" className="h-9 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Button asChild size="sm" className="h-10 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-[13px] font-semibold">
               <Link to="/super/tenants">
                 <i className="ph ph-buildings text-sm mr-1" />
                 Companies
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs">
+            <Button asChild variant="outline" size="sm" className="h-10 rounded-lg bg-white/5 border-white/15 text-white hover:bg-white/15 hover:text-white text-[13px]">
               <Link to="/super/plans">
-                <i className="ph ph-package text-sm mr-1 text-white/90" />
+                <i className="ph ph-package text-sm mr-1 text-white/80" />
                 All Packages
               </Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="h-9 rounded-lg bg-white/5 border-white/20 text-white hover:bg-white/15 hover:text-white text-xs">
+            <Button asChild variant="outline" size="sm" className="h-10 rounded-lg bg-white/5 border-white/15 text-white hover:bg-white/15 hover:text-white text-[13px]">
               <Link to="/super/referrals">
-                <i className="ph ph-gift text-sm mr-1 text-amber-300" />
+                <i className="ph ph-gift text-sm mr-1 text-white/80" />
                 Referrals
               </Link>
             </Button>
@@ -609,54 +609,54 @@ export default function SuperDashboard() {
       </Card>
 
       {/* ─── ROW 1: 4 Live KPI Stat Cards ─────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {/* KPI 1: Total Companies */}
-        <Card className="border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between gap-4">
+        <Card className="border border-border/80 rounded-[20px] bg-card p-6 shadow-none flex flex-col justify-between gap-4 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]">
           <div className="flex items-center justify-between gap-2">
-            <span className="size-10 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center">
+            <span className="size-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center">
               <i className="ph ph-buildings text-lg" />
             </span>
             <DeltaBadge delta={totals?.tenantsDeltaPercent} />
           </div>
           <div className="flex items-end justify-between gap-2">
-            <div>
+            <div className="space-y-1">
               {isLoading ? (
-                <Skeleton className="h-7 w-20 mb-1" />
+                <Skeleton className="h-8 w-20 mb-1" />
               ) : (
-                <div className="text-2xl font-bold tracking-tight text-foreground">
+                <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground">
                   {(totals?.totalTenants ?? 0).toLocaleString("en-IN")}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground font-medium">Total Companies</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-[13px] text-foreground/80 font-medium">Total Companies</p>
+              <p className="text-[13px] text-muted-foreground">
                 {totals?.tenantsThisMonth ?? 0} this month
               </p>
             </div>
-            <SparklineBar data={overview?.sparklines?.tenants || []} color="#0d6efd" />
+            <SparklineBar data={overview?.sparklines?.tenants || []} color={primaryHex} />
           </div>
         </Card>
 
         {/* KPI 2: Active Companies */}
-        <Card className="border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between gap-4">
+        <Card className="border border-border/80 rounded-[20px] bg-card p-6 shadow-none flex flex-col justify-between gap-4 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]">
           <div className="flex items-center justify-between gap-2">
-            <span className="size-10 rounded-lg bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center justify-center">
+            <span className="size-10 rounded-xl bg-muted text-foreground/80 border border-border/70 flex items-center justify-center">
               <i className="ph ph-check-circle text-lg" />
             </span>
-            <Badge variant="success" className="text-[11px]">
+            <Badge variant="success" className="text-[13px]">
               {activeRatio}% active
             </Badge>
           </div>
           <div className="flex items-end justify-between gap-2">
-            <div>
+            <div className="space-y-1">
               {isLoading ? (
-                <Skeleton className="h-7 w-20 mb-1" />
+                <Skeleton className="h-8 w-20 mb-1" />
               ) : (
-                <div className="text-2xl font-bold tracking-tight text-foreground">
+                <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground">
                   {(totals?.activeTenants ?? 0).toLocaleString("en-IN")}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground font-medium">Active Companies</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-[13px] text-foreground/80 font-medium">Active Companies</p>
+              <p className="text-[13px] text-muted-foreground">
                 {totals?.expiredTenants ?? 0} expired · {totals?.suspendedTenants ?? 0} suspended
               </p>
             </div>
@@ -664,26 +664,26 @@ export default function SuperDashboard() {
         </Card>
 
         {/* KPI 3: Total Platform Users & Employees */}
-        <Card className="border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between gap-4">
+        <Card className="border border-border/80 rounded-[20px] bg-card p-6 shadow-none flex flex-col justify-between gap-4 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]">
           <div className="flex items-center justify-between gap-2">
-            <span className="size-10 rounded-lg bg-sky-500/10 text-sky-600 border border-sky-500/20 flex items-center justify-center">
+            <span className="size-10 rounded-xl bg-muted text-foreground/80 border border-border/70 flex items-center justify-center">
               <i className="ph ph-users-three text-lg" />
             </span>
-            <Badge variant="info" className="text-[11px]">
+            <Badge variant="outline" className="text-[13px]">
               {(totals?.totalEmployees ?? 0).toLocaleString("en-IN")} employees
             </Badge>
           </div>
           <div className="flex items-end justify-between gap-2">
-            <div>
+            <div className="space-y-1">
               {isLoading ? (
-                <Skeleton className="h-7 w-20 mb-1" />
+                <Skeleton className="h-8 w-20 mb-1" />
               ) : (
-                <div className="text-2xl font-bold tracking-tight text-foreground">
+                <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground">
                   {(totals?.totalUsers ?? 0).toLocaleString("en-IN")}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground font-medium">Total Platform Users</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-[13px] text-foreground/80 font-medium">Total Platform Users</p>
+              <p className="text-[13px] text-muted-foreground">
                 Across all tenant workspaces
               </p>
             </div>
@@ -691,38 +691,38 @@ export default function SuperDashboard() {
         </Card>
 
         {/* KPI 4: Revenue This Month (INR) */}
-        <Card className="border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between gap-4">
+        <Card className="border border-border/80 rounded-[20px] bg-card p-6 shadow-none flex flex-col justify-between gap-4 transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]">
           <div className="flex items-center justify-between gap-2">
-            <span className="size-10 rounded-lg bg-amber-500/10 text-amber-600 border border-amber-500/20 flex items-center justify-center">
+            <span className="size-10 rounded-xl bg-muted text-foreground/80 border border-border/70 flex items-center justify-center">
               <i className="ph ph-currency-inr text-lg" />
             </span>
             <DeltaBadge delta={revenue?.deltaPercent} />
           </div>
           <div className="flex items-end justify-between gap-2">
-            <div>
+            <div className="space-y-1">
               {isLoading ? (
-                <Skeleton className="h-7 w-28 mb-1" />
+                <Skeleton className="h-8 w-28 mb-1" />
               ) : (
-                <div className="text-2xl font-bold tracking-tight text-foreground">
+                <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground">
                   {formatINR(revenue?.thisMonth ?? 0)}
                 </div>
               )}
-              <p className="text-xs text-muted-foreground font-medium">Revenue This Month</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
+              <p className="text-[13px] text-foreground/80 font-medium">Revenue This Month</p>
+              <p className="text-[13px] text-muted-foreground">
                 All-time: {formatINR(totals?.totalEarnings ?? 0)}
               </p>
             </div>
-            <SparklineBar data={overview?.sparklines?.revenue || []} color="#f59e0b" />
+            <SparklineBar data={overview?.sparklines?.revenue || []} color="#475569" />
           </div>
         </Card>
       </div>
 
       {/* ─── ROW 2: Live Charts (Companies, Revenue, Plan Distribution) ───── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Companies Registered Chart */}
-        <Card className="lg:col-span-3 border border-border/80 rounded-xl bg-card p-5 shadow-xs flex flex-col justify-between min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
-            <h3 className="text-sm font-semibold text-foreground">Companies</h3>
+        <Card className="lg:col-span-3 border border-border/80 rounded-[20px] bg-card p-6 shadow-none flex flex-col justify-between min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-border/60">
+            <h3 className="text-[20px] leading-[1.25] font-semibold tracking-[-0.025em] text-foreground">Companies</h3>
             <Select
               value={companyRange}
               onValueChange={(v) => setCompanyRange(v as "week" | "month" | "year")}

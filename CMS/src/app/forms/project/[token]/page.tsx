@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,12 +61,18 @@ export default function PublicProjectIntakeFormPage() {
 
   if (error || !form?.id) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-background p-6">
-        <Card className="max-w-md w-full border border-border/80 rounded-xl p-6 text-center space-y-2">
-          <h1 className="text-lg font-bold">Intake Form Unavailable</h1>
-          <p className="text-xs text-muted-foreground">This request form link is inactive or no longer published.</p>
-        </Card>
-      </div>
+      <CompassOtterErrorShell
+        code="404"
+        testId="project-form-invalid-token"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Intake form unavailable"
+        subcopy="This request form token is inactive, expired, or no longer published."
+        primaryLabel="Take me home"
+        primaryHref="/"
+      />
     );
   }
 

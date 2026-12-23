@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { openRazorpayCheckout } from "@/lib/razorpay";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -115,7 +116,22 @@ export default function ClientInvoicePortalPage() {
     );
   }
 
-  if (error || !invoiceData) return <div role="alert" className="max-w-lg mx-auto p-8 space-y-3"><h1 className="font-semibold">Invoice unavailable</h1><p>{error?.message || "This invoice could not be found."}</p><Button variant="outline" onClick={() => queryClient.invalidateQueries({ queryKey: ["public-invoice", id] })}>Retry</Button></div>;
+  if (error || !invoiceData) {
+    return (
+      <CompassOtterErrorShell
+        code="404"
+        testId="invoice-invalid-token"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Invoice link unavailable"
+        subcopy={error?.message || "This invoice link is invalid, expired, or could not be found."}
+        primaryLabel="Retry"
+        onPrimaryClick={() => queryClient.invalidateQueries({ queryKey: ["public-invoice", id] })}
+      />
+    );
+  }
 
   const invoice = invoiceData;
   const isPaid = invoice?.status?.toLowerCase() === "paid";

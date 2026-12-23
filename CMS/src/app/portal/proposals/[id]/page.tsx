@@ -3,6 +3,7 @@ import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest, API_BASE, getAuthToken } from "@/lib/api";
+import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -145,18 +146,18 @@ export default function ClientProposalPortalPage() {
 
   if (error || !proposal) {
     return (
-      <div className="min-h-screen bg-muted/20 flex flex-col items-center justify-center p-6 text-center">
-        <div className="size-12 rounded-full bg-destructive/10 text-destructive grid place-items-center mb-3">
-          <AlertCircle className="size-6" />
-        </div>
-        <h2 className="text-lg font-bold">Proposal Not Found</h2>
-        <p className="text-xs text-muted-foreground mt-1 max-w-sm">
-          This quotation link may have expired or is invalid. Please contact the issuer for an updated link.
-        </p>
-        <Button variant="outline" size="sm" className="mt-4 text-xs" onClick={() => window.history.back()}>
-          <ArrowLeft className="size-3.5 mr-1" /> Return
-        </Button>
-      </div>
+      <CompassOtterErrorShell
+        code="404"
+        testId="proposal-invalid-token"
+        brandName="MasterHRMS"
+        brandHref="/"
+        topActionLabel="Sign in"
+        topActionHref="/login"
+        headline="Uh-oh! Proposal link unavailable"
+        subcopy="This quotation link or token may have expired or is invalid. Please contact the issuer for an updated link."
+        primaryLabel="Go Back"
+        onPrimaryClick={() => window.history.back()}
+      />
     );
   }
 

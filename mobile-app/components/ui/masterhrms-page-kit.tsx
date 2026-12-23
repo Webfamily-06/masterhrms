@@ -15,7 +15,7 @@ import { SpringPressable, StaggerReveal } from '@/components/ui/motion-primitive
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { BrandColors, CallSurfaceTokens, concentricRadius, Radius } from '@/theme/tokens';
+import { BrandColors, CallSurfaceTokens, concentricRadius, LayoutGrid, Radius } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
 
 export type MasterHrmsHeroTone = 'brand' | 'info' | 'success' | 'violet' | 'warning' | 'danger';
@@ -125,19 +125,18 @@ export function MasterHrmsHeroBanner({
 
   const gradientColors: readonly [string, string] = (() => {
     if (isDark) {
-      return [BrandColors.indigoSoftDark, BrandColors.violetSoftDark] as const;
+      return ['#0F172A', '#0F172A'] as const;
     }
     switch (tone) {
+      case 'brand':
+        return [BrandColors.indigo, BrandColors.indigo] as const;
       case 'info':
-        return [BrandColors.blue, BrandColors.blueDark] as const;
       case 'violet':
-        return [BrandColors.violet, BrandColors.indigoPressed] as const;
       case 'success':
       case 'warning':
       case 'danger':
-      case 'brand':
       default:
-        return [BrandColors.indigo, BrandColors.indigoPressed] as const;
+        return ['#0F172A', '#0F172A'] as const;
     }
   })();
 
@@ -384,12 +383,12 @@ const styles = StyleSheet.create({
   heroGradient: {
     borderRadius: Radius.xl,
     borderCurve: 'continuous',
-    padding: 14,
-    gap: 10,
+    padding: LayoutGrid.cardPadding,
+    gap: 14,
   },
   heroGradientCompact: {
-    padding: 12,
-    gap: 8,
+    padding: 16,
+    gap: 12,
   },
   heroHeader: {
     flexDirection: 'row',
@@ -485,7 +484,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   compactLabel: {
-    fontSize: 10.5,
+    letterSpacing: -0.1,
   },
   centerText: {
     textAlign: 'center',

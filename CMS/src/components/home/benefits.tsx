@@ -23,9 +23,9 @@ const Benefits = () => {
   const activeRole = HRMS_ROLES.find((r) => r.slug === roleSlug) || HRMS_ROLES[0];
 
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
+    <section className="py-24 lg:py-32">
       <div className="main-container">
-        <div className="space-y-10 lg:space-y-18">
+        <div className="space-y-14 lg:space-y-16">
           <div className="space-y-8 text-center">
             <div className="space-y-5">
               <RevealAnimation delay={0.1}>
@@ -66,8 +66,8 @@ const Benefits = () => {
               </div>
             </RevealAnimation>
 
-            <RevealAnimation delay={0.4}>
-              <div className="border-stroke-1 mx-auto max-w-[980px] rounded-[20px] border bg-white p-6 text-left md:p-8">
+            <RevealAnimation duration={0.7} delay={0.35}>
+              <div className="border-stroke-1 w-full rounded-2xl border bg-white p-6 text-left md:p-8">
                 <div className="grid grid-cols-12 items-center gap-6">
                   <div className="col-span-12 space-y-3 lg:col-span-7">
                     <span className="text-tagline-3 text-primary-600 font-medium uppercase tracking-wider">

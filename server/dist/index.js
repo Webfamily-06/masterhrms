@@ -1081,6 +1081,7 @@ app.use((req, res) => {
         return res
             .status(404)
             .setHeader("Content-Type", "text/html; charset=utf-8")
+            .setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
             .send((0, compass_otter_error_page_1.renderCompassOtterErrorHtml)({
             statusCode: 404,
             codeLabel: "404",
@@ -1109,6 +1110,7 @@ app.use((err, req, res, _next) => {
         return res
             .status(statusCode)
             .setHeader("Content-Type", "text/html; charset=utf-8")
+            .setHeader("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
             .send((0, compass_otter_error_page_1.renderCompassOtterErrorHtml)({
             statusCode,
             codeLabel: String(statusCode),

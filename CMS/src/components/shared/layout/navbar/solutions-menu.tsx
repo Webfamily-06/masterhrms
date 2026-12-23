@@ -1,7 +1,7 @@
 'use client';
 
 import newArrowWhite from '@/public/images/icons/new-arrow-white.svg';
-import platformCardTwo from '@/public/images/ns-img-425.jpg';
+import platformCardTwo from '@/public/images/product/mobile-core-tabs.png';
 import {
   AnalyticsIconV2,
   CustomersIcon,
@@ -61,11 +61,11 @@ export const SolutionsMenu = ({ menuDropdownId, setMenuDropdownId }: SolutionsMe
 
   return (
     <div>
-      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-300 lg:w-[1220px]" />
+      <div className="dropdown-menu-bridge pointer-events-none fixed top-full left-1/2 z-40 h-3 w-full -translate-x-1/2 bg-transparent transition-opacity duration-700 ease-out lg:w-[1220px]" />
       <div
         id={MENU_SOLUTIONS_ID}
         className={cn(
-          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 w-full -translate-x-1/2 rounded-[20px] border bg-white p-4 transition-all duration-300 lg:w-[1220px]',
+          'dropdown-menu border-stroke-1 fixed top-full left-1/2 z-50 mt-2 w-full -translate-x-1/2 rounded-[20px] border bg-white p-4 transition-all duration-700 ease-out lg:w-[1220px]',
           isOpen && 'active'
         )}
       >
@@ -100,12 +100,12 @@ export const SolutionsMenu = ({ menuDropdownId, setMenuDropdownId }: SolutionsMe
           <div className="col-span-12 lg:col-span-3">
             <Link href="/industries" onClick={handleClose} className="block">
               <article className="group border-stroke-1 space-y-3 rounded-2xl border p-3">
-                <figure className="relative h-[135px] overflow-hidden rounded-lg">
+                <figure className="relative h-[135px] overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                   <Image
                     src={platformCardTwo}
-                    alt="Explore All 10 Industries"
+                    alt="MasterHRMS Mobile App & Industry Workflows"
                     fill
-                    className="rounded-lg object-cover transition-transform duration-500 ease-in-out group-hover:scale-105"
+                    className="rounded-lg object-cover object-top transition-transform duration-700 ease-out group-hover:scale-105"
                     sizes="280px"
                   />
                 </figure>

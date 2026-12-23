@@ -89,12 +89,15 @@ export function renderCompassOtterErrorHtml(opts: CompassOtterErrorHtmlOptions):
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${brandName} · ${code} · ${headline}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
     background: #FFFFFF; color: #19140D;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+    font-family: 'Public Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased; user-select: none;
   }
   .stage-bg {
@@ -106,23 +109,23 @@ export function renderCompassOtterErrorHtml(opts: CompassOtterErrorHtmlOptions):
   }
   .top-header {
     position: fixed; left: 0; right: 0; top: 0;
-    padding: 26px clamp(20px, 3.2vw, 46px) 0;
+    max-width: 1280px; margin: 0 auto;
+    padding: 28px clamp(20px, 3.2vw, 32px) 0;
     display: flex; align-items: center; justify-content: space-between;
     z-index: 10;
   }
   .brand-mark {
     display: inline-flex; align-items: center; gap: 10px;
-    text-decoration: none; color: #2A2012; font-weight: 800; font-size: 21px; letter-spacing: -0.03em;
+    text-decoration: none; color: #0F172A; font-weight: 700; font-size: 20px; letter-spacing: -0.028em;
   }
   .signin {
     display: inline-flex; align-items: center; justify-content: center;
-    height: 40px; padding: 0 18px; border-radius: 11px; text-decoration: none;
-    background: rgba(255, 255, 255, 0.66); border: 1px solid rgba(42, 32, 18, 0.11);
-    backdrop-filter: blur(14px); color: #2A2012; font-size: 13.5px; font-weight: 600;
-    box-shadow: 0 1px 2px rgba(92, 64, 18, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    transition: background 0.2s ease, transform 0.25s ease;
+    height: 44px; padding: 0 20px; border-radius: 999px; text-decoration: none;
+    background: rgba(255, 255, 255, 0.86); border: 1px solid rgba(15, 23, 42, 0.12);
+    backdrop-filter: blur(14px); color: #0F172A; font-size: 13px; font-weight: 600;
+    transition: background 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .signin:hover { background: rgba(255, 255, 255, 0.92); transform: translateY(-1px); }
+  .signin:hover { background: #FFFFFF; transform: translateY(-1px); }
   .stage {
     position: fixed; inset: 0; z-index: 1; pointer-events: none;
     display: flex; align-items: center; justify-content: center;
@@ -175,37 +178,38 @@ export function renderCompassOtterErrorHtml(opts: CompassOtterErrorHtmlOptions):
     display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 24px;
   }
   .badge {
-    display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px;
-    padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 700;
-    letter-spacing: 0.04em; background: rgba(255, 244, 220, 0.92); color: #9B450C;
-    border: 1px solid rgba(196, 93, 20, 0.25);
+    display: inline-flex; align-items: center; gap: 6px; margin-bottom: 10px;
+    padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    background: rgba(255, 255, 255, 0.9); color: #334155;
+    border: 1px solid rgba(15, 23, 42, 0.12);
   }
   .headline {
-    font-size: clamp(26px, 2.75vw, 42px); font-weight: 700; line-height: 1.08;
-    letter-spacing: -0.032em; color: #19140D; max-width: 680px;
+    font-size: clamp(28px, 3vw, 42px); font-weight: 700; line-height: 1.08;
+    letter-spacing: -0.035em; color: #0F172A; max-width: 680px;
   }
   .subcopy {
-    margin-top: 10px; font-size: clamp(14.5px, 1.1vw, 16.5px); line-height: 1.45;
-    color: #6E655B; max-width: 560px;
+    margin-top: 12px; font-size: 16px; line-height: 1.5;
+    color: #475569; max-width: 560px;
   }
-  .actions { margin-top: 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+  .actions { margin-top: 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
   .home-cta {
-    display: inline-flex; align-items: center; gap: 7px; height: 46px; padding: 0 22px 0 18px;
-    border-radius: 12px; text-decoration: none; color: #FFFFFF; font-size: 15px; font-weight: 600;
-    background: linear-gradient(180deg, #F9A64F 0%, #EC8429 100%);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), inset 0 -1px 0 rgba(150,66,0,0.22), 0 10px 22px -8px rgba(214,108,18,0.62);
-    transition: transform 0.25s ease, filter 0.2s ease;
+    display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 24px;
+    border-radius: 999px; text-decoration: none; color: #FFFFFF; font-size: 16px; font-weight: 600;
+    background: #059669;
+    transition: background 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .home-cta:hover { transform: translateY(-2px); filter: brightness(1.03); }
-  .home-cta:active { transform: translateY(0) scale(0.97); }
+  .home-cta:hover { background: #047857; transform: translateY(-2px); }
+  .home-cta:active { transform: translateY(0) scale(0.98); }
   .sec-cta {
-    display: inline-flex; align-items: center; height: 46px; padding: 0 18px; border-radius: 12px;
-    text-decoration: none; color: #2A2012; font-size: 14px; font-weight: 600;
-    background: rgba(255,255,255,0.82); border: 1px solid rgba(42,32,18,0.14);
+    display: inline-flex; align-items: center; height: 48px; padding: 0 22px; border-radius: 999px;
+    text-decoration: none; color: #0F172A; font-size: 16px; font-weight: 600;
+    background: #FFFFFF; border: 1px solid rgba(15, 23, 42, 0.14);
+    transition: background 0.7s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.7s cubic-bezier(0.16, 1, 0.3, 1);
   }
+  .sec-cta:hover { background: #F8FAFC; border-color: rgba(15, 23, 42, 0.28); }
   .req-id {
-    margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px; color: #7B6F61; user-select: text;
+    margin-top: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px; color: #64748B; user-select: text;
   }
 </style>
 </head>

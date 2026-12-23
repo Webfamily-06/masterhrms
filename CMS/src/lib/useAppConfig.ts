@@ -281,6 +281,7 @@ export function applyPlatformAppearanceToDom(
     root.setAttribute("data-theme", themeStr);
     root.setAttribute("data-theme-mode", themeStr);
     try {
+      window.localStorage.setItem("color-scheme", themeStr);
       window.localStorage.setItem("theme", themeStr);
       window.localStorage.setItem("theme-mode", themeStr);
     } catch {}

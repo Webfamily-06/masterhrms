@@ -63,10 +63,10 @@ const FAQ = () => {
   }, []);
 
   return (
-    <section className="pt-20 md:pt-25 lg:pt-39">
+    <section className="py-24 lg:py-32">
       <div className="main-container">
-        <div className="flex flex-col items-start justify-center gap-y-6 overflow-hidden lg:flex-row lg:gap-x-18 lg:gap-y-0">
-          <RevealAnimation delay={0.1} direction="left" offset={100} className="w-full lg:w-1/2">
+        <div className="grid grid-cols-12 items-start gap-8 lg:gap-12">
+          <RevealAnimation duration={0.7} delay={0.1} offset={24} className="col-span-12 lg:col-span-5">
             <div className="space-y-10 text-center lg:text-left">
               <div className="space-y-5">
                 <RevealAnimation delay={0.1}>
@@ -97,7 +97,7 @@ const FAQ = () => {
             </div>
           </RevealAnimation>
 
-          <RevealAnimation delay={0.2} direction="right" offset={100} className="w-full lg:w-1/2">
+          <RevealAnimation duration={0.7} delay={0.18} offset={24} className="col-span-12 lg:col-span-7">
             <Accordion defaultOpen={items[0]?.value} className="space-y-4" aria-label="FAQ">
               {items.map((item) => (
                 <AccordionItem

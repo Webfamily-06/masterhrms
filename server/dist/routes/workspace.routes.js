@@ -3696,6 +3696,8 @@ function buildDefaultSystemSettings(tenant) {
         brand: {
             logoDark: logo,
             logoLight: logo,
+            logoVerticalLight: logo,
+            logoVerticalDark: logo,
             favicon: logo,
             titleText: companyName,
             companyName,
@@ -4164,15 +4166,24 @@ exports.workspaceRouter.put("/system-settings/:section", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to save settings section." });
     }
 });
-// POST /api/workspace/system-settings/brand/upload (Upload Logo Dark, Logo Light, or Favicon)
+// POST /api/workspace/system-settings/brand/upload (Upload Horizontal/Vertical Light & Dark Logos or Favicon)
 exports.workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAdminGuard, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(403).json({ error: "Tenant context required." });
         const { assetType, imageDataUrl } = req.body || {};
-        if (!["logoDark", "logoLight", "favicon"].includes(String(assetType))) {
-            return res.status(400).json({ error: "assetType must be logoDark, logoLight, or favicon." });
+        const ALLOWED_BRAND_ASSETS = [
+            "logoDark",
+            "logoLight",
+            "logoVerticalLight",
+            "logoVerticalDark",
+            "favicon",
+        ];
+        if (!ALLOWED_BRAND_ASSETS.includes(String(assetType))) {
+            return res.status(400).json({
+                error: "assetType must be logoDark, logoLight, logoVerticalLight, logoVerticalDark, or favicon.",
+            });
         }
         if (!imageDataUrl || typeof imageDataUrl !== "string") {
             return res.status(400).json({ error: "Image data URL is required." });
@@ -4223,8 +4234,16 @@ exports.workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAd
                 },
             });
         }
-        if (assetType === "logoDark") {
-            await prisma_1.prisma.tenant.update({ where: { id: tenantId }, data: { logoUrl: url } }).catch(() => { });
+        if (assetType === "logoDark" || assetType === "logoLight" || assetType === "logoVerticalLight") {
+            if (assetType === "logoDark") {
+                await prisma_1.prisma.tenant.update({ where: { id: tenantId }, data: { logoUrl: url } }).catch(() => { });
+            }
+            else {
+                const curTenant = await prisma_1.prisma.tenant.findUnique({ where: { id: tenantId }, select: { logoUrl: true } }).catch(() => null);
+                if (!curTenant?.logoUrl) {
+                    await prisma_1.prisma.tenant.update({ where: { id: tenantId }, data: { logoUrl: url } }).catch(() => { });
+                }
+            }
         }
         (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         return res.json({ success: true, assetType, url, message: "Brand asset uploaded." });

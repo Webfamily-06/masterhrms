@@ -42,7 +42,7 @@ import {
 } from '@/services/phase3.service';
 import { useAppStore } from '@/store/app-store';
 import { showFloatingNotice } from '@/store/floating-dock-store';
-import { concentricRadius, Radius } from '@/theme/tokens';
+import { concentricRadius, LayoutGrid, Radius } from '@/theme/tokens';
 import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessEssModule, canAccessHrModule } from '@/utils/permissions';
@@ -1250,12 +1250,12 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   scroll: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingHorizontal: LayoutGrid.gutter,
+    paddingTop: 14,
     paddingBottom: 112,
-    gap: 14,
+    gap: 20,
   },
-  stackGap: { gap: 14 },
+  stackGap: { gap: 20 },
   cardGap: { gap: 12 },
   rowBetween: {
     flexDirection: 'row',

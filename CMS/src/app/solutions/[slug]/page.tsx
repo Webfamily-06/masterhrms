@@ -98,10 +98,10 @@ export default async function RoleSolutionPage({
               <div className="border-stroke-1 space-y-5 rounded-[20px] border bg-white p-6 md:p-8">
                 <div className="relative h-48 w-full overflow-hidden rounded-2xl bg-background-4">
                   <Image
-                    src={ROLE_MEDIA[role.slug] || '/images/ns-img-34.jpg'}
+                    src={ROLE_MEDIA[role.slug] || '/images/product/onboarding-company-setup.png'}
                     alt={role.roleTitle}
                     fill
-                    className="object-cover"
+                    className="object-cover object-top"
                   />
                 </div>
                 <p className="text-tagline-2 text-secondary font-medium">

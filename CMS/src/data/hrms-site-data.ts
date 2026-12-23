@@ -1131,10 +1131,10 @@ export const INTEGRATION_ICONS: Record<string, string> = {
 };
 
 export const CUSTOMER_MEDIA: Record<string, { cover: string; avatar: string }> = {
-  'Kovai Precision Textiles': { cover: '/images/hrms/industry-manufacturing.svg', avatar: '/images/ns-avatar-4.jpg' },
-  'CloudStack Engineering India': { cover: '/images/hrms/industry-it-software.svg', avatar: '/images/ns-avatar-5.jpg' },
-  'MedCare Multi-Specialty Hospitals': { cover: '/images/hrms/industry-healthcare.svg', avatar: '/images/ns-avatar-6.jpg' },
-  'Apex Staffing & Manpower Solutions': { cover: '/images/hrms/industry-staffing-contract-labour.svg', avatar: '/images/ns-avatar-7.jpg' },
-  'MetroMart Retail Chain': { cover: '/images/hrms/industry-retail-multi-outlet.svg', avatar: '/images/ns-avatar-8.jpg' },
-  'FinTrust Capital Services': { cover: '/images/hrms/industry-bfsi-fintech.svg', avatar: '/images/ns-avatar-9.jpg' },
+  'Kovai Precision Textiles': { cover: '/images/hrms/industry-manufacturing.svg', avatar: '/images/product/mobile-core-tabs.png' },
+  'CloudStack Engineering India': { cover: '/images/hrms/industry-it-software.svg', avatar: '/images/product/onboarding-company-setup.png' },
+  'MedCare Multi-Specialty Hospitals': { cover: '/images/hrms/industry-healthcare.svg', avatar: '/images/product/mobile-ess-modules.png' },
+  'Apex Staffing & Manpower Solutions': { cover: '/images/hrms/industry-staffing-contract-labour.svg', avatar: '/images/product/enterprise-auth-portal.png' },
+  'MetroMart Retail Chain': { cover: '/images/hrms/industry-retail-multi-outlet.svg', avatar: '/images/product/mobile-core-tabs.png' },
+  'FinTrust Capital Services': { cover: '/images/hrms/industry-bfsi-fintech.svg', avatar: '/images/product/onboarding-company-setup.png' },
 };

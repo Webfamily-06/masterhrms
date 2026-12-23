@@ -1,4 +1,4 @@
-import workflowImg from '@/public/images/ns-img-31.jpg';
+import workflowImg from '@/public/images/product/mobile-ess-modules.png';
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import { ButtonWhite } from '@/src/components/shared/ui/button';
@@ -91,11 +91,11 @@ const WorkFlow = () => {
                 <li className={listItemClass}>
                   WhatsApp Self-Service Bot &amp; 6-Indian-language Vernacular Worker Mode
                 </li>
-                <li className="mt-4 max-h-[250px] overflow-hidden rounded-lg">
+                <li className="mt-4 max-h-[250px] overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                   <Image
                     src={workflowImg}
-                    alt="MasterHRMS Plant and Employee Workflows"
-                    className="size-full object-cover"
+                    alt="MasterHRMS Mobile Employee Self-Service Workflows"
+                    className="size-full object-cover object-top"
                   />
                 </li>
               </ul>

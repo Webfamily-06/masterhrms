@@ -27,12 +27,12 @@ export const ButtonPrimary = forwardRef<HTMLButtonElement, ButtonPrimaryProps>(
         onMouseEnter={onMouseEnter}
         onMouseLeave={onMouseLeave}
         className={cn(
-          'bg-secondary button group button-inner font-ibm-plex-mono text-tagline-1 flex h-12 w-fit cursor-pointer items-center rounded-full p-1 font-normal text-white first-letter:uppercase',
+          'bg-primary-600 hover:bg-primary-700 button group button-inner text-tagline-1 flex h-12 w-fit cursor-pointer items-center rounded-full p-1 font-semibold text-white transition-colors duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] first-letter:uppercase',
           className
         )}
         {...props}
       >
-        <ButtonIcon ref={iconRef} wrapperClassName="bg-(image:--color-gradient-14)" iconClassName="fill-black" />
+        <ButtonIcon ref={iconRef} wrapperClassName="bg-white/15" iconClassName="fill-white" />
         <span
           ref={textRef}
           style={buttonHoverTransitionStyle}
