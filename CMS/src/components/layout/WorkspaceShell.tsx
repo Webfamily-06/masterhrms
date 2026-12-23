@@ -301,9 +301,9 @@ function WorkspaceBrandLogo({
 export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   // M-P2-05/Bootstrap: Fetch /api/v1/workspace/bootstrap once and seed TanStack Query caches gracefully
-  const { data: bootstrapData } = useWorkspaceBootstrap();
-  const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile();
-  const { loading } = useSession();
+  const { data: bootstrapData } = useWorkspaceBootstrap({ forceCheck: true });
+  const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile(undefined, { required: true });
+  const { loading } = useSession({ required: true });
   const { branding, isDark } = useTenantBranding();
   const { appConfig } = useAppConfig();
   const navigate = useNavigate();
@@ -651,9 +651,16 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   ];
 
   useEffect(() => {
-    if (!loading && !isLoading && !getAuthToken()) {
-      window.location.href = "/login";
-      return;
+    if (!loading && !isLoading && !profile) {
+      // Redirect to /login only when server confirmed unauthenticated (401) or no active session exists.
+      // Transient 5xx/network errors stay on WorkspaceUnavailableView with Retry instead of logging out.
+      const isUnauthorized =
+        !profileError ||
+        ((profileError as any)?.status === 401);
+      if (isUnauthorized) {
+        window.location.href = "/login";
+        return;
+      }
     }
     const isOnboardingRoute = path === "/onboarding" || path.startsWith("/onboarding/");
     if (!loading && !isLoading && profile && !profile.tenant_id) {
@@ -972,23 +979,24 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     isTenantSubdomainReachable(targetOrigin).then(async (reachable) => {
       if (cancelled || !reachable) return;
-      const token = getAuthToken();
       const rawFullPath = `${window.location.pathname}${window.location.search}`;
       const safeFullPath =
         rawFullPath.startsWith("/") && !rawFullPath.startsWith("//") ? rawFullPath : "/";
-      if (token) {
-        try {
-          const handoff: any = await api.post("/auth/handoff-code", { redirect: safeFullPath });
-          if (!cancelled && handoff?.code) {
-            window.location.href = `${targetOrigin}/auth?code=${encodeURIComponent(handoff.code)}&redirect=${encodeURIComponent(safeFullPath)}`;
-            return;
-          }
-        } catch {
-          // Fall through to clean tenant redirect rather than leaking raw JWT in query string
+      try {
+        const handoff: any = await api.post("/auth/handoff-code", { redirect: safeFullPath });
+        if (!cancelled && handoff?.code) {
+          window.location.href = `${targetOrigin}/auth?code=${encodeURIComponent(handoff.code)}&redirect=${encodeURIComponent(safeFullPath)}`;
+          return;
         }
+      } catch {
+        // Fall back to direct subdomain navigation ONLY when sharing a registrable production base domain
+        // (where .masterhrms.com HttpOnly cookies carry the session); skip raw bounce on localhost to avoid loops.
       }
       if (!cancelled) {
-        window.location.href = `${targetOrigin}${safeFullPath}`;
+        const host = window.location.hostname.toLowerCase();
+        if (host !== "localhost" && !host.endsWith(".localhost")) {
+          window.location.href = `${targetOrigin}${safeFullPath}`;
+        }
       }
     });
     return () => {

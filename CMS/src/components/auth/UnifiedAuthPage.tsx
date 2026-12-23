@@ -4,7 +4,7 @@ import React, { useEffect, useState, useRef, useCallback, Suspense } from 'react
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, setToken, API_BASE } from '@/src/lib/api';
+import { api, setToken, hasActiveAuthSession, API_BASE } from '@/src/lib/api';
 import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 import { resolveTenantSubdomainOrigin, isTenantSubdomainReachable } from '@/src/lib/platform-domain';
 import { toast } from 'sonner';
@@ -387,11 +387,37 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       toast.error(decodeURIComponent(searchError));
     }
 
-    const token = typeof window !== 'undefined' ? (localStorage.getItem('hrms_auth_token') || localStorage.getItem('auth_token')) : null;
-    if (token && mode === 'signin' && !handoffInFlightRef.current) {
-      const { roles, isImpersonating } = extractRolesFromToken(token);
-      const targetRoute = resolveDefaultRoute(roles, preservedRedirectRef.current || redirect, { isImpersonating });
-      window.location.href = targetRoute;
+    if (typeof window !== 'undefined' && hasActiveAuthSession() && mode === 'signin' && !handoffInFlightRef.current) {
+      let cancelled = false;
+      (async () => {
+        try {
+          const me = await api.get('/auth/me');
+          if (cancelled || !me?.id) return;
+          const roles: string[] = Array.isArray(me.roles) ? me.roles : [];
+          const isImpersonating = Boolean(me.isImpersonating);
+          const targetRoute = resolveDefaultRoute(roles, preservedRedirectRef.current || redirect, { isImpersonating });
+          const isSuperAdmin = roles.includes('super_admin');
+          const tSlug = me.tenant?.slug || me.profile?.tenant?.slug;
+          if (!isSuperAdmin && tSlug) {
+            const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: tSlug });
+            if (targetOrigin && targetOrigin !== window.location.origin && (await isTenantSubdomainReachable(targetOrigin))) {
+              const handoffUrl = await issueCrossOriginHandoffUrl(targetOrigin, targetRoute);
+              if (!cancelled && handoffUrl) {
+                window.location.href = handoffUrl;
+                return;
+              }
+            }
+          }
+          if (!cancelled) {
+            window.location.href = targetRoute;
+          }
+        } catch {
+          // Stale or expired cookie — stay on login page
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
     }
   }, [searchCode, searchOAuthCode, searchToken, searchError, searchProvider, searchTenantSlug, router, redirect, qc, mode, isResetFlow, issueCrossOriginHandoffUrl]);
 

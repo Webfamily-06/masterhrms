@@ -194,7 +194,24 @@ export function initSocket(server: HttpServer, allowedOrigins: string[]) {
 
   ioInstance.use(async (socket, next) => {
     try {
-      const identity = verifyToken(socket.handshake.auth?.token || "");
+      let rawToken = String(socket.handshake.auth?.token || "").trim();
+      if (!rawToken) {
+        const cookieHeader = String(socket.handshake.headers?.cookie || "");
+        for (const part of cookieHeader.split(";")) {
+          const idx = part.indexOf("=");
+          if (idx <= 0) continue;
+          const k = part.slice(0, idx).trim();
+          if (k === "hrms_auth_token" || k === "auth_token" || k === "token") {
+            try {
+              rawToken = decodeURIComponent(part.slice(idx + 1).trim());
+            } catch {
+              rawToken = part.slice(idx + 1).trim();
+            }
+            if (rawToken) break;
+          }
+        }
+      }
+      const identity = verifyToken(rawToken);
       if ((identity as any).mfaPending) throw new Error("Complete two-factor verification");
       const userId = identity.userId || (identity as any).id;
       if (!userId) throw new Error("Invalid token identity");

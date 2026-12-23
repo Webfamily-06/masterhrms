@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useCurrentProfile } from "@/lib/session";
+import { getAuthToken } from "@/lib/api";
 import { resolveDefaultRoute, extractRolesFromToken } from "@/lib/auth-navigation";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { CompassOtterErrorShell } from "./compass-otter-error-shell";
@@ -108,7 +109,7 @@ export function ServerErrorView({
     });
   }, [error]);
 
-  const token = typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null;
+  const token = typeof window !== "undefined" ? getAuthToken() : "";
   const tokenRoles = useMemo(() => extractRolesFromToken(token).roles, [token]);
   const activeRoles = profile?.roles?.length ? profile.roles : tokenRoles;
   const dashboardUrl = resolveDefaultRoute(activeRoles);

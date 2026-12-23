@@ -42,11 +42,12 @@ export function isOriginAllowed(origin: string, extraAllowedOrigins?: string[]):
       return false;
     }
 
-    // Allow ONLY canonical production domains (never arbitrary *.vercel.app)
+    // Allow ONLY canonical production domains and their HTTPS tenant subdomains (never arbitrary *.vercel.app)
     if (
       host === "masterhrms.vercel.app" ||
       host === "www.masterhrms.com" ||
-      host === "masterhrms.com"
+      host === "masterhrms.com" ||
+      host.endsWith(".masterhrms.com")
     ) {
       return true;
     }
@@ -63,4 +64,24 @@ export function isOriginAllowed(origin: string, extraAllowedOrigins?: string[]):
     }
   } catch { }
   return false;
+}
+
+/**
+ * Returns true when an incoming browser Origin header exactly matches the request's own Host
+ * (e.g. cold-start verified custom domain request before workspaceHostMiddleware populates cache).
+ */
+export function isSameHostOrigin(origin: string, reqHostHeader?: string | string[]): boolean {
+  if (!origin || !reqHostHeader) return false;
+  const rawHost = Array.isArray(reqHostHeader) ? reqHostHeader[0] : reqHostHeader;
+  const reqHost = String(rawHost || "").split(",")[0].trim().toLowerCase();
+  if (!reqHost) return false;
+  try {
+    const parsed = new URL(origin);
+    if (process.env.NODE_ENV === "production" && parsed.protocol.toLowerCase() !== "https:") {
+      return false;
+    }
+    return parsed.host.toLowerCase() === reqHost;
+  } catch {
+    return false;
+  }
 }

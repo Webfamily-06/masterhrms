@@ -1,9 +1,9 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useRef } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, hasActiveAuthSession } from "@/lib/api";
 import {
   formatDateWithPattern,
   formatTimeWithPattern,
@@ -255,13 +255,19 @@ export function WorkspaceSettingsProvider({ children }: { children: React.ReactN
   const clientCacheRef = useRef<Map<string, string>>(new Map());
   const inFlightRef = useRef<boolean>(false);
 
-  const hasToken =
-    typeof window !== "undefined" &&
-    Boolean(
-      window.localStorage.getItem("token") ||
-        window.localStorage.getItem("hrms_auth_token") ||
-        window.localStorage.getItem("auth_token")
-    );
+  const [hasToken, setHasToken] = useState<boolean>(() =>
+    typeof window !== "undefined" ? hasActiveAuthSession() : false
+  );
+
+  useEffect(() => {
+    const syncAuth = () => setHasToken(hasActiveAuthSession());
+    window.addEventListener("auth-token-changed", syncAuth);
+    window.addEventListener("storage", syncAuth);
+    return () => {
+      window.removeEventListener("auth-token-changed", syncAuth);
+      window.removeEventListener("storage", syncAuth);
+    };
+  }, []);
 
   const { data, isLoading } = useQuery({
     queryKey: ["workspace-system-settings-public"],

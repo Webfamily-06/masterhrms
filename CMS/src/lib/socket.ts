@@ -3,7 +3,7 @@ import { io, Socket } from "socket.io-client";
 import { useCurrentProfile, useSession } from "./session";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, getAuthToken, hasActiveAuthSession } from "./api";
 
 const RAW_API_URL =
   typeof process !== "undefined"
@@ -83,16 +83,13 @@ export function getSocketClient(): Socket {
   if (!globalSocket) {
     globalSocket = io(SOCKET_URL, {
       transports: ["websocket", "polling"],
+      withCredentials: true,
       auth: (callback) =>
         callback({
-          token:
-            typeof window !== "undefined"
-              ? localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")
-              : null,
+          token: typeof window !== "undefined" ? getAuthToken() || null : null,
         }),
       autoConnect:
-        typeof window !== "undefined" &&
-        Boolean(localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")),
+        typeof window !== "undefined" && hasActiveAuthSession(),
       reconnection: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 1000,
@@ -106,7 +103,7 @@ export function getSocketClient(): Socket {
     if (typeof window !== "undefined") (window as any).__socket = globalSocket;
     const reconnect = () => {
       globalSocket?.disconnect();
-      if (localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token")) {
+      if (hasActiveAuthSession()) {
         globalSocket?.connect();
       }
     };
@@ -864,7 +861,7 @@ export function useRealtimeSocket() {
 
     if (socket.connected) {
       onConnect();
-    } else if (!isSocketDisabled() && typeof window !== "undefined" && localStorage.getItem("hrms_auth_token")) {
+    } else if (!isSocketDisabled() && typeof window !== "undefined" && hasActiveAuthSession()) {
       socket.connect();
     }
 
@@ -888,15 +885,19 @@ export function useRealtimeSocket() {
           const PusherModule = await import("pusher-js");
           const PusherClient = PusherModule.default || PusherModule;
 
-          const token = localStorage.getItem("hrms_auth_token");
+          const token = getAuthToken();
           pusherClient = new PusherClient(cfg.key, {
             cluster: cfg.cluster || "ap2",
             authEndpoint: getPusherAuthEndpoint(),
-            auth: {
-              headers: {
-                Authorization: `Bearer ${token}`,
-              },
-            },
+            ...(token
+              ? {
+                  auth: {
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                    },
+                  },
+                }
+              : {}),
           });
 
           if (currentUserId) {

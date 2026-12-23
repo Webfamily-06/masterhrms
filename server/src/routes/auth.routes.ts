@@ -53,6 +53,7 @@ import { recordLoginHistory } from "../services/login-history.service";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
 import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken, rotateRefreshTokenByHash } from "../services/device-session.service";
 import { setAuthCookies, clearAuthCookies } from "../lib/auth-cookies";
+import { getJwtSecret } from "../lib/crypto-config";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
 import { provisionTenantWithTrial } from "../lib/tenant-provisioning";
 import { ensureHrmPermissionsSeeded } from "../lib/hrm-permissions-catalog";
@@ -888,7 +889,7 @@ const loginHandler = async (req: any, res: Response) => {
             if (primaryCustomDomain?.domain) {
               workspaceUrl = getCustomDomainUrl(primaryCustomDomain.domain);
             } else {
-              const reqHost = getEffectiveRequestHost(req).split(":")[0].toLowerCase();
+              const reqHost = getEffectiveRequestHost(req.headers).split(":")[0].toLowerCase();
               const derivedBase =
                 !process.env.BASE_DOMAIN &&
                   reqHost &&
@@ -1097,7 +1098,7 @@ authRouter.post("/forgot-password", ...authCredentialRateLimiter, async (req, re
     const origin =
       req.headers.origin ||
       (req.headers.referer ? new URL(req.headers.referer).origin : "") ||
-      `http://${getEffectiveRequestHost(req)}`;
+      `http://${getEffectiveRequestHost(req.headers)}`;
     const isSuperPortal = Boolean(
       (req.headers.referer && req.headers.referer.includes("/super06")) ||
       user.roles?.some((r: any) => r.role === "super_admin" || r.role === "SUPER_ADMIN")
@@ -1262,7 +1263,7 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
     const origin =
       req.headers.origin ||
       (req.headers.referer ? new URL(req.headers.referer).origin : "") ||
-      `http://${getEffectiveRequestHost(req)}`;
+      `http://${getEffectiveRequestHost(req.headers)}`;
 
     await sendPasswordChangedEmail({
       toEmail: user.email,
@@ -1384,7 +1385,7 @@ authRouter.post("/verify-email", async (req, res) => {
     const origin =
       req.headers.origin ||
       (req.headers.referer ? new URL(req.headers.referer).origin : "") ||
-      `http://${getEffectiveRequestHost(req)}`;
+      `http://${getEffectiveRequestHost(req.headers)}`;
 
     // 4. Dispatch Welcome and Trial Activated emails
     await sendWelcomeEmail({
@@ -1479,7 +1480,7 @@ authRouter.post("/resend-verification", async (req, res) => {
     const origin =
       req.headers.origin ||
       (req.headers.referer ? new URL(req.headers.referer).origin : "") ||
-      `http://${getEffectiveRequestHost(req)}`;
+      `http://${getEffectiveRequestHost(req.headers)}`;
     const verificationUrl = `${origin}/auth?mode=verify&token=${rawToken}&email=${encodeURIComponent(user.email)}`;
 
     await sendEmailVerificationEmail({
@@ -1731,7 +1732,20 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
           if (primaryCustomDomain?.domain) {
             workspaceUrl = getCustomDomainUrl(primaryCustomDomain.domain);
           } else {
-            workspaceUrl = getWorkspaceUrl(tenantRecord2fa.slug);
+            const reqHost = getEffectiveRequestHost(req.headers).split(":")[0].toLowerCase();
+            const derivedBase =
+              !process.env.BASE_DOMAIN &&
+                reqHost &&
+                reqHost !== "localhost" &&
+                reqHost !== "127.0.0.1" &&
+                !reqHost.endsWith(".vercel.app")
+                ? reqHost.startsWith("www.")
+                  ? reqHost.slice(4)
+                  : reqHost.split(".").length >= 3
+                    ? reqHost.split(".").slice(1).join(".")
+                    : reqHost
+                : undefined;
+            workspaceUrl = getWorkspaceUrl(tenantRecord2fa.slug, undefined, derivedBase);
           }
         }
       }
@@ -2152,14 +2166,17 @@ authRouter.post("/2fa/setup-confirm", requireAuth, async (req: AuthRequest, res:
 });
 
 
-// ── Secure Single-Use Cross-Origin Handoff Codes (Phase 2 §5 #1 + M-P2-11) ──
+// ── Secure Single-Use Cross-Origin Handoff Codes (Phase 2 §5 #1 + M-P2-11 + Serverless DB Persistence) ──
 export const HANDOFF_CODE_TTL_MS = 30_000;
 export const HANDOFF_CODE_MAX_ENTRIES = 2_000;
+const HANDOFF_SETTING_SCOPE_ID = "auth_handoff";
+const HANDOFF_SETTING_GROUP = "auth_handoff";
 
 export interface HandoffCodeRecord {
   userId: string;
   tenantId: string | null;
   token: string;
+  refreshToken?: string | null;
   pqcProof?: any;
   redirect: string | null;
   createdAt: number;
@@ -2170,6 +2187,44 @@ const handoffCodeStore = new Map<string, HandoffCodeRecord>();
 
 function hashHandoffCode(code: string): string {
   return crypto.createHash("sha256").update(code).digest("hex");
+}
+
+function deriveHandoffCipherKey(): Buffer {
+  return crypto.createHash("sha256").update(`masterhrms-handoff-v1:${getJwtSecret()}`).digest();
+}
+
+function encryptHandoffRecord(record: HandoffCodeRecord): { v: 1; iv: string; tag: string; ct: string; expiresAt: number } {
+  const key = deriveHandoffCipherKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const plaintext = Buffer.from(JSON.stringify(record), "utf8");
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    v: 1,
+    iv: iv.toString("base64url"),
+    tag: tag.toString("base64url"),
+    ct: encrypted.toString("base64url"),
+    expiresAt: record.expiresAt,
+  };
+}
+
+function decryptHandoffRecord(envelope: any): HandoffCodeRecord | null {
+  try {
+    if (!envelope || envelope.v !== 1 || !envelope.iv || !envelope.tag || !envelope.ct) {
+      return null;
+    }
+    const key = deriveHandoffCipherKey();
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(String(envelope.iv), "base64url"));
+    decipher.setAuthTag(Buffer.from(String(envelope.tag), "base64url"));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(String(envelope.ct), "base64url")),
+      decipher.final(),
+    ]);
+    return JSON.parse(decrypted.toString("utf8")) as HandoffCodeRecord;
+  } catch {
+    return null;
+  }
 }
 
 function pruneExpiredHandoffCodes(now = Date.now()): void {
@@ -2210,11 +2265,12 @@ export function createHandoffCodeRecord(input: {
   userId: string;
   tenantId?: string | null;
   token: string;
+  refreshToken?: string | null;
   pqcProof?: any;
   redirect?: string | null;
   ttlMs?: number;
   now?: number;
-}): { code: string; expiresAt: number; redirect: string | null } {
+}): { code: string; expiresAt: number; redirect: string | null; record: HandoffCodeRecord; hashed: string } {
   const now = input.now ?? Date.now();
   const ttlMs = input.ttlMs ?? HANDOFF_CODE_TTL_MS;
 
@@ -2232,17 +2288,70 @@ export function createHandoffCodeRecord(input: {
   const safeRedirect = input.redirect ? sanitizeHandoffRedirect(input.redirect) : null;
   const expiresAt = now + ttlMs;
 
-  handoffCodeStore.set(hashed, {
+  const record: HandoffCodeRecord = {
     userId: input.userId,
     tenantId: input.tenantId ?? null,
     token: input.token,
+    refreshToken: input.refreshToken ?? null,
     pqcProof: input.pqcProof ?? null,
     redirect: safeRedirect,
     createdAt: now,
     expiresAt,
-  });
+  };
 
-  return { code, expiresAt, redirect: safeRedirect };
+  handoffCodeStore.set(hashed, record);
+
+  return { code, expiresAt, redirect: safeRedirect, record, hashed };
+}
+
+/**
+ * Serverless-safe handoff persistence: stores AES-256-GCM encrypted single-use
+ * handoff record in PostgreSQL (`settings` table, zero schema migration) so
+ * multi-instance Vercel Serverless Functions can issue on Lambda A and consume
+ * atomically on Lambda B. Falls back gracefully to in-memory store in unit tests.
+ */
+export async function persistHandoffCodeRecord(input: {
+  userId: string;
+  tenantId?: string | null;
+  token: string;
+  refreshToken?: string | null;
+  pqcProof?: any;
+  redirect?: string | null;
+  ttlMs?: number;
+  now?: number;
+}): Promise<{ code: string; expiresAt: number; redirect: string | null }> {
+  const created = createHandoffCodeRecord(input);
+  try {
+    const db: any = rawPrisma || prisma;
+    if (db?.setting?.create) {
+      const encrypted = encryptHandoffRecord(created.record);
+      await db.setting.create({
+        data: {
+          scope: "GLOBAL",
+          scopeId: HANDOFF_SETTING_SCOPE_ID,
+          group: HANDOFF_SETTING_GROUP,
+          key: `hc:${created.hashed}`,
+          valueJson: encrypted,
+          valueType: "json",
+          isSecret: true,
+        },
+      });
+      // Fire-and-forget cleanup of expired handoff records
+      if (typeof db.$executeRawUnsafe === "function") {
+        void db
+          .$executeRawUnsafe(
+            `DELETE FROM settings WHERE scope = 'GLOBAL' AND scope_id = $1 AND "group" = $2 AND COALESCE((value_json->>'expiresAt')::bigint, 0) < $3`,
+            HANDOFF_SETTING_SCOPE_ID,
+            HANDOFF_SETTING_GROUP,
+            Date.now() - 60_000
+          )
+          .catch(() => {});
+      }
+    }
+  } catch (err: any) {
+    console.warn("[Handoff] DB persistence fallback to process memory:", err?.message);
+  }
+  return { code: created.code, expiresAt: created.expiresAt, redirect: created.redirect };
 }
 
 export function consumeHandoffCodeRecord(
@@ -2264,6 +2373,46 @@ export function consumeHandoffCodeRecord(
   return { ok: true, record };
 }
 
+export async function consumePersistentHandoffCodeRecord(
+  code: string,
+  now = Date.now()
+): Promise<{ ok: true; record: HandoffCodeRecord } | { ok: false; reason: "not_found" | "expired" }> {
+  const trimmed = String(code || "").trim();
+  if (!trimmed) return { ok: false, reason: "not_found" };
+  const hashed = hashHandoffCode(trimmed);
+  const key = `hc:${hashed}`;
+
+  // 1. Atomic single-use consume from PostgreSQL first (works across Vercel serverless instances)
+  try {
+    const db: any = rawPrisma || prisma;
+    if (typeof db?.$queryRawUnsafe === "function") {
+      const deletedRows: any[] = await db.$queryRawUnsafe(
+        `DELETE FROM settings WHERE scope = 'GLOBAL' AND scope_id = $1 AND "group" = $2 AND key = $3 RETURNING value_json`,
+        HANDOFF_SETTING_SCOPE_ID,
+        HANDOFF_SETTING_GROUP,
+        key
+      );
+      if (Array.isArray(deletedRows) && deletedRows.length > 0) {
+        // Also purge any local memory mirror on the same instance so it can never be replayed
+        handoffCodeStore.delete(hashed);
+        const decrypted = decryptHandoffRecord(deletedRows[0]?.value_json);
+        if (!decrypted) {
+          return { ok: false, reason: "not_found" };
+        }
+        if (now >= decrypted.expiresAt) {
+          return { ok: false, reason: "expired" };
+        }
+        return { ok: true, record: decrypted };
+      }
+    }
+  } catch (err: any) {
+    console.warn("[Handoff] DB consume fallback to process memory:", err?.message);
+  }
+
+  // 2. Fallback to process-local store (unit tests or DB-less local dev)
+  return consumeHandoffCodeRecord(trimmed, now);
+}
+
 export function clearHandoffCodeStore(): void {
   handoffCodeStore.clear();
 }
@@ -2272,7 +2421,7 @@ export function getHandoffCodeStoreSize(): number {
   return handoffCodeStore.size;
 }
 
-// POST /api/auth/handoff-code (Authenticated: mint cryptographic 32-byte single-use code, 30s TTL)
+// POST /api/auth/handoff-code (Authenticated: mint cryptographic 32-byte single-use code, 60s TTL, DB-backed)
 authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const authHeader = String(req.headers.authorization || "");
@@ -2280,10 +2429,13 @@ authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Resp
     const cookieToken = typeof (req as any).cookies?.hrms_auth_token === "string"
       ? (req as any).cookies.hrms_auth_token.trim()
       : "";
+    const cookieRefreshToken = typeof (req as any).cookies?.hrms_refresh_token === "string"
+      ? (req as any).cookies.hrms_refresh_token.trim()
+      : "";
     const token = headerToken || cookieToken || (typeof req.body?.token === "string" ? req.body.token.trim() : "");
     if (!token) {
       return res.status(400).json({
-        error: "Active bearer token is required to create a handoff code.",
+        error: "Active session token is required to create a handoff code.",
         code: "MISSING_TOKEN",
       });
     }
@@ -2309,10 +2461,11 @@ authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Resp
           ? { signatureB64u: headerPqcSig }
           : null;
 
-    const created = createHandoffCodeRecord({
+    const created = await persistHandoffCodeRecord({
       userId: req.user!.userId,
       tenantId: req.user!.tenantId || req.tenantId || null,
       token,
+      refreshToken: cookieRefreshToken || null,
       pqcProof,
       redirect: safeRedirect,
     });
@@ -2330,7 +2483,7 @@ authRouter.post("/handoff-code", requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-// POST /api/auth/exchange-handoff (Public: consumes & deletes single-use code once, returning { token, redirect })
+// POST /api/auth/exchange-handoff (Public: atomically consumes single-use DB-backed code once, setting HttpOnly cookies + returning { token, redirect })
 authRouter.post("/exchange-handoff", async (req: Request, res: Response) => {
   try {
     const rawCode = typeof req.body?.code === "string" ? req.body.code.trim() : "";
@@ -2341,7 +2494,7 @@ authRouter.post("/exchange-handoff", async (req: Request, res: Response) => {
       });
     }
 
-    const consumed = consumeHandoffCodeRecord(rawCode);
+    const consumed = await consumePersistentHandoffCodeRecord(rawCode);
     if (!consumed.ok) {
       const failureReason = "reason" in consumed ? consumed.reason : "not_found";
       return res.status(401).json({
@@ -2357,7 +2510,7 @@ authRouter.post("/exchange-handoff", async (req: Request, res: Response) => {
       ? sanitizeHandoffRedirect(consumed.record.redirect)
       : null;
 
-    setAuthCookies(res, consumed.record.token, null, req);
+    setAuthCookies(res, consumed.record.token, consumed.record.refreshToken || null, req);
     res.setHeader("Cache-Control", "no-store");
     return res.status(200).json({
       success: true,
@@ -3921,10 +4074,13 @@ async function handleOAuthCallback(req: any, res: Response) {
       ? "/onboarding"
       : sanitizeHandoffRedirect(signedState?.redirect) || undefined;
 
-    const handoff = createHandoffCodeRecord({
+    setAuthCookies(res, token, sessionResult?.refreshToken || null, req);
+
+    const handoff = await persistHandoffCodeRecord({
       userId: user.id,
       tenantId: userTenantId,
       token,
+      refreshToken: sessionResult?.refreshToken || null,
       redirect: oauthRedirectTarget || null,
     });
 

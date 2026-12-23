@@ -1,4 +1,4 @@
-import { getBaseDomain } from "../../lib/workspace-host";
+import { getBaseDomain, getCachedCustomDomain } from "../../lib/workspace-host";
 /**
  * MASTERHRMS — Cloudflare Turnstile Siteverify Service
  * 
@@ -91,16 +91,20 @@ export class TurnstileService {
    * Get configured expected hostnames.
    */
   public static getExpectedHostnames(): Set<string> {
+    const hostnames = new Set<string>();
+
     if (process.env.TURNSTILE_HOSTNAMES && process.env.TURNSTILE_HOSTNAMES.trim().length > 0) {
-      return new Set(
-        process.env.TURNSTILE_HOSTNAMES
-          .split(",")
-          .map((h) => h.trim().toLowerCase())
-          .filter(Boolean)
-      );
+      for (const raw of process.env.TURNSTILE_HOSTNAMES.split(",")) {
+        const normalized = raw.trim().toLowerCase().replace(/^\*\./, "");
+        if (!normalized) continue;
+        hostnames.add(normalized);
+        // Normalize www.<apex> so tenant subdomains (*.<apex>) also match cleanly
+        if (normalized.startsWith("www.") && normalized.length > 4) {
+          hostnames.add(normalized.slice(4));
+        }
+      }
     }
 
-    const hostnames = new Set<string>();
     const baseDomain = getBaseDomain().toLowerCase();
     if (baseDomain) {
       hostnames.add(baseDomain);
@@ -312,8 +316,13 @@ export class TurnstileService {
           : this.getExpectedHostnames();
 
         const receivedHost = data.hostname.toLowerCase();
-        // Allow wildcard subdomains if base domain matches
+        const cachedCustom = getCachedCustomDomain(receivedHost);
+        const isVerifiedCustomDomain = Boolean(
+          cachedCustom && cachedCustom.status === "approved" && cachedCustom.dnsStatus === "verified"
+        );
+        // Allow wildcard subdomains if base domain matches, or active verified custom domain
         const isMatched =
+          isVerifiedCustomDomain ||
           expectedHostnames.has(receivedHost) ||
           Array.from(expectedHostnames).some(
             (expected) => receivedHost === expected || receivedHost.endsWith(`.${expected}`)

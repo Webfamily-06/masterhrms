@@ -168,8 +168,15 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   const rawQueryToken =
     req.query?.token && typeof req.query.token === "string" ? req.query.token.trim() : "";
 
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    token = authHeader.split(" ")[1];
+  const rawBearer =
+    authHeader && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+  const validBearer =
+    rawBearer && rawBearer !== "null" && rawBearer !== "undefined" ? rawBearer : "";
+
+  if (validBearer) {
+    token = validBearer;
   } else if ((req as any).cookies?.hrms_auth_token) {
     token = (req as any).cookies.hrms_auth_token;
   } else if ((req as any).cookies?.auth_token) {

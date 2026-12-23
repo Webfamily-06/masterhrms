@@ -15,6 +15,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { hasActiveAuthSession } from '@/src/lib/api';
 
 const navLinkClass =
   'hover:border-stroke-2 text-tagline-1 text-secondary/70 hover:text-secondary flex items-center gap-1 rounded-full border border-transparent px-4 py-2 font-normal transition-all duration-200';
@@ -26,11 +27,20 @@ const Navbar = () => {
   const scroll = useNavbarScroll(100);
 
   useEffect(() => {
-    try {
-      setIsSignedIn(Boolean(localStorage.getItem('hrms_auth_token')));
-    } catch {
-      setIsSignedIn(false);
-    }
+    const syncSignedIn = () => {
+      try {
+        setIsSignedIn(hasActiveAuthSession());
+      } catch {
+        setIsSignedIn(false);
+      }
+    };
+    syncSignedIn();
+    window.addEventListener('auth-token-changed', syncSignedIn);
+    window.addEventListener('storage', syncSignedIn);
+    return () => {
+      window.removeEventListener('auth-token-changed', syncSignedIn);
+      window.removeEventListener('storage', syncSignedIn);
+    };
   }, [pathname]);
 
   if (pathname?.startsWith('/dashboard') || pathname === '/login') {

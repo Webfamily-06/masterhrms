@@ -4,7 +4,7 @@ import React, { useEffect, useState, useRef, useCallback, Suspense } from 'react
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, setToken, clearToken } from '@/src/lib/api';
+import { api, setToken, clearToken, getAuthToken, hasActiveAuthSession } from '@/src/lib/api';
 import { sealPqcAuthPayload } from '@/src/lib/pqc-client';
 import { extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { TurnstileWidget, TurnstileWidgetRef } from '@/src/components/security/turnstile-widget';
@@ -111,11 +111,9 @@ function Super06AuthContent() {
   // Redirect immediately if already signed in as super_admin (or auto-restore from active impersonation)
   useEffect(() => {
     (async () => {
-      const token =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('hrms_auth_token') || localStorage.getItem('auth_token')
-          : null;
-      if (token) {
+      const hasSession = typeof window !== 'undefined' && hasActiveAuthSession();
+      if (hasSession) {
+        const token = getAuthToken();
         const tokenClaims = extractRolesFromToken(token);
         const impersonationFlag =
           typeof window !== 'undefined' && localStorage.getItem('hrms_impersonation_active') === 'true';

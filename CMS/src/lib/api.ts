@@ -68,10 +68,46 @@ export interface PqcTokenProof {
   sigHash?: string;
 }
 
+export const AUTH_SESSION_HINT_COOKIE = "hrms_session_present";
+
 // Memory-only token holder (never written to localStorage or JS document.cookie per CHK-04.01/04.03)
 let inMemoryAccessToken = "";
 let inMemoryPqcProof: PqcTokenProof | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * Checks the non-secret server-issued `hrms_session_present=1` indicator cookie
+ * (contains zero JWT/PII) so client shells and hooks recognize active HttpOnly
+ * cookie sessions across full-page reloads and tenant subdomains.
+ */
+export function hasSessionCookieHint(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    return document.cookie
+      .split(";")
+      .some((part) => part.trim() === `${AUTH_SESSION_HINT_COOKIE}=1`);
+  } catch {
+    return false;
+  }
+}
+
+export function hasActiveAuthSession(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(getAuthToken() || hasSessionCookieHint());
+}
+
+function clearSessionCookieHint() {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  try {
+    document.cookie = `${AUTH_SESSION_HINT_COOKIE}=; path=/; max-age=0`;
+    const host = window.location.hostname.toLowerCase();
+    const parts = host.split(".");
+    if (parts.length >= 2 && host !== "localhost" && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && !host.endsWith(".vercel.app")) {
+      const rootDomain = parts.slice(-2).join(".");
+      document.cookie = `${AUTH_SESSION_HINT_COOKIE}=; path=/; domain=.${rootDomain}; max-age=0`;
+    }
+  } catch {}
+}
 
 function purgeLegacyBrowserTokenStorage() {
   if (typeof window === "undefined") return;
@@ -195,6 +231,7 @@ export function clearToken() {
       );
     } catch {}
     purgeLegacyBrowserTokenStorage();
+    clearSessionCookieHint();
     try {
       localStorage.removeItem("hrms_user");
       sessionStorage.removeItem("hrms_user_meta");
@@ -375,9 +412,11 @@ export async function apiRequest<T = any>(
     ) {
       const refreshed = await attemptSilentRefresh(base);
       if (refreshed) {
+        const retryHeaders = new Headers(fetchOptions.headers || {});
+        retryHeaders.delete("Authorization");
         return apiRequest<T>(endpoint, {
           ...fetchOptions,
-          headers,
+          headers: retryHeaders,
           _retriedAfterRefresh: true,
         });
       }

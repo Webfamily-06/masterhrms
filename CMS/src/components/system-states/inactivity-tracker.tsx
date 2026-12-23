@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useCurrentProfile } from "@/lib/session";
-import { clearToken } from "@/lib/api";
+import { clearToken, hasActiveAuthSession } from "@/lib/api";
 
 // 15 Minutes Inactivity -> Redirect to Lock Screen
 const LOCK_THRESHOLD_MS = 15 * 60 * 1000;
@@ -61,8 +61,7 @@ export function InactivityTracker() {
 
     // Periodic check interval
     const interval = setInterval(() => {
-      const token = localStorage.getItem("hrms_auth_token");
-      if (!token) return; // User is already logged out
+      if (!hasActiveAuthSession()) return; // User is already logged out
 
       const path = window.location.pathname;
 

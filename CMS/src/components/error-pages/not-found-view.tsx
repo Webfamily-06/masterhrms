@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useCurrentProfile } from "@/lib/session";
+import { getAuthToken, hasActiveAuthSession } from "@/lib/api";
 import { resolveDefaultRoute, extractRolesFromToken } from "@/lib/auth-navigation";
 import { isTenantWorkspaceHost } from "@/lib/platform-domain";
 import { useTenantBranding } from "@/lib/useTenantBranding";
@@ -29,10 +30,10 @@ export function NotFoundView({
     if (!mounted) {
       return { targetHref: "/", isAuth: false };
     }
-    const token = typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null;
+    const token = typeof window !== "undefined" ? getAuthToken() : "";
     const { roles } = extractRolesFromToken(token);
     const activeRoles = profile?.roles?.length ? profile.roles : roles;
-    const authenticated = !!token && activeRoles.length > 0;
+    const authenticated = (Boolean(profile) || hasActiveAuthSession()) && activeRoles.length > 0;
     const isTenant = typeof window !== "undefined" && isTenantWorkspaceHost();
 
     if (authenticated) {

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.explicitPreviewOrigins = exports.allowedOrigins = void 0;
 exports.isOriginAllowed = isOriginAllowed;
+exports.isSameHostOrigin = isSameHostOrigin;
 const workspace_host_1 = require("./workspace-host");
 const defaultAllowedOrigins = process.env.NODE_ENV === "production"
     ? "https://masterhrms.com,https://staging.masterhrms.com,https://masterhrms.vercel.app,https://www.masterhrms.com"
@@ -34,10 +35,11 @@ function isOriginAllowed(origin, extraAllowedOrigins) {
         if (process.env.NODE_ENV === "production" && protocol !== "https:") {
             return false;
         }
-        // Allow ONLY canonical production domains (never arbitrary *.vercel.app)
+        // Allow ONLY canonical production domains and their HTTPS tenant subdomains (never arbitrary *.vercel.app)
         if (host === "masterhrms.vercel.app" ||
             host === "www.masterhrms.com" ||
-            host === "masterhrms.com") {
+            host === "masterhrms.com" ||
+            host.endsWith(".masterhrms.com")) {
             return true;
         }
         // Allow configured BASE_DOMAIN and *.{BASE_DOMAIN}
@@ -52,4 +54,26 @@ function isOriginAllowed(origin, extraAllowedOrigins) {
     }
     catch { }
     return false;
+}
+/**
+ * Returns true when an incoming browser Origin header exactly matches the request's own Host
+ * (e.g. cold-start verified custom domain request before workspaceHostMiddleware populates cache).
+ */
+function isSameHostOrigin(origin, reqHostHeader) {
+    if (!origin || !reqHostHeader)
+        return false;
+    const rawHost = Array.isArray(reqHostHeader) ? reqHostHeader[0] : reqHostHeader;
+    const reqHost = String(rawHost || "").split(",")[0].trim().toLowerCase();
+    if (!reqHost)
+        return false;
+    try {
+        const parsed = new URL(origin);
+        if (process.env.NODE_ENV === "production" && parsed.protocol.toLowerCase() !== "https:") {
+            return false;
+        }
+        return parsed.host.toLowerCase() === reqHost;
+    }
+    catch {
+        return false;
+    }
 }

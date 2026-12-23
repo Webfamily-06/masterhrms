@@ -507,14 +507,25 @@ export function getCanonicalPublicOrigin(): string {
 export async function isTenantSubdomainReachable(targetOrigin: string): Promise<boolean> {
   if (typeof window === "undefined" || !targetOrigin) return false;
   const cacheKey = `subdomain_reachable:${targetOrigin.toLowerCase()}`;
+  const now = Date.now();
   try {
-    const cached = sessionStorage.getItem(cacheKey);
-    if (cached === "true") return true;
-    if (cached === "false") return false;
+    const cachedRaw = sessionStorage.getItem(cacheKey);
+    if (cachedRaw) {
+      if (cachedRaw === "true") return true;
+      const parsed = JSON.parse(cachedRaw);
+      if (parsed && typeof parsed.ok === "boolean" && typeof parsed.ts === "number") {
+        // Cache positive probes for 5 minutes; negative probes only 30s so cold starts or
+        // newly configured wildcard domains never lock out the entire tab session.
+        const ttlMs = parsed.ok ? 5 * 60 * 1000 : 30 * 1000;
+        if (now - parsed.ts < ttlMs) {
+          return parsed.ok;
+        }
+      }
+    }
   } catch {}
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2500);
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const res = await fetch(`${targetOrigin}/api/subdomain-check`, {
       method: "GET",
@@ -524,12 +535,12 @@ export async function isTenantSubdomainReachable(targetOrigin: string): Promise<
     });
     const ok = res.ok;
     try {
-      sessionStorage.setItem(cacheKey, ok ? "true" : "false");
+      sessionStorage.setItem(cacheKey, JSON.stringify({ ok, ts: Date.now() }));
     } catch {}
     return ok;
   } catch {
     try {
-      sessionStorage.setItem(cacheKey, "false");
+      sessionStorage.setItem(cacheKey, JSON.stringify({ ok: false, ts: Date.now() }));
     } catch {}
     return false;
   } finally {

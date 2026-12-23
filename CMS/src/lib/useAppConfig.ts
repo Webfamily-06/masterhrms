@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, getAuthToken, hasActiveAuthSession } from "./api";
 import { resolveBrandingContext, BrandingContextType } from "./branding-context";
 import { updateGlobalCurrencySettings } from "./currency";
 
@@ -102,14 +102,23 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
 export function getCurrentJwtUserId(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    const token = localStorage.getItem("hrms_auth_token");
-    if (!token) return null;
-    const parts = token.split(".");
-    if (parts.length < 2) return null;
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const json = atob(base64);
-    const payload = JSON.parse(json);
-    return typeof payload?.userId === "string" ? payload.userId : null;
+    const token = getAuthToken();
+    if (token) {
+      const parts = token.split(".");
+      if (parts.length >= 2) {
+        const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+        const json = atob(base64);
+        const payload = JSON.parse(json);
+        if (typeof payload?.userId === "string") return payload.userId;
+      }
+    }
+    const rawMeta = sessionStorage.getItem("hrms_user_meta") || localStorage.getItem("hrms_user");
+    if (rawMeta) {
+      const parsed = JSON.parse(rawMeta);
+      const id = parsed?.userId || parsed?.id;
+      if (typeof id === "string") return id;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -326,15 +335,16 @@ export function useAppConfig() {
   const queryClient = useQueryClient();
   const nextPathname = usePathname();
 
-  const [authToken, setAuthToken] = useState<string | null>(() =>
-    typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null
-  );
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return getAuthToken() || (hasActiveAuthSession() ? "cookie" : null);
+  });
 
   const currentPath = nextPathname || (typeof window !== "undefined" ? window.location.pathname : "/");
 
   useEffect(() => {
     const handleAuthChange = () => {
-      setAuthToken(localStorage.getItem("hrms_auth_token"));
+      setAuthToken(getAuthToken() || (hasActiveAuthSession() ? "cookie" : null));
     };
 
     window.addEventListener("auth-token-changed", handleAuthChange);
@@ -348,7 +358,7 @@ export function useAppConfig() {
 
   const host = typeof window !== "undefined" ? window.location.host : "";
   const predicted = resolveBrandingContext({ host, pathname: currentPath });
-  const queryKey = ["app-config", host, predicted.context, authToken ? authToken.slice(-16) : "public"];
+  const queryKey = ["app-config", host, predicted.context, authToken ? (authToken === "cookie" ? "cookie" : authToken.slice(-16)) : "public"];
 
   const sanitizeFooter = (item: any) => {
     if (item && item.footerText && (item.footerText.includes("Apex HRMS") || item.footerText.includes("Persisted Forever"))) {

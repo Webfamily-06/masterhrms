@@ -5,7 +5,7 @@ import React, { useEffect, useState, useRef, Fragment } from 'react';
 import { Link, useNavigate, useRouterState } from '@/src/lib/router-compat';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession, useCurrentProfile } from '@/src/lib/session';
-import { api, clearToken, setToken, getAuthToken } from '@/src/lib/api';
+import { api, clearToken, setToken, getAuthToken, hasActiveAuthSession } from '@/src/lib/api';
 import { extractRolesFromToken } from '@/src/lib/auth-navigation';
 import { Badge } from '@/src/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/src/components/ui/avatar';
@@ -502,8 +502,8 @@ function SuperSidebar({
 }
 
 export function SuperShell({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useSession();
-  const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile(user);
+  const { user, loading } = useSession({ required: true });
+  const { data: profile, isLoading, error: profileError, refetch: reloadProfile } = useCurrentProfile(user, { required: true });
   const navigate = useNavigate();
   const path = useRouterState({ select: (r: any) => r.location.pathname });
 
@@ -668,7 +668,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const isTenantHost = typeof window !== 'undefined' && isTenantWorkspaceHost();
   const currentToken = typeof window !== 'undefined' ? getAuthToken() : '';
-  const hasToken = Boolean(currentToken);
+  const hasSession = Boolean(currentToken || profile || (typeof window !== 'undefined' && hasActiveAuthSession()));
   const isSuperAdmin = profile?.roles?.includes('super_admin');
   const isImpersonatingSession = Boolean(
     profile?.isImpersonating ||
@@ -681,7 +681,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
   // If a Super Admin navigates back to /super/* (e.g. browser Back button or direct URL)
   // while impersonating a tenant, automatically restore the Super Admin session instead of showing 403/login.
   useEffect(() => {
-    if (isTenantHost || !hasToken || isSuperAdmin || !isImpersonatingSession) return;
+    if (isTenantHost || !hasSession || isSuperAdmin || !isImpersonatingSession) return;
     if (restoreAttemptedRef.current) return;
     restoreAttemptedRef.current = true;
     setRestoringSuper(true);
@@ -721,19 +721,23 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
       }
       setRestoringSuper(false);
     })();
-  }, [isTenantHost, hasToken, isSuperAdmin, isImpersonatingSession, qc, reloadProfile]);
+  }, [isTenantHost, hasSession, isSuperAdmin, isImpersonatingSession, qc, reloadProfile]);
 
   useEffect(() => {
-    if (!isTenantHost && !hasToken) {
-      navigate({ to: '/super06' });
+    if (isTenantHost || loading || isLoading || restoringSuper) return;
+    if (!profile) {
+      const isUnauthorized = !profileError || (profileError as any)?.status === 401;
+      if (isUnauthorized) {
+        navigate({ to: '/super06' });
+      }
     }
-  }, [isTenantHost, hasToken, navigate]);
+  }, [isTenantHost, loading, isLoading, restoringSuper, profile, profileError, navigate]);
 
   if (isTenantHost) {
     return <NotFoundView />;
   }
 
-  if (!mounted || !hasToken || restoringSuper || (!isSuperAdmin && isImpersonatingSession && !restoreAttemptedRef.current)) {
+  if (!mounted || loading || isLoading || restoringSuper || (!profile && (!profileError || (profileError as any)?.status === 401)) || (!isSuperAdmin && isImpersonatingSession && !restoreAttemptedRef.current)) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-background">
         <Loader2 className="size-8 animate-spin text-primary" />
@@ -742,14 +746,6 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
             Restoring Super Admin session...
           </p>
         )}
-      </div>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-background">
-        <Loader2 className="size-8 animate-spin text-primary" />
       </div>
     );
   }

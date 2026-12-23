@@ -375,27 +375,28 @@ app.use(backgroundTaskMiddleware);
 
 app.use(securityHeadersMiddleware);
 
-import { allowedOrigins, isOriginAllowed } from "./lib/cors-origin";
+import { allowedOrigins, isOriginAllowed, isSameHostOrigin } from "./lib/cors-origin";
 export { isOriginAllowed };
 
 app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true);
-      if (isOriginAllowed(origin)) {
-        return callback(null, true);
-      }
-      return callback(null, false);
-    },
-    credentials: true,
+  cors((req, callback) => {
+    const origin = req.headers.origin;
+    if (!origin) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+    if (isOriginAllowed(origin) || isSameHostOrigin(origin, reqHost)) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    return callback(null, { origin: false, credentials: true });
   }),
 );
 
 // Explicit 403 response for disallowed origin if origin header was sent and rejected
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && !isOriginAllowed(origin)) {
+  const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+  if (origin && !isOriginAllowed(origin) && !isSameHostOrigin(origin, reqHost)) {
     return res.status(403).json({
       error: "CORS origin forbidden",
       code: "CORS_DISALLOWED",
@@ -667,6 +668,25 @@ app.get(["/api/health", "/health"], (_req, res) => {
     status: "healthy",
     timestamp: new Date().toISOString(),
     service: "Master HRMS API",
+  });
+});
+
+// GET /api/subdomain-check — Lightweight subdomain reachability probe.
+// Required directly on Express because Vercel rewrites /api/(.*) to service "server",
+// shadowing CMS/src/app/api/subdomain-check/route.ts in production.
+app.options(["/api/subdomain-check", "/subdomain-check"], (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(204).end();
+});
+
+app.get(["/api/subdomain-check", "/subdomain-check"], (req, res) => {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json({
+    ok: true,
+    service: "masterhrms-api",
+    host,
+    baseDomain: getBaseDomain(),
   });
 });
 

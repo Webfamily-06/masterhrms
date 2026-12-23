@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, clearToken, getAuthToken } from "@/lib/api";
+import { api, ApiError, clearToken, getAuthToken, hasActiveAuthSession } from "@/lib/api";
+import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { resolveBrandingContext } from "@/lib/branding-context";
 import { workspaceSubscriptionQueryKey } from "@/hooks/use-workspace-subscription";
 import { DEFAULT_BRANDING, type TenantBranding } from "@/lib/useTenantBranding";
@@ -138,16 +139,23 @@ function buildTenantBrandingFromBootstrap(
  * `addons-entitlements`, `workspace-system-settings-public`, `tenant-branding`)
  * so existing workspace hooks benefit automatically with zero breaking changes.
  */
-export function useWorkspaceBootstrap(options?: { enabled?: boolean }) {
+export function useWorkspaceBootstrap(options?: { enabled?: boolean; forceCheck?: boolean }) {
   const queryClient = useQueryClient();
   const nextPathname = usePathname();
   const [token, setTokenState] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     return getAuthToken() || null;
   });
+  const [hasSession, setHasSession] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return hasActiveAuthSession();
+  });
 
   useEffect(() => {
-    const syncToken = () => setTokenState(getAuthToken() || null);
+    const syncToken = () => {
+      setTokenState(getAuthToken() || null);
+      setHasSession(hasActiveAuthSession());
+    };
     window.addEventListener("storage", syncToken);
     window.addEventListener("auth-token-changed", syncToken);
     return () => {
@@ -159,10 +167,10 @@ export function useWorkspaceBootstrap(options?: { enabled?: boolean }) {
   const currentPath = nextPathname || (typeof window !== "undefined" ? window.location.pathname : "/");
   const host = typeof window !== "undefined" ? window.location.host : "";
   const predicted = resolveBrandingContext({ host, pathname: currentPath });
-  const isEnabled = (options?.enabled ?? true) && Boolean(token);
+  const isEnabled = (options?.enabled ?? true) && Boolean(options?.forceCheck || hasSession || token);
 
   return useQuery<WorkspaceBootstrapPayload | null>({
-    queryKey: workspaceBootstrapQueryKey(token, host, predicted.context),
+    queryKey: workspaceBootstrapQueryKey(token || (hasSession ? "cookie" : null), host, predicted.context),
     enabled: isEnabled,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
@@ -179,9 +187,9 @@ export function useWorkspaceBootstrap(options?: { enabled?: boolean }) {
         const tenantId: string | null =
           res.user?.tenant_id ?? res.user?.tenantId ?? res.workspace?.tenantId ?? res.workspace?.id ?? null;
 
-        // 1. Seed session / auth-me cache
-        if (res.user && token) {
-          queryClient.setQueryData(["current-session-user", token], res.user);
+        // 1. Seed session / auth-me cache (matches SESSION_USER_QUERY_KEY used by useSession & useCurrentProfile)
+        if (res.user) {
+          queryClient.setQueryData(SESSION_USER_QUERY_KEY, res.user);
         }
 
         // 2. Seed subscription caches
@@ -192,7 +200,7 @@ export function useWorkspaceBootstrap(options?: { enabled?: boolean }) {
 
         // 3. Seed app-config cache (matches useAppConfig queryKey exactly)
         if (res.appConfig) {
-          const tokenSuffix = token ? token.slice(-16) : "public";
+          const tokenSuffix = token ? token.slice(-16) : hasSession ? "cookie" : "public";
           queryClient.setQueryData(
             ["app-config", host, predicted.context, tokenSuffix],
             res.appConfig
@@ -223,7 +231,7 @@ export function useWorkspaceBootstrap(options?: { enabled?: boolean }) {
         // 6. Seed tenant branding cache (matches useTenantBranding queryKey)
         const branding = buildTenantBrandingFromBootstrap(res.workspace, host, currentPath);
         if (branding) {
-          queryClient.setQueryData(["tenant-branding", host, Boolean(token)], branding);
+          queryClient.setQueryData(["tenant-branding", host, Boolean(token || hasSession)], branding);
         }
 
         return res;

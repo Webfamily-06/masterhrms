@@ -12,6 +12,7 @@ import { Router, Response } from "express";
 import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { generateToken } from "../lib/jwt";
+import { setAuthCookies } from "../lib/auth-cookies";
 import { z } from "zod";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import crypto from "crypto";
@@ -393,6 +394,8 @@ superRouter.post("/impersonate/:tenantId", requireAuth, requireSuperAdmin, async
       console.warn("[SuperImpersonate] Audit log warning:", auditErr?.message);
     }
 
+    setAuthCookies(res, token, null, req);
+
     return res.json({
       success: true,
       message: `Entering ${tenant.name} workspace as impersonator`,
@@ -488,6 +491,8 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
     } catch (auditErr: any) {
       console.warn("[SuperLeaveImpersonation] Audit log warning:", auditErr?.message);
     }
+
+    setAuthCookies(res, token, null, req);
 
     return res.json({
       success: true,

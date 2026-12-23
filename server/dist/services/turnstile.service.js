@@ -56,13 +56,18 @@ class TurnstileService {
      * Get configured expected hostnames.
      */
     static getExpectedHostnames() {
-        if (process.env.TURNSTILE_HOSTNAMES && process.env.TURNSTILE_HOSTNAMES.trim().length > 0) {
-            return new Set(process.env.TURNSTILE_HOSTNAMES
-                .split(",")
-                .map((h) => h.trim().toLowerCase())
-                .filter(Boolean));
-        }
         const hostnames = new Set();
+        if (process.env.TURNSTILE_HOSTNAMES && process.env.TURNSTILE_HOSTNAMES.trim().length > 0) {
+            for (const raw of process.env.TURNSTILE_HOSTNAMES.split(",")) {
+                const normalized = raw.trim().toLowerCase().replace(/^\*\./, "");
+                if (!normalized)
+                    continue;
+                hostnames.add(normalized);
+                if (normalized.startsWith("www.") && normalized.length > 4) {
+                    hostnames.add(normalized.slice(4));
+                }
+            }
+        }
         const baseDomain = (0, workspace_host_1.getBaseDomain)().toLowerCase();
         if (baseDomain) {
             hostnames.add(baseDomain);
@@ -247,8 +252,11 @@ class TurnstileService {
                     ? new Set(options.expectedHostnames.map((h) => h.toLowerCase()))
                     : this.getExpectedHostnames();
                 const receivedHost = data.hostname.toLowerCase();
-                // Allow wildcard subdomains if base domain matches
-                const isMatched = expectedHostnames.has(receivedHost) ||
+                const cachedCustom = (0, workspace_host_1.getCachedCustomDomain)(receivedHost);
+                const isVerifiedCustomDomain = Boolean(cachedCustom && cachedCustom.status === "approved" && cachedCustom.dnsStatus === "verified");
+                // Allow wildcard subdomains if base domain matches, or active verified custom domain
+                const isMatched = isVerifiedCustomDomain ||
+                    expectedHostnames.has(receivedHost) ||
                     Array.from(expectedHostnames).some((expected) => receivedHost === expected || receivedHost.endsWith(`.${expected}`));
                 if (!isMatched) {
                     return {

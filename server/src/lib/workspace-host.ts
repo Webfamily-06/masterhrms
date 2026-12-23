@@ -287,7 +287,11 @@ export function resolveHostContext(hostHeader: string, baseDomainOverride?: stri
  *  3. Origin header — ONLY when (1)/(2) point at the API's own host
  *     (root/public, unknown, or a reserved label such as `api.{BASE_DOMAIN}`).
  */
-export function getEffectiveRequestHost(headers: Record<string, any>): string {
+export function getEffectiveRequestHost(headersOrReq: Record<string, any>): string {
+  const headers =
+    headersOrReq && typeof headersOrReq.headers === "object" && headersOrReq.headers !== null
+      ? headersOrReq.headers
+      : headersOrReq || {};
   const fwd = String(headers["x-forwarded-host"] || "").split(",")[0].trim();
   const host = fwd || String(headers.host || "");
   const ctx = resolveHostContext(host);

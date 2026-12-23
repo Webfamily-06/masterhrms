@@ -43,6 +43,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const jwt_1 = require("../lib/jwt");
+const auth_cookies_1 = require("../lib/auth-cookies");
 const zod_1 = require("zod");
 const password_worker_pool_1 = require("../lib/password-worker-pool");
 const crypto_1 = __importDefault(require("crypto"));
@@ -357,6 +358,7 @@ exports.superRouter.post("/impersonate/:tenantId", auth_1.requireAuth, auth_1.re
         catch (auditErr) {
             console.warn("[SuperImpersonate] Audit log warning:", auditErr?.message);
         }
+        (0, auth_cookies_1.setAuthCookies)(res, token, null, req);
         return res.json({
             success: true,
             message: `Entering ${tenant.name} workspace as impersonator`,
@@ -447,6 +449,7 @@ exports.superRouter.post("/leave-impersonation", auth_1.requireAuth, async (req,
         catch (auditErr) {
             console.warn("[SuperLeaveImpersonation] Audit log warning:", auditErr?.message);
         }
+        (0, auth_cookies_1.setAuthCookies)(res, token, null, req);
         return res.json({
             success: true,
             message: "Exited impersonation. Returned to Super Admin console.",

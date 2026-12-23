@@ -105,12 +105,13 @@ function Onboarding() {
   useEffect(() => {
     (async () => {
       try {
-        const token = localStorage.getItem("hrms_auth_token");
-        if (!token) { navigate({ to: "/auth" }); return; }
-
         const status = await api.get("/workspace/onboarding-status");
         if (status?.isOnboarded === true) {
-          const { roles } = extractRolesFromToken(token);
+          let roles: string[] = Array.isArray(status?.roles) ? status.roles : [];
+          if (!roles.length) {
+            const me = await api.get("/auth/me").catch(() => null);
+            roles = Array.isArray(me?.roles) ? me.roles : [];
+          }
           const target = resolveDefaultRoute(roles);
           navigate({ to: target as any });
           return;
@@ -142,7 +143,11 @@ function Onboarding() {
           if (status.email) setEmail(status.email);
           if (status.logoUrl) setLogoLight(status.logoUrl);
         }
-      } catch {
+      } catch (err: any) {
+        if (err?.status === 401) {
+          navigate({ to: "/auth" });
+          return;
+        }
         // Network error fail-open
       }
       setChecking(false);
@@ -281,8 +286,8 @@ function Onboarding() {
       qc.invalidateQueries({ queryKey: ["tenant-branding"] });
 
       toast.success("Workspace is live! Welcome to MasterHRMS");
-      const activeToken = localStorage.getItem("hrms_auth_token");
-      const { roles } = extractRolesFromToken(activeToken);
+      const me = await api.get("/auth/me").catch(() => null);
+      const roles: string[] = Array.isArray(me?.roles) ? me.roles : [];
       const target = resolveDefaultRoute(roles);
       navigate({ to: target as any });
     } catch (err: unknown) {

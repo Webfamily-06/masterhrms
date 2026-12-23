@@ -180,8 +180,15 @@ export function resolveWorkspaceChatRoute(
   subpath: "" | "/groups" | "/contacts" = "",
   token?: string | null
 ): string | null {
-  const effectiveToken = token || (typeof window !== "undefined" ? localStorage.getItem("hrms_auth_token") : null);
-  const { roles } = extractRolesFromToken(effectiveToken);
+  const effectiveToken = token || null;
+  let roles = extractRolesFromToken(effectiveToken).roles;
+  if (!roles.length && typeof window !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem("hrms_user_meta") || localStorage.getItem("hrms_user");
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed?.roles)) roles = parsed.roles;
+    } catch {}
+  }
   const normalized = roles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const isSuperAdmin = roles.includes("super_admin") || normalized.includes("superadmin");
   if (isSuperAdmin) {

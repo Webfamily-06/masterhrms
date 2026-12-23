@@ -361,22 +361,22 @@ app.use(background_tasks_1.backgroundTaskMiddleware);
 app.use(security_hardening_middleware_1.securityHeadersMiddleware);
 const cors_origin_1 = require("./lib/cors-origin");
 Object.defineProperty(exports, "isOriginAllowed", { enumerable: true, get: function () { return cors_origin_1.isOriginAllowed; } });
-app.use((0, cors_1.default)({
-    origin: (origin, callback) => {
-        // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
-        if (!origin)
-            return callback(null, true);
-        if ((0, cors_origin_1.isOriginAllowed)(origin)) {
-            return callback(null, true);
-        }
-        return callback(null, false);
-    },
-    credentials: true,
+app.use((0, cors_1.default)((req, callback) => {
+    const origin = req.headers.origin;
+    if (!origin) {
+        return callback(null, { origin: true, credentials: true });
+    }
+    const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+    if ((0, cors_origin_1.isOriginAllowed)(origin) || (0, cors_origin_1.isSameHostOrigin)(origin, reqHost)) {
+        return callback(null, { origin: true, credentials: true });
+    }
+    return callback(null, { origin: false, credentials: true });
 }));
 // Explicit 403 response for disallowed origin if origin header was sent and rejected
 app.use((req, res, next) => {
     const origin = req.headers.origin;
-    if (origin && !(0, cors_origin_1.isOriginAllowed)(origin)) {
+    const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+    if (origin && !(0, cors_origin_1.isOriginAllowed)(origin) && !(0, cors_origin_1.isSameHostOrigin)(origin, reqHost)) {
         return res.status(403).json({
             error: "CORS origin forbidden",
             code: "CORS_DISALLOWED",
@@ -614,6 +614,23 @@ app.get(["/api/health", "/health"], (_req, res) => {
         status: "healthy",
         timestamp: new Date().toISOString(),
         service: "Master HRMS API",
+    });
+});
+// GET /api/subdomain-check — Lightweight subdomain reachability probe.
+// Required directly on Express because Vercel rewrites /api/(.*) to service "server",
+// shadowing CMS/src/app/api/subdomain-check/route.ts in production.
+app.options(["/api/subdomain-check", "/subdomain-check"], (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(204).end();
+});
+app.get(["/api/subdomain-check", "/subdomain-check"], (req, res) => {
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json({
+        ok: true,
+        service: "masterhrms-api",
+        host,
+        baseDomain: (0, workspace_host_1.getBaseDomain)(),
     });
 });
 // Public Digital Employee ID QR verification endpoint (scanned from Apple Wallet, Google Wallet, or ID Badge)

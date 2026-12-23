@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, clearToken, getAuthToken } from "./api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError, clearToken, getAuthToken, hasActiveAuthSession } from "./api";
+
+export const SESSION_USER_QUERY_KEY = ["current-session-user"] as const;
 
 export type SessionUser = {
   id: string;
@@ -39,32 +41,46 @@ export type ProfileWithRoles = {
 };
 
 /**
- * Shared internal hook — fires ONE /auth/me request.
- * Both useSession() and useCurrentProfile() read from this same TanStack Query cache entry.
- * Eliminates the duplicate /auth/me call that previously happened on every page load.
+ * Shared internal hook — fires ONE /auth/me request (authenticating via HttpOnly cookie
+ * or in-memory Bearer token).
+ * Both useSession() and useCurrentProfile() read from the exact same TanStack Query slot
+ * (`SESSION_USER_QUERY_KEY`), which is also seeded by `useWorkspaceBootstrap()`.
  */
-function useSessionQuery() {
+function useSessionQuery(options?: { required?: boolean }) {
+  const queryClient = useQueryClient();
   const [token, setTokenState] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     return getAuthToken() || null;
   });
+  const [hasSession, setHasSession] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return hasActiveAuthSession();
+  });
 
-  // Keep token state in sync across browser tabs (e.g. login/logout in another tab)
+  // Keep session state in sync across logins, logouts, and browser tabs
   useEffect(() => {
-    const handleStorage = () => setTokenState(getAuthToken() || null);
-    window.addEventListener("storage", handleStorage);
-    window.addEventListener("auth-token-changed", handleStorage);
-    return () => {
-      window.removeEventListener("storage", handleStorage);
-      window.removeEventListener("auth-token-changed", handleStorage);
+    const syncAuth = () => {
+      const nextToken = getAuthToken() || null;
+      const nextActive = hasActiveAuthSession();
+      setTokenState(nextToken);
+      setHasSession(nextActive);
+      if (!nextActive && !options?.required) {
+        queryClient.removeQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      }
     };
-  }, []);
+    window.addEventListener("storage", syncAuth);
+    window.addEventListener("auth-token-changed", syncAuth);
+    return () => {
+      window.removeEventListener("storage", syncAuth);
+      window.removeEventListener("auth-token-changed", syncAuth);
+    };
+  }, [queryClient, options?.required]);
+
+  const shouldQuery = Boolean(options?.required || hasSession || token);
 
   const query = useQuery({
-    // Shared query key — any component calling useSession or useCurrentProfile
-    // gets data from the exact same cache slot. Zero duplicate network calls.
-    queryKey: ["current-session-user", token],
-    enabled: !!token,
+    queryKey: SESSION_USER_QUERY_KEY,
+    enabled: shouldQuery,
     retry: false,
     staleTime: 5 * 60 * 1000,  // Fresh for 5 min — no needless re-fetches on focus
     gcTime: 10 * 60 * 1000,    // Keep in memory 10 min after last subscriber unmounts
@@ -76,31 +92,34 @@ function useSessionQuery() {
         if (error instanceof ApiError && error.status === 401) {
           clearToken();
           setTokenState(null);
+          setHasSession(false);
         }
         throw error;
       }
     },
   });
 
-  return { token, setTokenState, query };
+  return { token, hasSession, setTokenState, query };
 }
 
 /**
  * useSession — provides user identity + auth loading state.
  * Reads from shared cache — does NOT trigger a second /auth/me call.
  */
-export function useSession() {
-  const { token, query } = useSessionQuery();
-  const { data: rawUser, isLoading } = query;
+export function useSession(options?: { required?: boolean }) {
+  const { token, query } = useSessionQuery(options);
+  const { data: rawUser, isLoading, isPending, fetchStatus } = query;
 
   const user: SessionUser | null = rawUser
     ? { id: rawUser.id, email: rawUser.email }
     : null;
 
+  const loading = isLoading || (Boolean(options?.required) && isPending && fetchStatus !== "idle");
+
   return {
-    session: token ? { access_token: token, user } : null,
+    session: rawUser ? { access_token: token || "cookie-session", user } : null,
     user,
-    loading: isLoading,
+    loading,
   };
 }
 
@@ -109,9 +128,12 @@ export function useSession() {
  * Derives data from the same shared cache entry as useSession().
  * Zero extra network requests — profile is computed via useMemo from cached raw user data.
  */
-export function useCurrentProfile(user?: SessionUser | null | undefined) {
-  const { query } = useSessionQuery();
-  const { data: rawUser, isLoading } = query;
+export function useCurrentProfile(
+  _user?: SessionUser | null | undefined,
+  options?: { required?: boolean }
+) {
+  const { query } = useSessionQuery(options);
+  const { data: rawUser, isLoading, isPending, fetchStatus } = query;
 
   const data = useMemo<ProfileWithRoles | null>(() => {
     if (!rawUser) return null;
@@ -146,7 +168,9 @@ export function useCurrentProfile(user?: SessionUser | null | undefined) {
     };
   }, [rawUser]);
 
-  return { data, isLoading, error: query.error, refetch: query.refetch };
+  const effectiveLoading = isLoading || (Boolean(options?.required) && isPending && fetchStatus !== "idle");
+
+  return { data, isLoading: effectiveLoading, error: query.error, refetch: query.refetch };
 }
 
 export function hasRole(profile: ProfileWithRoles | null | undefined, role: string) {

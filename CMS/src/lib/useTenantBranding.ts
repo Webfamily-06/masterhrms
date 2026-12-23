@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, hasActiveAuthSession } from "./api";
 import { useThemeMode, isDarkModeActive } from "./theme";
 
 export { useThemeMode, isDarkModeActive };
@@ -56,7 +56,7 @@ import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 export function useTenantBranding() {
   const { isDark } = useThemeMode();
   const ws = useWorkspaceSettings();
-  const hasAuthToken = typeof window !== "undefined" && !!localStorage.getItem("hrms_auth_token");
+  const hasAuthToken = typeof window !== "undefined" && hasActiveAuthSession();
   const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
   const currentHost = typeof window !== "undefined" ? window.location.host : "";
 
