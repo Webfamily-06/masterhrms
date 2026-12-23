@@ -1,0 +1,38 @@
+{
+  "voice": "en-US-AndrewNeural",
+  "totalDurationMs": 22788,
+  "beats": [
+    {
+      "id": "rl_1_hook",
+      "chapter": "01 \u00b7 Hook",
+      "headline": "HRMS in 60s",
+      "startMs": 80,
+      "endMs": 5408,
+      "durationMs": 5328
+    },
+    {
+      "id": "rl_2_setup",
+      "chapter": "02 \u00b7 Smart Setup",
+      "headline": "Profile & Locale",
+      "startMs": 5588,
+      "endMs": 11060,
+      "durationMs": 5472
+    },
+    {
+      "id": "rl_3_init",
+      "chapter": "03 \u00b7 Live Sync",
+      "headline": "100% Provisioned",
+      "startMs": 11240,
+      "endMs": 15872,
+      "durationMs": 4632
+    },
+    {
+      "id": "rl_4_tour",
+      "chapter": "04 \u00b7 App Tour",
+      "headline": "Guided Mobile Tour",
+      "startMs": 16052,
+      "endMs": 22508,
+      "durationMs": 6456
+    }
+  ]
+}

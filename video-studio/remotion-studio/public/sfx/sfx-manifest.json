@@ -1,0 +1,62 @@
+{
+  "click.wav": {
+    "file": "sfx/click.wav",
+    "attackMs": 2,
+    "durationSec": 0.065,
+    "sampleRate": 48000
+  },
+  "key-tick.wav": {
+    "file": "sfx/key-tick.wav",
+    "attackMs": 1,
+    "durationSec": 0.04,
+    "sampleRate": 48000
+  },
+  "whoosh-in.wav": {
+    "file": "sfx/whoosh-in.wav",
+    "attackMs": 176,
+    "durationSec": 0.32,
+    "sampleRate": 48000
+  },
+  "whoosh-out.wav": {
+    "file": "sfx/whoosh-out.wav",
+    "attackMs": 118,
+    "durationSec": 0.28,
+    "sampleRate": 48000
+  },
+  "transition.wav": {
+    "file": "sfx/transition.wav",
+    "attackMs": 182,
+    "durationSec": 0.38,
+    "sampleRate": 48000
+  },
+  "pop.wav": {
+    "file": "sfx/pop.wav",
+    "attackMs": 4,
+    "durationSec": 0.11,
+    "sampleRate": 48000
+  },
+  "chime.wav": {
+    "file": "sfx/chime.wav",
+    "attackMs": 12,
+    "durationSec": 1.1,
+    "sampleRate": 48000
+  },
+  "bass-hit.wav": {
+    "file": "sfx/bass-hit.wav",
+    "attackMs": 5,
+    "durationSec": 0.55,
+    "sampleRate": 48000
+  },
+  "riser.wav": {
+    "file": "sfx/riser.wav",
+    "attackMs": 790,
+    "durationSec": 0.85,
+    "sampleRate": 48000
+  },
+  "bgm-saas-bed.wav": {
+    "file": "sfx/bgm-saas-bed.wav",
+    "attackMs": 0,
+    "durationSec": 32,
+    "sampleRate": 48000
+  }
+}
