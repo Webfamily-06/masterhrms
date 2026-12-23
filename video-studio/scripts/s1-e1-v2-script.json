@@ -1,0 +1,86 @@
+{
+  "episodeId": "s1-e1-v2",
+  "seriesBadge": "MasterHRMS · Onboarding & App Tour",
+  "title": "Workspace Setup in Seconds",
+  "subtitle": "Zero spreadsheets. Zero friction. Built for modern teams.",
+  "reelHookTop": "Launch Your HRMS",
+  "reelHookAccent": "In 60 Seconds",
+  "outroCta": "Ready From Day One.",
+  "nextEpisodeLabel": "Explore MasterHRMS →",
+  "youtube": [
+    {
+      "id": "yt_1_hook",
+      "chapter": "Intro",
+      "headline": "Enterprise HR, Reimagined",
+      "leadPauseMs": 150,
+      "text": "Enterprise HR setup shouldn't take weeks. Watch MasterHRMS take your company live in seconds.",
+      "pauseAfterMs": 280
+    },
+    {
+      "id": "yt_2_personal",
+      "chapter": "Personal Profile",
+      "headline": "Instant Identity",
+      "text": "Sign in as workspace owner, set your leadership role, and see your live workspace card update instantly.",
+      "pauseAfterMs": 280
+    },
+    {
+      "id": "yt_3_company",
+      "chapter": "Company & Locale",
+      "headline": "Tailored to Your Region",
+      "text": "Configure your company identity, currency, timezone, date formats, and official working days with live workspace previews.",
+      "pauseAfterMs": 280
+    },
+    {
+      "id": "yt_4_init",
+      "chapter": "Live Provisioning",
+      "headline": "100% Automated",
+      "text": "MasterHRMS provisions your database, security roles, and active HR modules in real time — hitting one hundred percent automatically.",
+      "pauseAfterMs": 320
+    },
+    {
+      "id": "yt_5_tour",
+      "chapter": "Guided App Tour",
+      "headline": "Interactive Product Tour",
+      "text": "Launch the built-in Guided Tour straight from Welcome to spotlight your Dashboard, Dynamic Role Switcher, and Attendance workflows.",
+      "pauseAfterMs": 300
+    },
+    {
+      "id": "yt_6_finale",
+      "chapter": "Go Live",
+      "headline": "Ready From Day One",
+      "text": "One unified workspace for Tenant Admins, HR teams, and Employees. MasterHRMS — ready from day one.",
+      "pauseAfterMs": 450
+    }
+  ],
+  "reel": [
+    {
+      "id": "rl_1_hook",
+      "chapter": "01 · Hook",
+      "headline": "HRMS in 60s",
+      "leadPauseMs": 80,
+      "text": "Still taking weeks to launch HR software? Watch MasterHRMS go live on mobile in seconds.",
+      "pauseAfterMs": 180
+    },
+    {
+      "id": "rl_2_setup",
+      "chapter": "02 · Smart Setup",
+      "headline": "Profile & Locale",
+      "text": "Set your owner profile, company currency, timezone, and working days with real-time previews.",
+      "pauseAfterMs": 180
+    },
+    {
+      "id": "rl_3_init",
+      "chapter": "03 · Live Sync",
+      "headline": "100% Provisioned",
+      "text": "Roles, modules, and workspace security provision automatically — live.",
+      "pauseAfterMs": 180
+    },
+    {
+      "id": "rl_4_tour",
+      "chapter": "04 · App Tour",
+      "headline": "Guided Mobile Tour",
+      "text": "Tap Start Guided Tour to explore your entire dashboard right from your phone. MasterHRMS — built for modern teams.",
+      "pauseAfterMs": 280
+    }
+  ]
+}

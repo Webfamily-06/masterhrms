@@ -1,0 +1,86 @@
+{
+  "episodeId": "s1-e1-onboarding",
+  "seriesBadge": "Series 01 · Onboarding & App Tour",
+  "title": "Workspace Onboarding & Guided Tour",
+  "subtitle": "From first login to live workspace initialization and interactive product tour",
+  "reelHookTop": "New Onboarding +",
+  "reelHookAccent": "Live App Tour",
+  "outroCta": "Your Workspace & Tour Are Live!",
+  "nextEpisodeLabel": "Next Up: Tenant Admin & HR Setup →",
+  "youtube": [
+    {
+      "id": "b1_login",
+      "chapter": "Tenant Sign In",
+      "headline": "Secure Owner Login",
+      "leadPauseMs": 200,
+      "text": "Welcome to MasterHRMS. Let's walk through the brand-new standalone workspace onboarding and interactive app tour. Sign in with your workspace owner credentials, which stay cleanly protected, and MasterHRMS takes you directly into onboarding.",
+      "pauseAfterMs": 400
+    },
+    {
+      "id": "b2_personal",
+      "chapter": "Personal Profile",
+      "headline": "Administrator Identity",
+      "text": "First, complete your administrator profile. Enter your name, contact number, and choose your leadership title while watching your live workspace badge update in real time on the right.",
+      "pauseAfterMs": 450
+    },
+    {
+      "id": "b3_company",
+      "chapter": "Company Profile",
+      "headline": "Locale, Schedule & Identity",
+      "text": "Next, configure your company profile. Upload light and dark logos, set your default currency, timezone, date and time format, toggle your official working days, and enter your registered business address.",
+      "pauseAfterMs": 450
+    },
+    {
+      "id": "b4_init",
+      "chapter": "Live Provisioning",
+      "headline": "Real-Time Initialization",
+      "text": "Once saved, MasterHRMS provisions your workspace live — verifying your admin account, configuring role-based access policies, and activating your modules step by step until everything hits one hundred percent.",
+      "pauseAfterMs": 450
+    },
+    {
+      "id": "b5_welcome",
+      "chapter": "Welcome Launchpad",
+      "headline": "Ready to Explore",
+      "text": "On the Welcome screen, review your provisioned company card and click Start Guided Tour to explore your live workspace right away.",
+      "pauseAfterMs": 450
+    },
+    {
+      "id": "b6_tour",
+      "chapter": "Guided App Tour",
+      "headline": "Interactive Product Tour",
+      "text": "The built-in Guided Product Tour spotlights every core module — from your Dashboard Overview and Dynamic Role Switcher to Employees, Attendance, Leave, Payroll, Recruitment, Analytics, and Organization Settings. Finish the tour and your Tenant Command Center is ready for daily operations.",
+      "pauseAfterMs": 600
+    }
+  ],
+  "reel": [
+    {
+      "id": "r1_hook",
+      "chapter": "01 · Sign In",
+      "headline": "Zero-Friction Setup",
+      "leadPauseMs": 100,
+      "text": "Launch an enterprise HRMS with a built-in interactive product tour in under a minute.",
+      "pauseAfterMs": 200
+    },
+    {
+      "id": "r2_profiles",
+      "chapter": "02 · Profiles & Locale",
+      "headline": "Live Preview Setup",
+      "text": "Sign in as workspace owner, set up your administrator profile, then configure company branding, currency, time format, and working days with a live preview card.",
+      "pauseAfterMs": 220
+    },
+    {
+      "id": "r3_init",
+      "chapter": "03 · Live Provisioning",
+      "headline": "Auto-Provisioned",
+      "text": "MasterHRMS provisions your database, roles, and active modules in real time with live progress tracking.",
+      "pauseAfterMs": 220
+    },
+    {
+      "id": "r4_tour",
+      "chapter": "04 · Guided App Tour",
+      "headline": "Interactive Spotlight Tour",
+      "text": "Hit Start Guided Tour on the Welcome screen to spotlight every HR, Attendance, Payroll, and Settings module inside your live dashboard!",
+      "pauseAfterMs": 320
+    }
+  ]
+}
