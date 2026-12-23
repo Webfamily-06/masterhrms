@@ -192,8 +192,8 @@ export default function TenantUserInvitesTab() {
           </div>
           <div className="flex items-center justify-between gap-2 pt-2">
             <Button asChild variant="outline" size="sm" className="text-xs">
-              <Link href="/tenant/onboarding">
-                Bulk CSV Import <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+              <Link href="/hr/employees">
+                Employee Directory <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
               </Link>
             </Button>
             <Button

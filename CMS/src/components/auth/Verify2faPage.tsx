@@ -80,10 +80,33 @@ function Verify2faContent() {
     const verifiedRoles = res.roles || res.user?.roles || extractRolesFromToken(res.token).roles;
     const isSuperAdmin = verifiedRoles.includes('super_admin');
     const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
+    const normalizedVerified = verifiedRoles.map((r: string) => String(r).toLowerCase().replace(/[-_ ]/g, ''));
+    const isTenantAdminRole = normalizedVerified.some((r: string) =>
+      ['tenantadmin', 'workspaceadmin', 'organizationadmin', 'admin', 'owner'].includes(r)
+    );
+    const apiDefaultDashboard =
+      typeof res.defaultDashboardRoute === 'string' && isSafeRelativeUrl(res.defaultDashboardRoute)
+        ? res.defaultDashboardRoute
+        : null;
+    const hasExplicitSafeRedirect =
+      Boolean(
+        redirect &&
+          isSafeRelativeUrl(redirect) &&
+          redirect !== '/' &&
+          !redirect.startsWith('/login') &&
+          !redirect.startsWith('/auth')
+      );
     const targetRoute =
-      !isSuperAdmin && res.requiresOnboarding
-        ? '/onboarding'
-        : resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
+      !isSuperAdmin && isTenantAdminRole && res.requiresOnboarding
+        ? (typeof res.onboardingRoute === 'string' && res.onboardingRoute.startsWith('/onboarding')
+            ? res.onboardingRoute
+            : '/onboarding')
+        : !hasExplicitSafeRedirect && apiDefaultDashboard
+          ? apiDefaultDashboard
+          : resolveDefaultRoute(verifiedRoles, redirect, {
+              isImpersonating,
+              workspaceRoleName: res.workspaceRole?.name || res.user?.workspaceRole?.name || null,
+            });
 
     if (!isSuperAdmin && typeof window !== 'undefined') {
       const targetOrigin = resolveTenantSubdomainOrigin({

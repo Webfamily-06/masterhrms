@@ -53,6 +53,8 @@ const core_modules_1 = require("../lib/core-modules");
 const permission_matcher_1 = require("../lib/permission-matcher");
 const partner_portal_auth_service_1 = require("../services/partner-portal-auth.service");
 const core_modules_service_1 = require("../services/core-modules.service");
+const workspace_role_modes_service_1 = require("../services/workspace-role-modes.service");
+const tenant_onboarding_service_1 = require("../services/tenant-onboarding.service");
 const express_1 = require("express");
 const crypto_1 = __importDefault(require("crypto"));
 const fs_1 = __importDefault(require("fs"));
@@ -840,7 +842,7 @@ const loginHandler = async (req, res) => {
                     }
                 }
             }
-            const canCompleteOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+            const canCompleteOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "organization_admin", "admin", "owner"].includes(String(r).toLowerCase()));
             const requiresOnboarding = Boolean(!isSuperAdminUser && tenantRecord && !tenantRecord.isOnboarded && canCompleteOnboarding);
             const matchingEmployee = user.employees?.find((e) => e.tenantId === effectiveTenantId) || user.employees?.[0];
             const matchingAssignment = user.workspaceRoleAssignments?.find((a) => a.tenantId === effectiveTenantId) || user.workspaceRoleAssignments?.[0];
@@ -864,8 +866,45 @@ const loginHandler = async (req, res) => {
                 position: matchingEmployee?.position || resolvedDesignation,
                 department: matchingEmployee?.department?.name || null,
             };
-            // Ensure fresh /auth/me payload after login/unlock
+            // Ensure fresh /auth/me payload after login/unlock & resolve authoritative Role-API dashboard/modes
             (0, auth_me_cache_1.invalidateAuthMeCache)(user.id, userTenantId || undefined);
+            let loginRoleNav = {};
+            if (typeof prisma?.tenantSubscription?.findFirst === "function") {
+                try {
+                    const syntheticReq = {
+                        ...req,
+                        user: {
+                            userId: user.id,
+                            email: user.email,
+                            tenantId: effectiveTenantId || undefined,
+                            roles,
+                            isImpersonating: false,
+                            pqcVerified: Boolean(req.pqcTransport?.verified),
+                            pqcAlg: pqc_crypto_1.PQC_SIG_ALGORITHM,
+                            pqcKid: pqcProof.keyId,
+                        },
+                        tenantId: effectiveTenantId || undefined,
+                    };
+                    const resolvedMe = await resolveAuthMePayload(syntheticReq, { bypassCache: true });
+                    if (resolvedMe?.payload) {
+                        loginRoleNav = {
+                            defaultDashboardRoute: resolvedMe.payload.defaultDashboardRoute,
+                            workspaceModes: resolvedMe.payload.workspaceModes,
+                            workspaceRole: resolvedMe.payload.workspaceRole,
+                            requiresOnboarding: resolvedMe.payload.requiresOnboarding,
+                            onboardingStatus: resolvedMe.payload.onboardingStatus,
+                            onboardingRoute: resolvedMe.payload.onboardingRoute,
+                            tourStatus: resolvedMe.payload.tourStatus,
+                        };
+                    }
+                }
+                catch {
+                    // Non-fatal fallback for lightweight mocked test environments
+                }
+            }
+            const effectiveRequiresOnboarding = typeof loginRoleNav.requiresOnboarding === "boolean"
+                ? loginRoleNav.requiresOnboarding
+                : requiresOnboarding;
             return res.json({
                 success: true,
                 token,
@@ -886,12 +925,19 @@ const loginHandler = async (req, res) => {
                     profile: enhancedProfile,
                     designation: resolvedDesignation,
                     roles,
+                    workspaceRole: loginRoleNav.workspaceRole ?? matchingAssignment?.role ?? null,
                 },
                 roles,
+                workspaceRole: loginRoleNav.workspaceRole ?? matchingAssignment?.role ?? null,
+                defaultDashboardRoute: loginRoleNav.defaultDashboardRoute,
+                workspaceModes: loginRoleNav.workspaceModes,
                 tenantSlug,
                 workspaceUrl,
                 isOnboarded: tenantRecord?.isOnboarded ?? true,
-                requiresOnboarding,
+                requiresOnboarding: effectiveRequiresOnboarding,
+                onboardingStatus: loginRoleNav.onboardingStatus || (effectiveRequiresOnboarding ? "PASSWORD_CONFIGURED" : "COMPLETED"),
+                onboardingRoute: loginRoleNav.onboardingRoute || (effectiveRequiresOnboarding ? "/onboarding/personal-profile" : "/tenant/dashboard"),
+                tourStatus: loginRoleNav.tourStatus || "not_started",
                 message: req._authFlowMode === "unlock" ? "Session unlocked successfully!" : "Signed in successfully!",
             });
         }
@@ -1547,9 +1593,46 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
                 }
             }
         }
-        const canCompleteOnboarding2fa = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+        const canCompleteOnboarding2fa = roles.some((r) => ["tenant_admin", "workspace_admin", "organization_admin", "admin", "owner"].includes(String(r).toLowerCase()));
         const requiresOnboarding2fa = Boolean(!isSuperAdminUser && tenantRecord2fa && !tenantRecord2fa.isOnboarded && canCompleteOnboarding2fa);
         (0, auth_me_cache_1.invalidateAuthMeCache)(user.id, effectiveTenantId || undefined);
+        let loginRoleNav2fa = {};
+        if (typeof prisma?.tenantSubscription?.findFirst === "function") {
+            try {
+                const syntheticReq2fa = {
+                    ...req,
+                    user: {
+                        userId: user.id,
+                        email: user.email,
+                        tenantId: effectiveTenantId || undefined,
+                        roles,
+                        isImpersonating: false,
+                        pqcVerified: Boolean(req.pqcTransport?.verified),
+                        pqcAlg: pqc_crypto_1.PQC_SIG_ALGORITHM,
+                        pqcKid: pqcProof.keyId,
+                    },
+                    tenantId: effectiveTenantId || undefined,
+                };
+                const resolvedMe2fa = await resolveAuthMePayload(syntheticReq2fa, { bypassCache: true });
+                if (resolvedMe2fa?.payload) {
+                    loginRoleNav2fa = {
+                        defaultDashboardRoute: resolvedMe2fa.payload.defaultDashboardRoute,
+                        workspaceModes: resolvedMe2fa.payload.workspaceModes,
+                        workspaceRole: resolvedMe2fa.payload.workspaceRole,
+                        requiresOnboarding: resolvedMe2fa.payload.requiresOnboarding,
+                        onboardingStatus: resolvedMe2fa.payload.onboardingStatus,
+                        onboardingRoute: resolvedMe2fa.payload.onboardingRoute,
+                        tourStatus: resolvedMe2fa.payload.tourStatus,
+                    };
+                }
+            }
+            catch {
+                // Non-fatal fallback
+            }
+        }
+        const effectiveRequiresOnboarding2fa = typeof loginRoleNav2fa.requiresOnboarding === "boolean"
+            ? loginRoleNav2fa.requiresOnboarding
+            : requiresOnboarding2fa;
         return res.json({
             success: true,
             user: {
@@ -1557,9 +1640,16 @@ exports.authRouter.post("/2fa/verify-login", ...security_hardening_middleware_1.
                 email: user.email,
                 profile: user.profile,
                 roles,
+                workspaceRole: loginRoleNav2fa.workspaceRole ?? null,
                 twoFactorEnabled: true,
             },
             roles,
+            workspaceRole: loginRoleNav2fa.workspaceRole ?? null,
+            defaultDashboardRoute: loginRoleNav2fa.defaultDashboardRoute,
+            workspaceModes: loginRoleNav2fa.workspaceModes,
+            onboardingStatus: loginRoleNav2fa.onboardingStatus || (effectiveRequiresOnboarding2fa ? "PASSWORD_CONFIGURED" : "COMPLETED"),
+            onboardingRoute: loginRoleNav2fa.onboardingRoute || (effectiveRequiresOnboarding2fa ? "/onboarding/personal-profile" : "/tenant/dashboard"),
+            tourStatus: loginRoleNav2fa.tourStatus || "not_started",
             token,
             pqcProof,
             authSecurity: {
@@ -2490,6 +2580,56 @@ async function resolveAuthMePayload(req, options) {
         req._resolvedPermissionScopes = permissionScopes;
     }
     const matchingEmployee = user.employees?.find((e) => e.tenantId === tenantId) || user.employees?.[0];
+    let directReportsCount = 0;
+    let hasManagerDelegation = false;
+    if (tenantId && matchingEmployee?.id && !isSuper) {
+        const today = new Date();
+        const [drCount, delCount] = await Promise.all([
+            db.employee
+                ?.count?.({
+                where: {
+                    tenantId,
+                    managerId: matchingEmployee.id,
+                    status: { not: "terminated" },
+                },
+            })
+                .catch(() => 0) ?? Promise.resolve(0),
+            db.approvalDelegation
+                ?.count?.({
+                where: {
+                    tenantId,
+                    delegateId: matchingEmployee.id,
+                    status: "ACTIVE",
+                    startDate: { lte: today },
+                    endDate: { gte: today },
+                },
+            })
+                .catch(() => 0) ?? Promise.resolve(0),
+        ]);
+        directReportsCount = Number(drCount || 0);
+        hasManagerDelegation = Number(delCount || 0) > 0;
+    }
+    const hasDirectReports = directReportsCount > 0;
+    const isAlumniMode = Boolean(!isSuper &&
+        !isImpersonating &&
+        matchingEmployee &&
+        ["terminated", "exited", "alumni", "relieved", "resigned"].includes(String(matchingEmployee.status || "").toLowerCase()));
+    const roleDashboardCtx = (0, workspace_role_modes_service_1.resolveUserRoleDashboardContext)({
+        tenantId: tenantId || null,
+        roles,
+        workspaceRole,
+        permissions,
+        deniedPermissions: req._resolvedDeniedPermissions || [],
+        allowedDashboards,
+        enabledModules,
+        coreModules,
+        isSuperAdmin: isSuper,
+        isImpersonating,
+        isAlumniMode,
+        hasDirectReports,
+        directReportsCount,
+        hasManagerDelegation,
+    });
     const resolvedDesignation = matchingEmployee?.designation?.name ||
         matchingEmployee?.position ||
         workspaceRole?.name ||
@@ -2501,6 +2641,27 @@ async function resolveAuthMePayload(req, options) {
                     ? "Team Manager"
                     : "Employee");
     const effectiveTenant = impersonatedTenantRecord || user.profile?.tenant || null;
+    const isTenantAdminForOnboarding = Boolean(roles.some((r) => ["tenant_admin", "workspace_admin", "organization_admin", "company_admin", "admin", "owner"].includes(String(r).toLowerCase())) ||
+        ["workspaceadmin", "tenantadmin", "organizationadmin", "companyadmin", "owner"].includes(String(workspaceRole?.name || "")
+            .toLowerCase()
+            .replace(/[-_ ]/g, "")));
+    const onboardingGate = await (0, tenant_onboarding_service_1.resolveOnboardingGateForUser)({
+        tenantId: tenantId || null,
+        isSuperAdmin: isSuper,
+        isImpersonating,
+        isTenantAdmin: isTenantAdminForOnboarding,
+        tenantIsOnboarded: typeof effectiveTenant?.isOnboarded === "boolean"
+            ? effectiveTenant.isOnboarded
+            : undefined,
+        tenantCreatedAt: effectiveTenant?.createdAt ?? null,
+        tenantName: effectiveTenant?.name ?? undefined,
+    }).catch(() => ({
+        requiresOnboarding: false,
+        onboardingStatus: "COMPLETED",
+        onboardingRoute: "/tenant/dashboard",
+        tourStatus: "completed",
+        tourCurrentStep: 0,
+    }));
     const enhancedProfile = {
         ...user.profile,
         tenantId: tenantId || user.profile?.tenantId || null,
@@ -2527,6 +2688,19 @@ async function resolveAuthMePayload(req, options) {
         coreModules,
         activeAddons,
         allowedDashboards,
+        defaultDashboardRoute: roleDashboardCtx.defaultDashboardRoute,
+        workspaceModes: roleDashboardCtx.workspaceModes,
+        primaryModeId: roleDashboardCtx.primaryModeId,
+        canSwitchModes: roleDashboardCtx.canSwitchModes,
+        requiresOnboarding: onboardingGate.requiresOnboarding,
+        onboardingStatus: onboardingGate.onboardingStatus,
+        onboardingRoute: onboardingGate.onboardingRoute,
+        tourStatus: onboardingGate.tourStatus,
+        tourCurrentStep: onboardingGate.tourCurrentStep,
+        hasDirectReports,
+        directReportsCount,
+        hasManagerDelegation,
+        isAlumniMode,
         twoFactorEnabled: user.twoFactorEnabled,
         authSecurity: {
             protocol: pqc_crypto_1.PQC_PROTOCOL_VERSION,
@@ -3628,13 +3802,28 @@ async function handleOAuthCallback(req, res) {
             sessionId: sessionResult?.sessionId,
         });
         const tenantSlug = !isSuperUser ? user.profile?.tenant?.slug || undefined : undefined;
-        const canCompleteOAuthOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "admin", "owner", "hr_admin"].includes(String(r).toLowerCase()));
+        const canCompleteOAuthOnboarding = roles.some((r) => ["tenant_admin", "workspace_admin", "organization_admin", "admin", "owner"].includes(String(r).toLowerCase()));
         const requiresOAuthOnboarding = Boolean(!isSuperUser &&
             user.profile?.tenant &&
             !user.profile.tenant.isOnboarded &&
             canCompleteOAuthOnboarding);
-        const oauthRedirectTarget = requiresOAuthOnboarding
-            ? "/onboarding"
+        const oauthOnboardingGate = await (0, tenant_onboarding_service_1.resolveOnboardingGateForUser)({
+            tenantId: userTenantId || null,
+            isSuperAdmin: isSuperUser,
+            isImpersonating: false,
+            isTenantAdmin: canCompleteOAuthOnboarding,
+            tenantIsOnboarded: user.profile?.tenant?.isOnboarded,
+            tenantCreatedAt: user.profile?.tenant?.createdAt,
+            tenantName: user.profile?.tenant?.name,
+        }).catch(() => ({
+            requiresOnboarding: requiresOAuthOnboarding,
+            onboardingStatus: requiresOAuthOnboarding ? "PASSWORD_CONFIGURED" : "COMPLETED",
+            onboardingRoute: requiresOAuthOnboarding ? "/onboarding/personal-profile" : "/tenant/dashboard",
+            tourStatus: "not_started",
+            tourCurrentStep: 0,
+        }));
+        const oauthRedirectTarget = oauthOnboardingGate.requiresOnboarding
+            ? oauthOnboardingGate.onboardingRoute || "/onboarding/personal-profile"
             : sanitizeHandoffRedirect(signedState?.redirect) || undefined;
         (0, auth_cookies_1.setAuthCookies)(res, token, sessionResult?.refreshToken || null, req);
         const handoff = await persistHandoffCodeRecord({

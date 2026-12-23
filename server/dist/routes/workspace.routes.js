@@ -102,6 +102,37 @@ exports.workspaceRouter.get("/system-settings/public", auth_1.requireAuth, async
 });
 // All workspace routes require valid authentication and resolved tenant context
 exports.workspaceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
+// GET /api/workspace/role-dashboard - Authoritative Role-API resolved dashboard route & switchable workspace modes
+exports.workspaceRouter.get("/role-dashboard", async (req, res) => {
+    try {
+        const { resolveAuthMePayload } = await Promise.resolve().then(() => __importStar(require("./auth.routes")));
+        const fresh = req.query.fresh === "1" || req.query.fresh === "true";
+        const resolved = await resolveAuthMePayload(req, { bypassCache: fresh });
+        if (!resolved?.payload) {
+            return res.status(404).json({ error: "User workspace context not found" });
+        }
+        const p = resolved.payload;
+        return res.json({
+            success: true,
+            resolvedBy: "role_api",
+            tenantId: p.tenantId,
+            workspaceRole: p.workspaceRole,
+            roles: p.roles,
+            allowedDashboards: p.allowedDashboards,
+            defaultDashboardRoute: p.defaultDashboardRoute,
+            primaryModeId: p.primaryModeId,
+            canSwitchModes: p.canSwitchModes,
+            workspaceModes: p.workspaceModes || [],
+            hasDirectReports: Boolean(p.hasDirectReports),
+            directReportsCount: Number(p.directReportsCount || 0),
+            hasManagerDelegation: Boolean(p.hasManagerDelegation),
+            permissionVersion: p.permissionVersion ?? 1,
+        });
+    }
+    catch (error) {
+        return res.status(500).json({ error: error.message || "Failed to resolve role dashboard context" });
+    }
+});
 exports.workspaceRouter.get("/subscription", async (req, res) => {
     try {
         const tenantId = req.user.tenantId;
@@ -139,8 +170,8 @@ exports.workspaceRouter.get("/onboarding-status", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         if (!tenantId)
-            return res.json({ isOnboarded: false, hasTenant: false });
-        const [tenant, companyProfile] = await Promise.all([
+            return res.json({ isOnboarded: false, hasTenant: false, canOnboard: false });
+        const [tenant, companyProfile, brandPage, completedMeta, isTenantAdmin] = await Promise.all([
             prisma_1.prisma.tenant.findUnique({
                 where: { id: tenantId },
                 select: {
@@ -155,6 +186,7 @@ exports.workspaceRouter.get("/onboarding-status", async (req, res) => {
                     industry: true,
                     companySize: true,
                     logoUrl: true,
+                    createdAt: true,
                 },
             }),
             prisma_1.prisma.companyProfile.findUnique({
@@ -169,13 +201,40 @@ exports.workspaceRouter.get("/onboarding-status", async (req, res) => {
                     registeredCountry: true,
                 },
             }),
+            prisma_1.prisma.cmsPage.findUnique({
+                where: { slug: `tenant-${tenantId}-settings` },
+                select: { content: true },
+            }).catch(() => null),
+            prisma_1.prisma.setting.findFirst({
+                where: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: "workspace_onboarding",
+                    key: "completed_meta",
+                },
+                select: { valueJson: true, updatedAt: true },
+            }).catch(() => null),
+            checkIsWorkspaceAdmin(req, tenantId),
         ]);
         if (!tenant)
-            return res.json({ isOnboarded: false, hasTenant: false });
+            return res.json({ isOnboarded: false, hasTenant: false, canOnboard: false });
+        const brandContent = brandPage?.content && typeof brandPage.content === "object" && !Array.isArray(brandPage.content)
+            ? brandPage.content
+            : {};
+        const metaJson = completedMeta?.valueJson && typeof completedMeta.valueJson === "object" && !Array.isArray(completedMeta.valueJson)
+            ? completedMeta.valueJson
+            : {};
+        const completedAt = tenant.isOnboarded
+            ? (metaJson.completedAt || completedMeta?.updatedAt?.toISOString() || tenant.createdAt?.toISOString() || null)
+            : null;
         return res.json({
-            isOnboarded: tenant.isOnboarded,
+            isOnboarded: Boolean(tenant.isOnboarded),
             hasTenant: true,
+            canOnboard: isTenantAdmin,
+            completedAt,
+            workspaceUrl: (0, workspace_host_1.getWorkspaceUrl)(tenant.slug),
             tenantName: tenant.name,
+            legalName: companyProfile?.legalName || tenant.name,
             slug: tenant.slug,
             phone: companyProfile?.phone || tenant.phone || "",
             address: companyProfile?.registeredAddress || tenant.address || "",
@@ -187,7 +246,10 @@ exports.workspaceRouter.get("/onboarding-status", async (req, res) => {
             industry: tenant.industry || "information_technology_it",
             companySize: tenant.companySize || "10-50",
             email: companyProfile?.email || req.user?.email || "",
-            logoUrl: tenant.logoUrl || "",
+            logoUrl: tenant.logoUrl || brandContent.logoUrl || "",
+            logoLight: brandContent.logoLight || tenant.logoUrl || "",
+            logoDark: brandContent.logoDark || "",
+            favicon: brandContent.favicon || "",
         });
     }
     catch (error) {
@@ -313,10 +375,55 @@ exports.workspaceRouter.post("/onboarding", requireWorkspaceAdminGuard, async (r
                 },
             });
         }
+        const completedAt = new Date().toISOString();
+        try {
+            await prisma_1.prisma.setting.upsert({
+                where: {
+                    scope_scopeId_key: {
+                        scope: "TENANT",
+                        scopeId: tenantId,
+                        key: "completed_meta",
+                    },
+                },
+                create: {
+                    scope: "TENANT",
+                    scopeId: tenantId,
+                    group: "workspace_onboarding",
+                    key: "completed_meta",
+                    valueJson: {
+                        completedAt,
+                        completedBy: req.user?.userId || null,
+                        completedByEmail: req.user?.email || null,
+                    },
+                    valueType: "json",
+                    updatedBy: req.user?.userId || null,
+                },
+                update: {
+                    group: "workspace_onboarding",
+                    valueJson: {
+                        completedAt,
+                        completedBy: req.user?.userId || null,
+                        completedByEmail: req.user?.email || null,
+                    },
+                    updatedBy: req.user?.userId || null,
+                },
+            });
+        }
+        catch (metaErr) {
+            console.warn("[WorkspaceOnboarding] Completed meta save warning:", metaErr?.message);
+        }
+        (0, auth_1.invalidateAuthCache)(req.user?.userId, tenantId);
+        (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
+        const updatedTenant = await prisma_1.prisma.tenant.findUnique({
+            where: { id: tenantId },
+            select: { slug: true },
+        }).catch(() => null);
         return res.json({
             success: true,
             message: "Workspace onboarding successfully completed!",
             isOnboarded: true,
+            completedAt,
+            workspaceUrl: updatedTenant?.slug ? (0, workspace_host_1.getWorkspaceUrl)(updatedTenant.slug) : undefined,
         });
     }
     catch (error) {

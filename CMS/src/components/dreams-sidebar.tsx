@@ -1,6 +1,7 @@
 import { Link, useNavigate, useRouterState } from "@/lib/router-compat";
 import React, { useState, useEffect, useRef, Fragment, useMemo } from "react";
-import { useWorkspaceProfileMode } from "@/lib/profile-mode";
+import { useWorkspaceProfileMode, type WorkspaceRoleOption } from "@/lib/profile-mode";
+import { WorkspaceRoleSwitcher } from "@/components/navigation/WorkspaceRoleSwitcher";
 import type { ProfileWithRoles } from "@/lib/session";
 import { isModuleAllowed, hasMappedManagementAccess, hasPermission, isPlatformOnlyRoute } from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
@@ -616,39 +617,50 @@ export function DreamsSidebar({
     !hasManagementAccess &&
     !isClientOnly;
   const isTenantAddonHrPath = isTenantAddonHrRoute(currentPath);
-  const isHrRoute =
-    (currentPath === "/hr" || currentPath.startsWith("/hr/")) &&
-    !(isTenantAdmin || isSuperAdmin) &&
-    !(isTenantAddonHrPath && (isTenantAdmin || isSuperAdmin));
-  const isTenantRoute = currentPath === "/tenant" || currentPath.startsWith("/tenant/");
-  const isEmployeeRoute = currentPath === "/me" || currentPath.startsWith("/me/");
-  const canSwitchProfileMode =
-    !isClientOnly &&
-    !isVendorOnly &&
-    !(isSuperAdmin && !profile?.tenant_id) &&
-    (isHrAdmin || isTenantAdmin || isRecruiter || isPayrollRole);
-  const { profileMode, setProfileMode } = useWorkspaceProfileMode(currentPath, canSwitchProfileMode, "hr");
+  const {
+    profileMode,
+    setProfileMode,
+    availableModes,
+    activeRoleOption,
+    canSwitchMode: canSwitchProfileMode,
+  } = useWorkspaceProfileMode(currentPath, profile, {
+    isSuperImpersonating: Boolean(profile?.isImpersonating),
+  });
+
+  const activeSidebarProfile = activeRoleOption?.sidebarProfile;
+
   const isEmployeeOnly =
     !isClientOnly &&
     !isVendorOnly &&
-    (isEmployeeRoute ||
-      (canSwitchProfileMode && profileMode === "employee" && !isHrRoute && !isTenantRoute) ||
-      ((normalizedRoles.includes("employee") || isManager) &&
+    !(isSuperAdmin && !profile?.tenant_id) &&
+    (activeSidebarProfile === "employee" ||
+      profileMode === "employee" ||
+      (!canSwitchProfileMode &&
+        !activeSidebarProfile &&
+        (normalizedRoles.includes("employee") || isManager) &&
         !isTenantAdmin &&
         !isHrAdmin &&
         !isSuperAdmin &&
-        !hasManagementAccess &&
-        !isHrRoute &&
-        !isTenantRoute));
-  // Render the dedicated HR sidebar ONLY for HR / Recruiter / Payroll roles (or explicit /hr/* pages for non-admins).
-  // Retail/ERP roles (Cashier, Store Manager, Sales/Finance/Inventory Manager) use the permission-filtered workspace menu.
+        !hasManagementAccess));
+
+  const isManagerView =
+    !isClientOnly &&
+    !isVendorOnly &&
+    !(isSuperAdmin && !profile?.tenant_id) &&
+    (activeSidebarProfile === "manager" || profileMode === "manager");
+
+  // Dedicated HR sidebar renders for Role-API "hr" sidebar profile (HR / Payroll / Recruiter modes)
   const isHrView =
     !isClientOnly &&
     !isVendorOnly &&
-    !isEmployeeRoute &&
     !isEmployeeOnly &&
+    !isManagerView &&
     !(isTenantAdmin || isSuperAdmin) &&
-    (isHrRoute || (!isTenantRoute && (isHrAdmin || isRecruiter || isPayrollRole) && !isEmployeeOnly));
+    (activeSidebarProfile === "hr" ||
+      profileMode === "hr" ||
+      profileMode === "payroll" ||
+      profileMode === "recruiter" ||
+      ((currentPath === "/hr" || currentPath.startsWith("/hr/")) && !isTenantAddonHrPath));
 
   const currentTenantSlug =
     profile?.tenant?.slug ||
@@ -1128,24 +1140,81 @@ export function DreamsSidebar({
     isEntitled,
   ]);
 
+  const modeScopedTenantSections = useMemo(() => {
+    // Full Tenant Admin or API-authorized wildcard mode sees all permission-authorized sections
+    const apiSectionKeys = activeRoleOption?.allowedSectionKeys;
+    if (
+      profileMode === "tenant" ||
+      profileMode === "custom" ||
+      isTenantAdmin ||
+      isSuperAdmin ||
+      (Array.isArray(apiSectionKeys) && apiSectionKeys.includes("*"))
+    ) {
+      return visibleTenantSections;
+    }
+
+    const MODE_ALLOWED_SECTIONS: Partial<Record<string, Set<string>>> = {
+      pos: new Set(["dashboard", "procurement_inventory", "sales_crm", "reports_analytics"]),
+      procurement: new Set(["dashboard", "procurement_inventory", "reports_analytics"]),
+      crm: new Set(["dashboard", "sales_crm", "communication_collaboration", "reports_analytics"]),
+      finance: new Set(["dashboard", "finance_accounting", "sales_crm", "reports_analytics"]),
+      projects: new Set(["dashboard", "work_management", "communication_collaboration", "reports_analytics"]),
+      support: new Set(["dashboard", "customer_support", "communication_collaboration"]),
+      analytics: new Set(["dashboard", "reports_analytics"]),
+    };
+
+    const allowedSectionKeys =
+      Array.isArray(apiSectionKeys) && apiSectionKeys.length > 0
+        ? new Set(apiSectionKeys)
+        : MODE_ALLOWED_SECTIONS[profileMode];
+    if (!allowedSectionKeys) {
+      return visibleTenantSections;
+    }
+
+    return visibleTenantSections
+      .filter((section) => allowedSectionKeys.has(section.key))
+      .map((section) => {
+        if (section.key === "sales_crm" && profileMode === "pos") {
+          const commerceItems = section.items.filter((i) =>
+            ["sr_sales_invoice", "sr_quotation", "sr_ecommerce"].includes(i.key)
+          );
+          return commerceItems.length > 0 ? { ...section, items: commerceItems } : null;
+        }
+        if (section.key === "sales_crm" && profileMode === "crm") {
+          const crmItems = section.items.filter((i) =>
+            ["sc_crm", "sr_proposal", "sr_quotation"].includes(i.key)
+          );
+          return crmItems.length > 0 ? { ...section, items: crmItems } : null;
+        }
+        if (section.key === "sales_crm" && profileMode === "finance") {
+          const billingItems = section.items.filter((i) => ["sr_sales_invoice"].includes(i.key));
+          return billingItems.length > 0 ? { ...section, items: billingItems } : null;
+        }
+        return section;
+      })
+      .filter((s): s is (typeof visibleTenantSections)[number] => s !== null);
+  }, [visibleTenantSections, profileMode, activeRoleOption?.allowedSectionKeys, isTenantAdmin, isSuperAdmin]);
+
   const tenantDashboardSections = useMemo(
-    () => visibleTenantSections.filter((s) => s.tier === "dashboard"),
-    [visibleTenantSections],
+    () => modeScopedTenantSections.filter((s) => s.tier === "dashboard"),
+    [modeScopedTenantSections],
   );
   const tenantModuleSections = useMemo(
-    () => visibleTenantSections.filter((s) => s.tier !== "dashboard"),
-    [visibleTenantSections],
+    () => modeScopedTenantSections.filter((s) => s.tier !== "dashboard"),
+    [modeScopedTenantSections],
   );
 
   const commonAppsContext = useMemo(
     () => ({
-      portal: (isTenantAdmin || isSuperAdmin
-        ? "tenant"
-        : isHrView
-          ? "hr"
-          : isManager || showManagerSection
-            ? "manager"
-            : "me") as "tenant" | "hr" | "me" | "manager",
+      portal: (isEmployeeOnly
+        ? "me"
+        : isManagerView
+          ? "manager"
+          : isHrView
+            ? "hr"
+            : isTenantAdmin || isSuperAdmin
+              ? "tenant"
+              : "me") as "tenant" | "hr" | "me" | "manager",
       tenantId: currentTenantId,
       isWorkspaceAdmin: isTenantAdmin || isSuperAdmin,
       isHrAdmin,
@@ -1155,6 +1224,8 @@ export function DreamsSidebar({
       isAddonActive: (slug: string) => isSuperAdmin || isEntitled(slug),
     }),
     [
+      isEmployeeOnly,
+      isManagerView,
       isTenantAdmin,
       isSuperAdmin,
       isHrView,
@@ -1168,23 +1239,33 @@ export function DreamsSidebar({
     ],
   );
 
-  const homeRoute = isSuperAdmin
+  const handleSelectSidebarRole = (option: WorkspaceRoleOption) => {
+    setProfileMode(option.id);
+    onCloseMobile();
+    navigate({ to: option.route as any });
+  };
+
+  const homeRoute = isSuperAdmin && !profile?.tenant_id
     ? "/super"
-    : isEmployeeOnly
-      ? "/me/dashboard"
-      : isTenantAdmin
-        ? "/tenant/dashboard"
-        : isClientOnly
-          ? "/customer/dashboard"
-          : isVendorOnly
-            ? "/vendor/dashboard"
-            : isCashierRole
-              ? "/sales-dashboard"
-              : isStoreManagerRole
-                ? "/pos-dashboard"
-                : isHrAdmin
-                  ? "/hr/dashboard"
-                  : "/hr/dashboard";
+    : activeRoleOption?.route
+      ? activeRoleOption.route
+      : profile?.defaultDashboardRoute
+        ? profile.defaultDashboardRoute
+        : isEmployeeOnly
+          ? "/me/dashboard"
+          : isTenantAdmin
+            ? "/tenant/dashboard"
+            : isClientOnly
+              ? "/customer/dashboard"
+              : isVendorOnly
+                ? "/vendor/dashboard"
+                : isCashierRole
+                  ? "/sales-dashboard"
+                  : isStoreManagerRole
+                    ? "/pos-dashboard"
+                    : isHrAdmin
+                      ? "/hr/dashboard"
+                      : "/me/dashboard";
 
   return (
     <aside
@@ -1295,46 +1376,12 @@ export function DreamsSidebar({
       >
         <nav aria-label="Primary workspace navigation" id="sidebar-menu" className="sidebar-menu">
           {canSwitchProfileMode && !isMini && (
-            <div className="px-2 pb-2 mb-1">
-              <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileMode("employee");
-                    onCloseMobile();
-                    navigate({ to: "/me/dashboard" as any });
-                  }}
-                  className={cn(
-                    "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all cursor-pointer",
-                    isEmployeeOnly
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Switch as Employee"
-                >
-                  <i className="ph-duotone ph-user text-xs" />
-                  <span className="truncate">Employee</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProfileMode("hr");
-                    onCloseMobile();
-                    navigate({ to: "/hr/dashboard" as any });
-                  }}
-                  className={cn(
-                    "flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-all cursor-pointer",
-                    !isEmployeeOnly
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Switch as HR"
-                >
-                  <i className="ph-duotone ph-buildings text-xs" />
-                  <span className="truncate">HR Mode</span>
-                </button>
-              </div>
-            </div>
+            <WorkspaceRoleSwitcher
+              availableModes={availableModes}
+              activeMode={profileMode}
+              onSelectMode={handleSelectSidebarRole}
+              variant="sidebar"
+            />
           )}
           <PageTabsMenu onNavigate={onCloseMobile} />
           {isSuperAdmin && !profile?.tenant_id ? (
@@ -1424,6 +1471,75 @@ export function DreamsSidebar({
                     <span>{section.title.toUpperCase()}</span>
                   </li>
                   {renderTenantNavItems(section.items, 0)}
+                </Fragment>
+              ))}
+            </ul>
+          ) : isManagerView ? (
+            <ul>
+              <li className="menu-title">
+                <span>MANAGER WORKSPACE</span>
+              </li>
+              <li>
+                <Link
+                  to="/me/team"
+                  onClick={onCloseMobile}
+                  className={cn((currentPath === "/me/team" || currentPath.startsWith("/me/team/")) && "active")}
+                >
+                  <i className="ph-duotone ph-users-four"></i>
+                  <span>My Team & Reports</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/manager-hub"
+                  onClick={onCloseMobile}
+                  className={cn((currentPath === "/manager-hub" || currentPath.startsWith("/manager-hub/")) && "active")}
+                >
+                  <i className="ph-duotone ph-gauge"></i>
+                  <span>Manager Command Hub</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/me/approvals"
+                  onClick={onCloseMobile}
+                  className={cn((currentPath === "/me/approvals" || currentPath.startsWith("/me/approvals/")) && "active")}
+                >
+                  <i className="ph-duotone ph-check-circle"></i>
+                  <span>Team Approvals</span>
+                </Link>
+              </li>
+              <CommonAppsNavigation
+                context={commonAppsContext}
+                currentPath={currentPath}
+                isMini={isMini}
+                openMenus={openMenus}
+                onToggleSubmenu={toggleSubmenu}
+                onNavigate={onCloseMobile}
+              />
+              {filteredEmployeeSidebar.slice(1).map((section) => (
+                <Fragment key={`mgr-${section.label}`}>
+                  <li className="menu-title">
+                    <span>{section.label.toUpperCase()}</span>
+                  </li>
+                  {section.children?.map((item) => {
+                    if (!item.path) return null;
+                    const isActive =
+                      currentPath === item.path ||
+                      (item.path !== "/me" && item.path !== "/me/dashboard" && currentPath.startsWith(item.path + "/"));
+                    return (
+                      <li key={`mgr-${item.path}`}>
+                        <Link
+                          to={item.path}
+                          onClick={onCloseMobile}
+                          className={cn(isActive && "active")}
+                        >
+                          <i className={cn("ph-duotone", item.icon || "ph-circle")}></i>
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
                 </Fragment>
               ))}
             </ul>

@@ -268,6 +268,13 @@ function globalApiRateLimiter(req, res, next) {
     if (req.path.startsWith("/health") || req.path === "/metrics") {
         return next();
     }
+    // Auth routes enforce dedicated tiered limiters (authRateLimiter + authCredentialRateLimiter)
+    if (req.path === "/auth" ||
+        req.path.startsWith("/auth/") ||
+        req.path === "/v1/auth" ||
+        req.path.startsWith("/v1/auth/")) {
+        return next();
+    }
     const method = req.method.toUpperCase();
     if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
         return globalApiReadLimiter(req, res, next);

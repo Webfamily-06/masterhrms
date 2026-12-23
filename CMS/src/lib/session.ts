@@ -17,6 +17,36 @@ export type WorkspaceRoleInfo = {
   isSystem?: boolean;
 };
 
+export type ApiWorkspaceRoleModeInfo = {
+  id:
+    | "tenant"
+    | "hr"
+    | "employee"
+    | "manager"
+    | "pos"
+    | "crm"
+    | "finance"
+    | "payroll"
+    | "recruiter"
+    | "projects"
+    | "support"
+    | "procurement"
+    | "analytics"
+    | "custom";
+  roleId?: string | null;
+  roleName?: string | null;
+  label: string;
+  shortLabel: string;
+  description: string;
+  route: string;
+  iconClass: string;
+  sidebarProfile?: "tenant" | "hr" | "manager" | "employee" | "domain";
+  allowedSectionKeys?: string[];
+  allowedDashboards?: string[];
+  isPrimary?: boolean;
+  isEmployeeSelfService?: boolean;
+};
+
 export type ProfileWithRoles = {
   id: string;
   tenant_id: string | null;
@@ -24,7 +54,7 @@ export type ProfileWithRoles = {
   full_name: string | null;
   email: string | null;
   avatar_url: string | null;
-  tenant: { id: string; name: string; slug: string; timezone?: string } | null;
+  tenant: { id: string; name: string; slug: string; timezone?: string; isOnboarded?: boolean } | null;
   roles: string[];
   workspaceRole: WorkspaceRoleInfo | null;
   permissions: string[];
@@ -35,9 +65,22 @@ export type ProfileWithRoles = {
   coreModules?: any[];
   activeAddons?: string[];
   allowedDashboards: string[];
+  defaultDashboardRoute?: string | null;
+  workspaceModes?: ApiWorkspaceRoleModeInfo[];
+  primaryModeId?: string | null;
+  canSwitchModes?: boolean;
+  hasDirectReports?: boolean;
+  directReportsCount?: number;
+  hasManagerDelegation?: boolean;
+  isAlumniMode?: boolean;
   twoFactorEnabled?: boolean;
   isImpersonating?: boolean;
   impersonatorEmail?: string | null;
+  requiresOnboarding?: boolean;
+  onboardingStatus?: string | null;
+  onboardingRoute?: string | null;
+  tourStatus?: string | null;
+  tourCurrentStep?: number;
 };
 
 /**
@@ -150,7 +193,16 @@ export function useCurrentProfile(
       email: rawUser.email,
       avatar_url: p?.avatarUrl ?? null,
       tenant: resolvedTenant
-        ? { id: resolvedTenant.id, name: resolvedTenant.name, slug: resolvedTenant.slug, timezone: (resolvedTenant as any).timezone || "Asia/Kolkata" }
+        ? {
+            id: resolvedTenant.id,
+            name: resolvedTenant.name,
+            slug: resolvedTenant.slug,
+            timezone: (resolvedTenant as any).timezone || "Asia/Kolkata",
+            isOnboarded:
+              typeof (resolvedTenant as any).isOnboarded === "boolean"
+                ? (resolvedTenant as any).isOnboarded
+                : undefined,
+          }
         : null,
       roles: rawUser.roles ?? [],
       workspaceRole: rawUser.workspaceRole ?? null,
@@ -162,9 +214,22 @@ export function useCurrentProfile(
       coreModules: rawUser.coreModules ?? [],
       activeAddons: rawUser.activeAddons ?? [],
       allowedDashboards: rawUser.allowedDashboards ?? [],
+      defaultDashboardRoute: rawUser.defaultDashboardRoute ?? null,
+      workspaceModes: Array.isArray(rawUser.workspaceModes) ? rawUser.workspaceModes : undefined,
+      primaryModeId: rawUser.primaryModeId ?? null,
+      canSwitchModes: typeof rawUser.canSwitchModes === "boolean" ? rawUser.canSwitchModes : undefined,
+      hasDirectReports: Boolean(rawUser.hasDirectReports),
+      directReportsCount: Number(rawUser.directReportsCount || 0),
+      hasManagerDelegation: Boolean(rawUser.hasManagerDelegation),
+      isAlumniMode: Boolean(rawUser.isAlumniMode),
       twoFactorEnabled: Boolean(rawUser.twoFactorEnabled),
       isImpersonating: Boolean(rawUser.isImpersonating),
       impersonatorEmail: rawUser.impersonatorEmail ?? null,
+      requiresOnboarding: Boolean(rawUser.requiresOnboarding),
+      onboardingStatus: rawUser.onboardingStatus ?? null,
+      onboardingRoute: rawUser.onboardingRoute ?? null,
+      tourStatus: rawUser.tourStatus ?? null,
+      tourCurrentStep: typeof rawUser.tourCurrentStep === "number" ? rawUser.tourCurrentStep : 0,
     };
   }, [rawUser]);
 

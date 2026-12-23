@@ -150,3 +150,14 @@ mobile-app/builds/
 *.ipa
 *.fig
 server/dist/.bla-hardened/
+
+# Tutorial Video Studio large media & temporary raw staging
+video-studio/raw-unblurred/
+video-studio/raw-blurred/*.mp4
+video-studio/raw-blurred/*.webm
+video-studio/raw-blurred/*_qc_frames/
+video-studio/exports/
+video-studio/remotion-studio/node_modules/
+video-studio/remotion-studio/out/
+video-studio/remotion-studio/public/episodes/
+video-studio/remotion-studio/public/sfx/

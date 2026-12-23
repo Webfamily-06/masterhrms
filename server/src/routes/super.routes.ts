@@ -35,6 +35,14 @@ import {
   syncTenantEntitlementsAndRoles,
 } from "../services/tenant-lifecycle-sync.service";
 import {
+  getTenantOnboardingState,
+  issueAndDispatchTenantInvitation,
+  ONBOARDING_SETTING_GROUP,
+  ONBOARDING_STATE_KEY,
+  INVITATION_RESEND_COOLDOWN_MS,
+  resolveRouteForOnboardingStatus,
+} from "../services/tenant-onboarding.service";
+import {
   validateBillableUserCount,
   calculatePlanPricing,
   ACTIVE_BILLING_DURATIONS,
@@ -967,6 +975,27 @@ superRouter.get("/tenants", requireAuth, requireSuperAdmin, async (req: AuthRequ
     });
 
     const policyMap = await getWorkspacePoliciesBatch(tenants.map((t) => t.id));
+    const tenantIds = tenants.map((t) => t.id);
+    const onboardingSettingsRows =
+      tenantIds.length > 0
+        ? await prisma.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: { in: tenantIds },
+                group: ONBOARDING_SETTING_GROUP,
+                key: ONBOARDING_STATE_KEY,
+              },
+              select: { scopeId: true, valueJson: true },
+            })
+            .catch(() => [])
+        : [];
+    const onboardingStateMap = new Map<string, any>();
+    for (const row of onboardingSettingsRows) {
+      if (row.scopeId && row.valueJson) {
+        onboardingStateMap.set(row.scopeId, row.valueJson);
+      }
+    }
 
     const formattedTenants = tenants.map((tenant) => {
       const policy = policyMap[tenant.id] || resolveWorkspacePolicy(tenant.subscription || {}, tenant.subscription?.plan ? [tenant.subscription.plan] : []);
@@ -1006,6 +1035,21 @@ superRouter.get("/tenants", requireAuth, requireSuperAdmin, async (req: AuthRequ
             ? "expired"
             : "active";
 
+      const rawOb = onboardingStateMap.get(tenant.id);
+      const onboardingStatus =
+        rawOb?.status || (tenant.isOnboarded ? "COMPLETED" : "INVITED");
+      const onboardingSummary = {
+        status: onboardingStatus,
+        isOnboarded: Boolean(tenant.isOnboarded) || onboardingStatus === "COMPLETED",
+        invitedEmail: rawOb?.invitation?.invitedEmail || companyEmail,
+        sentCount: Number(rawOb?.invitation?.sentCount || 0),
+        lastSentAt: rawOb?.invitation?.lastSentAt || null,
+        expiresAt: rawOb?.invitation?.expiresAt || null,
+        emailDelivery: rawOb?.invitation?.delivery?.email || null,
+        whatsappDelivery: rawOb?.invitation?.delivery?.whatsapp || null,
+        tourStatus: rawOb?.tour?.status || (tenant.isOnboarded ? "completed" : "not_started"),
+      };
+
       return {
         id: tenant.id,
         name: tenant.name,
@@ -1021,6 +1065,8 @@ superRouter.get("/tenants", requireAuth, requireSuperAdmin, async (req: AuthRequ
         status: displayStatus,
         subscription_status: rawSubStatus || null,
         timezone: tenant.timezone || "Asia/Kolkata",
+        is_onboarded: onboardingSummary.isOnboarded,
+        onboarding_summary: onboardingSummary,
         policy,
       };
     });
@@ -1254,6 +1300,18 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       return res.status(400).json({ error: "A valid owner email address is required." });
     }
 
+    // Prevent duplicate administrator accounts / duplicate pending tenant invitations for same email
+    const existingOwnerAccount = await prisma.user.findUnique({
+      where: { email: ownerEmail },
+      select: { id: true, profile: { select: { tenantId: true } } },
+    });
+    if (existingOwnerAccount) {
+      return res.status(409).json({
+        error: `An account with email '${ownerEmail}' already exists. Please use a unique administrator email address.`,
+        code: "DUPLICATE_OWNER_EMAIL",
+      });
+    }
+
     const billingEmail = String(rawBillingEmail || ownerEmail).trim().toLowerCase();
     if (!z.string().email().safeParse(billingEmail).success) {
       return res.status(400).json({ error: "A valid billing email address is required." });
@@ -1439,6 +1497,7 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
             userId: ownerUser.id,
             email: ownerEmail,
             fullName: resolvedOwnerName,
+            phone: formattedWhatsappPhone,
             tenantId: createdTenant.id,
           },
         });
@@ -1476,72 +1535,67 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
     const workspaceUrl = getWorkspaceUrl(finalSlug);
     const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/login`;
     const planDisplayName = resolvedPlan?.name || "Starter Workspace";
+    const reqOriginHeader = String(req.headers.origin || "").trim();
+    const requestOrigin = /^https?:\/\//i.test(reqOriginHeader) ? reqOriginHeader : null;
 
-    // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)
-    let welcomeEmailResult: any = { attempted: false };
-    let welcomeWhatsAppResult: any = { attempted: false };
+    // Issue time-limited activation invitation (72h TTL) & dispatch Email + WhatsApp invitations
+    let invitationResult: Awaited<ReturnType<typeof issueAndDispatchTenantInvitation>> | null = null;
+    if (createdOwnerUser) {
+      invitationResult = await issueAndDispatchTenantInvitation({
+        tenantId: createdTenant.id,
+        tenantName: name.trim(),
+        tenantSlug: finalSlug,
+        userId: createdOwnerUser.id,
+        adminEmail: ownerEmail,
+        adminName: resolvedOwnerName,
+        adminPhone: formattedWhatsappPhone,
+        planName: planDisplayName,
+        sendNotifications: sendWelcomeNotifications !== false,
+        actorId: req.user?.userId || "super_admin",
+        requestOrigin,
+      });
+    }
+
+    const welcomeEmailResult: any = invitationResult?.delivery?.email
+      ? { attempted: invitationResult.delivery.email.attempted, success: invitationResult.delivery.email.ok, error: invitationResult.delivery.email.error }
+      : { attempted: false };
+    const welcomeWhatsAppResult: any = invitationResult?.delivery?.whatsapp
+      ? {
+          attempted: invitationResult.delivery.whatsapp.attempted,
+          ok: invitationResult.delivery.whatsapp.ok,
+          templateName: invitationResult.delivery.whatsapp.templateName,
+          reason: invitationResult.delivery.whatsapp.error,
+        }
+      : { attempted: false };
     let invoiceWhatsAppResult: any = { attempted: false };
 
-    if (sendWelcomeNotifications !== false) {
-      const [emailRes, waRes] = await Promise.all([
-        sendWelcomeEmail({
-          toEmail: ownerEmail,
-          userName: resolvedOwnerName,
-          companyName: name.trim(),
-          workspaceUrl,
-          loginUrl,
-          loginEmail: ownerEmail,
-          username: ownerEmail,
-          password: generatedPassword,
-          planName: planDisplayName,
-          tenantId: createdTenant.id,
-          scope: "PLATFORM",
-        }).catch((e: any) => ({ success: false, error: e?.message })),
-        WhatsAppTemplateService.dispatchEventTemplate({
-          eventKey: "tenant.welcome",
-          toPhone: formattedWhatsappPhone,
-          variables: {
-            admin_name: resolvedOwnerName,
-            company_name: name.trim(),
-            plan_name: planDisplayName,
-            login_url: loginUrl,
-            login_email: ownerEmail,
-            username: ownerEmail,
-            password: generatedPassword,
-          },
-        }),
-      ]);
-      welcomeEmailResult = { attempted: true, ...emailRes };
-      welcomeWhatsAppResult = waRes;
-
-      if (createdInvoice) {
-        let invoicePdfBuffer: Buffer | null = null;
-        try {
-          const canonical = await getAuthoritativeCanonicalInvoice(createdInvoice.id);
-          if (canonical) {
-            invoicePdfBuffer = await generateInvoicePdf(canonical);
-          }
-        } catch (pdfErr: any) {
-          console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
+    if (sendWelcomeNotifications !== false && createdInvoice) {
+      let invoicePdfBuffer: Buffer | null = null;
+      try {
+        const canonical = await getAuthoritativeCanonicalInvoice(createdInvoice.id);
+        if (canonical) {
+          invoicePdfBuffer = await generateInvoicePdf(canonical);
         }
-
-        const invNo = createdInvoice.invoiceNo || createdInvoice.id;
-        invoiceWhatsAppResult = await WhatsAppTemplateService.dispatchEventTemplate({
-          eventKey: "billing.invoice_generated",
-          toPhone: formattedWhatsappPhone,
-          variables: {
-            admin_name: resolvedOwnerName,
-            company_name: name.trim(),
-            plan_name: planDisplayName,
-            invoice_number: invNo,
-            billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
-            total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
-            renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
-          },
-          documentBuffer: invoicePdfBuffer,
-          documentFilename: `Invoice-${invNo}.pdf`,
-        });
+      } catch (pdfErr: any) {
+        console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
       }
+
+      const invNo = createdInvoice.invoiceNo || createdInvoice.id;
+      invoiceWhatsAppResult = await WhatsAppTemplateService.dispatchEventTemplate({
+        eventKey: "billing.invoice_generated",
+        toPhone: formattedWhatsappPhone,
+        variables: {
+          admin_name: resolvedOwnerName,
+          company_name: name.trim(),
+          plan_name: planDisplayName,
+          invoice_number: invNo,
+          billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
+          total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
+          renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
+        },
+        documentBuffer: invoicePdfBuffer,
+        documentFilename: `Invoice-${invNo}.pdf`,
+      });
     }
 
     return res.status(201).json({
@@ -1549,11 +1603,17 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
       companyProfile: createdCompanyProfile,
       initialInvoice: createdInvoice || undefined,
       r2Storage: r2Assignment || undefined,
+      activationUrl: invitationResult?.activationUrl,
+      invitationExpiresAt: invitationResult?.expiresAt,
+      onboardingStatus: invitationResult?.state?.status || "INVITED",
       ownerCredentials: createdOwnerUser
         ? {
             loginUrl,
+            activationUrl: invitationResult?.activationUrl,
+            invitationExpiresAt: invitationResult?.expiresAt,
+            invitationRequired: true,
             email: ownerEmail,
-            temporaryPassword: generatedPassword,
+            temporaryPassword: explicitPassword ? undefined : generatedPassword,
             passwordAutoGenerated: !explicitPassword,
           }
         : undefined,
@@ -1565,6 +1625,150 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create company" });
+  }
+});
+
+// GET /api/super/tenants/:id/onboarding-status — Live onboarding & invitation delivery status for Super Admin
+superRouter.get("/tenants/:id/onboarding-status", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const tenant = await prisma.tenant.findUnique({
+      where: { id },
+      select: { id: true, name: true, slug: true, isOnboarded: true, createdAt: true, phone: true },
+    });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant not found" });
+    }
+
+    const state = await getTenantOnboardingState(tenant.id, {
+      tenantIsOnboarded: tenant.isOnboarded,
+      tenantCreatedAt: tenant.createdAt,
+      tenantName: tenant.name,
+    });
+
+    const lastSentMs = state.invitation?.lastSentAt ? new Date(state.invitation.lastSentAt).getTime() : 0;
+    const remainingCooldownSec = Math.max(
+      0,
+      Math.ceil((INVITATION_RESEND_COOLDOWN_MS - (Date.now() - lastSentMs)) / 1000)
+    );
+
+    return res.json({
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      tenantSlug: tenant.slug,
+      isOnboarded: Boolean(tenant.isOnboarded) || state.status === "COMPLETED",
+      status: state.status,
+      requiredRoute: resolveRouteForOnboardingStatus(state.status),
+      steps: state.steps,
+      tour: state.tour,
+      invitation: {
+        invitedEmail: state.invitation?.invitedEmail || null,
+        invitedName: state.invitation?.invitedName || null,
+        invitedPhone: state.invitation?.invitedPhone || tenant.phone || null,
+        expiresAt: state.invitation?.expiresAt || null,
+        usedAt: state.invitation?.usedAt || null,
+        sentCount: Number(state.invitation?.sentCount || 0),
+        lastSentAt: state.invitation?.lastSentAt || null,
+        delivery: state.invitation?.delivery || null,
+        canResend:
+          state.status === "INVITED" ||
+          state.status === "ACTIVATED",
+        resendCooldownSeconds: remainingCooldownSec,
+      },
+      initialization: state.initialization,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load tenant onboarding status" });
+  }
+});
+
+// POST /api/super/tenants/:id/resend-invitation — Revokes old token, generates fresh 72h link & resends Email + WhatsApp
+superRouter.post("/tenants/:id/resend-invitation", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const tenant = await prisma.tenant.findUnique({
+      where: { id },
+      include: {
+        subscription: { include: { plan: { select: { name: true } } } },
+        profiles: {
+          include: { user: { select: { id: true, email: true } } },
+          orderBy: { createdAt: "asc" },
+          take: 5,
+        },
+      },
+    });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant not found" });
+    }
+
+    const currentState = await getTenantOnboardingState(tenant.id, {
+      tenantIsOnboarded: tenant.isOnboarded,
+      tenantCreatedAt: tenant.createdAt,
+      tenantName: tenant.name,
+    });
+
+    if (tenant.isOnboarded || currentState.status === "COMPLETED") {
+      return res.status(409).json({
+        error: "This organization has already completed onboarding and is active.",
+        code: "ALREADY_ONBOARDED",
+      });
+    }
+    if (
+      currentState.status !== "INVITED" &&
+      currentState.status !== "ACTIVATED"
+    ) {
+      return res.status(409).json({
+        error: "Administrator has already activated their account and set a password. They can sign in directly to continue onboarding.",
+        code: "ALREADY_ACTIVATED",
+      });
+    }
+
+    const lastSentMs = currentState.invitation?.lastSentAt
+      ? new Date(currentState.invitation.lastSentAt).getTime()
+      : 0;
+    const elapsed = Date.now() - lastSentMs;
+    if (lastSentMs > 0 && elapsed < INVITATION_RESEND_COOLDOWN_MS) {
+      const waitSeconds = Math.ceil((INVITATION_RESEND_COOLDOWN_MS - elapsed) / 1000);
+      return res.status(429).json({
+        error: `Please wait ${waitSeconds} seconds before resending another invitation.`,
+        waitSeconds,
+      });
+    }
+
+    const ownerProfile =
+      tenant.profiles.find((p) => p.userId === currentState.invitation?.userId) ||
+      tenant.profiles[0];
+    if (!ownerProfile?.user) {
+      return res.status(400).json({ error: "No administrator account found for this tenant." });
+    }
+
+    const reqOriginHeader = String(req.headers.origin || "").trim();
+    const requestOrigin = /^https?:\/\//i.test(reqOriginHeader) ? reqOriginHeader : null;
+
+    const resent = await issueAndDispatchTenantInvitation({
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      tenantSlug: tenant.slug,
+      userId: ownerProfile.user.id,
+      adminEmail: ownerProfile.user.email,
+      adminName: currentState.invitation?.invitedName || ownerProfile.fullName || `${tenant.name} Administrator`,
+      adminPhone: currentState.invitation?.invitedPhone || ownerProfile.phone || tenant.phone || null,
+      planName: tenant.subscription?.plan?.name || "Enterprise Plan",
+      sendNotifications: true,
+      actorId: req.user?.userId || "super_admin",
+      requestOrigin,
+    });
+
+    return res.json({
+      success: true,
+      message: `Activation invitation resent to ${ownerProfile.user.email}.`,
+      activationUrl: resent.activationUrl,
+      expiresAt: resent.expiresAt,
+      sentCount: resent.state.invitation.sentCount,
+      delivery: resent.delivery,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to resend tenant invitation" });
   }
 });
 

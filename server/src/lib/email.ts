@@ -2067,6 +2067,145 @@ export async function sendWelcomeEmail(options: {
 }
 
 /**
+ * Send Tenant Administrator Activation Invitation Email (unique time-limited activation URL).
+ * Uses a per-dispatch nonce in idempotencyKey so Super Admin resend-invitation always delivers.
+ */
+export async function sendTenantInvitationEmail(options: {
+  toEmail: string;
+  adminName: string;
+  companyName: string;
+  activationUrl: string;
+  workspaceUrl?: string;
+  planName?: string;
+  expiresInHours?: number;
+  tenantId?: string | null;
+  dispatchNonce?: string;
+  scope?: "PLATFORM" | "TENANT";
+}): Promise<{ success: boolean; messageId?: string; error?: string; mode?: "outbox" | "dev_log" }> {
+  const {
+    toEmail,
+    adminName,
+    companyName,
+    activationUrl,
+    workspaceUrl,
+    planName = "Enterprise Plan",
+    expiresInHours = 72,
+    tenantId,
+    dispatchNonce = `${Date.now()}`,
+    scope = "PLATFORM",
+  } = options;
+
+  const config = await getDynamicEmailConfig({ scope, tenantId });
+  const appName = config.appName || "MasterHRMS";
+  const supportEmail = config.smtpFromEmail || `support@${getBaseDomain()}`;
+  const subject = `Activate Your ${companyName} Workspace on ${appName}`;
+
+  const safeAdmin = adminName.replace(/[<>&"]/g, "");
+  const safeCompany = companyName.replace(/[<>&"]/g, "");
+  const safePlan = planName.replace(/[<>&"]/g, "");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
+          <tr>
+            <td style="padding:28px 32px;background:#0f172a;color:#ffffff;">
+              <p style="margin:0 0 6px 0;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#fdba74;">Workspace Activation Invitation</p>
+              <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#ffffff;">Welcome to ${appName}, ${safeAdmin}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px;">
+              <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#334155;">
+                Your organization workspace for <strong>${safeCompany}</strong> (${safePlan}) has been provisioned by a Platform Administrator. Complete your secure activation and guided company setup before entering your dashboard.
+              </p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 24px 0;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                <tr>
+                  <td style="padding:16px 20px;font-size:13px;line-height:1.7;color:#334155;">
+                    <div><strong>Organization:</strong> ${safeCompany}</div>
+                    <div><strong>Administrator Email:</strong> ${toEmail}</div>
+                    ${workspaceUrl ? `<div><strong>Workspace URL:</strong> ${workspaceUrl}</div>` : ""}
+                    <div><strong>Link Validity:</strong> Expires in ${expiresInHours} hours</div>
+                  </td>
+                </tr>
+              </table>
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 24px 0;">
+                <tr>
+                  <td style="border-radius:10px;background:#f26522;">
+                    <a href="${activationUrl}" style="display:inline-block;padding:13px 26px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;">
+                      Verify &amp; Activate Workspace &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0 0 8px 0;font-size:12px;color:#64748b;">
+                Or copy and paste this secure activation link into your browser:
+              </p>
+              <p style="margin:0 0 20px 0;font-size:12px;word-break:break-all;color:#0f172a;background:#f1f5f9;padding:10px 12px;border-radius:8px;font-family:monospace;">
+                ${activationUrl}
+              </p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#64748b;">
+                If you did not expect this invitation, please ignore this email or contact <a href="mailto:${supportEmail}" style="color:#f26522;">${supportEmail}</a>.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+  const text = `Hello ${adminName},\n\nYour organization workspace for ${companyName} (${planName}) on ${appName} is ready for activation.\n\nActivate your administrator account and complete onboarding:\n${activationUrl}\n\nAdministrator Email: ${toEmail}\nThis link expires in ${expiresInHours} hours.\n\nNeed help? Contact ${supportEmail}.`;
+
+  let hasResend = false;
+  try {
+    const emailGroup = await SettingsService.getGroup(scope, scope === "TENANT" ? (tenantId ?? null) : null, "email", {
+      decryptSecrets: true,
+    });
+    hasResend = emailGroup?.["email.provider_type"] === "resend" && Boolean(emailGroup?.["email.resend_api_key"]);
+  } catch {
+    hasResend = false;
+  }
+
+  const hasSmtp = Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
+  const hasTestTransport = Boolean((MailerFactory as any).testTransport);
+
+  if (hasSmtp || hasResend || hasTestTransport) {
+    try {
+      const queued = await EmailOutboxService.queueEmail({
+        tenantId,
+        to: toEmail,
+        subject,
+        html,
+        text,
+        fromName: config.smtpFromName,
+        fromEmail: config.smtpFromEmail,
+        eventType: "onboarding.tenant_invitation",
+        idempotencyKey: `tenant-invite:${tenantId || toEmail}:${dispatchNonce}`,
+        metadata: { scope, companyName },
+      });
+      return { success: true, messageId: queued.eventId, mode: "outbox" };
+    } catch (err: any) {
+      console.warn(`[email.ts] Tenant invitation email enqueue failed: ${err.message}`);
+      return { success: false, error: err.message };
+    }
+  } else {
+    console.log("==================================================================");
+    console.log(`📨 [DEV TENANT ACTIVATION INVITATION]`);
+    console.log(`   To: ${toEmail}`);
+    console.log(`   Admin: ${adminName} | Company: ${companyName}`);
+    console.log(`   Activation URL: ${activationUrl}`);
+    console.log("==================================================================");
+    return { success: true, messageId: `dev-invite-${Date.now()}`, mode: "dev_log" };
+  }
+}
+
+/**
  * Send Password Changed Confirmation Security Notification
  */
 export async function sendPasswordChangedEmail(options: {

@@ -97,7 +97,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     []
   );
 
-  const isResetFlow = queryMode === 'reset' || (Boolean(searchToken) && !searchToken?.includes('.'));
+  const isResetFlow = queryMode === 'reset' || (queryMode !== 'verify' && Boolean(searchToken) && !searchToken?.includes('.'));
   const resolvedInitialMode: 'signin' | 'forgot' | 'reset' | 'verify' =
     isResetFlow
       ? 'reset'
@@ -113,8 +113,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
+  const isTurnstileDisabledInLocalDev =
+    process.env.NODE_ENV === 'development' &&
+    process.env.NEXT_PUBLIC_TURNSTILE_ENFORCEMENT_MODE === 'off';
   const [turnstileToken, setTurnstileToken] = useState('');
-  const [turnstileReady, setTurnstileReady] = useState(false);
+  const [turnstileReady, setTurnstileReady] = useState(isTurnstileDisabledInLocalDev);
   const [turnstileError, setTurnstileError] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetRef>(null);
 
@@ -395,8 +398,16 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
           if (cancelled || !me?.id) return;
           const roles: string[] = Array.isArray(me.roles) ? me.roles : [];
           const isImpersonating = Boolean(me.isImpersonating);
-          const targetRoute = resolveDefaultRoute(roles, preservedRedirectRef.current || redirect, { isImpersonating });
           const isSuperAdmin = roles.includes('super_admin');
+          const onboardingRedirect =
+            !isSuperAdmin && !isImpersonating && me.requiresOnboarding
+              ? (typeof me.onboardingRoute === 'string' && me.onboardingRoute.startsWith('/onboarding')
+                  ? me.onboardingRoute
+                  : '/onboarding')
+              : null;
+          const targetRoute =
+            onboardingRedirect ||
+            resolveDefaultRoute(roles, preservedRedirectRef.current || redirect, { isImpersonating });
           const tSlug = me.tenant?.slug || me.profile?.tenant?.slug;
           if (!isSuperAdmin && tSlug) {
             const targetOrigin = resolveTenantSubdomainOrigin({ tenantSlug: tSlug });
@@ -451,7 +462,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     if (!cleanPassword) return toast.error('Please enter your account password');
     // If turnstile widget errored (network/CSP issue), allow submission — backend enforces
     // If token is simply not yet ready (widget still loading), warn and return
-    if (!turnstileToken && !turnstileError) {
+    if (!isTurnstileDisabledInLocalDev && !turnstileToken && !turnstileError) {
       toast.error('Please complete the security verification challenge.');
       return;
     }
@@ -491,10 +502,35 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
         const isSuperAdmin = verifiedRoles.includes('super_admin');
         const isImpersonating = res.isImpersonating || extractRolesFromToken(res.token).isImpersonating;
 
+        const normalizedVerified = verifiedRoles.map((r: string) => String(r).toLowerCase().replace(/[-_ ]/g, ''));
+        const isTenantAdminRole = normalizedVerified.some((r: string) =>
+          ['tenantadmin', 'workspaceadmin', 'organizationadmin', 'admin', 'owner'].includes(r)
+        );
+
+        const apiDefaultDashboard =
+          typeof res.defaultDashboardRoute === 'string' && isSafeRelativeUrl(res.defaultDashboardRoute)
+            ? res.defaultDashboardRoute
+            : null;
+        const hasExplicitSafeRedirect =
+          Boolean(
+            redirect &&
+              isSafeRelativeUrl(redirect) &&
+              redirect !== '/' &&
+              !redirect.startsWith('/login') &&
+              !redirect.startsWith('/auth')
+          );
+
         const targetRoute =
-          !isSuperAdmin && res.requiresOnboarding
-            ? '/onboarding'
-            : resolveDefaultRoute(verifiedRoles, redirect, { isImpersonating });
+          !isSuperAdmin && isTenantAdminRole && res.requiresOnboarding
+            ? (typeof res.onboardingRoute === 'string' && res.onboardingRoute.startsWith('/onboarding')
+                ? res.onboardingRoute
+                : '/onboarding')
+            : !hasExplicitSafeRedirect && apiDefaultDashboard
+              ? apiDefaultDashboard
+              : resolveDefaultRoute(verifiedRoles, redirect, {
+                  isImpersonating,
+                  workspaceRoleName: res.workspaceRole?.name || res.user?.workspaceRole?.name || res.user?.profile?.workspaceRole?.name || null,
+                });
 
         // Redirect non-super-admin tenant users to {companySlug}.{domain} using single-use handoff code
         if (!isSuperAdmin && typeof window !== 'undefined') {
@@ -1231,13 +1267,15 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               </button>
             </div>
 
-            <TurnstileWidget
-              ref={turnstileRef}
-              action="login"
-              onSuccess={handleTurnstileSuccess}
-              onExpire={handleTurnstileExpire}
-              onError={handleTurnstileError}
-            />
+            {!isTurnstileDisabledInLocalDev && (
+              <TurnstileWidget
+                ref={turnstileRef}
+                action="login"
+                onSuccess={handleTurnstileSuccess}
+                onExpire={handleTurnstileExpire}
+                onError={handleTurnstileError}
+              />
+            )}
 
             {turnstileError && (
               <div className="flex items-center justify-between text-xs bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-lg px-3 py-2">
@@ -1259,7 +1297,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
             <button
               type="submit"
-              disabled={loading || (!turnstileReady && !turnstileError)}
+              disabled={loading || (!isTurnstileDisabledInLocalDev && !turnstileReady && !turnstileError)}
               className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="size-4 animate-spin" />}

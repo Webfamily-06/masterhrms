@@ -74,6 +74,8 @@ export const AUTH_SESSION_HINT_COOKIE = "hrms_session_present";
 let inMemoryAccessToken = "";
 let inMemoryPqcProof: PqcTokenProof | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
+let refreshBlockedUntil = 0;
+let lastSessionExpiredDispatchAt = 0;
 
 /**
  * Checks the non-secret server-issued `hrms_session_present=1` indicator cookie
@@ -172,6 +174,9 @@ export function getAuthHeaders(extraHeaders?: HeadersInit): HeadersInit {
 export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
   inMemoryAccessToken = token || "";
   inMemoryPqcProof = pqcProof?.signatureB64u ? pqcProof : null;
+  if (token) {
+    refreshBlockedUntil = 0;
+  }
 
   if (typeof window !== "undefined") {
     // Purge legacy localStorage JWT keys so active sessions stay strictly HttpOnly cookie + memory
@@ -299,6 +304,8 @@ const IDEMPOTENT_MUTATION_PATTERN =
 
 async function attemptSilentRefresh(base: string): Promise<boolean> {
   if (typeof window === "undefined") return false;
+  // Prevent 401 refresh storms when logged out or already rate-limited
+  if (Date.now() < refreshBlockedUntil) return false;
   if (refreshInFlight) return refreshInFlight;
 
   refreshInFlight = (async () => {
@@ -309,13 +316,28 @@ async function attemptSilentRefresh(base: string): Promise<boolean> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        if (res.status === 429) {
+          const retryHeader = res.headers.get("Retry-After");
+          const retrySec = retryHeader ? Math.max(15, parseInt(retryHeader, 10) || 60) : 60;
+          refreshBlockedUntil = Date.now() + retrySec * 1000;
+        } else if (res.status === 401 || res.status === 403) {
+          // No valid refresh cookie — pause further silent refresh calls and clear stale hint
+          refreshBlockedUntil = Date.now() + 30_000;
+          clearSessionCookieHint();
+        } else {
+          refreshBlockedUntil = Date.now() + 10_000;
+        }
+        return false;
+      }
       const body = await res.json().catch(() => null);
       if (body?.token) {
         setToken(body.token);
       }
+      refreshBlockedUntil = 0;
       return true;
     } catch {
+      refreshBlockedUntil = Date.now() + 10_000;
       return false;
     } finally {
       refreshInFlight = null;
@@ -420,7 +442,8 @@ export async function apiRequest<T = any>(
           _retriedAfterRefresh: true,
         });
       }
-      if (typeof window !== "undefined") {
+      if (typeof window !== "undefined" && Date.now() - lastSessionExpiredDispatchAt > 3000) {
+        lastSessionExpiredDispatchAt = Date.now();
         window.dispatchEvent(
           new CustomEvent("auth:session-expired", {
             detail: { path: window.location.pathname, message: data.error },

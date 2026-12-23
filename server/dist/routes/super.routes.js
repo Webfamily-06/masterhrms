@@ -58,6 +58,7 @@ const subscription_lifecycle_service_1 = require("../services/subscription-lifec
 const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-storage.service");
 const hrm_permissions_catalog_1 = require("../lib/hrm-permissions-catalog");
 const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
+const tenant_onboarding_service_1 = require("../services/tenant-onboarding.service");
 const billing_duration_service_1 = require("../services/billing-duration.service");
 const tenant_usage_metrics_service_1 = require("../services/tenant-usage-metrics.service");
 const maintenance_1 = require("../middleware/maintenance");
@@ -895,6 +896,26 @@ exports.superRouter.get("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmin
             ...(isPaginatedRequest ? { skip: (pageNum - 1) * limitNum, take: limitNum } : {}),
         });
         const policyMap = await (0, workspace_policy_service_1.getWorkspacePoliciesBatch)(tenants.map((t) => t.id));
+        const tenantIds = tenants.map((t) => t.id);
+        const onboardingSettingsRows = tenantIds.length > 0
+            ? await prisma_1.rawPrisma.setting
+                .findMany({
+                where: {
+                    scope: "TENANT",
+                    scopeId: { in: tenantIds },
+                    group: tenant_onboarding_service_1.ONBOARDING_SETTING_GROUP,
+                    key: tenant_onboarding_service_1.ONBOARDING_STATE_KEY,
+                },
+                select: { scopeId: true, valueJson: true },
+            })
+                .catch(() => [])
+            : [];
+        const onboardingStateMap = new Map();
+        for (const row of onboardingSettingsRows) {
+            if (row.scopeId && row.valueJson) {
+                onboardingStateMap.set(row.scopeId, row.valueJson);
+            }
+        }
         const formattedTenants = tenants.map((tenant) => {
             const policy = policyMap[tenant.id] || (0, workspace_policy_service_1.resolveWorkspacePolicy)(tenant.subscription || {}, tenant.subscription?.plan ? [tenant.subscription.plan] : []);
             const primaryDomain = tenant.tenantDomains?.[0]?.domain;
@@ -924,6 +945,19 @@ exports.superRouter.get("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmin
                 : isSubExpired
                     ? "expired"
                     : "active";
+            const rawOb = onboardingStateMap.get(tenant.id);
+            const onboardingStatus = rawOb?.status || (tenant.isOnboarded ? "COMPLETED" : "INVITED");
+            const onboardingSummary = {
+                status: onboardingStatus,
+                isOnboarded: Boolean(tenant.isOnboarded) || onboardingStatus === "COMPLETED",
+                invitedEmail: rawOb?.invitation?.invitedEmail || companyEmail,
+                sentCount: Number(rawOb?.invitation?.sentCount || 0),
+                lastSentAt: rawOb?.invitation?.lastSentAt || null,
+                expiresAt: rawOb?.invitation?.expiresAt || null,
+                emailDelivery: rawOb?.invitation?.delivery?.email || null,
+                whatsappDelivery: rawOb?.invitation?.delivery?.whatsapp || null,
+                tourStatus: rawOb?.tour?.status || (tenant.isOnboarded ? "completed" : "not_started"),
+            };
             return {
                 id: tenant.id,
                 name: tenant.name,
@@ -939,6 +973,8 @@ exports.superRouter.get("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmin
                 status: displayStatus,
                 subscription_status: rawSubStatus || null,
                 timezone: tenant.timezone || "Asia/Kolkata",
+                is_onboarded: onboardingSummary.isOnboarded,
+                onboarding_summary: onboardingSummary,
                 policy,
             };
         });
@@ -1127,6 +1163,17 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         if (!zod_1.z.string().email().safeParse(ownerEmail).success) {
             return res.status(400).json({ error: "A valid owner email address is required." });
         }
+        // Prevent duplicate administrator accounts / duplicate pending tenant invitations for same email
+        const existingOwnerAccount = await prisma_1.rawPrisma.user.findUnique({
+            where: { email: ownerEmail },
+            select: { id: true, profile: { select: { tenantId: true } } },
+        });
+        if (existingOwnerAccount) {
+            return res.status(409).json({
+                error: `An account with email '${ownerEmail}' already exists. Please use a unique administrator email address.`,
+                code: "DUPLICATE_OWNER_EMAIL",
+            });
+        }
         const billingEmail = String(rawBillingEmail || ownerEmail).trim().toLowerCase();
         if (!zod_1.z.string().email().safeParse(billingEmail).success) {
             return res.status(400).json({ error: "A valid billing email address is required." });
@@ -1300,6 +1347,7 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
                         userId: ownerUser.id,
                         email: ownerEmail,
                         fullName: resolvedOwnerName,
+                        phone: formattedWhatsappPhone,
                         tenantId: createdTenant.id,
                     },
                 });
@@ -1330,80 +1378,81 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         const workspaceUrl = (0, workspace_host_1.getWorkspaceUrl)(finalSlug);
         const loginUrl = `${workspaceUrl.replace(/\/+$/, "")}/login`;
         const planDisplayName = resolvedPlan?.name || "Starter Workspace";
-        // Dispatch Welcome Email + Welcome WhatsApp (+ Invoice WhatsApp when plan assigned)
-        let welcomeEmailResult = { attempted: false };
-        let welcomeWhatsAppResult = { attempted: false };
-        let invoiceWhatsAppResult = { attempted: false };
-        if (sendWelcomeNotifications !== false) {
-            const [emailRes, waRes] = await Promise.all([
-                (0, email_1.sendWelcomeEmail)({
-                    toEmail: ownerEmail,
-                    userName: resolvedOwnerName,
-                    companyName: name.trim(),
-                    workspaceUrl,
-                    loginUrl,
-                    loginEmail: ownerEmail,
-                    username: ownerEmail,
-                    password: generatedPassword,
-                    planName: planDisplayName,
-                    tenantId: createdTenant.id,
-                    scope: "PLATFORM",
-                }).catch((e) => ({ success: false, error: e?.message })),
-                whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
-                    eventKey: "tenant.welcome",
-                    toPhone: formattedWhatsappPhone,
-                    variables: {
-                        admin_name: resolvedOwnerName,
-                        company_name: name.trim(),
-                        plan_name: planDisplayName,
-                        login_url: loginUrl,
-                        login_email: ownerEmail,
-                        username: ownerEmail,
-                        password: generatedPassword,
-                    },
-                }),
-            ]);
-            welcomeEmailResult = { attempted: true, ...emailRes };
-            welcomeWhatsAppResult = waRes;
-            if (createdInvoice) {
-                let invoicePdfBuffer = null;
-                try {
-                    const canonical = await (0, invoice_engine_service_1.getAuthoritativeCanonicalInvoice)(createdInvoice.id);
-                    if (canonical) {
-                        invoicePdfBuffer = await (0, invoice_pdf_service_1.generateInvoicePdf)(canonical);
-                    }
-                }
-                catch (pdfErr) {
-                    console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
-                }
-                const invNo = createdInvoice.invoiceNo || createdInvoice.id;
-                invoiceWhatsAppResult = await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
-                    eventKey: "billing.invoice_generated",
-                    toPhone: formattedWhatsappPhone,
-                    variables: {
-                        admin_name: resolvedOwnerName,
-                        company_name: name.trim(),
-                        plan_name: planDisplayName,
-                        invoice_number: invNo,
-                        billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
-                        total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
-                        renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
-                    },
-                    documentBuffer: invoicePdfBuffer,
-                    documentFilename: `Invoice-${invNo}.pdf`,
-                });
+        const reqOriginHeader = String(req.headers.origin || "").trim();
+        const requestOrigin = /^https?:\/\//i.test(reqOriginHeader) ? reqOriginHeader : null;
+        // Issue time-limited activation invitation (72h TTL) & dispatch Email + WhatsApp invitations
+        let invitationResult = null;
+        if (createdOwnerUser) {
+            invitationResult = await (0, tenant_onboarding_service_1.issueAndDispatchTenantInvitation)({
+                tenantId: createdTenant.id,
+                tenantName: name.trim(),
+                tenantSlug: finalSlug,
+                userId: createdOwnerUser.id,
+                adminEmail: ownerEmail,
+                adminName: resolvedOwnerName,
+                adminPhone: formattedWhatsappPhone,
+                planName: planDisplayName,
+                sendNotifications: sendWelcomeNotifications !== false,
+                actorId: req.user?.userId || "super_admin",
+                requestOrigin,
+            });
+        }
+        const welcomeEmailResult = invitationResult?.delivery?.email
+            ? { attempted: invitationResult.delivery.email.attempted, success: invitationResult.delivery.email.ok, error: invitationResult.delivery.email.error }
+            : { attempted: false };
+        const welcomeWhatsAppResult = invitationResult?.delivery?.whatsapp
+            ? {
+                attempted: invitationResult.delivery.whatsapp.attempted,
+                ok: invitationResult.delivery.whatsapp.ok,
+                templateName: invitationResult.delivery.whatsapp.templateName,
+                reason: invitationResult.delivery.whatsapp.error,
             }
+            : { attempted: false };
+        let invoiceWhatsAppResult = { attempted: false };
+        if (sendWelcomeNotifications !== false && createdInvoice) {
+            let invoicePdfBuffer = null;
+            try {
+                const canonical = await (0, invoice_engine_service_1.getAuthoritativeCanonicalInvoice)(createdInvoice.id);
+                if (canonical) {
+                    invoicePdfBuffer = await (0, invoice_pdf_service_1.generateInvoicePdf)(canonical);
+                }
+            }
+            catch (pdfErr) {
+                console.warn("Could not generate initial invoice PDF for WhatsApp attachment:", pdfErr?.message);
+            }
+            const invNo = createdInvoice.invoiceNo || createdInvoice.id;
+            invoiceWhatsAppResult = await whatsapp_template_service_1.WhatsAppTemplateService.dispatchEventTemplate({
+                eventKey: "billing.invoice_generated",
+                toPhone: formattedWhatsappPhone,
+                variables: {
+                    admin_name: resolvedOwnerName,
+                    company_name: name.trim(),
+                    plan_name: planDisplayName,
+                    invoice_number: invNo,
+                    billing_cycle: billingCycle === "annual" ? "Annual" : "Monthly",
+                    total_amount: `${createdInvoice.currency || "INR"} ${Number(createdInvoice.amount).toLocaleString("en-IN")}`,
+                    renewal_url: `${workspaceUrl.replace(/\/+$/, "")}/tenant/subscription`,
+                },
+                documentBuffer: invoicePdfBuffer,
+                documentFilename: `Invoice-${invNo}.pdf`,
+            });
         }
         return res.status(201).json({
             ...createdTenant,
             companyProfile: createdCompanyProfile,
             initialInvoice: createdInvoice || undefined,
             r2Storage: r2Assignment || undefined,
+            activationUrl: invitationResult?.activationUrl,
+            invitationExpiresAt: invitationResult?.expiresAt,
+            onboardingStatus: invitationResult?.state?.status || "INVITED",
             ownerCredentials: createdOwnerUser
                 ? {
                     loginUrl,
+                    activationUrl: invitationResult?.activationUrl,
+                    invitationExpiresAt: invitationResult?.expiresAt,
+                    invitationRequired: true,
                     email: ownerEmail,
-                    temporaryPassword: generatedPassword,
+                    temporaryPassword: explicitPassword ? undefined : generatedPassword,
                     passwordAutoGenerated: !explicitPassword,
                 }
                 : undefined,
@@ -1416,6 +1465,133 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
     }
     catch (err) {
         return res.status(500).json({ error: err.message || "Failed to create company" });
+    }
+});
+// GET /api/super/tenants/:id/onboarding-status — Live onboarding & invitation delivery status for Super Admin
+exports.superRouter.get("/tenants/:id/onboarding-status", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const tenant = await prisma_1.rawPrisma.tenant.findUnique({
+            where: { id },
+            select: { id: true, name: true, slug: true, isOnboarded: true, createdAt: true, phone: true },
+        });
+        if (!tenant) {
+            return res.status(404).json({ error: "Tenant not found" });
+        }
+        const state = await (0, tenant_onboarding_service_1.getTenantOnboardingState)(tenant.id, {
+            tenantIsOnboarded: tenant.isOnboarded,
+            tenantCreatedAt: tenant.createdAt,
+            tenantName: tenant.name,
+        });
+        const lastSentMs = state.invitation?.lastSentAt ? new Date(state.invitation.lastSentAt).getTime() : 0;
+        const remainingCooldownSec = Math.max(0, Math.ceil((tenant_onboarding_service_1.INVITATION_RESEND_COOLDOWN_MS - (Date.now() - lastSentMs)) / 1000));
+        return res.json({
+            tenantId: tenant.id,
+            tenantName: tenant.name,
+            tenantSlug: tenant.slug,
+            isOnboarded: Boolean(tenant.isOnboarded) || state.status === "COMPLETED",
+            status: state.status,
+            requiredRoute: (0, tenant_onboarding_service_1.resolveRouteForOnboardingStatus)(state.status),
+            steps: state.steps,
+            tour: state.tour,
+            invitation: {
+                invitedEmail: state.invitation?.invitedEmail || null,
+                invitedName: state.invitation?.invitedName || null,
+                invitedPhone: state.invitation?.invitedPhone || tenant.phone || null,
+                expiresAt: state.invitation?.expiresAt || null,
+                usedAt: state.invitation?.usedAt || null,
+                sentCount: Number(state.invitation?.sentCount || 0),
+                lastSentAt: state.invitation?.lastSentAt || null,
+                delivery: state.invitation?.delivery || null,
+                canResend: state.status === "INVITED" ||
+                    state.status === "ACTIVATED",
+                resendCooldownSeconds: remainingCooldownSec,
+            },
+            initialization: state.initialization,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load tenant onboarding status" });
+    }
+});
+// POST /api/super/tenants/:id/resend-invitation — Revokes old token, generates fresh 72h link & resends Email + WhatsApp
+exports.superRouter.post("/tenants/:id/resend-invitation", auth_1.requireAuth, auth_1.requireSuperAdmin, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const tenant = await prisma_1.rawPrisma.tenant.findUnique({
+            where: { id },
+            include: {
+                subscription: { include: { plan: { select: { name: true } } } },
+                profiles: {
+                    include: { user: { select: { id: true, email: true } } },
+                    orderBy: { createdAt: "asc" },
+                    take: 5,
+                },
+            },
+        });
+        if (!tenant) {
+            return res.status(404).json({ error: "Tenant not found" });
+        }
+        const currentState = await (0, tenant_onboarding_service_1.getTenantOnboardingState)(tenant.id, {
+            tenantIsOnboarded: tenant.isOnboarded,
+            tenantCreatedAt: tenant.createdAt,
+            tenantName: tenant.name,
+        });
+        if (tenant.isOnboarded || currentState.status === "COMPLETED") {
+            return res.status(409).json({
+                error: "This organization has already completed onboarding and is active.",
+                code: "ALREADY_ONBOARDED",
+            });
+        }
+        if (currentState.status !== "INVITED" &&
+            currentState.status !== "ACTIVATED") {
+            return res.status(409).json({
+                error: "Administrator has already activated their account and set a password. They can sign in directly to continue onboarding.",
+                code: "ALREADY_ACTIVATED",
+            });
+        }
+        const lastSentMs = currentState.invitation?.lastSentAt
+            ? new Date(currentState.invitation.lastSentAt).getTime()
+            : 0;
+        const elapsed = Date.now() - lastSentMs;
+        if (lastSentMs > 0 && elapsed < tenant_onboarding_service_1.INVITATION_RESEND_COOLDOWN_MS) {
+            const waitSeconds = Math.ceil((tenant_onboarding_service_1.INVITATION_RESEND_COOLDOWN_MS - elapsed) / 1000);
+            return res.status(429).json({
+                error: `Please wait ${waitSeconds} seconds before resending another invitation.`,
+                waitSeconds,
+            });
+        }
+        const ownerProfile = tenant.profiles.find((p) => p.userId === currentState.invitation?.userId) ||
+            tenant.profiles[0];
+        if (!ownerProfile?.user) {
+            return res.status(400).json({ error: "No administrator account found for this tenant." });
+        }
+        const reqOriginHeader = String(req.headers.origin || "").trim();
+        const requestOrigin = /^https?:\/\//i.test(reqOriginHeader) ? reqOriginHeader : null;
+        const resent = await (0, tenant_onboarding_service_1.issueAndDispatchTenantInvitation)({
+            tenantId: tenant.id,
+            tenantName: tenant.name,
+            tenantSlug: tenant.slug,
+            userId: ownerProfile.user.id,
+            adminEmail: ownerProfile.user.email,
+            adminName: currentState.invitation?.invitedName || ownerProfile.fullName || `${tenant.name} Administrator`,
+            adminPhone: currentState.invitation?.invitedPhone || ownerProfile.phone || tenant.phone || null,
+            planName: tenant.subscription?.plan?.name || "Enterprise Plan",
+            sendNotifications: true,
+            actorId: req.user?.userId || "super_admin",
+            requestOrigin,
+        });
+        return res.json({
+            success: true,
+            message: `Activation invitation resent to ${ownerProfile.user.email}.`,
+            activationUrl: resent.activationUrl,
+            expiresAt: resent.expiresAt,
+            sentCount: resent.state.invitation.sentCount,
+            delivery: resent.delivery,
+        });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to resend tenant invitation" });
     }
 });
 // PUT /api/super/tenants/:id

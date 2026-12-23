@@ -259,7 +259,7 @@ export function HzSettingsOverview({
               className="min-h-11 px-5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-base font-semibold"
             >
               <Link to="/tenant/onboarding">
-                Launch Setup Wizard <ArrowRight className="size-4 ml-1.5" />
+                Onboarding &amp; Setup Summary <ArrowRight className="size-4 ml-1.5" />
               </Link>
             </Button>
             {onOpenConsole && (

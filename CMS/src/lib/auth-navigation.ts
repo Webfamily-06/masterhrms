@@ -46,24 +46,41 @@ export function isSafeRelativeUrl(url?: string | null): boolean {
 export function resolveDefaultRoute(
   roles: string[] = [],
   redirect?: string | null,
-  options?: { isImpersonating?: boolean }
+  options?: { isImpersonating?: boolean; workspaceRoleName?: string | null }
 ): string {
   const normalized = roles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+  const wsRoleNorm = String(options?.workspaceRoleName || "").toLowerCase().replace(/[-_ ]/g, "");
+  const allRoleTokens = wsRoleNorm ? [...normalized, wsRoleNorm] : normalized;
   const isSuperAdmin = roles.includes("super_admin") || normalized.includes("superadmin");
   const isTenantAdmin =
     isSuperAdmin ||
-    normalized.some((r) =>
+    allRoleTokens.some((r) =>
       ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
     );
-  const isHrAdmin = isTenantAdmin || normalized.some((r) => ["hradmin", "hr", "hrmanager"].includes(r));
-  const isStoreManager = !isTenantAdmin && normalized.some((r) => ["storemanager", "branchmanager", "retailmanager"].includes(r));
-  const isCashier = !isTenantAdmin && !isStoreManager && normalized.some((r) => ["cashier", "poscashier", "tilloperator"].includes(r));
-  const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
-  const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
-  const isCustomerRole = !isTenantAdmin && !isHrAdmin && normalized.some((r) => ["customer", "client"].includes(r));
-  const isVendorRole = !isTenantAdmin && !isHrAdmin && normalized.some((r) => ["vendor", "supplier"].includes(r));
+  const isHrAdmin =
+    isTenantAdmin ||
+    allRoleTokens.some((r) => ["hradmin", "hr", "hrmanager", "hradministrator"].includes(r));
+  const isStoreManager =
+    !isTenantAdmin &&
+    allRoleTokens.some((r) =>
+      ["storemanager", "branchmanager", "retailmanager", "posmanager", "inventorymanager"].includes(r)
+    );
+  const isCashier =
+    !isTenantAdmin &&
+    !isStoreManager &&
+    allRoleTokens.some((r) => ["cashier", "poscashier", "tilloperator"].includes(r));
+  const isRecruiter = allRoleTokens.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
+  const isPayrollRole = allRoleTokens.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
+  const isPeopleManager =
+    !isTenantAdmin &&
+    !isHrAdmin &&
+    !isStoreManager &&
+    !isCashier &&
+    allRoleTokens.some((r) => ["manager", "teamlead", "departmenthead", "linemanager"].includes(r));
+  const isCustomerRole = !isTenantAdmin && !isHrAdmin && allRoleTokens.some((r) => ["customer", "client"].includes(r));
+  const isVendorRole = !isTenantAdmin && !isHrAdmin && allRoleTokens.some((r) => ["vendor", "supplier"].includes(r));
   const hasCustomRole = normalized.some(
-    (r) => !["employee", "staff", "client", "customer", "vendor", "supplier", "user"].includes(r)
+    (r) => !["employee", "staff", "manager", "client", "customer", "vendor", "supplier", "user"].includes(r)
   );
   const isEmployee = (normalized.includes("employee") || normalized.includes("staff") || roles.length === 0) && !hasCustomRole && !isCustomerRole && !isVendorRole;
 
@@ -86,6 +103,8 @@ export function resolveDefaultRoute(
     ? "/hr/recruitment/dashboard"
     : isPayrollRole
     ? "/hr/payroll/dashboard"
+    : isPeopleManager
+    ? "/me/team"
     : "/me/dashboard";
 
   // If super admin is impersonating a tenant, preserve requested workspace route or land on /tenant/dashboard

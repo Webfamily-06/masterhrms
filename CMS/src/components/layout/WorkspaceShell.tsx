@@ -4,7 +4,7 @@ import { usePathname } from "next/navigation";
 import { Link, useNavigate } from "@/src/lib/router-compat";
 import { useEffect, useRef, useState } from "react";
 import { DreamsSidebar } from "@/components/dreams-sidebar";
-import { useSession, useCurrentProfile } from "@/lib/session";
+import { useSession, useCurrentProfile, SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { useWorkspaceBootstrap } from "@/hooks/use-workspace-bootstrap";
 import { useWorkspaceSubscription } from "@/hooks/use-workspace-subscription";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -29,6 +29,7 @@ import {
   Building2,
   Sparkles,
   Lock,
+  Compass,
 } from "lucide-react";
 import {
   Sheet,
@@ -67,9 +68,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ResolvedCoreModuleState } from "@/lib/core-modules";
 import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navigation-resolver";
 import { CommonAppRouteGuard } from "@/components/navigation/common-apps-navigation";
-import { useWorkspaceProfileMode, type WorkspaceProfileMode } from "@/lib/profile-mode";
+import { useWorkspaceProfileMode, type WorkspaceRoleOption } from "@/lib/profile-mode";
+import { WorkspaceRoleSwitcher } from "@/components/navigation/WorkspaceRoleSwitcher";
+import { launchGuidedProductTour } from "@/components/onboarding/GuidedProductTour";
 
 // M-P1-27: Lazy-load heavy global drawers, modals & infrequent views so non-open modals never bloat initial route JS
+const GuidedProductTour = dynamic(
+  () => import("@/components/onboarding/GuidedProductTour").then((m) => m.GuidedProductTour),
+  { ssr: false }
+);
 const RealtimeNotificationDrawer = dynamic(
   () => import("@/components/realtime-notification-drawer").then((m) => m.RealtimeNotificationDrawer),
   { ssr: false }
@@ -345,9 +352,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     !isAdminOrSuper &&
     !hasManagementAccess &&
     !isClientOnly;
+  const hasApiDomainModes = Boolean(
+    Array.isArray(profile?.workspaceModes) &&
+      profile.workspaceModes.some((m) => !m.isEmployeeSelfService && m.id !== "manager")
+  );
   const isEmployeeOnly =
     !isClientOnly &&
     !isVendorOnly &&
+    !hasApiDomainModes &&
     (userRoles.includes("employee") || isManager) &&
     !isAdminOrSuper &&
     !isRecruiter &&
@@ -363,18 +375,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     wsRoleLower === "store manager" ||
     wsRoleLower.includes("store manager") ||
     normalizedUserRoles.includes("storemanager");
-
-  // Only true HR / Tenant Admin / Recruiter / Payroll roles get the Employee ⇄ HR Mode switcher.
-  // Non-HR workspace roles (e.g. Cashier, Store Manager, Inventory/Sales/Finance Manager) must NOT see "HR Mode".
-  const canSwitchProfileMode = Boolean(
-    profile?.tenant_id &&
-      !isClientOnly &&
-      !isVendorOnly &&
-      (!isSuperAdmin || isSuperImpersonating) &&
-      (isHrAdmin || isTenantAdmin || isRecruiter || isPayrollRole)
-  );
-  const { profileMode, setProfileMode } = useWorkspaceProfileMode(path, canSwitchProfileMode, "hr");
-  const isEmployeeViewMode = isEmployeeOnly || (canSwitchProfileMode && profileMode === "employee");
 
   type ExtendedWorkspaceProfile = NonNullable<typeof profile> & {
     tenant?: { enabledModules?: string[]; isOnboarded?: boolean };
@@ -400,9 +400,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("auth:forbidden", onForbidden);
   }, []);
 
-  const rawSessionUser = activeToken
-    ? qc.getQueryData<any>(["current-session-user", activeToken])
-    : null;
+  const rawSessionUser = qc.getQueryData<any>(SESSION_USER_QUERY_KEY) || null;
   const bootstrapUser = bootstrapData?.user || rawSessionUser || null;
   const resolvedEmployeeStatus = String(
     bootstrapUser?.employee?.status ??
@@ -437,6 +435,19 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       hasAlumniRoleOrFlag
   );
 
+  // Dynamic role-based workspace switcher (Tenant ⇄ Employee, HR ⇄ Employee, POS/CRM/Manager/Custom ⇄ Employee, etc.)
+  const {
+    profileMode,
+    setProfileMode,
+    availableModes,
+    activeRoleOption,
+    canSwitchMode: canSwitchProfileMode,
+  } = useWorkspaceProfileMode(path, profile, {
+    isSuperImpersonating,
+    isAlumniMode,
+  });
+  const isEmployeeViewMode = isEmployeeOnly || (canSwitchProfileMode && profileMode === "employee");
+
   // Global HR Super Agent Copilot Drawer visibility (BOTH HR Admins AND Active Employees across all workspace pages)
   const canUseHrCopilot = Boolean(
     profile?.tenant_id &&
@@ -446,16 +457,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       (!isSuperAdmin || isSuperImpersonating)
   );
 
-  function handleSwitchProfileMode(mode: WorkspaceProfileMode) {
+  function handleSwitchProfileMode(option: WorkspaceRoleOption) {
     if (!canSwitchProfileMode) return;
-    setProfileMode(mode);
-    if (mode === "employee") {
-      toast.success("Switched to Employee Profile Mode");
-      navigate({ to: "/me/dashboard" });
-    } else {
-      toast.success("Switched to HR Profile Mode");
-      navigate({ to: "/hr/dashboard" });
-    }
+    setProfileMode(option.id);
+    toast.success(`Switched to ${option.label}`);
+    navigate({ to: option.route as any });
   }
 
   const enabledModules = profile?.enabledModules || extProfile?.tenant?.enabledModules || [];
@@ -510,6 +516,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/tenant/integrations",
     "/tenant/support",
     "/tenant/onboarding",
+    "/onboarding",
     "/tenant/billing",
     "/tenant/subscription",
     "/tenant/plan",
@@ -537,37 +544,41 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     isSuperAdmin ||
     (path.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile));
 
-  const homeRoute = isSuperAdmin
+  const homeRoute = isSuperAdmin && !profile?.tenant_id
     ? "/super"
-    : isEmployeeViewMode
-      ? "/me/dashboard"
-      : isTenantAdmin
-        ? "/tenant/dashboard"
-        : isClientOnly
-          ? "/customer/dashboard"
-          : isVendorOnly
-            ? "/vendor/dashboard"
-            : isCashierRole
-              ? "/sales-dashboard"
-              : isStoreManagerRole
-                ? "/pos-dashboard"
-                : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-                  ? "/hr/recruitment"
-                  : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
-                    ? "/hr/payroll"
-                    : hasPermission("tenant.dashboard.view", profile)
-                      ? "/tenant/dashboard"
-                      : isHrAdmin
-                        ? "/hr/dashboard"
-                        : isPosEntitled && hasPermission("pos.dashboard.view", profile)
-                          ? "/pos-dashboard"
-                          : isCrmEntitled && hasPermission("crm.dashboard.view", profile)
-                            ? "/crm-dashboard"
-                            : isFinanceEntitled && hasPermission("finance.dashboard.view", profile)
-                              ? "/finance-dashboard"
-                              : isHrmsEntitled
-                                ? "/hr/dashboard"
-                                : "/me/dashboard";
+    : activeRoleOption?.route
+      ? activeRoleOption.route
+      : profile?.defaultDashboardRoute
+        ? profile.defaultDashboardRoute
+        : isEmployeeViewMode
+          ? "/me/dashboard"
+          : isTenantAdmin
+            ? "/tenant/dashboard"
+          : isClientOnly
+            ? "/customer/dashboard"
+            : isVendorOnly
+              ? "/vendor/dashboard"
+              : isCashierRole
+                ? "/sales-dashboard"
+                : isStoreManagerRole
+                  ? "/pos-dashboard"
+                  : isRecruiter && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+                    ? "/hr/recruitment"
+                    : isPayrollRole && !isHrAdmin && !isTenantAdmin && !hasManagementAccess
+                      ? "/hr/payroll"
+                      : hasPermission("tenant.dashboard.view", profile)
+                        ? "/tenant/dashboard"
+                        : isHrAdmin
+                          ? "/hr/dashboard"
+                          : isPosEntitled && hasPermission("pos.dashboard.view", profile)
+                            ? "/pos-dashboard"
+                            : isCrmEntitled && hasPermission("crm.dashboard.view", profile)
+                              ? "/crm-dashboard"
+                              : isFinanceEntitled && hasPermission("finance.dashboard.view", profile)
+                                ? "/finance-dashboard"
+                                : isHrmsEntitled
+                                  ? "/hr/dashboard"
+                                  : "/me/dashboard";
   const isPlatformOrShared = isPlatformOnlyRoute(path) || isSharedRoute(path);
 
   const { data: subscription, isLoading: isSubLoading, refetch: reloadSubscription } = useWorkspaceSubscription({
@@ -650,6 +661,22 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/offline",
   ];
 
+  const needsMandatoryOnboarding = Boolean(
+    !loading &&
+      !isLoading &&
+      profile &&
+      !isSuperAdmin &&
+      !isSuperImpersonating &&
+      isTenantAdmin &&
+      profile.tenant_id &&
+      (profile.requiresOnboarding === true || extProfile?.tenant?.isOnboarded === false)
+  );
+
+  const resolvedOnboardingTarget =
+    typeof profile?.onboardingRoute === "string" && profile.onboardingRoute.startsWith("/onboarding")
+      ? profile.onboardingRoute
+      : "/onboarding";
+
   useEffect(() => {
     if (!loading && !isLoading && !profile) {
       // Redirect to /login only when server confirmed unauthenticated (401) or no active session exists.
@@ -662,32 +689,20 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         return;
       }
     }
-    const isOnboardingRoute = path === "/onboarding" || path.startsWith("/onboarding/");
     if (!loading && !isLoading && profile && !profile.tenant_id) {
       if (isSuperAdmin) {
         if (!isPlatformOrShared && (path === "/hrm-dashboard" || path === "/dashboard" || path === "/")) {
           navigate({ to: "/super" });
         }
-      } else if (!isOnboardingRoute) {
-        navigate({ to: "/onboarding" });
+      } else if (isTenantAdmin) {
+        window.location.replace("/onboarding");
       }
       return;
     }
 
-    // Enforce initial workspace onboarding on first sign-in for newly provisioned Tenant / HR Admins
-    if (
-      !loading &&
-      !isLoading &&
-      profile &&
-      !isSuperAdmin &&
-      !isSuperImpersonating &&
-      !isEmployeeOnly &&
-      (isTenantAdmin || isHrAdmin) &&
-      profile.tenant_id &&
-      extProfile?.tenant?.isOnboarded === false &&
-      !isOnboardingRoute
-    ) {
-      navigate({ to: "/onboarding" });
+    // Enforce mandatory pre-dashboard onboarding STRICTLY OUTSIDE the dashboard shell for incomplete Tenant Admins ONLY
+    if (needsMandatoryOnboarding) {
+      window.location.replace(resolvedOnboardingTarget);
       return;
     }
 
@@ -751,7 +766,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, [loading, isLoading, profile, isSuperAdmin, isPlatformOrShared, isEmployeeOnly, isAlumniMode, isClientOnly, isVendorOnly, path, navigate]);
+  }, [loading, isLoading, profile, isSuperAdmin, isSuperImpersonating, isTenantAdmin, needsMandatoryOnboarding, resolvedOnboardingTarget, isPlatformOrShared, isEmployeeOnly, isAlumniMode, isClientOnly, isVendorOnly, path, navigate]);
 
   // Sidebar collapse state with localStorage persistence
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -1118,9 +1133,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   }
 
   if (!profile.tenant_id && !profile.roles?.includes("super_admin")) {
-    if (path === "/onboarding" || path.startsWith("/onboarding/")) {
-      return <div className="min-h-screen w-full bg-background">{children}</div>;
-    }
     return (
       <div className="min-h-screen grid place-items-center bg-background p-6">
         <div className="flex flex-col items-center gap-3 text-center max-w-sm">
@@ -1129,11 +1141,36 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           </div>
           <h2 className="text-base font-bold">Workspace Configuration Required</h2>
           <p className="text-xs text-muted-foreground">
-            Please complete the organization onboarding setup to activate your dashboard.
+            {isTenantAdmin
+              ? "Please complete the organization onboarding setup to activate your workspace."
+              : "Your workspace has not finished initial setup yet. Please contact your Tenant Administrator."}
           </p>
-          <Button asChild size="sm" className="mt-2 text-xs font-bold">
-            <Link to="/onboarding">Complete Setup Wizard</Link>
-          </Button>
+          {isTenantAdmin ? (
+            <Button size="sm" className="mt-2 text-xs font-bold" onClick={() => window.location.replace("/onboarding")}>
+              Continue Onboarding Setup
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" className="mt-2 text-xs font-bold" onClick={handleSignOut}>
+              Sign Out
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Mandatory Pre-Dashboard Onboarding Gate: Never render dashboard chrome for an un-onboarded Tenant Admin
+  if (needsMandatoryOnboarding) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background p-6" data-testid="onboarding-redirect-guard">
+        <div className="flex flex-col items-center gap-3 text-center max-w-sm">
+          <div className="size-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
+            <Loader2 className="size-6 animate-spin text-primary" />
+          </div>
+          <h2 className="text-base font-bold">Completing Workspace Setup</h2>
+          <p className="text-xs text-muted-foreground">
+            Taking you to your required onboarding step before opening the dashboard...
+          </p>
         </div>
       </div>
     );
@@ -1465,42 +1502,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </a>
             )}
 
-            {/* Profile Mode Switcher (HR ⇄ Employee) for Dual-Role HR/Admin Users */}
+            {/* Dynamic Role-Based Workspace Switcher */}
             {canSwitchProfileMode && (
-              <div
-                className="header-item hidden md:inline-flex items-center rounded-xl border border-border/70 bg-muted/40 p-0.5 shadow-2xs"
-                role="group"
-                aria-label="Profile Mode Switch"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSwitchProfileMode("employee")}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    profileMode === "employee"
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Switch as Employee (/me/dashboard)"
-                >
-                  <User className="size-3.5" />
-                  <span>Employee</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchProfileMode("hr")}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer",
-                    profileMode === "hr"
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                  title="Switch as HR (/hr/dashboard)"
-                >
-                  <Building2 className="size-3.5" />
-                  <span>HR Mode</span>
-                </button>
-              </div>
+              <WorkspaceRoleSwitcher
+                availableModes={availableModes}
+                activeMode={profileMode}
+                onSelectMode={handleSwitchProfileMode}
+                variant="topbar"
+              />
             )}
 
             {/* Global HR Copilot Super Agent Trigger Button (Ctrl+J / ⌘J) */}
@@ -1607,6 +1616,22 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
+            {/* Help & Guided Tour Trigger */}
+            {!isSuperAdmin && profile?.tenant_id && (
+              <div className="header-item hidden md:flex">
+                <button
+                  type="button"
+                  data-testid="topbar-guided-tour-btn"
+                  onClick={() => launchGuidedProductTour()}
+                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+                  title="Help & Guided Product Tour"
+                  aria-label="Start Guided Product Tour"
+                >
+                  <Compass className="size-4 text-primary" />
+                </button>
+              </div>
+            )}
+
             {/* Light / Dark Mode Toggle */}
             <div className="header-item">
               <ThemeToggle />
@@ -1650,46 +1675,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator className="my-2" />
 
-                  {/* Profile Mode Switch (Switch as Employee / Switch as HR) */}
+                  {/* Dynamic Workspace Role Switcher inside Profile Menu */}
                   {canSwitchProfileMode && (
-                    <div className="mb-2 rounded-xl border border-border/70 bg-muted/30 p-2 space-y-1.5">
-                      <div className="flex items-center justify-between px-1">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Profile Mode
-                        </span>
-                        <Badge variant="soft" className="text-[9px] py-0 h-4 px-1.5">
-                          {profileMode === "employee" ? "Employee View" : "HR View"}
-                        </Badge>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleSwitchProfileMode("employee")}
-                          className={cn(
-                            "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer",
-                            profileMode === "employee"
-                              ? "bg-primary text-primary-foreground border-primary shadow-2xs"
-                              : "bg-card text-foreground border-border/70 hover:bg-muted"
-                          )}
-                        >
-                          <User className="size-3.5" />
-                          <span>Switch as Employee</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSwitchProfileMode("hr")}
-                          className={cn(
-                            "flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-semibold border transition-colors cursor-pointer",
-                            profileMode === "hr"
-                              ? "bg-primary text-primary-foreground border-primary shadow-2xs"
-                              : "bg-card text-foreground border-border/70 hover:bg-muted"
-                          )}
-                        >
-                          <Building2 className="size-3.5" />
-                          <span>Switch as HR</span>
-                        </button>
-                      </div>
-                    </div>
+                    <WorkspaceRoleSwitcher
+                      availableModes={availableModes}
+                      activeMode={profileMode}
+                      onSelectMode={handleSwitchProfileMode}
+                      variant="dropdown"
+                    />
                   )}
 
                   {/* 2FA Security Status Indicator */}
@@ -1745,6 +1738,17 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                         </Link>
                       </DropdownMenuItem>
                     </>
+                  )}
+
+                  {!isSuperAdmin && profile?.tenant_id && (
+                    <DropdownMenuItem
+                      data-testid="menu-guided-tour-item"
+                      onClick={() => launchGuidedProductTour()}
+                      className="flex items-center gap-2.5 cursor-pointer py-1.5 text-xs font-medium rounded-lg hover:bg-muted/60 transition-colors"
+                    >
+                      <Compass className="size-3.5 text-primary" />
+                      <span>Help &amp; Guided Tour</span>
+                    </DropdownMenuItem>
                   )}
 
                   {isImpersonating && (
@@ -1954,6 +1958,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
       {/* AI Copilot Widget */}
       {!isChatRoute && <AICopilotWidget />}
+
+      {/* Interactive Guided Product Tour (Optional & Relaunchable anytime from Help menu) */}
+      {!isSuperAdmin && profile?.tenant_id && <GuidedProductTour profile={profile} />}
     </div>
   );
 }

@@ -463,16 +463,6 @@ export default function TenantDashboardContent() {
               size="sm"
               className="h-9 rounded-lg border-border text-xs"
             >
-              <Link to="/tenant/onboarding">
-                <CheckCircle2 className="size-3.5 mr-1.5 text-emerald-600" /> Setup Wizard
-              </Link>
-            </Button>
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-9 rounded-lg border-border text-xs"
-            >
               <Link to="/tenant/billing?tab=subscription">
                 <Crown className="size-3.5 mr-1.5 text-primary" /> Plan &amp; Seats
               </Link>

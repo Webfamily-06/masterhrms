@@ -46,11 +46,8 @@ export function getPlatformDisplayBaseDomain(): string {
   const hostname = window.location.hostname.toLowerCase();
   const port = window.location.port ? `:${window.location.port}` : "";
 
-  if (hostname === "localhost" || hostname === "127.0.0.1") {
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".localhost")) {
     return `localhost${port}`;
-  }
-  if (hostname.endsWith(".localhost")) {
-    return `${hostname}${port}`;
   }
   const parts = hostname.split(".");
   if (parts.length >= 3) {
