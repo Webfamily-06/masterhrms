@@ -175,6 +175,8 @@ export function QuickHireDrawer({
       );
       queryClient.invalidateQueries({ queryKey: ["employees"] });
       queryClient.invalidateQueries({ queryKey: ["hr-employees"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-employees-list"] });
+      queryClient.invalidateQueries({ queryKey: ["paydesk-people-summary-metrics"] });
       onCreated?.(created);
       resetForm();
       onOpenChange(false);

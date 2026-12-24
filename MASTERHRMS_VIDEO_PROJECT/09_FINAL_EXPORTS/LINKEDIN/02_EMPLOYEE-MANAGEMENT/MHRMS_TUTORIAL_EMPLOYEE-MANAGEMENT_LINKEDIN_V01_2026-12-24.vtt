@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.280 --> 00:00:05.483
+Execute the complete MasterHRMS workforce flow: create a Branch, map a Department,
+
+00:00:05.619 --> 00:00:09.584
+complete the five-step Full Employee Form with login credentials,
+
+00:00:09.614 --> 00:00:12.656
+View and Edit the record, update Password, and Delete.
+
+00:00:13.453 --> 00:00:16.939
+Stage One: open Organization Branches and click Add Branch.
+
+00:00:17.095 --> 00:00:22.859
+Enter Chennai Tech Campus, branch code MAA-02, contact details, and address,
+
+00:00:22.889 --> 00:00:25.254
+then click Create Branch to activate the location.
+
+00:00:26.120 --> 00:00:29.256
+Stage Two: switch to Departments and click Add Department.
+
+00:00:29.411 --> 00:00:34.124
+Enter Cloud Engineering, link it directly to Chennai Tech Campus, add a concise summary,
+
+00:00:34.177 --> 00:00:35.584
+and click Create Department.
+
+00:00:36.453 --> 00:00:39.985
+Stage Three: open Employees and launch the Full Form wizard.
+
+00:00:40.141 --> 00:00:43.475
+Enter Karthik Subramanian, employee code, work email,
+
+00:00:43.611 --> 00:00:47.845
+enable Create Login Account with an initial password, phone, and birth date,
+
+00:00:48.027 --> 00:00:51.279
+then assign Chennai Tech Campus and Cloud Engineering in Step Two.
+
+00:00:52.153 --> 00:00:54.459
+Complete Contact details in Step Three,
+
+00:00:54.571 --> 00:01:00.359
+enter bank details and annual CTC in Step Four to verify the live prorated first payslip preview,
+
+00:01:00.494 --> 00:01:03.747
+add onboarding notes in Step Five, and click Create Employee.
+
+00:01:05.687 --> 00:01:12.655
+Stage Five: click View Profile from the directory to inspect the Employee 360 record with active self-service login,
+
+00:01:12.685 --> 00:01:17.187
+then click Edit Employee, revise compensation details, and click Update Employee.
+
+00:01:18.453 --> 00:01:20.829
+Finally, back in the Employees Directory,
+
+00:01:20.895 --> 00:01:24.322
+open Change Password to set and confirm new login credentials,
+
+00:01:24.353 --> 00:01:28.622
+then click Delete Employee and confirm permanent removal from the active roster.
+
+00:01:32.033 --> 00:01:36.419
+From Branch and Department creation to Full Form onboarding, login credentials,
+
+00:01:36.519 --> 00:01:40.963
+360 edits, and offboarding, your workforce lifecycle is ready.

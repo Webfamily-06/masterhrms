@@ -1,0 +1,43 @@
+1
+00:00:00,250 --> 00:00:02,615
+Before adding employees in MasterHRMS,
+
+2
+00:00:02,660 --> 00:00:06,557
+create your Chennai Tech Campus branch and map Cloud Engineering directly to it.
+
+3
+00:00:09,617 --> 00:00:11,941
+Open the five-step Full Employee Form,
+
+4
+00:00:11,971 --> 00:00:15,398
+set login email and password, link branch, department,
+
+5
+00:00:15,428 --> 00:00:17,729
+and CTC with live payslip preview,
+
+6
+00:00:17,759 --> 00:00:18,952
+and tap Create Employee.
+
+7
+00:00:28,050 --> 00:00:31,350
+Open Employee 360 to verify active portal access,
+
+8
+00:00:31,372 --> 00:00:34,131
+then tap Edit Employee to update details immediately.
+
+9
+00:00:41,450 --> 00:00:46,641
+Reset login credentials in one modal or confirm Delete Employee for complete lifecycle control.
+
+10
+00:00:54,140 --> 00:00:55,469
+MasterHRMS.
+
+11
+00:00:55,610 --> 00:00:57,592
+Complete employee lifecycle control.

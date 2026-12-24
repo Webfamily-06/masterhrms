@@ -1,0 +1,2126 @@
+{
+  "projectCode": "MHRMS_EMPLOYEE-MANAGEMENT_V01",
+  "moduleSlug": "EMPLOYEE-MANAGEMENT",
+  "moduleLabel": "Branch, Department & Full Employee Lifecycle",
+  "date": "2026-12-24",
+  "voice": "en-US-AndrewNeural",
+  "fps": 30,
+  "workflowSteps": [
+    {
+      "num": "01",
+      "title": "Create Branch",
+      "desc": "Location & branch code",
+      "triggerWord": "Branch"
+    },
+    {
+      "num": "02",
+      "title": "Department",
+      "desc": "Cascading branch unit",
+      "triggerWord": "Department"
+    },
+    {
+      "num": "03",
+      "title": "Full Form & Login",
+      "desc": "5-step wizard + password",
+      "triggerWord": "Form"
+    },
+    {
+      "num": "04",
+      "title": "View & Edit 360",
+      "desc": "Profile & live updates",
+      "triggerWord": "View"
+    },
+    {
+      "num": "05",
+      "title": "Password & Delete",
+      "desc": "Credentials & offboarding",
+      "triggerWord": "Password"
+    }
+  ],
+  "recapItems": [
+    "Branch & cascading Department created in Organization Hub",
+    "5-step Full Employee Form completed with login email & password",
+    "Employee 360 profile viewed and updated via Edit Employee wizard",
+    "Portal login password reset and clean employee deletion verified"
+  ],
+  "thumbnail": {
+    "tag": "COMPLETE EMPLOYEE LIFECYCLE",
+    "headline": "Branch to Full Employee Setup",
+    "badge": "Full Form · Login · Edit · Delete"
+  },
+  "tutorial": [
+    {
+      "id": "emp_00_intro",
+      "kind": "intro",
+      "stepBadge": "END-TO-END WORKFLOW",
+      "chapter": "Branch to Full Employee Lifecycle",
+      "subtitle": "Create a Branch, map a Department, complete the Full Employee Form with login credentials, View, Edit, reset Password, and Delete.",
+      "leadPauseMs": 180,
+      "pauseAfterMs": 320,
+      "text": "Execute the complete MasterHRMS workforce flow: create a Branch, map a Department, complete the five-step Full Employee Form with login credentials, View and Edit the record, update Password, and Delete.",
+      "highlights": [
+        "Branch",
+        "Department",
+        "Full Employee Form",
+        "login credentials",
+        "View",
+        "Edit",
+        "Password",
+        "Delete"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_00_intro.wav",
+      "speechDurationMs": 12648,
+      "totalSceneDurationMs": 13148,
+      "recommendedFrames30": 394,
+      "words": [
+        {
+          "text": "Execute",
+          "startMs": 280,
+          "endMs": 794
+        },
+        {
+          "text": "the",
+          "startMs": 806,
+          "endMs": 888
+        },
+        {
+          "text": "complete",
+          "startMs": 899,
+          "endMs": 1285
+        },
+        {
+          "text": "MasterHRMS",
+          "startMs": 1296,
+          "endMs": 2219
+        },
+        {
+          "text": "workforce",
+          "startMs": 2231,
+          "endMs": 2722
+        },
+        {
+          "text": "flow",
+          "startMs": 2733,
+          "endMs": 3107
+        },
+        {
+          "text": "create",
+          "startMs": 3411,
+          "endMs": 3738
+        },
+        {
+          "text": "a",
+          "startMs": 3750,
+          "endMs": 3830
+        },
+        {
+          "text": "Branch",
+          "startMs": 3808,
+          "endMs": 4299
+        },
+        {
+          "text": "map",
+          "startMs": 4521,
+          "endMs": 4755
+        },
+        {
+          "text": "a",
+          "startMs": 4766,
+          "endMs": 4846
+        },
+        {
+          "text": "Department",
+          "startMs": 4824,
+          "endMs": 5303
+        },
+        {
+          "text": "complete",
+          "startMs": 5619,
+          "endMs": 5958
+        },
+        {
+          "text": "the",
+          "startMs": 5969,
+          "endMs": 6051
+        },
+        {
+          "text": "five-step",
+          "startMs": 6063,
+          "endMs": 6682
+        },
+        {
+          "text": "Full",
+          "startMs": 6694,
+          "endMs": 6869
+        },
+        {
+          "text": "Employee",
+          "startMs": 6880,
+          "endMs": 7289
+        },
+        {
+          "text": "Form",
+          "startMs": 7301,
+          "endMs": 7687
+        },
+        {
+          "text": "with",
+          "startMs": 7722,
+          "endMs": 7862
+        },
+        {
+          "text": "login",
+          "startMs": 7873,
+          "endMs": 8270
+        },
+        {
+          "text": "credentials",
+          "startMs": 8282,
+          "endMs": 8889
+        },
+        {
+          "text": "View",
+          "startMs": 9147,
+          "endMs": 9462
+        },
+        {
+          "text": "and",
+          "startMs": 9614,
+          "endMs": 9742
+        },
+        {
+          "text": "Edit",
+          "startMs": 9766,
+          "endMs": 9965
+        },
+        {
+          "text": "the",
+          "startMs": 9976,
+          "endMs": 10069
+        },
+        {
+          "text": "record",
+          "startMs": 10081,
+          "endMs": 10467
+        },
+        {
+          "text": "update",
+          "startMs": 10829,
+          "endMs": 11133
+        },
+        {
+          "text": "Password",
+          "startMs": 11144,
+          "endMs": 11716
+        },
+        {
+          "text": "and",
+          "startMs": 11951,
+          "endMs": 12068
+        },
+        {
+          "text": "Delete",
+          "startMs": 12079,
+          "endMs": 12476
+        }
+      ],
+      "captions": [
+        {
+          "text": "Execute the complete MasterHRMS workforce flow: create a Branch, map a Department,",
+          "startMs": 280,
+          "endMs": 5483
+        },
+        {
+          "text": "complete the five-step Full Employee Form with login credentials,",
+          "startMs": 5619,
+          "endMs": 9584
+        },
+        {
+          "text": "View and Edit the record, update Password, and Delete.",
+          "startMs": 9614,
+          "endMs": 12656
+        }
+      ]
+    },
+    {
+      "id": "emp_01_branch",
+      "kind": "take",
+      "takeId": "emp_desktop_01_branch",
+      "stepNumber": 1,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 01",
+      "stageTitle": "Stage 1 : Create a Branch",
+      "chapter": "Stage 1 — Create Company Branch",
+      "calloutTitle": "Prerequisite Location Node",
+      "calloutBody": "Branches anchor cascading departments, employee IDs, and attendance rules.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 380,
+      "text": "Stage One: open Organization Branches and click Add Branch. Enter Chennai Tech Campus, branch code MAA-02, contact details, and address, then click Create Branch to activate the location.",
+      "highlights": [
+        "Stage One",
+        "Add Branch",
+        "Chennai Tech Campus",
+        "Create Branch"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_01_branch.wav",
+      "speechDurationMs": 12072,
+      "totalSceneDurationMs": 12672,
+      "recommendedFrames30": 380,
+      "words": [
+        {
+          "text": "Stage",
+          "startMs": 320,
+          "endMs": 741
+        },
+        {
+          "text": "One",
+          "startMs": 752,
+          "endMs": 986
+        },
+        {
+          "text": "open",
+          "startMs": 1406,
+          "endMs": 1628
+        },
+        {
+          "text": "Organization",
+          "startMs": 1640,
+          "endMs": 2259
+        },
+        {
+          "text": "Branches",
+          "startMs": 2271,
+          "endMs": 2645
+        },
+        {
+          "text": "and",
+          "startMs": 2656,
+          "endMs": 2749
+        },
+        {
+          "text": "click",
+          "startMs": 2762,
+          "endMs": 3042
+        },
+        {
+          "text": "Add",
+          "startMs": 3054,
+          "endMs": 3159
+        },
+        {
+          "text": "Branch",
+          "startMs": 3170,
+          "endMs": 3626
+        },
+        {
+          "text": "Enter",
+          "startMs": 3962,
+          "endMs": 4254
+        },
+        {
+          "text": "Chennai",
+          "startMs": 4265,
+          "endMs": 4557
+        },
+        {
+          "text": "Tech",
+          "startMs": 4569,
+          "endMs": 4826
+        },
+        {
+          "text": "Campus",
+          "startMs": 4838,
+          "endMs": 5305
+        },
+        {
+          "text": "branch",
+          "startMs": 5410,
+          "endMs": 5714
+        },
+        {
+          "text": "code",
+          "startMs": 5726,
+          "endMs": 6006
+        },
+        {
+          "text": "MAA-02",
+          "startMs": 6018,
+          "endMs": 7139
+        },
+        {
+          "text": "contact",
+          "startMs": 7373,
+          "endMs": 7875
+        },
+        {
+          "text": "details",
+          "startMs": 7887,
+          "endMs": 8401
+        },
+        {
+          "text": "and",
+          "startMs": 8599,
+          "endMs": 8739
+        },
+        {
+          "text": "address",
+          "startMs": 8751,
+          "endMs": 9335
+        },
+        {
+          "text": "then",
+          "startMs": 9592,
+          "endMs": 9744
+        },
+        {
+          "text": "click",
+          "startMs": 9756,
+          "endMs": 10001
+        },
+        {
+          "text": "Create",
+          "startMs": 10013,
+          "endMs": 10363
+        },
+        {
+          "text": "Branch",
+          "startMs": 10375,
+          "endMs": 10761
+        },
+        {
+          "text": "to",
+          "startMs": 10772,
+          "endMs": 10852
+        },
+        {
+          "text": "activate",
+          "startMs": 10854,
+          "endMs": 11298
+        },
+        {
+          "text": "the",
+          "startMs": 11310,
+          "endMs": 11390
+        },
+        {
+          "text": "location",
+          "startMs": 11392,
+          "endMs": 11941
+        }
+      ],
+      "captions": [
+        {
+          "text": "Stage One: open Organization Branches and click Add Branch.",
+          "startMs": 320,
+          "endMs": 3806
+        },
+        {
+          "text": "Enter Chennai Tech Campus, branch code MAA-02, contact details, and address,",
+          "startMs": 3962,
+          "endMs": 9726
+        },
+        {
+          "text": "then click Create Branch to activate the location.",
+          "startMs": 9756,
+          "endMs": 12121
+        }
+      ]
+    },
+    {
+      "id": "emp_02_department",
+      "kind": "take",
+      "takeId": "emp_desktop_02_department",
+      "stepNumber": 2,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 02",
+      "stageTitle": "Stage 2 : Create a Department",
+      "chapter": "Stage 2 — Map Department to Branch",
+      "calloutTitle": "Cascading Branch Mapping",
+      "calloutBody": "Linking Cloud Engineering to Chennai Tech Campus unlocks cascading selection during onboarding.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 380,
+      "text": "Stage Two: switch to Departments and click Add Department. Enter Cloud Engineering, link it directly to Chennai Tech Campus, add a concise summary, and click Create Department.",
+      "highlights": [
+        "Stage Two",
+        "Add Department",
+        "Cloud Engineering",
+        "Chennai Tech Campus",
+        "Create Department"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_02_department.wav",
+      "speechDurationMs": 9720,
+      "totalSceneDurationMs": 10320,
+      "recommendedFrames30": 310,
+      "words": [
+        {
+          "text": "Stage",
+          "startMs": 320,
+          "endMs": 787
+        },
+        {
+          "text": "Two",
+          "startMs": 799,
+          "endMs": 1021
+        },
+        {
+          "text": "switch",
+          "startMs": 1360,
+          "endMs": 1594
+        },
+        {
+          "text": "to",
+          "startMs": 1605,
+          "endMs": 1687
+        },
+        {
+          "text": "Departments",
+          "startMs": 1698,
+          "endMs": 2235
+        },
+        {
+          "text": "and",
+          "startMs": 2248,
+          "endMs": 2353
+        },
+        {
+          "text": "click",
+          "startMs": 2364,
+          "endMs": 2656
+        },
+        {
+          "text": "Add",
+          "startMs": 2680,
+          "endMs": 2773
+        },
+        {
+          "text": "Department",
+          "startMs": 2785,
+          "endMs": 3276
+        },
+        {
+          "text": "Enter",
+          "startMs": 3611,
+          "endMs": 3903
+        },
+        {
+          "text": "Cloud",
+          "startMs": 3915,
+          "endMs": 4230
+        },
+        {
+          "text": "Engineering",
+          "startMs": 4242,
+          "endMs": 4744
+        },
+        {
+          "text": "link",
+          "startMs": 5036,
+          "endMs": 5164
+        },
+        {
+          "text": "it",
+          "startMs": 5177,
+          "endMs": 5257
+        },
+        {
+          "text": "directly",
+          "startMs": 5247,
+          "endMs": 5679
+        },
+        {
+          "text": "to",
+          "startMs": 5691,
+          "endMs": 5771
+        },
+        {
+          "text": "Chennai",
+          "startMs": 5772,
+          "endMs": 6146
+        },
+        {
+          "text": "Tech",
+          "startMs": 6158,
+          "endMs": 6427
+        },
+        {
+          "text": "Campus",
+          "startMs": 6438,
+          "endMs": 6894
+        },
+        {
+          "text": "add",
+          "startMs": 7127,
+          "endMs": 7220
+        },
+        {
+          "text": "a",
+          "startMs": 7233,
+          "endMs": 7313
+        },
+        {
+          "text": "concise",
+          "startMs": 7279,
+          "endMs": 7711
+        },
+        {
+          "text": "summary",
+          "startMs": 7723,
+          "endMs": 8144
+        },
+        {
+          "text": "and",
+          "startMs": 8377,
+          "endMs": 8494
+        },
+        {
+          "text": "click",
+          "startMs": 8506,
+          "endMs": 8763
+        },
+        {
+          "text": "Create",
+          "startMs": 8775,
+          "endMs": 9090
+        },
+        {
+          "text": "Department",
+          "startMs": 9102,
+          "endMs": 9604
+        }
+      ],
+      "captions": [
+        {
+          "text": "Stage Two: switch to Departments and click Add Department.",
+          "startMs": 320,
+          "endMs": 3456
+        },
+        {
+          "text": "Enter Cloud Engineering, link it directly to Chennai Tech Campus, add a concise summary,",
+          "startMs": 3611,
+          "endMs": 8324
+        },
+        {
+          "text": "and click Create Department.",
+          "startMs": 8377,
+          "endMs": 9784
+        }
+      ]
+    },
+    {
+      "id": "emp_03_fullform_login",
+      "kind": "take",
+      "takeId": "emp_desktop_03_fullform_login",
+      "stepNumber": 3,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 03",
+      "stageTitle": "Stage 3 : Full Form & Login Credentials",
+      "chapter": "Stage 3 — Full Form Identity, Login & Mapping",
+      "calloutTitle": "Portal Username & Password",
+      "calloutBody": "Set employee work email, portal login password, and cascading branch-department placement.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 380,
+      "text": "Stage Three: open Employees and launch the Full Form wizard. Enter Karthik Subramanian, employee code, work email, enable Create Login Account with an initial password, phone, and birth date, then assign Chennai Tech Campus and Cloud Engineering in Step Two.",
+      "highlights": [
+        "Full Form",
+        "Karthik Subramanian",
+        "Create Login Account",
+        "initial password",
+        "Cloud Engineering"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_03_fullform_login.wav",
+      "speechDurationMs": 15096,
+      "totalSceneDurationMs": 15696,
+      "recommendedFrames30": 471,
+      "words": [
+        {
+          "text": "Stage",
+          "startMs": 320,
+          "endMs": 787
+        },
+        {
+          "text": "Three",
+          "startMs": 799,
+          "endMs": 1149
+        },
+        {
+          "text": "open",
+          "startMs": 1453,
+          "endMs": 1675
+        },
+        {
+          "text": "Employees",
+          "startMs": 1687,
+          "endMs": 2271
+        },
+        {
+          "text": "and",
+          "startMs": 2283,
+          "endMs": 2388
+        },
+        {
+          "text": "launch",
+          "startMs": 2399,
+          "endMs": 2644
+        },
+        {
+          "text": "the",
+          "startMs": 2656,
+          "endMs": 2738
+        },
+        {
+          "text": "Full",
+          "startMs": 2750,
+          "endMs": 2995
+        },
+        {
+          "text": "Form",
+          "startMs": 3007,
+          "endMs": 3311
+        },
+        {
+          "text": "wizard",
+          "startMs": 3322,
+          "endMs": 3672
+        },
+        {
+          "text": "Enter",
+          "startMs": 4008,
+          "endMs": 4288
+        },
+        {
+          "text": "Karthik",
+          "startMs": 4300,
+          "endMs": 4662
+        },
+        {
+          "text": "Subramanian",
+          "startMs": 4674,
+          "endMs": 5328
+        },
+        {
+          "text": "employee",
+          "startMs": 5562,
+          "endMs": 5983
+        },
+        {
+          "text": "code",
+          "startMs": 5994,
+          "endMs": 6286
+        },
+        {
+          "text": "work",
+          "startMs": 6567,
+          "endMs": 6766
+        },
+        {
+          "text": "email",
+          "startMs": 6800,
+          "endMs": 7162
+        },
+        {
+          "text": "enable",
+          "startMs": 7478,
+          "endMs": 7747
+        },
+        {
+          "text": "Create",
+          "startMs": 7758,
+          "endMs": 8085
+        },
+        {
+          "text": "Login",
+          "startMs": 8097,
+          "endMs": 8412
+        },
+        {
+          "text": "Account",
+          "startMs": 8424,
+          "endMs": 8739
+        },
+        {
+          "text": "with",
+          "startMs": 8751,
+          "endMs": 8868
+        },
+        {
+          "text": "an",
+          "startMs": 8880,
+          "endMs": 8960
+        },
+        {
+          "text": "initial",
+          "startMs": 8962,
+          "endMs": 9359
+        },
+        {
+          "text": "password",
+          "startMs": 9370,
+          "endMs": 9896
+        },
+        {
+          "text": "phone",
+          "startMs": 10282,
+          "endMs": 10679
+        },
+        {
+          "text": "and",
+          "startMs": 10983,
+          "endMs": 11063
+        },
+        {
+          "text": "birth",
+          "startMs": 11064,
+          "endMs": 11333
+        },
+        {
+          "text": "date",
+          "startMs": 11345,
+          "endMs": 11532
+        },
+        {
+          "text": "then",
+          "startMs": 11894,
+          "endMs": 11976
+        },
+        {
+          "text": "assign",
+          "startMs": 11987,
+          "endMs": 12337
+        },
+        {
+          "text": "Chennai",
+          "startMs": 12349,
+          "endMs": 12653
+        },
+        {
+          "text": "Tech",
+          "startMs": 12665,
+          "endMs": 12922
+        },
+        {
+          "text": "Campus",
+          "startMs": 12934,
+          "endMs": 13331
+        },
+        {
+          "text": "and",
+          "startMs": 13342,
+          "endMs": 13447
+        },
+        {
+          "text": "Cloud",
+          "startMs": 13459,
+          "endMs": 13845
+        },
+        {
+          "text": "Engineering",
+          "startMs": 13856,
+          "endMs": 14312
+        },
+        {
+          "text": "in",
+          "startMs": 14324,
+          "endMs": 14406
+        },
+        {
+          "text": "Step",
+          "startMs": 14417,
+          "endMs": 14662
+        },
+        {
+          "text": "Two",
+          "startMs": 14674,
+          "endMs": 14966
+        }
+      ],
+      "captions": [
+        {
+          "text": "Stage Three: open Employees and launch the Full Form wizard.",
+          "startMs": 320,
+          "endMs": 3852
+        },
+        {
+          "text": "Enter Karthik Subramanian, employee code, work email,",
+          "startMs": 4008,
+          "endMs": 7342
+        },
+        {
+          "text": "enable Create Login Account with an initial password, phone, and birth date,",
+          "startMs": 7478,
+          "endMs": 11712
+        },
+        {
+          "text": "then assign Chennai Tech Campus and Cloud Engineering in Step Two.",
+          "startMs": 11894,
+          "endMs": 15146
+        }
+      ]
+    },
+    {
+      "id": "emp_04_fullform_submit",
+      "kind": "take",
+      "takeId": "emp_desktop_04_fullform_submit",
+      "stepNumber": 4,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 04",
+      "stageTitle": "Stage 4 : Banking, Payslip & Create",
+      "chapter": "Stage 4 — Contact, Banking, Prorated Payslip & Create",
+      "calloutTitle": "Live Prorated Payslip Preview",
+      "calloutBody": "Entering annual CTC immediately computes estimated first-month net pay and statutory deductions.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 420,
+      "text": "Complete Contact details in Step Three, enter bank details and annual CTC in Step Four to verify the live prorated first payslip preview, add onboarding notes in Step Five, and click Create Employee.",
+      "highlights": [
+        "Step Three",
+        "annual CTC",
+        "prorated first payslip",
+        "Create Employee"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_04_fullform_submit.wav",
+      "speechDurationMs": 11856,
+      "totalSceneDurationMs": 12496,
+      "recommendedFrames30": 375,
+      "words": [
+        {
+          "text": "Complete",
+          "startMs": 320,
+          "endMs": 741
+        },
+        {
+          "text": "Contact",
+          "startMs": 752,
+          "endMs": 1266
+        },
+        {
+          "text": "details",
+          "startMs": 1278,
+          "endMs": 1710
+        },
+        {
+          "text": "in",
+          "startMs": 1722,
+          "endMs": 1802
+        },
+        {
+          "text": "Step",
+          "startMs": 1804,
+          "endMs": 2084
+        },
+        {
+          "text": "Three",
+          "startMs": 2096,
+          "endMs": 2446
+        },
+        {
+          "text": "enter",
+          "startMs": 2738,
+          "endMs": 2960
+        },
+        {
+          "text": "bank",
+          "startMs": 2972,
+          "endMs": 3171
+        },
+        {
+          "text": "details",
+          "startMs": 3182,
+          "endMs": 3684
+        },
+        {
+          "text": "and",
+          "startMs": 3696,
+          "endMs": 3801
+        },
+        {
+          "text": "annual",
+          "startMs": 3813,
+          "endMs": 4199
+        },
+        {
+          "text": "CTC",
+          "startMs": 4210,
+          "endMs": 4876
+        },
+        {
+          "text": "in",
+          "startMs": 4888,
+          "endMs": 4981
+        },
+        {
+          "text": "Step",
+          "startMs": 4993,
+          "endMs": 5262
+        },
+        {
+          "text": "Four",
+          "startMs": 5273,
+          "endMs": 5530
+        },
+        {
+          "text": "to",
+          "startMs": 5554,
+          "endMs": 5647
+        },
+        {
+          "text": "verify",
+          "startMs": 5659,
+          "endMs": 6126
+        },
+        {
+          "text": "the",
+          "startMs": 6138,
+          "endMs": 6220
+        },
+        {
+          "text": "live",
+          "startMs": 6231,
+          "endMs": 6535
+        },
+        {
+          "text": "prorated",
+          "startMs": 6547,
+          "endMs": 6991
+        },
+        {
+          "text": "first",
+          "startMs": 7002,
+          "endMs": 7411
+        },
+        {
+          "text": "payslip",
+          "startMs": 7423,
+          "endMs": 7879
+        },
+        {
+          "text": "preview",
+          "startMs": 7890,
+          "endMs": 8346
+        },
+        {
+          "text": "add",
+          "startMs": 8661,
+          "endMs": 8778
+        },
+        {
+          "text": "onboarding",
+          "startMs": 8790,
+          "endMs": 9281
+        },
+        {
+          "text": "notes",
+          "startMs": 9292,
+          "endMs": 9572
+        },
+        {
+          "text": "in",
+          "startMs": 9584,
+          "endMs": 9677
+        },
+        {
+          "text": "Step",
+          "startMs": 9689,
+          "endMs": 9946
+        },
+        {
+          "text": "Five",
+          "startMs": 9958,
+          "endMs": 10320
+        },
+        {
+          "text": "and",
+          "startMs": 10624,
+          "endMs": 10706
+        },
+        {
+          "text": "click",
+          "startMs": 10717,
+          "endMs": 10951
+        },
+        {
+          "text": "Create",
+          "startMs": 10963,
+          "endMs": 11278
+        },
+        {
+          "text": "Employee",
+          "startMs": 11290,
+          "endMs": 11734
+        }
+      ],
+      "captions": [
+        {
+          "text": "Complete Contact details in Step Three,",
+          "startMs": 320,
+          "endMs": 2626
+        },
+        {
+          "text": "enter bank details and annual CTC in Step Four to verify the live prorated first payslip preview,",
+          "startMs": 2738,
+          "endMs": 8526
+        },
+        {
+          "text": "add onboarding notes in Step Five, and click Create Employee.",
+          "startMs": 8661,
+          "endMs": 11914
+        }
+      ]
+    },
+    {
+      "id": "emp_05_view_edit",
+      "kind": "take",
+      "takeId": "emp_desktop_05_view_edit",
+      "stepNumber": 5,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 05",
+      "stageTitle": "Stage 5 : View & Edit Employee",
+      "chapter": "Stage 5 — View Employee 360 & Edit Record",
+      "calloutTitle": "360 Inspection & Live Edit",
+      "calloutBody": "Inspect complete employment and portal login status, then update records through the 5-step editor.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 400,
+      "text": "Stage Five: click View Profile from the directory to inspect the Employee 360 record with active self-service login, then click Edit Employee, revise compensation details, and click Update Employee.",
+      "highlights": [
+        "View Profile",
+        "Employee 360",
+        "Edit Employee",
+        "Update Employee"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_05_view_edit.wav",
+      "speechDurationMs": 11760,
+      "totalSceneDurationMs": 12380,
+      "recommendedFrames30": 371,
+      "words": [
+        {
+          "text": "Stage",
+          "startMs": 320,
+          "endMs": 752
+        },
+        {
+          "text": "Five",
+          "startMs": 764,
+          "endMs": 1161
+        },
+        {
+          "text": "click",
+          "startMs": 1523,
+          "endMs": 1757
+        },
+        {
+          "text": "View",
+          "startMs": 1769,
+          "endMs": 1933
+        },
+        {
+          "text": "Profile",
+          "startMs": 1944,
+          "endMs": 2446
+        },
+        {
+          "text": "from",
+          "startMs": 2458,
+          "endMs": 2598
+        },
+        {
+          "text": "the",
+          "startMs": 2610,
+          "endMs": 2690
+        },
+        {
+          "text": "directory",
+          "startMs": 2692,
+          "endMs": 3159
+        },
+        {
+          "text": "to",
+          "startMs": 3170,
+          "endMs": 3298
+        },
+        {
+          "text": "inspect",
+          "startMs": 3311,
+          "endMs": 3755
+        },
+        {
+          "text": "the",
+          "startMs": 3766,
+          "endMs": 3846
+        },
+        {
+          "text": "Employee",
+          "startMs": 3848,
+          "endMs": 4304
+        },
+        {
+          "text": "360",
+          "startMs": 4315,
+          "endMs": 5016
+        },
+        {
+          "text": "record",
+          "startMs": 5028,
+          "endMs": 5343
+        },
+        {
+          "text": "with",
+          "startMs": 5367,
+          "endMs": 5495
+        },
+        {
+          "text": "active",
+          "startMs": 5530,
+          "endMs": 5880
+        },
+        {
+          "text": "self-service",
+          "startMs": 5892,
+          "endMs": 6511
+        },
+        {
+          "text": "login",
+          "startMs": 6523,
+          "endMs": 6850
+        },
+        {
+          "text": "then",
+          "startMs": 7177,
+          "endMs": 7305
+        },
+        {
+          "text": "click",
+          "startMs": 7318,
+          "endMs": 7575
+        },
+        {
+          "text": "Edit",
+          "startMs": 7633,
+          "endMs": 7808
+        },
+        {
+          "text": "Employee",
+          "startMs": 7820,
+          "endMs": 8287
+        },
+        {
+          "text": "revise",
+          "startMs": 8626,
+          "endMs": 9000
+        },
+        {
+          "text": "compensation",
+          "startMs": 9012,
+          "endMs": 9690
+        },
+        {
+          "text": "details",
+          "startMs": 9701,
+          "endMs": 10250
+        },
+        {
+          "text": "and",
+          "startMs": 10472,
+          "endMs": 10577
+        },
+        {
+          "text": "click",
+          "startMs": 10589,
+          "endMs": 10858
+        },
+        {
+          "text": "Update",
+          "startMs": 10869,
+          "endMs": 11161
+        },
+        {
+          "text": "Employee",
+          "startMs": 11173,
+          "endMs": 11640
+        }
+      ],
+      "captions": [
+        {
+          "text": "Stage Five: click View Profile from the directory to inspect the Employee 360 record with active self-service login,",
+          "startMs": 320,
+          "endMs": 7288
+        },
+        {
+          "text": "then click Edit Employee, revise compensation details, and click Update Employee.",
+          "startMs": 7318,
+          "endMs": 11820
+        }
+      ]
+    },
+    {
+      "id": "emp_06_password_delete",
+      "kind": "take",
+      "takeId": "emp_desktop_06_password_delete",
+      "stepNumber": 6,
+      "totalSteps": 6,
+      "stepBadge": "STAGE 06",
+      "stageTitle": "Stage 6 : Set Password & Delete Employee",
+      "chapter": "Stage 6 — Reset Login Password & Delete Record",
+      "calloutTitle": "Credential Control & Clean Removal",
+      "calloutBody": "Reset employee portal credentials anytime or execute confirmed directory removal.",
+      "leadPauseMs": 220,
+      "pauseAfterMs": 450,
+      "text": "Finally, back in the Employees Directory, open Change Password to set and confirm new login credentials, then click Delete Employee and confirm permanent removal from the active roster.",
+      "highlights": [
+        "Change Password",
+        "login credentials",
+        "Delete Employee",
+        "permanent removal"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_06_password_delete.wav",
+      "speechDurationMs": 10440,
+      "totalSceneDurationMs": 11110,
+      "recommendedFrames30": 333,
+      "words": [
+        {
+          "text": "Finally",
+          "startMs": 320,
+          "endMs": 904
+        },
+        {
+          "text": "back",
+          "startMs": 1033,
+          "endMs": 1302
+        },
+        {
+          "text": "in",
+          "startMs": 1313,
+          "endMs": 1393
+        },
+        {
+          "text": "the",
+          "startMs": 1371,
+          "endMs": 1451
+        },
+        {
+          "text": "Employees",
+          "startMs": 1453,
+          "endMs": 1967
+        },
+        {
+          "text": "Directory",
+          "startMs": 1979,
+          "endMs": 2516
+        },
+        {
+          "text": "open",
+          "startMs": 2762,
+          "endMs": 2996
+        },
+        {
+          "text": "Change",
+          "startMs": 3007,
+          "endMs": 3334
+        },
+        {
+          "text": "Password",
+          "startMs": 3346,
+          "endMs": 3778
+        },
+        {
+          "text": "to",
+          "startMs": 3790,
+          "endMs": 3870
+        },
+        {
+          "text": "set",
+          "startMs": 3860,
+          "endMs": 4187
+        },
+        {
+          "text": "and",
+          "startMs": 4222,
+          "endMs": 4339
+        },
+        {
+          "text": "confirm",
+          "startMs": 4350,
+          "endMs": 4841
+        },
+        {
+          "text": "new",
+          "startMs": 4853,
+          "endMs": 5040
+        },
+        {
+          "text": "login",
+          "startMs": 5051,
+          "endMs": 5390
+        },
+        {
+          "text": "credentials",
+          "startMs": 5402,
+          "endMs": 6009
+        },
+        {
+          "text": "then",
+          "startMs": 6220,
+          "endMs": 6372
+        },
+        {
+          "text": "click",
+          "startMs": 6383,
+          "endMs": 6652
+        },
+        {
+          "text": "Delete",
+          "startMs": 6663,
+          "endMs": 6955
+        },
+        {
+          "text": "Employee",
+          "startMs": 6967,
+          "endMs": 7574
+        },
+        {
+          "text": "and",
+          "startMs": 7645,
+          "endMs": 7773
+        },
+        {
+          "text": "confirm",
+          "startMs": 7785,
+          "endMs": 8311
+        },
+        {
+          "text": "permanent",
+          "startMs": 8357,
+          "endMs": 8789
+        },
+        {
+          "text": "removal",
+          "startMs": 8801,
+          "endMs": 9245
+        },
+        {
+          "text": "from",
+          "startMs": 9257,
+          "endMs": 9385
+        },
+        {
+          "text": "the",
+          "startMs": 9397,
+          "endMs": 9479
+        },
+        {
+          "text": "active",
+          "startMs": 9502,
+          "endMs": 9841
+        },
+        {
+          "text": "roster",
+          "startMs": 9853,
+          "endMs": 10309
+        }
+      ],
+      "captions": [
+        {
+          "text": "Finally, back in the Employees Directory,",
+          "startMs": 320,
+          "endMs": 2696
+        },
+        {
+          "text": "open Change Password to set and confirm new login credentials,",
+          "startMs": 2762,
+          "endMs": 6189
+        },
+        {
+          "text": "then click Delete Employee and confirm permanent removal from the active roster.",
+          "startMs": 6220,
+          "endMs": 10489
+        }
+      ]
+    },
+    {
+      "id": "emp_07_outro",
+      "kind": "outro",
+      "stepBadge": "LIFECYCLE COMPLETE",
+      "chapter": "Full Workforce Control Verified",
+      "subtitle": "Next episode: Attendance policies, shifts, and daily check-ins.",
+      "leadPauseMs": 200,
+      "pauseAfterMs": 550,
+      "text": "From Branch and Department creation to Full Form onboarding, login credentials, 360 edits, and offboarding, your workforce lifecycle is ready.",
+      "highlights": [
+        "Branch and Department",
+        "Full Form onboarding",
+        "login credentials"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/tutorial_emp_07_outro.wav",
+      "speechDurationMs": 9192,
+      "totalSceneDurationMs": 9942,
+      "recommendedFrames30": 298,
+      "words": [
+        {
+          "text": "From",
+          "startMs": 300,
+          "endMs": 522
+        },
+        {
+          "text": "Branch",
+          "startMs": 534,
+          "endMs": 931
+        },
+        {
+          "text": "and",
+          "startMs": 943,
+          "endMs": 1023
+        },
+        {
+          "text": "Department",
+          "startMs": 1013,
+          "endMs": 1480
+        },
+        {
+          "text": "creation",
+          "startMs": 1492,
+          "endMs": 1936
+        },
+        {
+          "text": "to",
+          "startMs": 1947,
+          "endMs": 2029
+        },
+        {
+          "text": "Full",
+          "startMs": 2041,
+          "endMs": 2321
+        },
+        {
+          "text": "Form",
+          "startMs": 2333,
+          "endMs": 2683
+        },
+        {
+          "text": "onboarding",
+          "startMs": 2707,
+          "endMs": 3279
+        },
+        {
+          "text": "login",
+          "startMs": 3583,
+          "endMs": 3898
+        },
+        {
+          "text": "credentials",
+          "startMs": 3910,
+          "endMs": 4506
+        },
+        {
+          "text": "360",
+          "startMs": 4786,
+          "endMs": 5744
+        },
+        {
+          "text": "edits",
+          "startMs": 5756,
+          "endMs": 6118
+        },
+        {
+          "text": "and",
+          "startMs": 6328,
+          "endMs": 6456
+        },
+        {
+          "text": "offboarding",
+          "startMs": 6468,
+          "endMs": 7017
+        },
+        {
+          "text": "your",
+          "startMs": 7333,
+          "endMs": 7438
+        },
+        {
+          "text": "workforce",
+          "startMs": 7450,
+          "endMs": 7917
+        },
+        {
+          "text": "lifecycle",
+          "startMs": 7928,
+          "endMs": 8547
+        },
+        {
+          "text": "is",
+          "startMs": 8583,
+          "endMs": 8723
+        },
+        {
+          "text": "ready",
+          "startMs": 8735,
+          "endMs": 9050
+        }
+      ],
+      "captions": [
+        {
+          "text": "From Branch and Department creation to Full Form onboarding, login credentials,",
+          "startMs": 300,
+          "endMs": 4686
+        },
+        {
+          "text": "360 edits, and offboarding, your workforce lifecycle is ready.",
+          "startMs": 4786,
+          "endMs": 9230
+        }
+      ]
+    }
+  ],
+  "reel": [
+    {
+      "id": "emp_reel_01_branch_dept",
+      "kind": "mobile_take",
+      "takeId": "emp_mobile_01_branch_dept",
+      "stepBadge": "STAGE 1 · ORG SETUP",
+      "stageTitle": "Stage 1 : Branch & Department",
+      "headline": "Create Branch & cascading Department",
+      "leadPauseMs": 150,
+      "pauseAfterMs": 260,
+      "text": "Before adding employees in MasterHRMS, create your Chennai Tech Campus branch and map Cloud Engineering directly to it.",
+      "highlights": [
+        "Chennai Tech Campus",
+        "Cloud Engineering"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/reel_emp_reel_01_branch_dept.wav",
+      "speechDurationMs": 6552,
+      "totalSceneDurationMs": 6962,
+      "recommendedFrames30": 209,
+      "words": [
+        {
+          "text": "Before",
+          "startMs": 250,
+          "endMs": 644
+        },
+        {
+          "text": "adding",
+          "startMs": 655,
+          "endMs": 891
+        },
+        {
+          "text": "employees",
+          "startMs": 903,
+          "endMs": 1376
+        },
+        {
+          "text": "in",
+          "startMs": 1387,
+          "endMs": 1467
+        },
+        {
+          "text": "MasterHRMS",
+          "startMs": 1455,
+          "endMs": 2435
+        },
+        {
+          "text": "create",
+          "startMs": 2660,
+          "endMs": 2953
+        },
+        {
+          "text": "your",
+          "startMs": 2964,
+          "endMs": 3054
+        },
+        {
+          "text": "Chennai",
+          "startMs": 3065,
+          "endMs": 3414
+        },
+        {
+          "text": "Tech",
+          "startMs": 3426,
+          "endMs": 3685
+        },
+        {
+          "text": "Campus",
+          "startMs": 3696,
+          "endMs": 4023
+        },
+        {
+          "text": "branch",
+          "startMs": 4034,
+          "endMs": 4473
+        },
+        {
+          "text": "and",
+          "startMs": 4574,
+          "endMs": 4654
+        },
+        {
+          "text": "map",
+          "startMs": 4664,
+          "endMs": 4878
+        },
+        {
+          "text": "Cloud",
+          "startMs": 4890,
+          "endMs": 5250
+        },
+        {
+          "text": "Engineering",
+          "startMs": 5261,
+          "endMs": 5723
+        },
+        {
+          "text": "directly",
+          "startMs": 5734,
+          "endMs": 6128
+        },
+        {
+          "text": "to",
+          "startMs": 6140,
+          "endMs": 6253
+        },
+        {
+          "text": "it",
+          "startMs": 6264,
+          "endMs": 6377
+        }
+      ],
+      "captions": [
+        {
+          "text": "Before adding employees in MasterHRMS,",
+          "startMs": 250,
+          "endMs": 2615
+        },
+        {
+          "text": "create your Chennai Tech Campus branch and map Cloud Engineering directly to it.",
+          "startMs": 2660,
+          "endMs": 6557
+        }
+      ]
+    },
+    {
+      "id": "emp_reel_02_fullform",
+      "kind": "mobile_take",
+      "takeId": "emp_mobile_02_fullform",
+      "stepBadge": "STAGE 2 · FULL FORM & LOGIN",
+      "stageTitle": "Stage 2 : Full Form & Password",
+      "headline": "Complete 5-step Full Form & Login",
+      "leadPauseMs": 150,
+      "pauseAfterMs": 260,
+      "text": "Open the five-step Full Employee Form, set login email and password, link branch, department, and CTC with live payslip preview, and tap Create Employee.",
+      "highlights": [
+        "Full Employee Form",
+        "login email and password",
+        "Create Employee"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/reel_emp_reel_02_fullform.wav",
+      "speechDurationMs": 9576,
+      "totalSceneDurationMs": 9986,
+      "recommendedFrames30": 300,
+      "words": [
+        {
+          "text": "Open",
+          "startMs": 250,
+          "endMs": 543
+        },
+        {
+          "text": "the",
+          "startMs": 554,
+          "endMs": 634
+        },
+        {
+          "text": "five-step",
+          "startMs": 622,
+          "endMs": 1174
+        },
+        {
+          "text": "Full",
+          "startMs": 1185,
+          "endMs": 1343
+        },
+        {
+          "text": "Employee",
+          "startMs": 1354,
+          "endMs": 1748
+        },
+        {
+          "text": "Form",
+          "startMs": 1759,
+          "endMs": 2108
+        },
+        {
+          "text": "set",
+          "startMs": 2401,
+          "endMs": 2592
+        },
+        {
+          "text": "login",
+          "startMs": 2604,
+          "endMs": 2919
+        },
+        {
+          "text": "email",
+          "startMs": 2930,
+          "endMs": 3302
+        },
+        {
+          "text": "and",
+          "startMs": 3302,
+          "endMs": 3392
+        },
+        {
+          "text": "password",
+          "startMs": 3403,
+          "endMs": 4011
+        },
+        {
+          "text": "link",
+          "startMs": 4315,
+          "endMs": 4484
+        },
+        {
+          "text": "branch",
+          "startMs": 4496,
+          "endMs": 4924
+        },
+        {
+          "text": "department",
+          "startMs": 5160,
+          "endMs": 5644
+        },
+        {
+          "text": "and",
+          "startMs": 5993,
+          "endMs": 6073
+        },
+        {
+          "text": "CTC",
+          "startMs": 6061,
+          "endMs": 6680
+        },
+        {
+          "text": "with",
+          "startMs": 6691,
+          "endMs": 6815
+        },
+        {
+          "text": "live",
+          "startMs": 6827,
+          "endMs": 7086
+        },
+        {
+          "text": "payslip",
+          "startMs": 7097,
+          "endMs": 7514
+        },
+        {
+          "text": "preview",
+          "startMs": 7525,
+          "endMs": 7953
+        },
+        {
+          "text": "and",
+          "startMs": 8246,
+          "endMs": 8381
+        },
+        {
+          "text": "tap",
+          "startMs": 8392,
+          "endMs": 8651
+        },
+        {
+          "text": "Create",
+          "startMs": 8662,
+          "endMs": 8944
+        },
+        {
+          "text": "Employee",
+          "startMs": 8955,
+          "endMs": 9405
+        }
+      ],
+      "captions": [
+        {
+          "text": "Open the five-step Full Employee Form,",
+          "startMs": 250,
+          "endMs": 2574
+        },
+        {
+          "text": "set login email and password, link branch, department,",
+          "startMs": 2604,
+          "endMs": 6031
+        },
+        {
+          "text": "and CTC with live payslip preview,",
+          "startMs": 6061,
+          "endMs": 8362
+        },
+        {
+          "text": "and tap Create Employee.",
+          "startMs": 8392,
+          "endMs": 9585
+        }
+      ]
+    },
+    {
+      "id": "emp_reel_03_view_edit",
+      "kind": "mobile_take",
+      "takeId": "emp_mobile_03_view_edit",
+      "stepBadge": "STAGE 3 · VIEW & EDIT 360",
+      "stageTitle": "Stage 3 : View & Edit Employee",
+      "headline": "Inspect Employee 360 & Edit live",
+      "leadPauseMs": 150,
+      "pauseAfterMs": 260,
+      "text": "Open Employee 360 to verify active portal access, then tap Edit Employee to update details immediately.",
+      "highlights": [
+        "Employee 360",
+        "Edit Employee"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/reel_emp_reel_03_view_edit.wav",
+      "speechDurationMs": 6336,
+      "totalSceneDurationMs": 6746,
+      "recommendedFrames30": 202,
+      "words": [
+        {
+          "text": "Open",
+          "startMs": 250,
+          "endMs": 565
+        },
+        {
+          "text": "Employee",
+          "startMs": 577,
+          "endMs": 994
+        },
+        {
+          "text": "360",
+          "startMs": 1004,
+          "endMs": 1623
+        },
+        {
+          "text": "to",
+          "startMs": 1635,
+          "endMs": 1715
+        },
+        {
+          "text": "verify",
+          "startMs": 1725,
+          "endMs": 2198
+        },
+        {
+          "text": "active",
+          "startMs": 2209,
+          "endMs": 2513
+        },
+        {
+          "text": "portal",
+          "startMs": 2525,
+          "endMs": 2818
+        },
+        {
+          "text": "access",
+          "startMs": 2829,
+          "endMs": 3370
+        },
+        {
+          "text": "then",
+          "startMs": 3572,
+          "endMs": 3718
+        },
+        {
+          "text": "tap",
+          "startMs": 3730,
+          "endMs": 4000
+        },
+        {
+          "text": "Edit",
+          "startMs": 4023,
+          "endMs": 4181
+        },
+        {
+          "text": "Employee",
+          "startMs": 4191,
+          "endMs": 4619
+        },
+        {
+          "text": "to",
+          "startMs": 4631,
+          "endMs": 4721
+        },
+        {
+          "text": "update",
+          "startMs": 4732,
+          "endMs": 5104
+        },
+        {
+          "text": "details",
+          "startMs": 5115,
+          "endMs": 5543
+        },
+        {
+          "text": "immediately",
+          "startMs": 5554,
+          "endMs": 6151
+        }
+      ],
+      "captions": [
+        {
+          "text": "Open Employee 360 to verify active portal access,",
+          "startMs": 250,
+          "endMs": 3550
+        },
+        {
+          "text": "then tap Edit Employee to update details immediately.",
+          "startMs": 3572,
+          "endMs": 6331
+        }
+      ]
+    },
+    {
+      "id": "emp_reel_04_pass_delete",
+      "kind": "mobile_take",
+      "takeId": "emp_mobile_04_pass_delete",
+      "stepBadge": "STAGE 4 · PASSWORD & DELETE",
+      "stageTitle": "Stage 4 : Password & Delete",
+      "headline": "Reset Password & Delete cleanly",
+      "leadPauseMs": 150,
+      "pauseAfterMs": 320,
+      "text": "Reset login credentials in one modal or confirm Delete Employee for complete lifecycle control.",
+      "highlights": [
+        "login credentials",
+        "Delete Employee"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/reel_emp_reel_04_pass_delete.wav",
+      "speechDurationMs": 5448,
+      "totalSceneDurationMs": 5918,
+      "recommendedFrames30": 178,
+      "words": [
+        {
+          "text": "Reset",
+          "startMs": 250,
+          "endMs": 734
+        },
+        {
+          "text": "login",
+          "startMs": 746,
+          "endMs": 1084
+        },
+        {
+          "text": "credentials",
+          "startMs": 1095,
+          "endMs": 1591
+        },
+        {
+          "text": "in",
+          "startMs": 1601,
+          "endMs": 1714
+        },
+        {
+          "text": "one",
+          "startMs": 1725,
+          "endMs": 1928
+        },
+        {
+          "text": "modal",
+          "startMs": 1939,
+          "endMs": 2288
+        },
+        {
+          "text": "or",
+          "startMs": 2322,
+          "endMs": 2402
+        },
+        {
+          "text": "confirm",
+          "startMs": 2412,
+          "endMs": 2874
+        },
+        {
+          "text": "Delete",
+          "startMs": 2896,
+          "endMs": 3178
+        },
+        {
+          "text": "Employee",
+          "startMs": 3189,
+          "endMs": 3651
+        },
+        {
+          "text": "for",
+          "startMs": 3662,
+          "endMs": 3808
+        },
+        {
+          "text": "complete",
+          "startMs": 3820,
+          "endMs": 4259
+        },
+        {
+          "text": "lifecycle",
+          "startMs": 4270,
+          "endMs": 4822
+        },
+        {
+          "text": "control",
+          "startMs": 4833,
+          "endMs": 5261
+        }
+      ],
+      "captions": [
+        {
+          "text": "Reset login credentials in one modal or confirm Delete Employee for complete lifecycle control.",
+          "startMs": 250,
+          "endMs": 5441
+        }
+      ]
+    },
+    {
+      "id": "emp_reel_05_outro",
+      "kind": "outro",
+      "stepBadge": "MASTERHRMS",
+      "headline": "End-to-End Workforce Command",
+      "subtitle": "Branch · Dept · Full Form · Edit · Delete",
+      "leadPauseMs": 140,
+      "pauseAfterMs": 450,
+      "text": "MasterHRMS. Complete employee lifecycle control.",
+      "highlights": [
+        "MasterHRMS"
+      ],
+      "voiceoverFile": "mhrms-emp/voiceover/reel_emp_reel_05_outro.wav",
+      "speechDurationMs": 3720,
+      "totalSceneDurationMs": 4310,
+      "recommendedFrames30": 129,
+      "words": [
+        {
+          "text": "MasterHRMS",
+          "startMs": 240,
+          "endMs": 1389
+        },
+        {
+          "text": "Complete",
+          "startMs": 1710,
+          "endMs": 2104
+        },
+        {
+          "text": "employee",
+          "startMs": 2116,
+          "endMs": 2488
+        },
+        {
+          "text": "lifecycle",
+          "startMs": 2499,
+          "endMs": 3073
+        },
+        {
+          "text": "control",
+          "startMs": 3084,
+          "endMs": 3512
+        }
+      ],
+      "captions": [
+        {
+          "text": "MasterHRMS.",
+          "startMs": 240,
+          "endMs": 1569
+        },
+        {
+          "text": "Complete employee lifecycle control.",
+          "startMs": 1710,
+          "endMs": 3692
+        }
+      ]
+    }
+  ]
+}

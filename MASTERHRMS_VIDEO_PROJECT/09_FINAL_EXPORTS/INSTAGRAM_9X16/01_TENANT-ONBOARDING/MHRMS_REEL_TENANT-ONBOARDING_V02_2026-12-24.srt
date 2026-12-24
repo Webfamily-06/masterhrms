@@ -1,0 +1,39 @@
+1
+00:00:00,300 --> 00:00:03,741
+Setting up company HR software should not require spreadsheets.
+
+2
+00:00:03,905 --> 00:00:07,549
+Here is how MasterHRMS launches a new workspace right from mobile.
+
+3
+00:00:08,367 --> 00:00:10,321
+Confirm your administrator profile,
+
+4
+00:00:10,438 --> 00:00:13,797
+then set your default currency, timezone, date format,
+
+5
+00:00:14,022 --> 00:00:15,832
+and working days with a live preview.
+
+6
+00:00:16,633 --> 00:00:19,872
+MasterHRMS automatically provisions role security,
+
+7
+00:00:19,895 --> 00:00:23,028
+branches, and core HR modules to one hundred percent.
+
+8
+00:00:26,533 --> 00:00:31,011
+Launch the built-in Guided Tour from Welcome and step straight into your live mobile Command Center.
+
+9
+00:00:31,913 --> 00:00:33,307
+MasterHRMS.
+
+10
+00:00:33,470 --> 00:00:35,209
+Built for modern HR teams.

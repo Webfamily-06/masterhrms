@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00:00.450 --> 00:00:01.558
+In this tutorial,
+
+00:00:01.588 --> 00:00:05.705
+you will learn how to complete Tenant Workspace Onboarding in MasterHRMS,
+
+00:00:05.762 --> 00:00:10.304
+taking a new company from first sign-in to a configured, live HR dashboard.
+
+00:00:11.550 --> 00:00:14.608
+Start on the MasterHRMS sign-in page.
+
+00:00:14.638 --> 00:00:19.020
+Enter your workspace owner email and password, then click Sign In.
+
+00:00:19.050 --> 00:00:22.705
+First-time workspace owners are routed directly into the four-step setup flow.
+
+00:00:23.983 --> 00:00:28.463
+In Step 1, Personal Profile, enter your full name and contact number,
+
+00:00:28.608 --> 00:00:31.863
+then choose your designation such as Founder and CEO.
+
+00:00:32.045 --> 00:00:37.788
+Notice the live administrator card on the right updates immediately before you click Save and Continue.
+
+00:00:39.083 --> 00:00:44.413
+In Step 2, Company Details, confirm your company name, industry, and entity type.
+
+00:00:44.595 --> 00:00:49.413
+Scroll down to select your default currency, timezone, date and time format,
+
+00:00:49.633 --> 00:00:53.763
+and official working days, checking the live formatting preview before saving.
+
+00:00:55.000 --> 00:00:58.180
+Step 3 runs Workspace Initialization in real time.
+
+00:00:58.362 --> 00:01:03.393
+MasterHRMS verifies your administrator account, provisions your headquarters branch,
+
+00:01:03.500 --> 00:01:05.180
+synchronizes role permissions,
+
+00:01:05.212 --> 00:01:09.742
+and activates core HR modules until all six tasks reach one hundred percent.
+
+00:01:11.083 --> 00:01:15.413
+On the Welcome screen, click Start Guided Tour to explore your live Command Center.
+
+00:01:15.595 --> 00:01:18.938
+The interactive spotlight introduces your Dashboard Overview,
+
+00:01:19.071 --> 00:01:21.163
+the Tenant and Employee Role Switcher,
+
+00:01:21.271 --> 00:01:24.926
+and daily Attendance controls before opening your active workspace.
+
+00:01:26.283 --> 00:01:30.763
+Your tenant workspace is now configured and ready for daily HR operations.
+
+00:01:30.945 --> 00:01:34.850
+In the next tutorial, we will set up departments, role permissions,
+
+00:01:34.858 --> 00:01:36.825
+and onboard your first employees.

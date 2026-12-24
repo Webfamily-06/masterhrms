@@ -1,0 +1,43 @@
+# MasterHRMS Video Production — Editor Handoff Record (`02_EMPLOYEE-MANAGEMENT` V01)
+
+*(Completed per Section 19 of `MASTERHRMS — Master Video Production Skill v1.0`)*
+
+- **Project name:** MasterHRMS Episode `#02` — Branch, Cascading Department & Full Employee Lifecycle (`V01`)
+- **Video type:**
+  - `Style B — Professional Product Tutorial` (`16:9` Master & LinkedIn — Fast-Cut Serious Enterprise Edition, single clean `16:9` video + sidecar `.srt`/`.vtt`)
+  - `Style C — Social Feature Reel` (`9:16` Instagram Reels & YouTube Shorts — Native Mobile `390×844` @ 2× DPR capture)
+- **Module / feature:** Organization Branch Setup (`/hr/organization/branches`), Cascading Department Mapping (`/hr/organization/departments`), 5-Step Full Employee Form with Portal Login Email & Password (`/hr/employees/new`), Employee 360 View (`/hr/employees/[id]`), Full Profile Edit (`/hr/employees/[id]/edit`), Credential Password Reset (`Change Password` modal), and Offboarding Delete (`/hr/employees`)
+- **Product version / environment:** Local MasterHRMS Live Stack (`CMS` Next.js `:3000` + `Server` Express/Prisma `:4000`) on synthetic demo workspace `ApexNova Tech Pvt Ltd`
+- **Target audience:** Tenant Owners, HR Managers, and People Operations Teams
+- **Primary platform:** YouTube (`16:9`), LinkedIn (`16:9`), Instagram Reels (`9:16`), YouTube Shorts (`9:16`)
+- **Aspect ratio / resolution:** `1920×1080` (`16:9`) and `1080×1920` (`9:16`)
+- **Frame rate:** `30.00 FPS` Constant Frame Rate (`30/1` progressive, `yuv420p` BT.709 TV)
+- **Approved script & storyboard:**
+  - `video-studio/scripts/mhrms-employee-script.json`
+  - `00_BRIEF_AND_APPROVALS/storyboard/employee_management_storyboard.md`
+  - `10_ARCHIVE_AND_HANDOFF/transcript_EMPLOYEE-MANAGEMENT_2026-12-24.md`
+- **Voiceover source:** 48 kHz PCM studio narration (`en-US-AndrewNeural`) with exact `WordBoundary` JSON timing (`video-studio/remotion-studio/public/mhrms-emp/voiceover_manifest.json`) and archived WAV stems in `02_VOICEOVER/02_EMPLOYEE_MANAGEMENT/`
+- **Music and sound licences:** 100% original synthesized 48 kHz PCM stems (`03_MUSIC/corporate_ambient_bed_48khz.wav`, `04_SOUND_EFFECTS/UI_CLICKS/key-tick.wav`, `ui-click.wav`, `04_SOUND_EFFECTS/WHOOSHES/soft-whoosh.wav`, `04_SOUND_EFFECTS/IMPACTS/subtle-confirm.wav`) — royalty-free, zero third-party claims
+- **Font names and licences:**
+  - `Manrope` (`600`, `700`, `800`) — SIL Open Font License 1.1
+  - `Inter` (`400`, `500`, `600`, `700`) — SIL Open Font License 1.1
+  - `JetBrains Mono` / monospace fallback for live terminal typing bar
+- **Motion graphics used:**
+  - `BrandIntroSlate` (word-boundary audio-synced live typing box + 1-by-1 voice-triggered workflow stage card ignition)
+  - `StageKineticBanner` (kinetic typing stage transition overlay with `#2563EB` scanline)
+  - `computeSmartFocusTransform` (`11-frame` `outExpo` `1.24x–1.30x` punch-in camera zooms)
+  - `computeRackFocusState` (opening `11px → 0px` rack-focus pull + on-click `5.2px → 0px` optical Blur-to-Focus snap + radial focal vignette)
+  - `DeliberateCursorOverlay` (dual focus-lock rings + genuine click ripple)
+  - `TopEditorialChapterBar`, `EditorialCalloutCard`, `GenuineVerifiedBadge`, `BrandOutroCard`, and `9:16`-only `SentenceCaptionBar`
+- **Raw footage folder:** `01_RAW_FOOTAGE/05_EMPLOYEE_MANAGEMENT/` (6 Desktop `1920×1080` CFR takes + 4 Native Mobile `390×844` @ 2× DPR CFR takes + frame-exact click/focus telemetry JSONs)
+- **Programmatic Remotion timeline:** `video-studio/remotion-studio/src/mhrms/` (`MasterTutorial16x9.tsx`, `SocialFeatureReel9x16.tsx`, `ReusableAssets.tsx`, `types.ts`) + `video-studio/scripts/render-mhrms-episode.mjs`
+- **Export bundles (`09_FINAL_EXPORTS/`):**
+  - `MASTER_16X9/02_EMPLOYEE-MANAGEMENT/MHRMS_TUTORIAL_EMPLOYEE-MANAGEMENT_V01_2026-12-24.mp4` (`101.67s`, `43.06 MB`, `-14.5 LUFS`, `-1.5 dBFS` TP) + `.srt` + `.vtt` + `MHRMS_THUMBNAIL_EMPLOYEE-MANAGEMENT_V01_2026-12-24.jpg`
+  - `LINKEDIN/02_EMPLOYEE-MANAGEMENT/MHRMS_TUTORIAL_EMPLOYEE-MANAGEMENT_LINKEDIN_V01_2026-12-24.mp4` + `.srt` + `.vtt` + `MHRMS_THUMBNAIL_EMPLOYEE-MANAGEMENT_V01_2026-12-24.jpg`
+  - `INSTAGRAM_9X16/02_EMPLOYEE-MANAGEMENT/MHRMS_REEL_EMPLOYEE-MANAGEMENT_V01_2026-12-24.mp4` (`58.30s`, `10.34 MB`, `-14.5 LUFS`, `-1.6 dBFS` TP) + `.srt` + `.vtt` + `MHRMS_COVER_EMPLOYEE-MANAGEMENT_V01_2026-12-24.jpg`
+  - `YOUTUBE_SHORTS/02_EMPLOYEE-MANAGEMENT/MHRMS_SHORTS_EMPLOYEE-MANAGEMENT_V01_2026-12-24.mp4` + `.srt` + `.vtt` + `MHRMS_COVER_EMPLOYEE-MANAGEMENT_V01_2026-12-24.jpg`
+  - `08_PREVIEWS_AND_REVIEW/MHRMS_TUTORIAL_EMPLOYEE-MANAGEMENT_PREVIEW_720P_V01_2026-12-24.mp4`
+- **Product owner approval:** Verified against live MasterHRMS workspace (strictly no Quick Add and zero Super Admin / Super-06 screens)
+- **QA reviewer:** `video-qa/scripts/probe.py` (`OK all checks passed`) + EBU R128 loudness check + contact-sheet & still-frame visual inspection (`08_PREVIEWS_AND_REVIEW/QA_5_GATE_EMPLOYEE_MANAGEMENT_V01_2026-12-24.md`)
+- **Outstanding limitations:** None
+- **Final approval date:** `2026-12-24`

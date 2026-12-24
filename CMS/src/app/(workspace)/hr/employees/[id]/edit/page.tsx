@@ -599,9 +599,9 @@ function EmployeeEditWizardPage() {
       bloodGroup: formData.bloodGroup || null,
       avatarUrl: formData.avatarUrl || null,
 
-      branchId: formData.branchId,
-      departmentId: formData.departmentId,
-      designationId: formData.designationId,
+      branchId: formData.branchId || null,
+      departmentId: formData.departmentId || null,
+      designationId: formData.designationId || null,
       managerId: formData.managerId || null,
       joinedAt: formData.joinedAt,
       employmentType: formData.employmentType,
@@ -648,7 +648,9 @@ function EmployeeEditWizardPage() {
       payload.esiEligible = formData.esiEligible;
       payload.ptEligible = formData.ptEligible;
       payload.tdsEligible = formData.tdsEligible;
-      payload.salary = formData.salary ? Number(formData.salary) : null;
+      if (formData.salary) {
+        payload.salary = Number(formData.salary);
+      }
     }
 
     updateMutation.mutate(payload);

@@ -1,0 +1,441 @@
+{
+  "projectCode": "MHRMS_TENANT-ONBOARDING_V01",
+  "date": "2026-12-24",
+  "voice": "en-US-AndrewNeural",
+  "fps": 30,
+  "tutorial": [
+    {
+      "id": "tut_00_intro",
+      "kind": "intro",
+      "stepBadge": "MODULE TUTORIAL",
+      "chapter": "Tenant Workspace Onboarding",
+      "subtitle": "Configure administrator identity, regional company rules, and your live HR workspace.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 600,
+      "text": "In this tutorial, you will learn how to complete Tenant Workspace Onboarding in MasterHRMS, taking a new company from first sign-in to a configured, live HR dashboard.",
+      "highlights": [
+        "Tenant Workspace Onboarding",
+        "MasterHRMS",
+        "live HR dashboard"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_00_intro.wav",
+      "speechDurationMs": 10152,
+      "totalSceneDurationMs": 11102,
+      "recommendedFrames30": 333,
+      "captions": [
+        {
+          "text": "In this tutorial,",
+          "startMs": 450,
+          "endMs": 1558
+        },
+        {
+          "text": "you will learn how to complete Tenant Workspace Onboarding in MasterHRMS,",
+          "startMs": 1588,
+          "endMs": 5705
+        },
+        {
+          "text": "taking a new company from first sign-in to a configured, live HR dashboard.",
+          "startMs": 5762,
+          "endMs": 10304
+        }
+      ]
+    },
+    {
+      "id": "tut_01_login",
+      "kind": "take",
+      "takeId": "desktop_take_01_login",
+      "stepNumber": 1,
+      "totalSteps": 5,
+      "stepBadge": "STEP 01",
+      "chapter": "Workspace Owner Sign-In",
+      "calloutTitle": "Owner Credentials",
+      "calloutBody": "Sign in with your workspace owner email to launch guided setup automatically.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 650,
+      "text": "Start on the MasterHRMS sign-in page. Enter your workspace owner email and password, then click Sign In. First-time workspace owners are routed directly into the four-step setup flow.",
+      "highlights": [
+        "sign-in page",
+        "Sign In",
+        "four-step setup flow"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_01_login.wav",
+      "speechDurationMs": 11448,
+      "totalSceneDurationMs": 12448,
+      "recommendedFrames30": 373,
+      "captions": [
+        {
+          "text": "Start on the MasterHRMS sign-in page.",
+          "startMs": 450,
+          "endMs": 3508
+        },
+        {
+          "text": "Enter your workspace owner email and password, then click Sign In.",
+          "startMs": 3538,
+          "endMs": 7920
+        },
+        {
+          "text": "First-time workspace owners are routed directly into the four-step setup flow.",
+          "startMs": 7950,
+          "endMs": 11605
+        }
+      ]
+    },
+    {
+      "id": "tut_02_personal",
+      "kind": "take",
+      "takeId": "desktop_take_02_personal",
+      "stepNumber": 2,
+      "totalSteps": 5,
+      "stepBadge": "STEP 02",
+      "chapter": "Administrator Profile",
+      "calloutTitle": "Live Identity Preview",
+      "calloutBody": "Your name, contact number, and title appear on approval workflows and workspace records.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 650,
+      "text": "In Step 1, Personal Profile, enter your full name and contact number, then choose your designation such as Founder and CEO. Notice the live administrator card on the right updates immediately before you click Save and Continue.",
+      "highlights": [
+        "Personal Profile",
+        "Founder and CEO",
+        "Save and Continue"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_02_personal.wav",
+      "speechDurationMs": 14088,
+      "totalSceneDurationMs": 15088,
+      "recommendedFrames30": 453,
+      "captions": [
+        {
+          "text": "In Step 1, Personal Profile, enter your full name and contact number,",
+          "startMs": 450,
+          "endMs": 4930
+        },
+        {
+          "text": "then choose your designation such as Founder and CEO.",
+          "startMs": 5075,
+          "endMs": 8330
+        },
+        {
+          "text": "Notice the live administrator card on the right updates immediately before you click Save and Continue.",
+          "startMs": 8512,
+          "endMs": 14255
+        }
+      ]
+    },
+    {
+      "id": "tut_03_company",
+      "kind": "take",
+      "takeId": "desktop_take_03_company",
+      "stepNumber": 3,
+      "totalSteps": 5,
+      "stepBadge": "STEP 03",
+      "chapter": "Company Identity & Regional Locale",
+      "calloutTitle": "Regional Formatting & Schedule",
+      "calloutBody": "Currency, timezone, date format, and working days apply across attendance and payroll.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 650,
+      "text": "In Step 2, Company Details, confirm your company name, industry, and entity type. Scroll down to select your default currency, timezone, date and time format, and official working days, checking the live formatting preview before saving.",
+      "highlights": [
+        "Company Details",
+        "default currency",
+        "official working days"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_03_company.wav",
+      "speechDurationMs": 14976,
+      "totalSceneDurationMs": 15976,
+      "recommendedFrames30": 479,
+      "captions": [
+        {
+          "text": "In Step 2, Company Details, confirm your company name, industry, and entity type.",
+          "startMs": 450,
+          "endMs": 5780
+        },
+        {
+          "text": "Scroll down to select your default currency, timezone, date and time format,",
+          "startMs": 5962,
+          "endMs": 10780
+        },
+        {
+          "text": "and official working days, checking the live formatting preview before saving.",
+          "startMs": 11000,
+          "endMs": 15130
+        }
+      ]
+    },
+    {
+      "id": "tut_04_initializing",
+      "kind": "take",
+      "takeId": "desktop_take_04_initializing",
+      "stepNumber": 4,
+      "totalSteps": 5,
+      "stepBadge": "STEP 04",
+      "chapter": "Live Workspace Provisioning",
+      "calloutTitle": "Automated Server Setup",
+      "calloutBody": "Six backend checks verify roles, security policies, default branch, and active modules.",
+      "leadPauseMs": 300,
+      "pauseAfterMs": 700,
+      "text": "Step 3 runs Workspace Initialization in real time. MasterHRMS verifies your administrator account, provisions your headquarters branch, synchronizes role permissions, and activates core HR modules until all six tasks reach one hundred percent.",
+      "highlights": [
+        "Workspace Initialization",
+        "role permissions",
+        "one hundred percent"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_04_initializing.wav",
+      "speechDurationMs": 15024,
+      "totalSceneDurationMs": 16024,
+      "recommendedFrames30": 481,
+      "captions": [
+        {
+          "text": "Step 3 runs Workspace Initialization in real time.",
+          "startMs": 400,
+          "endMs": 3580
+        },
+        {
+          "text": "MasterHRMS verifies your administrator account, provisions your headquarters branch,",
+          "startMs": 3762,
+          "endMs": 8793
+        },
+        {
+          "text": "synchronizes role permissions,",
+          "startMs": 8900,
+          "endMs": 10580
+        },
+        {
+          "text": "and activates core HR modules until all six tasks reach one hundred percent.",
+          "startMs": 10612,
+          "endMs": 15142
+        }
+      ]
+    },
+    {
+      "id": "tut_05_tour",
+      "kind": "take",
+      "takeId": "desktop_take_05_tour",
+      "stepNumber": 5,
+      "totalSteps": 5,
+      "stepBadge": "STEP 05",
+      "chapter": "Welcome & Guided Product Tour",
+      "calloutTitle": "Interactive Spotlight Tour",
+      "calloutBody": "Walk through key navigation, the Dynamic Role Switcher, and operational modules.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 700,
+      "text": "On the Welcome screen, click Start Guided Tour to explore your live Command Center. The interactive spotlight introduces your Dashboard Overview, the Tenant and Employee Role Switcher, and daily Attendance controls before opening your active workspace.",
+      "highlights": [
+        "Start Guided Tour",
+        "Command Center",
+        "Role Switcher"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_05_tour.wav",
+      "speechDurationMs": 14136,
+      "totalSceneDurationMs": 15186,
+      "recommendedFrames30": 456,
+      "captions": [
+        {
+          "text": "On the Welcome screen, click Start Guided Tour to explore your live Command Center.",
+          "startMs": 450,
+          "endMs": 4780
+        },
+        {
+          "text": "The interactive spotlight introduces your Dashboard Overview,",
+          "startMs": 4962,
+          "endMs": 8305
+        },
+        {
+          "text": "the Tenant and Employee Role Switcher,",
+          "startMs": 8438,
+          "endMs": 10530
+        },
+        {
+          "text": "and daily Attendance controls before opening your active workspace.",
+          "startMs": 10638,
+          "endMs": 14293
+        }
+      ]
+    },
+    {
+      "id": "tut_06_outro",
+      "kind": "outro",
+      "stepBadge": "SUMMARY",
+      "chapter": "Workspace Ready for Operations",
+      "subtitle": "Next tutorial: Adding departments, roles, and your first employees.",
+      "leadPauseMs": 350,
+      "pauseAfterMs": 800,
+      "text": "Your tenant workspace is now configured and ready for daily HR operations. In the next tutorial, we will set up departments, role permissions, and onboard your first employees.",
+      "highlights": [
+        "configured and ready",
+        "next tutorial"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/tutorial_tut_06_outro.wav",
+      "speechDurationMs": 10824,
+      "totalSceneDurationMs": 11974,
+      "recommendedFrames30": 359,
+      "captions": [
+        {
+          "text": "Your tenant workspace is now configured and ready for daily HR operations.",
+          "startMs": 450,
+          "endMs": 4930
+        },
+        {
+          "text": "In the next tutorial, we will set up departments, role permissions,",
+          "startMs": 5112,
+          "endMs": 9017
+        },
+        {
+          "text": "and onboard your first employees.",
+          "startMs": 9025,
+          "endMs": 10992
+        }
+      ]
+    }
+  ],
+  "reel": [
+    {
+      "id": "reel_01_hook",
+      "kind": "mobile_take",
+      "takeId": "mobile_take_01_login",
+      "stepBadge": "TENANT SETUP",
+      "headline": "Set up your HR workspace in 4 guided steps",
+      "leadPauseMs": 200,
+      "pauseAfterMs": 350,
+      "text": "Setting up company HR software should not require spreadsheets. Here is how MasterHRMS launches a new workspace right from mobile.",
+      "highlights": [
+        "MasterHRMS",
+        "new workspace"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/reel_reel_01_hook.wav",
+      "speechDurationMs": 7512,
+      "totalSceneDurationMs": 8062,
+      "recommendedFrames30": 242,
+      "captions": [
+        {
+          "text": "Setting up company HR software should not require spreadsheets.",
+          "startMs": 300,
+          "endMs": 3741
+        },
+        {
+          "text": "Here is how MasterHRMS launches a new workspace right from mobile.",
+          "startMs": 3905,
+          "endMs": 7549
+        }
+      ]
+    },
+    {
+      "id": "reel_02_setup",
+      "kind": "mobile_take",
+      "takeId": "mobile_take_02_setup",
+      "stepBadge": "STEPS 1 & 2",
+      "headline": "Administrator profile & regional company rules",
+      "leadPauseMs": 200,
+      "pauseAfterMs": 350,
+      "text": "Confirm your administrator profile, then set your default currency, timezone, date format, and working days with a live preview.",
+      "highlights": [
+        "administrator profile",
+        "default currency",
+        "working days"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/reel_reel_02_setup.wav",
+      "speechDurationMs": 7728,
+      "totalSceneDurationMs": 8278,
+      "recommendedFrames30": 248,
+      "captions": [
+        {
+          "text": "Confirm your administrator profile,",
+          "startMs": 300,
+          "endMs": 2254
+        },
+        {
+          "text": "then set your default currency, timezone, date format,",
+          "startMs": 2371,
+          "endMs": 5730
+        },
+        {
+          "text": "and working days with a live preview.",
+          "startMs": 5955,
+          "endMs": 7765
+        }
+      ]
+    },
+    {
+      "id": "reel_03_init",
+      "kind": "mobile_take",
+      "takeId": "mobile_take_03_init",
+      "stepBadge": "STEP 3",
+      "headline": "Real-time server & role provisioning",
+      "leadPauseMs": 200,
+      "pauseAfterMs": 350,
+      "text": "MasterHRMS automatically provisions role security, branches, and core HR modules to one hundred percent.",
+      "highlights": [
+        "automatically provisions",
+        "one hundred percent"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/reel_reel_03_init.wav",
+      "speechDurationMs": 6672,
+      "totalSceneDurationMs": 7222,
+      "recommendedFrames30": 217,
+      "captions": [
+        {
+          "text": "MasterHRMS automatically provisions role security,",
+          "startMs": 300,
+          "endMs": 3539
+        },
+        {
+          "text": "branches, and core HR modules to one hundred percent.",
+          "startMs": 3562,
+          "endMs": 6695
+        }
+      ]
+    },
+    {
+      "id": "reel_04_tour",
+      "kind": "mobile_take",
+      "takeId": "mobile_take_04_tour",
+      "stepBadge": "STEP 4",
+      "headline": "Interactive Guided Tour & live Command Center",
+      "leadPauseMs": 200,
+      "pauseAfterMs": 450,
+      "text": "Launch the built-in Guided Tour from Welcome and step straight into your live mobile Command Center.",
+      "highlights": [
+        "Guided Tour",
+        "Command Center"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/reel_reel_04_tour.wav",
+      "speechDurationMs": 4752,
+      "totalSceneDurationMs": 5402,
+      "recommendedFrames30": 162,
+      "captions": [
+        {
+          "text": "Launch the built-in Guided Tour from Welcome and step straight into your live mobile Command Center.",
+          "startMs": 300,
+          "endMs": 4778
+        }
+      ]
+    },
+    {
+      "id": "reel_05_outro",
+      "kind": "outro",
+      "stepBadge": "MASTERHRMS",
+      "headline": "Modern HR, ready from day one",
+      "subtitle": "Tenant · HR · Employee Workflows",
+      "leadPauseMs": 180,
+      "pauseAfterMs": 600,
+      "text": "MasterHRMS. Built for modern HR teams.",
+      "highlights": [
+        "MasterHRMS"
+      ],
+      "voiceoverFile": "mhrms-v1/voiceover/reel_reel_05_outro.wav",
+      "speechDurationMs": 3576,
+      "totalSceneDurationMs": 4356,
+      "recommendedFrames30": 131,
+      "captions": [
+        {
+          "text": "MasterHRMS.",
+          "startMs": 280,
+          "endMs": 1674
+        },
+        {
+          "text": "Built for modern HR teams.",
+          "startMs": 1837,
+          "endMs": 3576
+        }
+      ]
+    }
+  ]
+}

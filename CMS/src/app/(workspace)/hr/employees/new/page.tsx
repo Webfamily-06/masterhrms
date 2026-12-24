@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useFormDraft } from "@/src/hooks/use-form-draft";
 import { useNavigate } from "@/src/lib/router-compat";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
@@ -126,6 +126,7 @@ function splitFullName(fullName: string): { firstName: string; lastName: string 
 
 function NewEmployeeWizardPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const {
     state: wizardMeta,
     setState: setWizardMeta,
@@ -399,6 +400,10 @@ function NewEmployeeWizardPage() {
     onSuccess: () => {
       clearFormDraft(true);
       clearWizardMetaDraft(true);
+      queryClient.invalidateQueries({ queryKey: ["hr-employees-list"] });
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-employees"] });
+      queryClient.invalidateQueries({ queryKey: ["paydesk-people-summary-metrics"] });
       toast.success("Employee created successfully.");
       navigate({ to: "/hr/employees" as any });
     },

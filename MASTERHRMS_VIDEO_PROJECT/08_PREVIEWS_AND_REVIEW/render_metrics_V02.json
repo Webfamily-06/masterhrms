@@ -1,0 +1,69 @@
+{
+  "version": "V02",
+  "date": "2026-12-24",
+  "skillsApplied": [
+    "masterhrms-video-production",
+    "motion-graphics",
+    "project-motion-video",
+    "video-editing-router",
+    "screen-recording-demos",
+    "motion-design-craft",
+    "remotion-programmatic-video",
+    "audio-mixing",
+    "captions-subtitles",
+    "vertical-shorts",
+    "thumbnails",
+    "platform-export",
+    "video-qa"
+  ],
+  "deliverables": [
+    {
+      "label": "tutorial_v02_16x9",
+      "file": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\09_FINAL_EXPORTS\\MASTER_16X9\\MHRMS_TUTORIAL_TENANT-ONBOARDING_V02_2026-12-24.mp4",
+      "resolution": "1920x1080",
+      "fps": "30/1 CFR",
+      "pixFmt": "yuv420p (BT.709 TV)",
+      "sizeMB": 27,
+      "integratedLufs": "-14.4 LUFS",
+      "truePeak": "-2.5 dBFS",
+      "maxVolume": "-2.5 dB",
+      "blackSegments": 0,
+      "longSilences": 0,
+      "probePyStatus": "OK all checks passed",
+      "contactSheet": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\08_PREVIEWS_AND_REVIEW\\QA_FRAMES_V02\\contact_sheet_tutorial_v02_16x9.jpg"
+    },
+    {
+      "label": "tutorial_clean_v02_16x9",
+      "file": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\09_FINAL_EXPORTS\\MASTER_16X9\\MHRMS_TUTORIAL_TENANT-ONBOARDING_CLEAN_V02_2026-12-24.mp4",
+      "resolution": "1920x1080",
+      "fps": "30/1 CFR",
+      "pixFmt": "yuv420p (BT.709 TV)",
+      "sizeMB": 27.57,
+      "integratedLufs": "-14.4 LUFS",
+      "truePeak": "-2.5 dBFS",
+      "maxVolume": "-2.5 dB",
+      "blackSegments": 0,
+      "longSilences": 0,
+      "probePyStatus": "OK all checks passed",
+      "contactSheet": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\08_PREVIEWS_AND_REVIEW\\QA_FRAMES_V02\\contact_sheet_tutorial_clean_v02_16x9.jpg"
+    },
+    {
+      "label": "reel_v02_9x16",
+      "file": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\09_FINAL_EXPORTS\\INSTAGRAM_9X16\\MHRMS_REEL_TENANT-ONBOARDING_V02_2026-12-24.mp4",
+      "resolution": "1080x1920",
+      "fps": "30/1 CFR",
+      "pixFmt": "yuv420p (BT.709 TV)",
+      "sizeMB": 4.92,
+      "integratedLufs": "-14.4 LUFS",
+      "truePeak": "-2.5 dBFS",
+      "maxVolume": "-2.5 dB",
+      "blackSegments": 0,
+      "longSilences": 0,
+      "probePyStatus": "OK all checks passed",
+      "contactSheet": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\08_PREVIEWS_AND_REVIEW\\QA_FRAMES_V02\\contact_sheet_reel_v02_9x16.jpg"
+    }
+  ],
+  "thumbnail16x9": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\09_FINAL_EXPORTS\\MASTER_16X9\\MHRMS_THUMBNAIL_TENANT-ONBOARDING_V02_2026-12-24.jpg",
+  "cover9x16": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\09_FINAL_EXPORTS\\INSTAGRAM_9X16\\MHRMS_COVER_TENANT-ONBOARDING_V02_2026-12-24.jpg",
+  "preview720p": "C:\\Users\\TSV Global Solutions\\Documents\\hrms\\MASTERHRMS_VIDEO_PROJECT\\08_PREVIEWS_AND_REVIEW\\MHRMS_TUTORIAL_PREVIEW_720P_V02_2026-12-24.mp4"
+}

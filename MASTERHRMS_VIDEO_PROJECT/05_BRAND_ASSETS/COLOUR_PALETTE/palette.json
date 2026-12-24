@@ -1,0 +1,12 @@
+{
+  "standard": "MASTERHRMS Video Production Skill v1.0 — Section 3.1",
+  "colours": {
+    "primaryBackground": { "name": "Deep Navy", "hex": "#101B32", "usage": "Intro, outro, chapter cards" },
+    "primaryAccent": { "name": "Electric Blue", "hex": "#2563EB", "usage": "Active labels, highlights, key graphics, click ripple" },
+    "secondaryAccent": { "name": "Soft Blue", "hex": "#EAF1FC", "usage": "Light panels and supporting elements" },
+    "lightNeutral": { "name": "Clean White", "hex": "#F8FAFC", "usage": "Text and clean backgrounds" },
+    "secondaryText": { "name": "Slate", "hex": "#CBD5E1", "usage": "Supporting text on dark backgrounds" },
+    "successState": { "name": "Green", "hex": "#16A34A", "usage": "Only for genuine successful states" },
+    "warningState": { "name": "Amber", "hex": "#D97706", "usage": "Only for genuine warnings" }
+  }
+}
