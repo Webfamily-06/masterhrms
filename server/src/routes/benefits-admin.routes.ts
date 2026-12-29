@@ -9,6 +9,7 @@ import {
   calculateCorporateNpsTaxShield,
   calculateEsopVesting,
 } from "../services/wave2-enterprise-engine.service";
+import { resolveSafeTake } from "../lib/pagination";
 
 const HR_BENEFITS_ROLES = [
   "super_admin",
@@ -371,20 +372,23 @@ meBenefitsRouter.get("/my-benefits", async (req: AuthRequest, res: Response) => 
     }
 
     const [availablePlans, enrollments, claims, esopGrants] = await Promise.all([
-      db.benefitPlan.findMany({ where: { tenantId, status: "active" }, orderBy: { createdAt: "desc" } }),
+      db.benefitPlan.findMany({ where: { tenantId, status: "active" }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req) }),
       db.employeeBenefitEnrollment.findMany({
         where: { tenantId, employeeId: emp.id },
         include: { benefitPlan: true },
         orderBy: { enrolledAt: "desc" },
+        take: resolveSafeTake(req),
       }),
       db.benefitClaim.findMany({
         where: { tenantId, employeeId: emp.id },
         include: { enrollment: { include: { benefitPlan: { select: { name: true } } } } },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       }),
       db.esopGrant.findMany({
         where: { tenantId, employeeId: emp.id },
         orderBy: { grantDate: "desc" },
+        take: resolveSafeTake(req),
       }),
     ]);
 

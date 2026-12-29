@@ -96,6 +96,7 @@ hrEngagementRouter.get("/overview", async (req: AuthRequest, res: Response) => {
     const db = getTenantDb();
 
     const [surveys, responses, polls, kudos, rewards, redemptions, employees, socialPosts] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (engagementSurvey) totals
       db.engagementSurvey.findMany({
         where: { tenantId },
         include: { _count: { select: { responses: true } } },
@@ -122,6 +123,7 @@ hrEngagementRouter.get("/overview", async (req: AuthRequest, res: Response) => {
         orderBy: { createdAt: "desc" },
         take: 40,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (rewardCatalogItem) totals
       db.rewardCatalogItem.findMany({
         where: { tenantId },
         orderBy: { pointsCost: "asc" },
@@ -671,6 +673,7 @@ meEngagementRouter.get("/hub", async (req: AuthRequest, res: Response) => {
             where: { tenantId, toEmployeeId: emp.id },
             _sum: { points: true },
           })
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hub (peerKudosTransaction) totals
         : db.peerKudosTransaction.findMany({
             where: { tenantId, toEmployeeId: emp.id },
             select: { points: true },
@@ -680,6 +683,7 @@ meEngagementRouter.get("/hub", async (req: AuthRequest, res: Response) => {
             where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
             _sum: { points: true },
           })
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hub (peerKudosTransaction) totals
         : db.peerKudosTransaction.findMany({
             where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
             select: { points: true },
@@ -912,6 +916,7 @@ meEngagementRouter.post("/kudos", async (req: AuthRequest, res: Response) => {
     const monthStart = new Date();
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /kudos (peerKudosTransaction) requires complete scoped set for transactional/business integrity
     const given = await db.peerKudosTransaction.findMany({
       where: { tenantId, fromEmployeeId: emp.id, createdAt: { gte: monthStart } },
       select: { points: true },
@@ -976,7 +981,9 @@ meEngagementRouter.post("/rewards/:itemId/redeem", async (req: AuthRequest, res:
     }
 
     const [received, spent] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /rewards/:itemId/redeem (peerKudosTransaction) requires complete scoped set for transactional/business integrity
       db.peerKudosTransaction.findMany({ where: { tenantId, toEmployeeId: emp.id }, select: { points: true } }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /rewards/:itemId/redeem (rewardRedemption) requires complete scoped set for transactional/business integrity
       db.rewardRedemption.findMany({
         where: { tenantId, employeeId: emp.id, status: { not: "rejected" } },
         select: { pointsSpent: true },

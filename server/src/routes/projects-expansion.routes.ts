@@ -11,8 +11,9 @@ import { ProjectAutomationService } from "../services/ecosystem/project-automati
 import { AuditService } from "../services/audit.service";
 import { broadcastToTenant } from "../socket";
 import { isAdminUser, resolveProjectAccess } from "./projects-workspace.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
-const db = (rawPrisma || proxiedPrisma) as any;
+const db = proxiedPrisma as any;
 
 export const projectsPublicRouter = Router();
 export const projectsExpansionRouter = Router();
@@ -422,6 +423,7 @@ projectsExpansionRouter.get(
       const now = new Date();
 
       const [projects, timesheets, expenses] = await Promise.all([
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /portfolio/summary (project) totals
         db.project.findMany({
           where: { tenantId, isDeleted: false, isTemplate: false },
           include: {
@@ -432,10 +434,12 @@ projectsExpansionRouter.get(
           },
           orderBy: { updatedAt: "desc" },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /portfolio/summary (timesheet) totals
         db.timesheet.findMany({
           where: { tenantId, projectId: { not: null }, status: { in: ["approved", "locked"] } },
           select: { projectId: true, hours: true, billingRate: true, status: true },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /portfolio/summary (expenseClaim) totals
         db.expenseClaim.findMany({
           where: { tenantId, projectId: { not: null }, status: { in: ["approved", "reimbursed", "paid"] } },
           select: { projectId: true, amount: true },
@@ -450,6 +454,7 @@ projectsExpansionRouter.get(
         )
       );
       const salesList = linkedSaleIds.length > 0
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /portfolio/summary (sale) totals
         ? await db.sale.findMany({
             where: { id: { in: linkedSaleIds }, tenantId },
             select: { id: true, total: true, subtotal: true, paidAmount: true },
@@ -665,6 +670,7 @@ projectsExpansionRouter.get(
       weekEnd.setHours(23, 59, 59, 999);
 
       const [employees, tasks, timesheets, leaves, holidays, activeProjects] = await Promise.all([
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (employee) totals
         db.employee.findMany({
           where: { tenantId, status: { not: "terminated" } },
           include: {
@@ -680,6 +686,7 @@ projectsExpansionRouter.get(
           },
           orderBy: { firstName: "asc" },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (projectTask) totals
         db.projectTask.findMany({
           where: {
             tenantId,
@@ -700,6 +707,7 @@ projectsExpansionRouter.get(
             project: { select: { name: true, color: true } },
           },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (timesheet) totals
         db.timesheet.findMany({
           where: {
             tenantId,
@@ -708,6 +716,7 @@ projectsExpansionRouter.get(
           },
           select: { employeeId: true, hours: true },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (leaveRequest) totals
         db.leaveRequest.findMany({
           where: {
             tenantId,
@@ -717,10 +726,12 @@ projectsExpansionRouter.get(
           },
           select: { employeeId: true, startDate: true, endDate: true, days: true, leaveType: { select: { name: true } } },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (holiday) totals
         db.holiday.findMany({
           where: { tenantId, date: { gte: weekStart, lte: weekEnd } },
           select: { id: true, name: true, date: true },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /workload/matrix (project) totals
         db.project.findMany({
           where: { tenantId, isDeleted: false, isArchived: false, isTemplate: false },
           select: { id: true, name: true, clientName: true },
@@ -979,6 +990,8 @@ projectsExpansionRouter.get(
           milestones: { select: { id: true, title: true, cost: true } },
         },
         orderBy: { updatedAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       const customTemplates = saved.map((p: any) => ({
@@ -1269,6 +1282,8 @@ projectsExpansionRouter.get(
         where: { tenantId, ...(projectId ? { OR: [{ projectId }, { projectId: null }] } : {}) },
         include: { project: { select: { id: true, name: true } } },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       return res.json({ rules });
     } catch (err: any) {
@@ -1395,6 +1410,8 @@ projectsExpansionRouter.get(
         where: { tenantId, ...(projectId ? { projectId } : {}) },
         include: { project: { select: { id: true, name: true } } },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       return res.json({ forms });
     } catch (err: any) {
@@ -1482,6 +1499,8 @@ projectsExpansionRouter.get(
           },
         },
         orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       const enriched = sprints.map((sp: any) => {
@@ -1726,6 +1745,7 @@ projectsExpansionRouter.post(
         });
         // Clean dangling blockedByTaskIds references on remaining tasks
         const deletedSet = new Set(taskIds);
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/tasks/bulk (projectTask) requires complete scoped set for transactional/business integrity
         const remaining = await db.projectTask.findMany({
           where: { tenantId, projectId: access.project.id },
           select: { id: true, blockedByTaskIds: true },
@@ -1751,6 +1771,7 @@ projectsExpansionRouter.post(
       if (action === "status" && value) {
         const nextStatus = String(value);
         if (nextStatus === "done" || nextStatus === "completed") {
+          // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/tasks/bulk (projectTask) requires complete scoped set for transactional/business integrity
           const selectedTasks = await db.projectTask.findMany({
             where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
             select: { id: true, title: true, blockedByTaskIds: true },
@@ -1804,6 +1825,7 @@ projectsExpansionRouter.post(
             clauses: [{ sourceModule: "project_task", sourceIds: taskIds }],
           }).catch((err: any) => console.warn("[ProjectsExpansion] Bulk task dueDate clear failed:", err?.message || err));
         } else {
+          // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/tasks/bulk (projectTask) requires complete scoped set for transactional/business integrity
           const updatedTasks = await db.projectTask.findMany({
             where: { tenantId, projectId: access.project.id, id: { in: taskIds } },
           });
@@ -1846,6 +1868,8 @@ projectsExpansionRouter.get(
       const risks = await db.projectRisk.findMany({
         where: { tenantId, projectId: access.project.id },
         orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       return res.json({ success: true, risks });
     } catch (err: any) {

@@ -10,6 +10,7 @@ import {
   invalidateLeaveBalances,
 } from "@/lib/leave-helpers";
 import { Button } from "@/components/ui/button";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -278,26 +279,18 @@ export default function HrLeaveBalancesPage() {
               />
             </div>
 
-            {/* Employee Dropdown */}
-            <Select
+            {/* Employee Dropdown (FIX-042 EmployeeCombobox) */}
+            <EmployeeCombobox
               value={selectedEmployeeFilter}
-              onValueChange={(val) => {
-                setSelectedEmployeeFilter(val);
+              onChange={(val) => {
+                setSelectedEmployeeFilter(val || "all");
                 setCurrentPage(1);
               }}
-            >
-              <SelectTrigger className="w-full lg:w-52 h-9 text-xs border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 font-medium">
-                <SelectValue placeholder="All Employees" />
-              </SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Employees</SelectItem>
-                {allEmployees.map((emp: any) => (
-                  <SelectItem key={emp.id} value={emp.id}>
-                    {emp.firstName} {emp.lastName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              allOptionLabel="All Employees"
+              allOptionValue="all"
+              placeholder="All Employees"
+              className="w-full lg:w-64"
+            />
 
             {/* Leave Type Filter */}
             <Select

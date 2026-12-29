@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import crypto from "crypto";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export type FeedbackTarget = "CUSTOMER" | "EMPLOYEE" | "PRODUCT";
 export type FeedbackCategory = "FEATURE_REQUEST" | "BUG_REPORT" | "SERVICE_QUALITY" | "GENERAL";

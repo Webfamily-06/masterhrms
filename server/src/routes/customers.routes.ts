@@ -4,7 +4,7 @@ import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth"
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { requireRetailPermission } from "../lib/retail-schema-guard";
 import {
   approveAndProvisionPartnerLogin,
@@ -119,6 +119,7 @@ customersRouter.get("/ar-summary", requireRetailPermission("crm.customers.view")
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /ar-summary (sale) totals
     const sales = await prisma.sale.findMany({
       where: { tenantId },
       select: { total: true, paidAmount: true, paymentStatus: true, customerId: true },
@@ -245,11 +246,14 @@ customersRouter.get("/:id/payments", requireRetailPermission("crm.customers.view
     const sales = await prisma.sale.findMany({
       where: { customerId: id, tenantId },
       select: { id: true, invoiceNo: true },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const saleIds = sales.map((s) => s.id);
     const saleMap = new Map(sales.map((s) => [s.id, s.invoiceNo]));
 
+    // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for salePayment in GET /:id/payments is bounded by parent ID set
     const payments = await prisma.salePayment.findMany({
       where: { saleId: { in: saleIds } },
       orderBy: { paidAt: "desc" },

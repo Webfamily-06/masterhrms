@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { AnimatedFileUpload } from '@/components/file-upload';
@@ -1321,8 +1322,7 @@ export function BlogManagerStudio() {
                       <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
                         <Calendar className="size-3.5 text-primary" /> Publish Date
                       </Label>
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={form.publishedAt}
                         onChange={(e) => setForm((p) => ({ ...p, publishedAt: e.target.value }))}
                         className="h-9 text-xs border-slate-200 dark:border-slate-800"
@@ -1448,7 +1448,7 @@ export function BlogManagerStudio() {
 
       {/* ── Delete Confirmation Dialog ─── */}
       <Dialog open={!!deletingBlog} onOpenChange={(open) => !open && setDeletingBlog(null)}>
-        <DialogContent className="max-w-md p-6">
+        <DialogContent variant="modal" className="max-w-md p-6">
           <DialogHeader>
             <DialogTitle className="text-destructive flex items-center gap-2">
               <Trash2 className="size-5" /> Delete Blog Article?

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -784,7 +785,7 @@ export function MailUtilityPanel({
                 </div>
                 <div>
                   <label className="text-[11px] text-muted-foreground">Due Date</label>
-                  <Input type="date" value={todoDueDate} onChange={(e) => setTodoDueDate(e.target.value)} className="h-8 text-xs" />
+                  <DatePickerInput value={todoDueDate} onChange={(e) => setTodoDueDate(e.target.value)} className="h-8 text-xs" />
                 </div>
               </div>
 
@@ -940,7 +941,7 @@ export function MailUtilityPanel({
 
                 <div>
                   <label className="text-[11px] text-muted-foreground">Due Date</label>
-                  <Input type="date" value={projTaskDueDate} onChange={(e) => setProjTaskDueDate(e.target.value)} className="h-8 text-xs" />
+                  <DatePickerInput value={projTaskDueDate} onChange={(e) => setProjTaskDueDate(e.target.value)} className="h-8 text-xs" />
                 </div>
 
                 <div className="space-y-1">

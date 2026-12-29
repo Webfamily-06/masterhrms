@@ -46,12 +46,16 @@ export const MASTER_DATA_ALLOWED_FIELDS: Record<string, string[]> = {
     "name",
     "description",
     "branchId",
+    "parentId",
+    "headEmployeeId",
     "status",
   ],
   designation: [
     "name",
     "description",
     "departmentId",
+    "jobGradeId",
+    "noticePeriodDays",
     "status",
   ],
   awardType: [

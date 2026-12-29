@@ -1,6 +1,6 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { checkTenantEntitlement, EntitlementCheckResult } from "../middleware/entitlements";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface DashboardCapabilities {
   hrm: boolean;

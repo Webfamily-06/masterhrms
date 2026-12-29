@@ -3,7 +3,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 import { AuditService } from "../services/audit.service";
 import { AwardNominationService } from "../services/award-nomination.service";
@@ -16,12 +16,44 @@ export const awardsRouter = Router();
 // ─────────────────────────────────────────────────────────────────────────────
 awardsRouter.get("/certificates/verify/:verificationCode", async (req, res) => {
   try {
-    const code = req.params.verificationCode;
+    const code = String(req.params.verificationCode || "").trim();
     const result = await AwardCertificateService.verifyPublicly(code);
-    if (!result.valid && !result.status) {
-      return res.status(404).json({ success: false, ...result });
+    if (result.valid || result.status) {
+      return res.json({ success: true, data: result });
     }
-    return res.json({ success: true, data: result });
+
+    // FIX-087: Fallback to LMS CourseEnrollment certificates when not found in Award Certificates
+    const lmsEnrollment = await prisma.courseEnrollment.findFirst({
+      where: { certificateId: code },
+      include: {
+        course: { select: { title: true, category: true } },
+        employee: { select: { firstName: true, lastName: true, employeeCode: true } },
+        tenant: { select: { name: true } },
+      },
+    });
+
+    if (lmsEnrollment) {
+      const isExpired =
+        lmsEnrollment.expiryDate ? new Date(lmsEnrollment.expiryDate) < new Date() : false;
+      return res.json({
+        success: true,
+        data: {
+          valid: !isExpired && lmsEnrollment.status === "completed",
+          source: "lms_course",
+          status: isExpired ? "expired" : lmsEnrollment.status === "completed" ? "valid" : lmsEnrollment.status,
+          certificateCode: lmsEnrollment.certificateId,
+          certificateTitle: lmsEnrollment.certificationName || lmsEnrollment.course?.title || "LMS Course Certificate",
+          courseCategory: lmsEnrollment.course?.category || null,
+          recipientName: `${lmsEnrollment.employee?.firstName || ""} ${lmsEnrollment.employee?.lastName || ""}`.trim(),
+          employeeCode: lmsEnrollment.employee?.employeeCode || null,
+          organizationName: lmsEnrollment.tenant?.name || null,
+          issuedAt: lmsEnrollment.certifiedAt || lmsEnrollment.completionDate,
+          expiryDate: lmsEnrollment.expiryDate,
+        },
+      });
+    }
+
+    return res.status(404).json({ success: false, ...result });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Certificate verification failed." });
   }
@@ -120,6 +152,8 @@ awardsRouter.get("/types", async (req: AuthRequest, res: Response) => {
         _count: { select: { awards: true } },
         workflow: { select: { id: true, name: true, entityType: true, isActive: true } },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(types);
@@ -143,6 +177,8 @@ awardsRouter.get("/workflows", async (req: AuthRequest, res: Response) => {
         steps: { orderBy: { stepOrder: "asc" } },
       },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ success: true, data: workflows });
@@ -306,6 +342,8 @@ awardsRouter.get("/my", async (req: AuthRequest, res: Response) => {
         },
       },
       orderBy: { awardDate: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ success: true, data: awards });

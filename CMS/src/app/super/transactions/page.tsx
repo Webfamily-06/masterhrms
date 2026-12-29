@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -961,8 +962,7 @@ function SuperPurchaseTransactionsPage() {
                       <label className="text-[11px] font-medium text-muted-foreground block mb-1">
                         Start Date
                       </label>
-                      <input
-                        type="date"
+                      <DatePickerInput
                         value={startDate}
                         onChange={(e) => setStartDate(e.target.value)}
                         className="w-full px-2 py-1 text-xs bg-background border border-border rounded text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
@@ -972,8 +972,7 @@ function SuperPurchaseTransactionsPage() {
                       <label className="text-[11px] font-medium text-muted-foreground block mb-1">
                         End Date
                       </label>
-                      <input
-                        type="date"
+                      <DatePickerInput
                         value={endDate}
                         onChange={(e) => setEndDate(e.target.value)}
                         className="w-full px-2 py-1 text-xs bg-background border border-border rounded text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
@@ -2054,7 +2053,7 @@ function SuperPurchaseTransactionsPage() {
 
       {/* Rejection Reason Modal */}
       <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
-        <DialogContent className="max-w-md bg-card text-foreground border-border shadow-xl">
+        <DialogContent variant="modal" className="max-w-md bg-card text-foreground border-border shadow-xl">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
               <AlertTriangle className="size-4 text-rose-500" />

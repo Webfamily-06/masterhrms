@@ -11,6 +11,7 @@ import {
   calculateAnnualTDS,
   computeEmployeePayrollBreakdown,
 } from "../services/payroll-engine.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const complianceControlRouter = Router();
 
@@ -392,6 +393,7 @@ complianceControlRouter.post("/simulate", async (req: AuthRequest, res: Response
     }
 
     // Resolve currently active rules
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /simulate (statutoryRule) requires complete scoped set for transactional/business integrity
     const activeRules = await prisma.statutoryRule.findMany({
       where: {
         publicationStatus: "published",
@@ -611,6 +613,8 @@ complianceControlRouter.get("/affected-tenants", async (req: AuthRequest, res: R
           select: { employees: true },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({

@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { AssetService } from "../services/asset.service.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meAssetsRouter = Router();
 
@@ -52,6 +53,8 @@ meAssetsRouter.get("/types", requireAuth, async (req: AuthRequest, res: Response
     const categories = await db.assetCategory.findMany({
       where: { tenantId },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(categories);
   } catch (err: any) {

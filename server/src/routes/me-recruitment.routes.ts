@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { getTenantDb } from "../context/tenant-context";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meRecruitmentRouter = Router();
 
@@ -23,6 +24,8 @@ meRecruitmentRouter.get("/job-postings", requireAuth, async (req: AuthRequest, r
         branch: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(jobs);
   } catch (err: any) {
@@ -119,6 +122,8 @@ meRecruitmentRouter.get("/interviews", requireAuth, async (req: AuthRequest, res
         },
       },
       orderBy: { scheduledAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(interviews);
@@ -252,6 +257,8 @@ meRecruitmentRouter.get("/career", requireAuth, async (req: AuthRequest, res: Re
       ? await db.employeeReferral.findMany({
           where: { tenantId, referrerId: employee.id },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         })
       : [];
 

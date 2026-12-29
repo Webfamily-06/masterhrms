@@ -3,7 +3,26 @@ import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { AuditService } from "../../services/audit.service";
 import { OutboxService } from "../../services/outbox.service";
 import { timingSafeEqualHex } from "../../lib/crypto-config";
+import {
+  createBoundedSecurityCache,
+  getDefaultSecurityCacheStore,
+  getSecurityCacheRuntimeStatus,
+} from "../../lib/security-cache";
+
 const db = rawPrisma || proxiedPrisma;
+
+export const PUBLIC_API_SUPPORTED_SCOPES = [
+  "employees:read",
+  "employees:write",
+  "attendance:read",
+  "attendance:write",
+  "leave:read",
+  "leave:write",
+  "org:read",
+  "payroll:read",
+] as const;
+
+export type PublicApiScope = (typeof PUBLIC_API_SUPPORTED_SCOPES)[number];
 
 export interface ApiKeyRecord {
   id: string;
@@ -32,32 +51,70 @@ export interface ApiKeyVerifyResult {
   scopes?: string[];
   rateLimitRemaining?: number;
   rateLimitResetSeconds?: number;
+  rateLimitScope?: "distributed_redis" | "process_local_bounded";
   error?: "INVALID_KEY" | "REVOKED_KEY" | "RATE_LIMIT_EXCEEDED" | "INSUFFICIENT_SCOPE";
 }
 
-// In-memory sliding rate limiter per key hash: 60-second window
-interface RateLimitBucket {
-  count: number;
-  windowStart: number;
-}
-const RATE_LIMIT_STORE_MAX = 10_000;
-const rateLimitStore = new Map<string, RateLimitBucket>();
+const PUBLIC_API_RL_PREFIX = "public_api:rl:";
 
-function pruneRateLimitStore(now: number, windowDurationMs: number): void {
-  for (const [k, b] of rateLimitStore.entries()) {
-    if (now - b.windowStart > windowDurationMs || rateLimitStore.size > RATE_LIMIT_STORE_MAX) {
-      rateLimitStore.delete(k);
+const publicApiIdempotencyCache = createBoundedSecurityCache<{
+  statusCode: number;
+  body: any;
+  recordedAt: string;
+}>({
+  namespace: "public_api:idempotency",
+  maxKeys: 10_000,
+  defaultTtlMs: 24 * 60 * 60 * 1000,
+  serialize: (v) => JSON.stringify(v),
+  deserialize: (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
     }
-    if (rateLimitStore.size <= RATE_LIMIT_STORE_MAX * 0.8) break;
-  }
-}
+  },
+});
 
 export class PublicApiService {
   /**
-   * Reset the rate limiter cache (useful for tests)
+   * Reset the rate limiter and idempotency caches (useful for tests)
    */
   static resetRateLimiter(): void {
-    rateLimitStore.clear();
+    const store = getDefaultSecurityCacheStore();
+    if (store.deleteByPrefix) {
+      void store.deleteByPrefix(PUBLIC_API_RL_PREFIX).catch(() => {});
+    } else if (store.clear) {
+      void store.clear().catch(() => {});
+    }
+    publicApiIdempotencyCache.clear();
+  }
+
+  static getRateLimiterRuntimeStatus() {
+    return getSecurityCacheRuntimeStatus();
+  }
+
+  static async getIdempotentResponse(
+    tenantId: string,
+    endpoint: string,
+    idempotencyKey: string
+  ): Promise<{ statusCode: number; body: any; recordedAt: string } | undefined> {
+    if (!idempotencyKey.trim()) return undefined;
+    return publicApiIdempotencyCache.getAsync(`${tenantId}:${endpoint}:${idempotencyKey.trim()}`);
+  }
+
+  static async saveIdempotentResponse(
+    tenantId: string,
+    endpoint: string,
+    idempotencyKey: string,
+    statusCode: number,
+    body: any
+  ): Promise<void> {
+    if (!idempotencyKey.trim()) return;
+    await publicApiIdempotencyCache.setAsync(`${tenantId}:${endpoint}:${idempotencyKey.trim()}`, {
+      statusCode,
+      body,
+      recordedAt: new Date().toISOString(),
+    });
   }
 
   /**
@@ -91,9 +148,10 @@ export class PublicApiService {
     const keyHash = this.hashKey(rawKey);
     const keyPrefix = `mhr_live_${entropy.slice(0, 8)}...`;
 
-    const scopes = input.scopes && input.scopes.length > 0
-      ? input.scopes
-      : ["employees:read", "attendance:read"];
+    const scopes =
+      input.scopes && input.scopes.length > 0
+        ? input.scopes
+        : ["employees:read", "attendance:read"];
 
     const rateLimit = input.rateLimit && input.rateLimit > 0 ? input.rateLimit : 60;
 
@@ -111,7 +169,6 @@ export class PublicApiService {
       revokedAt: null,
     };
 
-    // Store in settings table scoped to TENANT
     await db.setting.create({
       data: {
         scope: "TENANT",
@@ -126,7 +183,6 @@ export class PublicApiService {
       },
     });
 
-    // Record audit log
     await AuditService.logMutation({
       tenantId,
       actorId: userId,
@@ -136,7 +192,6 @@ export class PublicApiService {
       newState: { keyId, name: record.name, scopes, rateLimit },
     }).catch(() => {});
 
-    // Record outbox event
     await OutboxService.createOutboxEvent({
       tenantId,
       eventType: "public-api.key.created",
@@ -146,7 +201,6 @@ export class PublicApiService {
       payload: { keyId, name: record.name, scopes },
     }).catch(() => {});
 
-    // Strip keyHash from response
     const { keyHash: _, ...safeKey } = record;
 
     return {
@@ -167,6 +221,7 @@ export class PublicApiService {
         key: { startsWith: "api_key:" },
       },
       orderBy: { createdAt: "desc" },
+      take: 200,
     });
 
     return rows.map((r) => {
@@ -266,7 +321,8 @@ export class PublicApiService {
   }
 
   /**
-   * Verify an incoming raw API key against tenant keys, enforce rate limits, and check scopes.
+   * Verify an incoming raw API key against tenant keys, enforce centralized
+   * `security-cache.ts` sliding-window rate limits, and verify scopes.
    */
   static async verifyApiKey(
     rawKey: string,
@@ -278,13 +334,13 @@ export class PublicApiService {
 
     const keyHash = this.hashKey(rawKey);
 
-    // Look for matching key across active tenant settings
     const rows = await db.setting.findMany({
       where: {
         scope: "TENANT",
         group: "public_api_keys",
         key: { startsWith: "api_key:" },
       },
+      take: 5000,
     });
 
     let matchedRow: (typeof rows)[0] | null = null;
@@ -307,41 +363,35 @@ export class PublicApiService {
       return { valid: false, error: "REVOKED_KEY" };
     }
 
-    // Check scope permissions if requested
     if (requiredScope && !matchedRecord.scopes.includes(requiredScope) && !matchedRecord.scopes.includes("*")) {
       return { valid: false, error: "INSUFFICIENT_SCOPE" };
     }
 
-    // Enforce rate limiting (sliding 60-second window with bounded memory)
-    const now = Date.now();
-    const windowDurationMs = 60 * 1000;
-    if (rateLimitStore.size >= RATE_LIMIT_STORE_MAX) {
-      pruneRateLimitStore(now, windowDurationMs);
-    }
-    let bucket = rateLimitStore.get(keyHash);
+    // FIX-050 + FIX-068: Enforce rate limits through centralized security-cache store
+    // (automatically Redis-backed when UPSTASH_REDIS_REST_* is set, bounded memory otherwise)
+    const store = getDefaultSecurityCacheStore();
+    const rateLimitScope: "distributed_redis" | "process_local_bounded" = store.isDistributed
+      ? "distributed_redis"
+      : "process_local_bounded";
+    const { count, ttlSeconds } = await store.increment(`${PUBLIC_API_RL_PREFIX}${keyHash}`, 60);
 
-    if (!bucket || now - bucket.windowStart > windowDurationMs) {
-      bucket = { count: 1, windowStart: now };
-      rateLimitStore.set(keyHash, bucket);
-    } else {
-      if (bucket.count >= matchedRecord.rateLimit) {
-        const resetSeconds = Math.ceil((bucket.windowStart + windowDurationMs - now) / 1000);
-        return {
-          valid: false,
-          error: "RATE_LIMIT_EXCEEDED",
-          rateLimitRemaining: 0,
-          rateLimitResetSeconds: resetSeconds,
-        };
-      }
-      bucket.count += 1;
+    if (count > matchedRecord.rateLimit) {
+      return {
+        valid: false,
+        error: "RATE_LIMIT_EXCEEDED",
+        rateLimitRemaining: 0,
+        rateLimitResetSeconds: ttlSeconds,
+        rateLimitScope,
+      };
     }
 
-    // Update lastUsedAt asynchronously
     matchedRecord.lastUsedAt = new Date().toISOString();
-    db.setting.update({
-      where: { id: matchedRow.id },
-      data: { valueJson: matchedRecord as any },
-    }).catch(() => {});
+    db.setting
+      .update({
+        where: { id: matchedRow.id },
+        data: { valueJson: matchedRecord as any },
+      })
+      .catch(() => {});
 
     return {
       valid: true,
@@ -349,26 +399,45 @@ export class PublicApiService {
       keyId: matchedRecord.id,
       name: matchedRecord.name,
       scopes: matchedRecord.scopes,
-      rateLimitRemaining: Math.max(0, matchedRecord.rateLimit - bucket.count),
-      rateLimitResetSeconds: Math.ceil((bucket.windowStart + windowDurationMs - now) / 1000),
+      rateLimitRemaining: Math.max(0, matchedRecord.rateLimit - count),
+      rateLimitResetSeconds: ttlSeconds,
+      rateLimitScope,
     };
   }
 
   /**
-   * Return the OpenAPI 3.0 documentation specification for the Public Developer API.
+   * FIX-050: OpenAPI 3.1.0 specification covering all Read and Write Public REST API endpoints.
    */
   static getOpenApiSpec() {
+    const idempotencyHeaderParam = {
+      name: "Idempotency-Key",
+      in: "header",
+      required: false,
+      description: "Optional caller-supplied idempotency key (8-128 chars) preventing duplicate writes within a 24h window.",
+      schema: { type: "string", minLength: 8, maxLength: 128 },
+    };
+
+    const standardErrorResponses = {
+      400: { description: "Validation error — malformed or missing fields" },
+      401: { description: "Unauthorized — invalid or revoked mhr_live_* API key" },
+      403: { description: "Forbidden — API key missing required scope" },
+      404: { description: "Resource not found in authenticated tenant scope" },
+      409: { description: "Conflict — duplicate record" },
+      429: { description: "Rate limit exceeded" },
+    };
+
     return {
-      openapi: "3.0.3",
+      openapi: "3.1.0",
       info: {
         title: "MASTERHRMS Public Developer API",
-        version: "1.0.0",
-        description: "Official REST API for integrating with MASTERHRMS. Authenticate using Bearer <api_key> or X-API-Key.",
+        version: "1.1.0",
+        description:
+          "Official tenant-isolated REST API for integrating with MASTERHRMS. Authenticate using `Authorization: Bearer mhr_live_...` or `X-API-Key: mhr_live_...`.",
       },
       servers: [
         {
           url: "/api/v1/public-api",
-          description: "Tenant Public API Gateway",
+          description: "Tenant Public API Gateway (Canonical)",
         },
       ],
       components: {
@@ -381,6 +450,58 @@ export class PublicApiService {
           BearerAuth: {
             type: "http",
             scheme: "bearer",
+            bearerFormat: "mhr_live_<token>",
+          },
+        },
+        schemas: {
+          CreateEmployeeRequest: {
+            type: "object",
+            required: ["firstName", "lastName", "email"],
+            properties: {
+              firstName: { type: "string", minLength: 1, maxLength: 100 },
+              lastName: { type: "string", minLength: 1, maxLength: 100 },
+              email: { type: "string", format: "email", maxLength: 255 },
+              employeeCode: { type: "string", maxLength: 50 },
+              phone: { type: "string", maxLength: 50 },
+              position: { type: "string", maxLength: 150 },
+              employmentType: {
+                type: "string",
+                enum: ["full_time", "part_time", "contract", "intern", "fixed_term"],
+              },
+              joinedAt: { type: "string", format: "date" },
+              branchId: { type: "string" },
+              departmentId: { type: "string" },
+              designationId: { type: "string" },
+            },
+          },
+          RecordAttendanceRequest: {
+            type: "object",
+            required: ["employeeId", "date"],
+            properties: {
+              employeeId: { type: "string" },
+              date: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+              checkIn: { type: "string", format: "date-time" },
+              checkOut: { type: "string", format: "date-time" },
+              status: {
+                type: "string",
+                enum: ["present", "absent", "half_day", "late", "on_leave"],
+              },
+              hours: { type: "number", minimum: 0, maximum: 24 },
+              notes: { type: "string", maxLength: 500 },
+            },
+          },
+          CreateLeaveRequest: {
+            type: "object",
+            required: ["employeeId", "startDate", "endDate"],
+            properties: {
+              employeeId: { type: "string" },
+              leaveTypeId: { type: "string" },
+              startDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+              endDate: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
+              reason: { type: "string", maxLength: 1000 },
+              halfDay: { type: "boolean" },
+              halfDaySession: { type: "string", enum: ["first_half", "second_half"] },
+            },
           },
         },
       },
@@ -389,34 +510,110 @@ export class PublicApiService {
         "/employees": {
           get: {
             summary: "List Employees",
-            description: "Retrieve a paginated list of active employees for the tenant.",
+            description: "Retrieve a paginated list of employees for the authenticated tenant. Requires `employees:read`.",
             responses: {
-              200: { description: "Successful response" },
-              401: { description: "Unauthorized - Invalid API key" },
-              403: { description: "Forbidden - Missing employees:read scope" },
-              429: { description: "Rate limit exceeded" },
+              200: { description: "Paginated employee records" },
+              ...standardErrorResponses,
+            },
+          },
+          post: {
+            summary: "Create Employee",
+            description: "Create a tenant-scoped employee record. Requires `employees:write`. Supports `Idempotency-Key`.",
+            parameters: [idempotencyHeaderParam],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreateEmployeeRequest" },
+                },
+              },
+            },
+            responses: {
+              201: { description: "Employee created" },
+              ...standardErrorResponses,
             },
           },
         },
         "/attendance": {
           get: {
             summary: "List Attendance Logs",
-            description: "Retrieve attendance logs within a date range.",
+            description: "Retrieve paginated attendance logs. Requires `attendance:read`.",
             responses: {
-              200: { description: "Successful response" },
-              401: { description: "Unauthorized" },
-              429: { description: "Rate limit exceeded" },
+              200: { description: "Paginated attendance records" },
+              ...standardErrorResponses,
+            },
+          },
+          post: {
+            summary: "Record or Upsert Attendance Log",
+            description: "Create or update a daily attendance entry for an employee in the tenant. Requires `attendance:write`. Supports `Idempotency-Key`.",
+            parameters: [idempotencyHeaderParam],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/RecordAttendanceRequest" },
+                },
+              },
+            },
+            responses: {
+              201: { description: "Attendance entry recorded" },
+              ...standardErrorResponses,
             },
           },
         },
-        "/invoices": {
+        "/leave": {
           get: {
-            summary: "List Invoices",
-            description: "Retrieve billing invoices and commercial records.",
+            summary: "List Leave Requests",
+            description: "Retrieve paginated leave requests. Requires `leave:read`.",
             responses: {
-              200: { description: "Successful response" },
-              401: { description: "Unauthorized" },
-              429: { description: "Rate limit exceeded" },
+              200: { description: "Paginated leave requests" },
+              ...standardErrorResponses,
+            },
+          },
+          post: {
+            summary: "Submit Leave Request",
+            description: "Submit a tenant-scoped leave request in `pending` state. Requires `leave:write`. Supports `Idempotency-Key`.",
+            parameters: [idempotencyHeaderParam],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/CreateLeaveRequest" },
+                },
+              },
+            },
+            responses: {
+              201: { description: "Leave request created" },
+              ...standardErrorResponses,
+            },
+          },
+        },
+        "/org": {
+          get: {
+            summary: "List Organization Structure",
+            description: "Retrieve tenant branches, departments, and designations. Requires `org:read`.",
+            responses: {
+              200: { description: "Organization hierarchy" },
+              ...standardErrorResponses,
+            },
+          },
+        },
+        "/payroll/runs": {
+          get: {
+            summary: "List Payroll Runs",
+            description: "Retrieve recent payroll run summaries. Requires `payroll:read`.",
+            responses: {
+              200: { description: "Payroll run list" },
+              ...standardErrorResponses,
+            },
+          },
+        },
+        "/openapi.json": {
+          get: {
+            summary: "OpenAPI 3.1 Specification",
+            security: [],
+            responses: {
+              200: { description: "OpenAPI 3.1.0 JSON schema" },
             },
           },
         },

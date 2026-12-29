@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 /**
  * UNIFIED CHAT & CALLING MODULE
@@ -15128,8 +15129,7 @@ export function UnifiedChatApp({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Start Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={effectiveMeetingStartDate}
                   onChange={(e) => {
                     const nextVal = e.target.value;
@@ -15155,8 +15155,7 @@ export function UnifiedChatApp({
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">End Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={effectiveMeetingEndDate}
                   min={effectiveMeetingStartDate || undefined}
                   onChange={(e) => {
@@ -15483,7 +15482,7 @@ export function UnifiedChatApp({
 
       {/* 14. LEAVE GROUP MODAL (WITH LAST-ADMIN SAFETY) */}
       <Dialog open={leaveGroupOpen} onOpenChange={setLeaveGroupOpen}>
-        <DialogContent
+        <DialogContent variant="modal"
           className="sm:max-w-md font-sans"
         >
           <DialogHeader>

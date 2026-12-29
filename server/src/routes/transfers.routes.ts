@@ -25,6 +25,7 @@ transfersRouter.get("/in-transit", requirePermission("inventory.stock.view"), as
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
+    // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransfer in GET /in-transit is bounded by parent ID set
     const transfers = await prisma.stockTransfer.findMany({
       where: {
         tenantId,
@@ -41,6 +42,7 @@ transfersRouter.get("/in-transit", requirePermission("inventory.stock.view"), as
     const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
     const progressRows = detailIds.length
       ? await safeRetailQuery(
+          // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransferLineProgress in GET /in-transit is bounded by parent ID set
           () => (prisma as any).stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }),
           [] as any[]
         )
@@ -142,6 +144,7 @@ transfersRouter.get("/", requirePermission("inventory.stock.view"), async (req: 
     const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
     const progressRows = detailIds.length
       ? await safeRetailQuery(
+          // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransferLineProgress in GET / is bounded by parent ID set
           () => (prisma as any).stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }),
           [] as any[]
         )

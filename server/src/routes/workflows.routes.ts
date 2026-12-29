@@ -13,6 +13,7 @@ import {
   validateDagGraph,
 } from "../services/workflow-dag.service";
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const workflowsRouter = Router();
 workflowsRouter.use(
@@ -79,6 +80,8 @@ workflowsRouter.get("/rules", requireAuth, resolveTenantContext, async (req: Aut
     const rules = await prisma.automationRule.findMany({
       where: { tenantId },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(

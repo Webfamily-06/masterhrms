@@ -644,7 +644,7 @@ function DedicatedCaseStudiesManager() {
 
       {/* MANAGE CASE STUDY CATEGORIES / INDUSTRIES MODAL */}
       <Dialog open={isCategoryModalOpen} onOpenChange={setIsCategoryModalOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Tag className="size-5 text-primary" /> Manage Industry Sectors & Categories

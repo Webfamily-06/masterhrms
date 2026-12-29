@@ -1031,7 +1031,7 @@ export function UserEmailAccountsSettings() {
 
       {/* Disconnect / Sign Out Confirmation Dialog */}
       <Dialog open={Boolean(disconnectTarget)} onOpenChange={(o) => !o && setDisconnectTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-destructive">
               <LogOut className="size-4" />

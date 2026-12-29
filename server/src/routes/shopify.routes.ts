@@ -25,6 +25,7 @@ import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { requireEntitlement } from "../middleware/entitlements";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const shopifyRouter = Router();
 
@@ -225,7 +226,7 @@ shopifyRouter.get("/stores", requireAuth, async (req: AuthRequest, res: Response
     const tenantId = getTenantId(req, res);
     if (!tenantId) return;
     const stores = await getShopifyStores(tenantId);
-    const warehouses = await prisma.warehouse.findMany({ where: { tenantId } });
+    const warehouses = await prisma.warehouse.findMany({ where: { tenantId } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     res.json({ ok: true, stores, warehouses });
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err.message || "Failed to load stores" });

@@ -6,6 +6,7 @@ import { requireAddon } from "../middleware/addons";
 import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const assetsRouter = Router();
 
@@ -126,6 +127,8 @@ assetsRouter.get("/categories", async (req: AuthRequest, res: Response) => {
       include: {
         _count: { select: { assets: true } },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ categories });
@@ -308,6 +311,8 @@ assetsRouter.get("/", async (req: AuthRequest, res: Response) => {
               take: 1,
             },
           },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
         prisma.asset.count({ where: { tenantId } }),
         prisma.asset.count({ where: { tenantId, status: "assigned" } }),
@@ -896,6 +901,8 @@ assetsRouter.get("/requests", async (req: AuthRequest, res: Response) => {
           },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ requests });
@@ -1078,6 +1085,8 @@ assetsRouter.get("/disposals", async (req: AuthRequest, res: Response) => {
           },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ batches });
@@ -1149,6 +1158,7 @@ assetsRouter.post("/disposals/:id/approve", async (req: AuthRequest, res: Respon
 
     // 1. Mark assets as disposed and deduct quantity (batched)
     const assetIds = Array.from(new Set(batch.items.map((item) => item.assetId)));
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /disposals/:id/approve (asset) requires complete scoped set for transactional/business integrity
     const assets = await prisma.asset.findMany({
       where: { id: { in: assetIds } },
     });
@@ -1207,6 +1217,7 @@ assetsRouter.get("/reports", async (req: AuthRequest, res: Response) => {
     const tenantId = req.user?.tenantId!;
 
     // 1. Employee Assignments Report
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (assetAssignment) export/statutory accuracy
     const employeeAssignments = await prisma.assetAssignment.findMany({
       where: { asset: { tenantId }, targetType: "employee", status: "active" },
       include: {
@@ -1216,6 +1227,7 @@ assetsRouter.get("/reports", async (req: AuthRequest, res: Response) => {
     });
 
     // 2. Department & Location Distribution
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (assetAssignment) export/statutory accuracy
     const departmentAssignments = await prisma.assetAssignment.findMany({
       where: { asset: { tenantId }, status: "active" },
       include: {
@@ -1224,12 +1236,14 @@ assetsRouter.get("/reports", async (req: AuthRequest, res: Response) => {
     });
 
     // 3. Inventory & Valuation Reconciliation
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (asset) export/statutory accuracy
     const inventoryReconciliation = await prisma.asset.findMany({
       where: { tenantId },
       include: { categoryRel: true },
     });
 
     // 4. Damaged & Under Maintenance Assets
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (asset) export/statutory accuracy
     const maintenanceAndDamaged = await prisma.asset.findMany({
       where: {
         tenantId,

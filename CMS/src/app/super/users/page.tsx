@@ -917,7 +917,7 @@ function SuperUsersPage() {
           }
         }}
       >
-        <DialogContent className="max-w-md p-6">
+        <DialogContent variant="modal" className="max-w-md p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2">
               <Key className="size-5 text-primary" />

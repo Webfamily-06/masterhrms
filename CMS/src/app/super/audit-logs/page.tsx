@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -529,8 +530,7 @@ export default function SuperAuditLogsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="text-muted-foreground font-medium">Date Range:</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   aria-label="From date"
                   value={fromDate}
                   onChange={(e) => {
@@ -540,8 +540,7 @@ export default function SuperAuditLogsPage() {
                   className="h-8 w-auto text-xs bg-background"
                 />
                 <span className="text-muted-foreground">to</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   aria-label="To date"
                   value={toDate}
                   onChange={(e) => {

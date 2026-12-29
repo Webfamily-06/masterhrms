@@ -17,6 +17,7 @@ import {
   detectCalendarInviteInEmail,
 } from "../services/email/mail-rules-and-search.service";
 import { MailBackgroundWorker } from "../services/email/mail-background-worker.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const userEmailFeaturesRouter = Router();
 
@@ -96,6 +97,8 @@ userEmailFeaturesRouter.get("/labels", async (req: AuthRequest, res: Response) =
     const labels = await prisma.userEmailLabel.findMany({
       where: { userId, tenantId },
       orderBy: [{ name: "asc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ labels });
   } catch (err: any) {
@@ -171,6 +174,8 @@ userEmailFeaturesRouter.get("/templates", async (req: AuthRequest, res: Response
     const templates = await prisma.userEmailTemplate.findMany({
       where: { tenantId, userId },
       orderBy: [{ updatedAt: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ templates });
   } catch (err: any) {
@@ -515,42 +520,49 @@ async function hydrateEntityLinksForCaller(req: AuthRequest, tenantId: string, l
 
   const [todos, projects, projectTasks, leads, contacts, deals, events] = await Promise.all([
     todoIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (workspaceTodo) requires complete scoped set for transactional/business integrity
       ? rawPrisma.workspaceTodo.findMany({
           where: { tenantId, id: { in: todoIds } },
           select: { id: true, title: true, completed: true, priority: true, dueDate: true, tag: true, userId: true },
         })
       : Promise.resolve([]),
     projectIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (project) requires complete scoped set for transactional/business integrity
       ? rawPrisma.project.findMany({
           where: { tenantId, id: { in: projectIds } },
           select: { id: true, name: true, status: true, priority: true, healthStatus: true, progress: true, dueDate: true },
         })
       : Promise.resolve([]),
     projectTaskIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (projectTask) requires complete scoped set for transactional/business integrity
       ? rawPrisma.projectTask.findMany({
           where: { tenantId, id: { in: projectTaskIds } },
           select: { id: true, projectId: true, taskKey: true, title: true, status: true, priority: true, assignedTo: true, assignees: true, dueDate: true },
         })
       : Promise.resolve([]),
     leadIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (crmLead) requires complete scoped set for transactional/business integrity
       ? rawPrisma.crmLead.findMany({
           where: { tenantId, id: { in: leadIds } },
           select: { id: true, title: true, contactName: true, email: true, company: true, stage: true, priority: true, value: true, assignedTo: true },
         })
       : Promise.resolve([]),
     contactIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (crmContact) requires complete scoped set for transactional/business integrity
       ? rawPrisma.crmContact.findMany({
           where: { tenantId, id: { in: contactIds } },
           select: { id: true, name: true, email: true, company: true, status: true, owner: true },
         })
       : Promise.resolve([]),
     dealIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (crmDeal) requires complete scoped set for transactional/business integrity
       ? rawPrisma.crmDeal.findMany({
           where: { tenantId, id: { in: dealIds } },
           select: { id: true, name: true, customer: true, stage: true, status: true, value: true, owner: true, pipelineId: true },
         })
       : Promise.resolve([]),
     eventIds.length > 0
+      // @bounded-exception: internal-service-helper — Internal FN hydrateEntityLinksForCaller (calendarEvent) requires complete scoped set for transactional/business integrity
       ? rawPrisma.calendarEvent.findMany({
           where: { tenantId, id: { in: eventIds } },
           select: { id: true, title: true, startDate: true, endDate: true, status: true, location: true, meetingLink: true },
@@ -759,6 +771,7 @@ userEmailFeaturesRouter.get("/:id/summary", async (req: AuthRequest, res: Respon
         db.userEmailMessage.count({ where: { accountId: acc.id, tenantId, userId, isDeleted: false, isStarred: true } }),
         db.userEmailMessage.count({ where: { accountId: acc.id, tenantId, userId, isDeleted: false, isImportant: true } }),
         db.userEmailMessage.count({ where: { accountId: acc.id, tenantId, userId, isDeleted: false, folderKey: "Drafts" } }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /:id/summary (userEmailLabel) totals
         prisma.userEmailLabel.findMany({ where: { userId, tenantId }, orderBy: { name: "asc" } }),
       ]);
 
@@ -1020,6 +1033,8 @@ userEmailFeaturesRouter.get("/:id/messages/:uid/links", async (req: AuthRequest,
     const links = await prisma.userEmailEntityLink.findMany({
       where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, externalMessageId: req.params.uid },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     const hydratedLinks = await hydrateEntityLinksForCaller(req, ctx.tenantId, links);
     return res.json({ links: hydratedLinks });
@@ -1420,6 +1435,8 @@ userEmailFeaturesRouter.get("/:id/rules", async (req: AuthRequest, res: Response
     const rules = await prisma.userEmailRule.findMany({
       where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
       orderBy: [{ priority: "asc" }, { createdAt: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ rules });
   } catch (err: any) {
@@ -1522,6 +1539,8 @@ userEmailFeaturesRouter.get("/:id/signatures", async (req: AuthRequest, res: Res
     const signatures = await prisma.userEmailSignature.findMany({
       where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
       orderBy: [{ isDefaultNew: "desc" }, { name: "asc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ signatures });
   } catch (err: any) {
@@ -1669,6 +1688,7 @@ userEmailFeaturesRouter.post("/:id/signatures/import-provider", async (req: Auth
       return res.json({ ...discovery, importedCount: 0, signatures: [] });
     }
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/signatures/import-provider (userEmailSignature) requires complete scoped set for transactional/business integrity
     const existing = await prisma.userEmailSignature.findMany({
       where: { accountId: ctx.acc.id, tenantId: ctx.tenantId, userId: ctx.userId },
     });

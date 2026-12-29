@@ -71,6 +71,8 @@ import { CommonAppRouteGuard } from "@/components/navigation/common-apps-navigat
 import { useWorkspaceProfileMode, type WorkspaceRoleOption } from "@/lib/profile-mode";
 import { WorkspaceRoleSwitcher } from "@/components/navigation/WorkspaceRoleSwitcher";
 import { launchGuidedProductTour } from "@/components/onboarding/GuidedProductTour";
+import { TenantSuiteSwitcher, type TenantSuiteKey } from "@/components/layout/TenantSuiteSwitcher";
+import { IndianLocaleSwitcher } from "@/components/layout/IndianLocaleSwitcher";
 
 // M-P1-27: Lazy-load heavy global drawers, modals & infrequent views so non-open modals never bloat initial route JS
 const GuidedProductTour = dynamic(
@@ -1472,8 +1474,29 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
+          {/* FIX-043: Tenant Top-Bar Suite Switcher (separates HRMS, Projects, CRM, POS, Finance, Admin) */}
+          {isTenantAdmin && profileMode === "tenant" && (
+            <TenantSuiteSwitcher
+              className="mx-2"
+              availableSuites={
+                [
+                  "all",
+                  "hrms",
+                  "projects",
+                  "crm",
+                  canAccessPos ? "pos" : null,
+                  "finance",
+                  "admin",
+                ].filter(Boolean) as TenantSuiteKey[]
+              }
+            />
+          )}
+
           {/* Right section items */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+            {/* FIX-047: English / Tamil / Hindi Locale Switcher */}
+            <IndianLocaleSwitcher className="hidden md:inline-flex" />
+
             {/* Global Store Switcher & 9-Action Add New Popover */}
             {canAccessPos && <RetailHeaderTools />}
 

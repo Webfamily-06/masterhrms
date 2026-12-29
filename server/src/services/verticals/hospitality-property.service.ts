@@ -40,7 +40,7 @@ const KEY_COWORKING_RESERVATIONS = "vhp_coworking_reservations";
 const GUEST_ID_VAULT_NAMESPACE = "verticals:hospitality:guest_id";
 
 function getDb(): any {
-  return (rawPrisma || proxiedPrisma) as any;
+  return proxiedPrisma as any;
 }
 
 function deepClone<T>(value: T): T {

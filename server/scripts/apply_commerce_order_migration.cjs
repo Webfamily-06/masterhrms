@@ -1,10 +1,27 @@
+const path = require('path');
 const { PrismaClient } = require('@prisma/client');
-require('dotenv').config();
+const { evaluateCliDatabaseOperation, logDecision } = require('../../scripts/db-safety-guard.cjs');
 
-const prisma = new PrismaClient();
+async function runMigration(cliArgs = process.argv.slice(2), env = null) {
+  const decision = evaluateCliDatabaseOperation({
+    operation: 'custom_ddl_migration',
+    scriptName: 'server/scripts/apply_commerce_order_migration.cjs',
+    cliArgs,
+    env,
+    repoRoot: path.resolve(__dirname, '../..'),
+  });
+  logDecision(decision);
+  if (!decision.allowed) {
+    console.log(`[DRY-RUN / BLOCKED: ${decision.code}] ${decision.reason}`);
+    if (decision.requiredProcedure) console.log(`Required procedure: ${decision.requiredProcedure}`);
+    if (cliArgs.includes('--apply') || cliArgs.includes('--execute')) process.exitCode = 1;
+    return { executed: false, decision };
+  }
 
-async function runMigration() {
-  console.log('Beginning Phase A3.3 CommerceOrder DDL migration with lock_timeout = 5s...');
+  require('dotenv').config();
+  const prisma = new PrismaClient();
+  try {
+    console.log('Beginning Phase A3.3 CommerceOrder DDL migration with lock_timeout = 5s...');
   
   await prisma.$executeRawUnsafe(`SET lock_timeout = '5s';`);
 
@@ -109,11 +126,17 @@ async function runMigration() {
   const regclass = await prisma.$queryRawUnsafe(`SELECT to_regclass('public.commerce_orders')::text as tbl;`);
   console.log('Migration verification check:', regclass);
   console.log('Phase A3.3 CommerceOrder DDL migration completed successfully.');
+    return { executed: true, decision };
+  } finally {
+    await prisma.$disconnect();
+  }
 }
 
-runMigration()
-  .catch((err) => {
+if (require.main === module) {
+  runMigration().catch((err) => {
     console.error('Migration failed:', err);
     process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}
+
+module.exports = { runMigration };

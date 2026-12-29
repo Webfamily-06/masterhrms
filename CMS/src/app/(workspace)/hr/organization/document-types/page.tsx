@@ -428,7 +428,7 @@ export default function DocumentTypesPage() {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Document Type</DialogTitle>
             <DialogDescription>

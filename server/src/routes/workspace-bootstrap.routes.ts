@@ -246,6 +246,7 @@ async function resolveSlimEntitlements(
 
   const [tenantAddons, platformAddons, activeSub] = await Promise.all([
     typeof db?.tenantAddon?.findMany === "function"
+      // @bounded-exception: internal-service-helper — Internal FN resolveSlimEntitlements (tenantAddon) requires complete scoped set for transactional/business integrity
       ? db.tenantAddon
           .findMany({
             where: { tenantId },
@@ -260,6 +261,7 @@ async function resolveSlimEntitlements(
           .catch(() => [])
       : Promise.resolve([]),
     typeof db?.addon?.findMany === "function"
+      // @bounded-exception: internal-service-helper — Internal FN resolveSlimEntitlements (addon) requires complete scoped set for transactional/business integrity
       ? db.addon
           .findMany({
             where: { status: { not: "active" } },

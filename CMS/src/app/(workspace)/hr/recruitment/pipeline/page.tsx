@@ -445,7 +445,7 @@ export default function HrRecruitmentPipelinePage() {
         open={!!rejectDialogCandidate}
         onOpenChange={(open) => !open && setRejectDialogCandidate(null)}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertCircle className="h-5 w-5" /> Reject Candidate

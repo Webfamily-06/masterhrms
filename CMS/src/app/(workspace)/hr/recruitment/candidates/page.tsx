@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { RehireWarningBadge } from "../_components/rehire-warning-badge";
 type CandidateStage = "new" | "screening" | "interview" | "offer" | "hired" | "rejected";
 
 function normalizeStage(raw?: string | null): CandidateStage {
@@ -177,7 +178,8 @@ export default function HrCandidatesPage() {
         stage: form.stage,
         coverLetter: form.coverLetter.trim(),
         resumeUrl: form.resumeUrl.trim(),
-        allowDuplicate: true,
+        // FIX-085: Default allowDuplicate to false so duplicate candidate records are caught cleanly
+        allowDuplicate: false,
       };
       if (modalMode === "edit" && editingItem?.id) {
         return await api.put(`/hr/recruitment/candidates/${editingItem.id}`, payload);
@@ -558,6 +560,7 @@ export default function HrCandidatesPage() {
                                 {name}
                               </Link>
                               <p className="text-[11px] text-muted-foreground truncate">{c.email}</p>
+                              <RehireWarningBadge screening={c.rehireScreening} />
                             </div>
                           </div>
                         </td>
@@ -736,6 +739,7 @@ export default function HrCandidatesPage() {
                                   {name}
                                 </Link>
                                 <p className="text-[10px] text-muted-foreground truncate">{c.email}</p>
+                                <RehireWarningBadge screening={c.rehireScreening} />
                               </div>
                             </div>
                             <div className="flex items-center gap-0.5 shrink-0">

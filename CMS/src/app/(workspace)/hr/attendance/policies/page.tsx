@@ -842,7 +842,7 @@ export default function HrAttendancePoliciesPage() {
 
       {/* Delete Policy Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Attendance Policy</DialogTitle>
             <DialogDescription>

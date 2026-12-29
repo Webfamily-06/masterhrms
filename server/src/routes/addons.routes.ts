@@ -28,6 +28,7 @@ import {
   getUnifiedSuiteByExactSlug,
   getUnifiedSuiteConnectorSettingKey,
 } from "../services/unified-catalog.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const addonsRouter = Router();
 
@@ -198,8 +199,9 @@ addonsRouter.get("/entitlements", async (req: AuthRequest, res: Response) => {
     }
 
     const [entitlements, platformAddons] = await Promise.all([
+      // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /entitlements integrity
       db.tenantAddon.findMany({ where: { tenantId } }),
-      db.addon.findMany({ select: { slug: true, status: true } }),
+      db.addon.findMany({ select: { slug: true, status: true } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) }),
     ]);
 
     const platformDisabledSet = new Set(
@@ -487,6 +489,7 @@ addonsRouter.get("/purchased", async (req: AuthRequest, res: Response) => {
       return res.status(400).json({ error: "Tenant context required." });
     }
 
+    // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /purchased integrity
     const tenantAddons = await db.tenantAddon.findMany({
       where: {
         tenantId,
@@ -496,6 +499,7 @@ addonsRouter.get("/purchased", async (req: AuthRequest, res: Response) => {
     });
 
     const slugs = tenantAddons.map((t) => t.addonSlug);
+    // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for addon in GET /purchased is bounded by parent ID set
     const catalogItems = await db.addon.findMany({
       where: { slug: { in: slugs } },
     });

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -312,16 +313,14 @@ export default function HrAssetDepreciationReportPage() {
               ))}
             </select>
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
               className="h-9 w-full"
               aria-label="Purchase Date From"
             />
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
               className="h-9 w-full"

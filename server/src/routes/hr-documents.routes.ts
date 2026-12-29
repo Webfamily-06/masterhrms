@@ -74,14 +74,17 @@ hrDocumentsRouter.get("/categories", requireAuth, async (req: AuthRequest, res: 
       prisma.documentCategory.findMany({
         where: { tenantId },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       prisma.companyDocument.findMany({
         where: { tenantId },
         select: { id: true, category: true },
+        take: 500,
       }),
       prisma.documentTemplate.findMany({
         where: { tenantId },
         select: { id: true, categoryId: true, category: true },
+        take: 500,
       }),
     ]);
 
@@ -227,6 +230,7 @@ hrDocumentsRouter.get("/contract-types", requireAuth, async (req: AuthRequest, r
       where: { tenantId },
       include: { _count: { select: { employeeContracts: true } } },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
     return res.json(
       types.map((t) => ({
@@ -421,10 +425,12 @@ hrDocumentsRouter.get("/templates", requireAuth, async (req: AuthRequest, res: R
       prisma.documentTemplate.findMany({
         where: { tenantId, type: { not: "contract" } },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       prisma.documentCategory.findMany({
         where: { tenantId },
         select: { id: true, name: true, color: true, icon: true },
+        take: 500,
       }),
     ]);
     const catMap = new Map(categories.map((c) => [c.id, c]));
@@ -442,6 +448,7 @@ hrDocumentsRouter.get("/templates/:id", requireAuth, async (req: AuthRequest, re
       prisma.documentCategory.findMany({
         where: { tenantId },
         select: { id: true, name: true, color: true, icon: true },
+        take: 500,
       }),
     ]);
     if (!template) return res.status(404).json({ error: "Document template not found." });
@@ -703,10 +710,12 @@ hrDocumentsRouter.get("/contract-templates", requireAuth, async (req: AuthReques
       prisma.documentTemplate.findMany({
         where: { tenantId, type: "contract" },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       prisma.contractType.findMany({
         where: { tenantId },
         select: { id: true, name: true },
+        take: 500,
       }),
     ]);
     const typeMap = new Map(contractTypes.map((c) => [c.id, c]));
@@ -721,7 +730,9 @@ hrDocumentsRouter.get("/contract-templates/:id", requireAuth, async (req: AuthRe
     const tenantId = req.user?.tenantId!;
     const [template, contractTypes] = await Promise.all([
       prisma.documentTemplate.findFirst({ where: { id: req.params.id, tenantId, type: "contract" } }),
-      prisma.contractType.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+      prisma.contractType.findMany({ where: { tenantId }, select: { id: true, name: true },
+  take: 500,
+}),
     ]);
     if (!template) return res.status(404).json({ error: "Contract template not found." });
     const typeMap = new Map(contractTypes.map((c) => [c.id, c]));
@@ -1002,10 +1013,12 @@ hrDocumentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
           ...(employeeIdFilter ? { employeeId: employeeIdFilter } : {}),
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       prisma.documentCategory.findMany({
         where: { tenantId },
         select: { id: true, name: true, color: true, icon: true },
+        take: 500,
       }),
     ]);
     const catMap = new Map(categories.map((c) => [c.id, c]));
@@ -1057,6 +1070,7 @@ hrDocumentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response)
     const categories = await prisma.documentCategory.findMany({
       where: { tenantId },
       select: { id: true, name: true, color: true, icon: true },
+      take: 500,
     });
     const catMap = new Map(categories.map((c) => [c.id, c]));
     if (categoryId && catMap.has(categoryId)) {
@@ -1128,6 +1142,7 @@ hrDocumentsRouter.get("/contracts/vendors", requireAuth, async (req: AuthRequest
         city: true,
       },
       orderBy: { name: "asc" },
+      take: 500,
     });
     return res.json(suppliers);
   } catch (err: any) {
@@ -1203,6 +1218,7 @@ hrDocumentsRouter.get("/contracts", requireAuth, async (req: AuthRequest, res: R
         },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     const formatted = contracts.map((c) => {
@@ -1563,6 +1579,7 @@ hrDocumentsRouter.get("/acknowledgements", requireAuth, async (req: AuthRequest,
       },
       include: ACK_INCLUDE,
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
     return res.json(acks.map(formatAckRecord));
   } catch (err: any) {
@@ -1864,6 +1881,7 @@ hrDocumentsRouter.patch("/:id/status", requireAuth, async (req: AuthRequest, res
     const categories = await prisma.documentCategory.findMany({
       where: { tenantId },
       select: { id: true, name: true, color: true, icon: true },
+      take: 500,
     });
     return res.json(formatHrDocument(updated, new Map(categories.map((c) => [c.id, c]))));
   } catch (err: any) {
@@ -1916,6 +1934,7 @@ hrDocumentsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Respons
       prisma.documentCategory.findMany({
         where: { tenantId },
         select: { id: true, name: true, color: true, icon: true },
+        take: 500,
       }),
     ]);
     if (!doc) return res.status(404).json({ error: "Document not found." });
@@ -1953,6 +1972,7 @@ hrDocumentsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Respons
     const categories = await prisma.documentCategory.findMany({
       where: { tenantId },
       select: { id: true, name: true, color: true, icon: true },
+      take: 500,
     });
     const catMap = new Map(categories.map((c) => [c.id, c]));
     let resolvedCategory = category || existing.category;

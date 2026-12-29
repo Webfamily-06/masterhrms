@@ -1,4 +1,5 @@
 import { prisma } from "../src/prisma";
+import { assertDatabaseOperationAllowed, emitDatabaseSafetyAuditLog } from "../src/lib/db-safety-guard";
 
 const legalDocuments = [
   {
@@ -341,8 +342,19 @@ async function main() {
   console.log("🎉 Authoritative legal documents seeded successfully!");
 }
 
-main()
-  .catch(console.error)
-  .finally(async () => {
-    await prisma.$disconnect();
+if (require.main === module) {
+  const decision = assertDatabaseOperationAllowed({
+    operation: "seed_reference_data",
+    scriptName: "server/scripts/seed-authoritative-legal-docs.ts",
+    cliArgs: process.argv.slice(2),
   });
+  emitDatabaseSafetyAuditLog(decision);
+  main()
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}

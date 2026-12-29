@@ -530,7 +530,7 @@ export default function HrAttendanceDevicesPage() {
 
       {/* Modal: Delete Terminal Confirmation (M-P2-13) */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="w-5 h-5" />

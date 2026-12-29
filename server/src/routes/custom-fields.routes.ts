@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const customFieldsRouter = Router();
 
@@ -27,6 +28,8 @@ customFieldsRouter.get("/", async (req: AuthRequest, res: Response) => {
     const fields = await prisma.customField.findMany({
       where,
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     res.json({
@@ -180,6 +183,8 @@ customFieldsRouter.get("/values/:entityId", async (req: AuthRequest, res: Respon
       include: {
         customField: true,
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     res.json({

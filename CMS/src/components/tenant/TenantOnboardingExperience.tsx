@@ -32,6 +32,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import { AnimatedFileUpload } from "@/components/file-upload";
 import { toast } from "sonner";
@@ -126,7 +134,16 @@ export function TenantOnboardingExperience() {
   // Step 1 — Organization
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
+  const [originalSlug, setOriginalSlug] = useState("");
   const [isSlugTouched, setIsSlugTouched] = useState(false);
+  const [renamingSlug, setRenamingSlug] = useState(false);
+  const [renameConfirmOpen, setRenameConfirmOpen] = useState(false);
+  const [slugError, setSlugError] = useState<string | null>(null);
+  const [slugRenameSuccess, setSlugRenameSuccess] = useState<{
+    newSlug: string;
+    newWorkspaceUrl: string;
+    redirectUntil?: string;
+  } | null>(null);
   const [industry, setIndustry] = useState("information_technology_it");
   const [companySize, setCompanySize] = useState("10-50");
   const [phone, setPhone] = useState("");
@@ -179,6 +196,7 @@ export function TenantOnboardingExperience() {
         }
         if (status?.slug) {
           setSlug(status.slug);
+          setOriginalSlug(status.slug.toLowerCase());
           setIsSlugTouched(true);
         }
         if (status?.workspaceUrl) setWorkspaceUrl(status.workspaceUrl);
@@ -261,12 +279,90 @@ export function TenantOnboardingExperience() {
 
   function handleSlugChange(val: string) {
     setIsSlugTouched(true);
+    setSlugError(null);
+    setSlugRenameSuccess(null);
     setSlug(
       val
         .toLowerCase()
         .replace(/[^a-z0-9-]/g, "")
         .replace(/-{2,}/g, "-")
     );
+  }
+
+  function validateSlugLocally(candidate: string): string | null {
+    const clean = candidate.trim().toLowerCase();
+    if (clean.length < 3 || clean.length > 40) {
+      return "Workspace address must be between 3 and 40 characters.";
+    }
+    if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(clean)) {
+      return "Use lowercase letters, numbers, and hyphens only (cannot start or end with a hyphen).";
+    }
+    return null;
+  }
+
+  const normalizedSlug = slug.trim().toLowerCase();
+  const hasSlugChanged = Boolean(originalSlug && normalizedSlug && normalizedSlug !== originalSlug);
+
+  async function executeWorkspaceRename(): Promise<boolean> {
+    const cleanSlug = slug.trim().toLowerCase();
+    const localErr = validateSlugLocally(cleanSlug);
+    if (localErr) {
+      setSlugError(localErr);
+      toast.error(localErr);
+      return false;
+    }
+
+    setRenamingSlug(true);
+    setSlugError(null);
+    try {
+      const res: any = await api.post("/workspace/rename", { newSlug: cleanSlug });
+      const updatedSlug = String(res?.newSlug || cleanSlug).toLowerCase();
+      setSlug(updatedSlug);
+      setOriginalSlug(updatedSlug);
+      if (res?.newWorkspaceUrl) {
+        setWorkspaceUrl(res.newWorkspaceUrl);
+      }
+      setSlugRenameSuccess({
+        newSlug: updatedSlug,
+        newWorkspaceUrl: res?.newWorkspaceUrl || `https://${updatedSlug}.${displayBaseDomain}`,
+        redirectUntil: res?.redirectUntil,
+      });
+      setRenameConfirmOpen(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY }),
+        qc.invalidateQueries({ queryKey: ["workspace-bootstrap"] }),
+        qc.invalidateQueries({ queryKey: ["tenant-branding"] }),
+        qc.invalidateQueries({ queryKey: ["workspace-system-settings-public"] }),
+      ]);
+      toast.success(
+        res?.message ||
+          "Workspace address renamed! Your previous address will automatically redirect for 30 days."
+      );
+      return true;
+    } catch (err: any) {
+      const code = err?.code || err?.response?.data?.code;
+      const status = err?.status || err?.response?.status;
+      const nextAllowed = err?.nextAllowedAt || err?.response?.data?.nextAllowedAt;
+      let msg =
+        err?.response?.data?.error ||
+        err?.message ||
+        "Failed to rename workspace address.";
+
+      if (status === 409 || code === "SLUG_TAKEN" || code === "SLUG_RESERVED") {
+        msg =
+          err?.response?.data?.error ||
+          "This workspace address is already taken or reserved. Please choose another.";
+      } else if (status === 403 || code === "FORBIDDEN_WORKSPACE_RENAME") {
+        msg = "You do not have Workspace Administrator permission to rename this workspace.";
+      } else if (code === "RENAME_THROTTLED" && nextAllowed) {
+        msg = `Workspace can only be renamed once every 30 days (next allowed: ${new Date(nextAllowed).toLocaleDateString()}).`;
+      }
+      setSlugError(msg);
+      toast.error(msg);
+      return false;
+    } finally {
+      setRenamingSlug(false);
+    }
   }
 
   async function handleFileUpload(
@@ -306,6 +402,16 @@ export function TenantOnboardingExperience() {
       toast.error("Company name is required.");
       setStep(1);
       return;
+    }
+
+    // FIX-090: If the admin edited the workspace slug, invoke POST /api/workspace/rename
+    // so slug changes are never silently dropped during onboarding submission.
+    if (hasSlugChanged) {
+      const renamed = await executeWorkspaceRename();
+      if (!renamed) {
+        setStep(1);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -719,17 +825,100 @@ export function TenantOnboardingExperience() {
                     <Label className="text-xs font-semibold">
                       Workspace Subdomain
                     </Label>
-                    <div className="flex items-center rounded-md border bg-muted/30 overflow-hidden focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary">
-                      <Input
-                        placeholder="your-workspace"
-                        value={slug}
-                        onChange={(e) => handleSlugChange(e.target.value)}
-                        className="h-10 text-sm font-mono border-0 bg-transparent focus-visible:ring-0 rounded-none"
-                      />
-                      <span className="px-3 text-xs text-muted-foreground font-mono border-l bg-muted/60 whitespace-nowrap select-none py-2.5">
-                        .{displayBaseDomain}
-                      </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="flex flex-1 items-center rounded-md border bg-muted/30 overflow-hidden focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary">
+                        <Input
+                          placeholder="your-workspace"
+                          value={slug}
+                          onChange={(e) => handleSlugChange(e.target.value)}
+                          className="min-h-11 text-base font-mono border-0 bg-transparent focus-visible:ring-0 rounded-none"
+                        />
+                        <span className="px-3 text-xs text-muted-foreground font-mono border-l bg-muted/60 whitespace-nowrap select-none py-2.5">
+                          .{displayBaseDomain}
+                        </span>
+                      </div>
+                      {hasSlugChanged && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={renamingSlug}
+                          onClick={() => {
+                            const err = validateSlugLocally(normalizedSlug);
+                            if (err) {
+                              setSlugError(err);
+                              return;
+                            }
+                            setRenameConfirmOpen(true);
+                          }}
+                          className="min-h-11 shrink-0 font-semibold"
+                          data-testid="workspace-rename-trigger-btn"
+                        >
+                          {renamingSlug ? <Loader2 className="size-4 animate-spin mr-1.5" /> : null}
+                          Rename URL
+                        </Button>
+                      )}
                     </div>
+                    {slugError && (
+                      <p className="text-xs text-destructive font-medium" role="alert">
+                        {slugError}
+                      </p>
+                    )}
+                    {slugRenameSuccess && (
+                      <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1.5">
+                        <CheckCircle2 className="size-3.5 shrink-0" />
+                        Renamed to <span className="font-mono">{slugRenameSuccess.newSlug}.{displayBaseDomain}</span>
+                        {slugRenameSuccess.redirectUntil
+                          ? ` (previous address redirects until ${new Date(slugRenameSuccess.redirectUntil).toLocaleDateString()}).`
+                          : " (previous address redirects for 30 days)."}
+                      </p>
+                    )}
+                    {hasSlugChanged && !slugError && (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        Pending rename from <span className="font-mono">{originalSlug}</span> to{" "}
+                        <span className="font-mono">{normalizedSlug}</span>. Click &ldquo;Rename URL&rdquo; or finish setup to apply (allowed once per 30 days).
+                      </p>
+                    )}
+
+                    {/* FIX-090: Confirmation Modal for POST /api/workspace/rename */}
+                    <Dialog open={renameConfirmOpen} onOpenChange={setRenameConfirmOpen}>
+                      <DialogContent variant="modal" className="sm:max-w-md p-6">
+                        <DialogHeader>
+                          <DialogTitle>Confirm Workspace Address Rename</DialogTitle>
+                          <DialogDescription>
+                            Your workspace URL will change from{" "}
+                            <strong className="font-mono">{originalSlug}.{displayBaseDomain}</strong> to{" "}
+                            <strong className="font-mono">{normalizedSlug}.{displayBaseDomain}</strong>.
+                            The previous address will redirect automatically for 30 days. Workspaces can be renamed once every 30 days.
+                          </DialogDescription>
+                        </DialogHeader>
+                        {slugError && (
+                          <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                            {slugError}
+                          </div>
+                        )}
+                        <DialogFooter className="pt-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={renamingSlug}
+                            onClick={() => setRenameConfirmOpen(false)}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            disabled={renamingSlug}
+                            onClick={() => {
+                              void executeWorkspaceRename();
+                            }}
+                            data-testid="workspace-rename-confirm-btn"
+                          >
+                            {renamingSlug ? <Loader2 className="size-4 animate-spin mr-1.5" /> : null}
+                            Confirm Rename
+                          </Button>
+                        </DialogFooter>
+                      </DialogContent>
+                    </Dialog>
                   </div>
 
                   <div className="space-y-1.5">

@@ -3,7 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireManagerOrAboveGuard } from "../middleware/domain-rbac.middleware";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 
 export const warningsRouter = Router();
@@ -59,6 +59,8 @@ warningsRouter.get("/types", async (req: AuthRequest, res: Response) => {
       include: {
         _count: { select: { warnings: true } },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(types);

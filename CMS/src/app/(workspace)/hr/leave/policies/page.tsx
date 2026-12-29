@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1078,8 +1079,7 @@ export default function HrLeavePoliciesPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Effective From</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.effectiveFrom}
                   onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
                   className="h-9 text-xs"
@@ -1087,8 +1087,7 @@ export default function HrLeavePoliciesPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Effective To (Optional)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.effectiveTo}
                   onChange={(e) => setForm({ ...form, effectiveTo: e.target.value })}
                   className="h-9 text-xs"
@@ -1313,7 +1312,7 @@ export default function HrLeavePoliciesPage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-[440px]">
+        <DialogContent variant="modal" className="sm:max-w-[440px]">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold flex items-center gap-2">
               {deleteBlockedCanDeactivate ? (

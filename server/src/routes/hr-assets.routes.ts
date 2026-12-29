@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { AssetService } from "../services/asset.service.js";
 import { AuditService } from "../services/audit.service.js";
 import { getTenantDb } from "../context/tenant-context.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrAssetsRouter = Router();
 
@@ -41,7 +42,9 @@ interface AssetMeta {
 
 function normalizeMethod(raw?: string | null): string {
   const m = String(raw || "straight_line").toLowerCase().trim().replace(/[\s-]+/g, "_");
-  if (m === "declining_balance" || m === "reducing_balance") return "declining_balance";
+  if (m === "wdv" || m === "written_down_value" || m === "declining_balance" || m === "reducing_balance") {
+    return "declining_balance";
+  }
   if (m === "double_declining" || m === "double_declining_balance") return "double_declining";
   if (m === "units_of_production") return "units_of_production";
   return "straight_line";
@@ -128,6 +131,7 @@ async function getAssetMetaMap(db: any, tenantId: string, assetIds: string[]): P
       group: "asset_meta",
       key: { in: assetIds },
     },
+    take: 500,
   });
   for (const row of rows) {
     const val =
@@ -242,6 +246,7 @@ hrAssetsRouter.get("/dashboard", requireAssetAdmin, async (req: AuthRequest, res
         },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     const totalAssets = assets.length;
@@ -413,6 +418,7 @@ hrAssetsRouter.get("/types", requireAssetAdmin, async (req: AuthRequest, res: Re
       where,
       include: { _count: { select: { assets: true } } },
       orderBy: { name: "asc" },
+      take: 500,
     });
     return res.json(types);
   } catch (err: any) {
@@ -574,6 +580,7 @@ hrAssetsRouter.get("/depreciation/report", requireAssetAdmin, async (req: AuthRe
         categoryRel: { select: { id: true, name: true, prefix: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     const rows = assets.map((asset: any) => {
@@ -661,11 +668,13 @@ hrAssetsRouter.get("/requests-maintenance", requireAssetAdmin, async (req: AuthR
         where: { tenantId },
         include: { employee: true },
         orderBy: { requestedAt: "desc" },
+        take: 500,
       }),
       db.assetMaintenance.findMany({
         where: { asset: { tenantId } },
         include: { asset: true },
         orderBy: { serviceDate: "desc" },
+        take: 500,
       }),
     ]);
     return res.json({ requests, maintenance });
@@ -911,6 +920,8 @@ hrAssetsRouter.get("/", requireAssetAdmin, async (req: AuthRequest, res: Respons
             },
           },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
         db.asset.count({ where: { tenantId } }),
         db.asset.count({ where: { tenantId, status: "available" } }),
@@ -1040,6 +1051,157 @@ hrAssetsRouter.post("/", requireAssetAdmin, async (req: AuthRequest, res: Respon
     return res.status(201).json(enrichAsset(created, meta));
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to create asset" });
+  }
+});
+
+// =========================================================================
+// FIX-071: CANONICAL ASSET DISPOSALS & WRITE-OFF BATCHES
+// (Registered BEFORE GET /:id; legacy /api/assets/disposals remains mounted)
+// =========================================================================
+hrAssetsRouter.get("/disposals", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const batches = await db.assetDisposalBatch.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 500,
+      include: {
+        items: {
+          include: {
+            asset: { select: { assetTag: true, name: true, category: true } },
+          },
+        },
+      },
+    });
+    return res.json({ batches });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to load disposals." });
+  }
+});
+
+hrAssetsRouter.post("/disposals", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const { title, period = "Q4", justification, items = [] } = req.body || {};
+
+    const normalizedItems = Array.isArray(items) ? items : [];
+    const requestedAssetIds = Array.from(
+      new Set(normalizedItems.map((it: any) => it?.assetId).filter(Boolean))
+    ) as string[];
+    if (requestedAssetIds.length > 0) {
+      const tenantAssets = await db.asset.findMany({
+        where: { id: { in: requestedAssetIds }, tenantId },
+        select: { id: true },
+        take: 500,
+      });
+      if (tenantAssets.length !== requestedAssetIds.length) {
+        return res.status(400).json({
+          error: "One or more assets do not belong to this workspace.",
+          code: "CROSS_TENANT_ASSET_FORBIDDEN",
+        });
+      }
+    }
+
+    const batchNumber = `DISP-${period}-${Math.floor(1000 + Math.random() * 9000)}`;
+    let totalBookVal = 0;
+    let totalItems = 0;
+    normalizedItems.forEach((item: any) => {
+      totalBookVal += Number(item.bookValue || 0) * (Number(item.quantity) || 1);
+      totalItems += Number(item.quantity) || 1;
+    });
+
+    const batch = await db.assetDisposalBatch.create({
+      data: {
+        tenantId,
+        batchNumber,
+        title: title || `Asset Write-Off Batch ${period}`,
+        period,
+        status: "draft",
+        totalItemsCount: totalItems,
+        totalBookValue: totalBookVal,
+        justification,
+        items: {
+          create: normalizedItems.map((it: any) => ({
+            assetId: it.assetId,
+            quantity: Number(it.quantity) || 1,
+            reason: it.reason || "End of life / irreparable damage",
+            bookValue: Number(it.bookValue) || 0,
+            disposalMethod: it.disposalMethod || "scrap",
+            recoveryAmount: Number(it.recoveryAmount) || 0,
+          })),
+        },
+      },
+      include: { items: true },
+    });
+
+    return res.status(201).json({ batch });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create disposal batch." });
+  }
+});
+
+hrAssetsRouter.post("/disposals/:id/approve", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const { id } = req.params;
+
+    const batch = await db.assetDisposalBatch.findFirst({
+      where: { id, tenantId },
+      include: { items: true },
+    });
+    if (!batch) {
+      return res.status(404).json({ error: "Disposal batch not found." });
+    }
+
+    const assetIds = Array.from(new Set(batch.items.map((item: any) => item.assetId)));
+    const assets = assetIds.length
+      ? await db.asset.findMany({ where: { id: { in: assetIds }, tenantId }, take: 500 })
+      : [];
+    const assetMap = new Map<string, any>(assets.map((a: any) => [a.id, a]));
+
+    for (const item of batch.items) {
+      const asset = assetMap.get(item.assetId);
+      if (asset) {
+        const remainingTotal = Math.max(0, asset.totalQuantity - item.quantity);
+        const remainingAvail = Math.max(0, asset.availableQuantity - item.quantity);
+        await db.asset.update({
+          where: { id: asset.id },
+          data: {
+            totalQuantity: remainingTotal,
+            availableQuantity: remainingAvail,
+            status: remainingTotal === 0 ? "disposed" : asset.status,
+          },
+        });
+      }
+    }
+
+    const updatedBatch = await db.assetDisposalBatch.update({
+      where: { id: batch.id },
+      data: {
+        status: "approved",
+        approvedBy: req.user?.email || "Board Approver",
+        approvedAt: new Date(),
+      },
+    });
+
+    await db.assetActivityLog.create({
+      data: {
+        tenantId,
+        actionType: "disposal_approved",
+        performedBy: req.user?.email || "Board Approver",
+        details: `Approved write-off batch ${batch.batchNumber} (${batch.totalItemsCount} items)`,
+      },
+    });
+
+    return res.json({
+      message: "Disposal batch approved and assets written off!",
+      batch: updatedBatch,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to approve disposal batch." });
   }
 });
 
@@ -1425,5 +1587,63 @@ hrAssetsRouter.post("/:id/return", requireAssetAdmin, async (req: AuthRequest, r
     return res.json({ success: true, ...result });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to return asset" });
+  }
+});
+
+// FIX-060: Transfer asset custody between employees with full audit history
+hrAssetsRouter.post("/:id/transfer", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "system";
+    const toEmployeeId = String(req.body?.toEmployeeId || "").trim();
+    if (!toEmployeeId) {
+      return res.status(400).json({ error: "toEmployeeId is required to transfer asset custody." });
+    }
+    const result = await AssetService.transferAsset(
+      tenantId,
+      actorId,
+      req.params.id,
+      toEmployeeId,
+      req.body?.conditionOnTransfer ? String(req.body.conditionOnTransfer) : undefined,
+      req.body?.notes ? String(req.body.notes) : undefined
+    );
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({ error: err.message || "Failed to transfer asset" });
+  }
+});
+
+// FIX-060: Retrieve asset custody transfer & lifecycle history
+hrAssetsRouter.get("/:id/transfer-history", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const history = await AssetService.getTransferHistory(tenantId, req.params.id);
+    return res.json(history);
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({ error: err.message || "Failed to fetch transfer history" });
+  }
+});
+
+// FIX-060: Idempotent Full & Final asset recovery deduction linkage
+hrAssetsRouter.post("/:id/fnf-recovery", requireAssetAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "system";
+    const exitId = String(req.body?.exitId || "").trim();
+    const reason = String(req.body?.reason || "Unreturned or damaged asset recovery").trim();
+    if (!exitId) {
+      return res.status(400).json({ error: "exitId is required for Full & Final asset recovery deduction." });
+    }
+    const result = await AssetService.applyFnfAssetRecovery(tenantId, actorId, {
+      exitId,
+      assetId: req.params.id,
+      recoveryAmount: req.body?.recoveryAmount !== undefined ? Number(req.body.recoveryAmount) : undefined,
+      reason,
+    });
+    return res.status(201).json({ success: true, ...result });
+  } catch (err: any) {
+    return res
+      .status(err?.statusCode || 400)
+      .json({ error: err.message || "Failed to apply F&F asset recovery deduction", code: err?.code });
   }
 });

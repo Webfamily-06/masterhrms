@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
@@ -472,8 +474,7 @@ export default function HrResignationsPage() {
             </Select>
           )}
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -483,8 +484,7 @@ export default function HrResignationsPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -757,21 +757,11 @@ export default function HrResignationsPage() {
                 <Label>
                   Employee <span className="text-destructive">*</span>
                 </Label>
-                <Select
+                <EmployeeCombobox
                   value={formData.employeeId}
-                  onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select Employee" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {employees.map((emp: any) => (
-                      <SelectItem key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(val) => setFormData({ ...formData, employeeId: val })}
+                  placeholder="Select Employee"
+                />
               </div>
             )}
 
@@ -779,8 +769,7 @@ export default function HrResignationsPage() {
               <Label>
                 Resignation Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.resignationDate}
                 onChange={(e) => setFormData({ ...formData, resignationDate: e.target.value })}
               />
@@ -791,8 +780,7 @@ export default function HrResignationsPage() {
                 <Label>
                   Requested Last Working Day <span className="text-destructive">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.lastWorkingDay}
                   onChange={(e) => setFormData({ ...formData, lastWorkingDay: e.target.value })}
                 />
@@ -834,8 +822,7 @@ export default function HrResignationsPage() {
                   <Label>
                     Last Working Day <span className="text-destructive">*</span>
                   </Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.lastWorkingDay}
                     onChange={(e) => setFormData({ ...formData, lastWorkingDay: e.target.value })}
                   />
@@ -887,8 +874,7 @@ export default function HrResignationsPage() {
 
                 <div className="space-y-1.5">
                   <Label>Exit Interview Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.exitInterviewDate}
                     onChange={(e) => setFormData({ ...formData, exitInterviewDate: e.target.value })}
                   />
@@ -1071,8 +1057,7 @@ export default function HrResignationsPage() {
 
             <div className="space-y-1.5">
               <Label>Exit Interview Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={statusForm.exitInterviewDate}
                 onChange={(e) => setStatusForm({ ...statusForm, exitInterviewDate: e.target.value })}
               />

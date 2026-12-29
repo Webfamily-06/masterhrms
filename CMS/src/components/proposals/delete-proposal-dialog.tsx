@@ -47,7 +47,7 @@ export function DeleteProposalDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent variant="modal" className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-bold">
             <span className="inline-flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 border border-rose-500/20">

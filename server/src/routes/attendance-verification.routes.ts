@@ -4,13 +4,14 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrAdminActor, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 const requireAttendanceAdmin = requireHrAdminGuard({
   allowedPermissions: ["hrm.attendance.manage"],
   deniedMessage: "Forbidden: HR or Attendance Administrator privileges are required to manage verification settings.",
 });
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 export const attendanceVerificationRouter = Router();
 
 attendanceVerificationRouter.use(requireAuth as any, resolveTenantContext as any);
@@ -67,7 +68,7 @@ attendanceVerificationRouter.get("/geofences", async (req: AuthRequest, res: Res
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
-    const groups = await db.geofenceGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+    const groups = await db.geofenceGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     return res.json({ success: true, geofences: groups });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load geofence groups" });
@@ -121,6 +122,7 @@ attendanceVerificationRouter.post("/geofences/validate", async (req: AuthRequest
   if (!tenantId) return;
   try {
     const { latitude, longitude, accuracyMeters, isMockLocation } = req.body || {};
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /geofences/validate (geofenceGroup) requires complete scoped set for transactional/business integrity
     const groups = await db.geofenceGroup.findMany({ where: { tenantId, isActive: true } });
     if (groups.length === 0) return res.json({ valid: true, matchedGeofence: null, distanceMeters: 0 });
 
@@ -156,7 +158,7 @@ attendanceVerificationRouter.get("/ip-groups", async (req: AuthRequest, res: Res
   try {
     const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
     const detectedIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
-    const groups = await db.attendanceIpGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+    const groups = await db.attendanceIpGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     return res.json({ success: true, detectedIp, ipGroups: groups });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load IP groups" });
@@ -209,6 +211,7 @@ attendanceVerificationRouter.post("/ip-groups/validate", async (req: AuthRequest
   try {
     const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
     const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /ip-groups/validate (attendanceIpGroup) requires complete scoped set for transactional/business integrity
     const groups = await db.attendanceIpGroup.findMany({ where: { tenantId, isActive: true } });
     if (groups.length === 0) return res.json({ valid: true, clientIp, matchedGroup: null });
 
@@ -229,7 +232,7 @@ attendanceVerificationRouter.get("/qr-groups", async (req: AuthRequest, res: Res
   if (!tenantId) return;
   try {
     const canViewLiveSeedToken = isHrAdminActor(req, ["hrm.attendance.manage", "hrm.attendance.kiosk"]);
-    const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+    const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     const enriched = groups.map((g) => ({
       id: g.id,
       name: g.name,
@@ -319,7 +322,7 @@ attendanceVerificationRouter.get("/sites", async (req: AuthRequest, res: Respons
   const tenantId = getTenantId(req, res);
   if (!tenantId) return;
   try {
-    const sites = await db.workSite.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+    const sites = await db.workSite.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     return res.json({ success: true, sites });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load work sites" });

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2573,10 +2574,9 @@ export default function FleetOpsVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="drv-exp">License Expiry Date *</Label>
-                <Input
+                <DatePickerInput
                   id="drv-exp"
                   name="licenseExpiresAt"
-                  type="date"
                   required
                   value={drvLicenseExpiresAt}
                   onChange={(e) => setDrvLicenseExpiresAt(e.target.value)}
@@ -2705,10 +2705,9 @@ export default function FleetOpsVerticalPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="veh-ins-exp">Insurance Expiry *</Label>
-                <Input
+                <DatePickerInput
                   id="veh-ins-exp"
                   name="insuranceExpiresAt"
-                  type="date"
                   required
                   value={vehInsuranceExp}
                   onChange={(e) => setVehInsuranceExp(e.target.value)}
@@ -2716,10 +2715,9 @@ export default function FleetOpsVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="veh-fit-exp">Fitness Expiry *</Label>
-                <Input
+                <DatePickerInput
                   id="veh-fit-exp"
                   name="fitnessExpiresAt"
-                  type="date"
                   required
                   value={vehFitnessExp}
                   onChange={(e) => setVehFitnessExp(e.target.value)}
@@ -2844,10 +2842,9 @@ export default function FleetOpsVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="disp-date">Trip Date *</Label>
-                <Input
+                <DatePickerInput
                   id="disp-date"
                   name="tripDate"
-                  type="date"
                   required
                   value={dispTripDate}
                   onChange={(e) => setDispTripDate(e.target.value)}
@@ -3662,10 +3659,9 @@ export default function FleetOpsVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="site-start">Start Date *</Label>
-                <Input
+                <DatePickerInput
                   id="site-start"
                   name="startDate"
-                  type="date"
                   required
                   value={siteStartDate}
                   onChange={(e) => setSiteStartDate(e.target.value)}

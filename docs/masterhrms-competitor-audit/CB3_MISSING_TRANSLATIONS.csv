@@ -1,0 +1,13 @@
+Platform,Locale Code,Language,Missing Key,Status,Remarks
+CMS,en,English,NONE,Complete,152/152 canonical keys present (100.0% parity)
+CMS,ta,Tamil,NONE,Complete,152/152 canonical keys present (100.0% parity)
+CMS,hi,Hindi,NONE,Complete,152/152 canonical keys present (100.0% parity)
+CMS,ml,Malayalam,NONE,Complete,152/152 canonical keys present (100.0% parity)
+CMS,te,Telugu,NONE,Complete,152/152 canonical keys present (100.0% parity)
+CMS,kn,Kannada,NONE,Complete,152/152 canonical keys present (100.0% parity)
+Mobile,en,English,NONE,Complete,37/37 canonical keys present (100.0% parity)
+Mobile,ta,Tamil,NONE,Complete,37/37 canonical keys present (100.0% parity)
+Mobile,hi,Hindi,NONE,Complete,37/37 canonical keys present (100.0% parity)
+Mobile,ml,Malayalam,NONE,Complete,37/37 canonical keys present (100.0% parity)
+Mobile,te,Telugu,NONE,Complete,37/37 canonical keys present (100.0% parity)
+Mobile,kn,Kannada,NONE,Complete,37/37 canonical keys present (100.0% parity)

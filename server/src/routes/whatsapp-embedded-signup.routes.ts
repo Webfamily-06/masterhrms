@@ -18,7 +18,8 @@ async function ensureTenantWhatsAppAddonEntitled(
     res.status(400).json({ error: "Tenant context required." });
     return false;
   }
-  const db = rawPrisma || proxiedPrisma;
+  const db = proxiedPrisma;
+  // @bounded-exception: internal-service-helper — Internal FN ensureTenantWhatsAppAddonEntitled (tenantAddon) requires complete scoped set for transactional/business integrity
   const rows = await db.tenantAddon.findMany({
     where: {
       tenantId: target.tenantId,

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -344,7 +345,7 @@ export default function FieldSalesOpsHubPage() {
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">Plan Date *</label>
-                <input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-sm" />
+                <DatePickerInput value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-sm" />
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">Stops (comma separated)</label>

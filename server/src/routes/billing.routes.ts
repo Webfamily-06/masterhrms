@@ -2,7 +2,7 @@ import { Router, Response } from "express";
 import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
-import { parsePagination, paginate } from "../lib/pagination";
+import { parsePagination, paginate, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 import {
   calculateSubscriptionPeriod,
@@ -215,6 +215,7 @@ billingRouter.get("/public-plans", async (_req, res: Response) => {
       currencySymbol: platformBilling.currencySymbol || settingsContent.currencySymbol || "₹",
     };
 
+    // @bounded-exception: internal-get-helper — Helper-scoped subscriptionPlan query in GET /public-plans without direct request pagination scope
     const plans = await db.subscriptionPlan.findMany({
       where: {
         status: "active",
@@ -351,6 +352,8 @@ billingRouter.get("/plans", requireAuth, async (req: AuthRequest, res: Response)
       db.subscriptionPlan.findMany({
         where: { status: "active" },
         orderBy: [{ sortOrder: "asc" }, { priceMonthly: "asc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       tenantId
         ? db.tenantSubscription.findFirst({
@@ -1528,6 +1531,7 @@ billingRouter.get("/invoices", requireAuth, requireBillingAdmin, async (req: Aut
     ) as string[];
     const planNameMap = new Map<string, string>();
     if (planIds.length > 0 && db.subscriptionPlan?.findMany) {
+      // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for subscriptionPlan in GET /invoices is bounded by parent ID set
       const plans = await db.subscriptionPlan
         .findMany({
           where: { id: { in: planIds } },

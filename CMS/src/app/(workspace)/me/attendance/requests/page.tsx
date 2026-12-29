@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -270,8 +271,7 @@ export default function MeAttendanceRequestsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-semibold">Date</label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={form.date}
                       onChange={(e) => setForm({ ...form, date: e.target.value })}
                     />
@@ -291,16 +291,14 @@ export default function MeAttendanceRequestsPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold">From Date</label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={form.fromDate}
                     onChange={(e) => setForm({ ...form, fromDate: e.target.value })}
                   />
                 </div>
                 <div>
                   <label className="text-xs font-semibold">To Date</label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={form.toDate}
                     onChange={(e) => setForm({ ...form, toDate: e.target.value })}
                   />

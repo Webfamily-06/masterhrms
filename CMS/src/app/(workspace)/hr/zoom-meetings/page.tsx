@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -917,8 +918,7 @@ export default function HrZoomMeetingsPage() {
                 <Label>
                   Start Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formStartDate}
                   onChange={(e) => setFormStartDate(e.target.value)}
                   required
@@ -1162,7 +1162,7 @@ export default function HrZoomMeetingsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Zoom Meeting</DialogTitle>
           </DialogHeader>

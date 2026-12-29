@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { AuditService } from "../../services/audit.service";
 import { OutboxService } from "../../services/outbox.service";
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export interface CreateNoticeInput {
   title: string;

@@ -25,6 +25,8 @@ export interface JwtPayload {
   impersonatorEmail?: string;
   impersonatorRole?: string;
   permissions?: string[];
+  /** FIX-016: Restricted read-only session issued exclusively to exited employees with alumni_access. */
+  alumniOnly?: boolean;
 }
 
 export interface HybridSessionTokenResult {
@@ -110,6 +112,8 @@ export interface MfaChallengePayload {
   tenantId?: string;
   method: "totp" | "email";
   trustDevice?: boolean;
+  /** FIX-082: Preserve rememberMe choice cryptographically across 2FA verification step */
+  rememberMe?: boolean;
 }
 
 export type MfaTokenInput = Omit<MfaChallengePayload, "purpose" | "method"> &

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -1056,8 +1057,7 @@ export default function FinalPaySettlementWorkbenchPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Last Working Day *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={draftLastWorkingDay}
                   onChange={(e) => setDraftLastWorkingDay(e.target.value)}
                   className="h-10 text-xs"

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -421,8 +422,7 @@ export default function HrNoticePeriodTrackerPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Resignation Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={resignationDate}
                   onChange={(e) => setResignationDate(e.target.value)}
                   className="h-9 text-xs"
@@ -444,7 +444,7 @@ export default function HrNoticePeriodTrackerPage() {
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Calculated Last Working Day</Label>
-              <Input type="date" value={calculatedLastWorkingDay} disabled className="h-9 text-xs bg-muted/50" />
+              <DatePickerInput value={calculatedLastWorkingDay} disabled className="h-9 text-xs bg-muted/50" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Reason *</Label>

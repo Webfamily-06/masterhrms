@@ -951,7 +951,7 @@ export default function HrMeetingRoomsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Meeting Room</DialogTitle>
           </DialogHeader>

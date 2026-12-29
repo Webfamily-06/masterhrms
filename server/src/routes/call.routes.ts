@@ -936,6 +936,7 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
         new Set([callerIdResolved, targetIdResolved, ...dbCall.participants.map((p: any) => p.userId)].filter(Boolean))
       );
       const statusProfiles = statusUserIds.length > 0
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for profile in GET /:callId/status is bounded by parent ID set
         ? await db.profile
             .findMany({
               where: { tenantId, userId: { in: statusUserIds } },
@@ -1019,6 +1020,7 @@ callRouter.get("/:callId/status", requireAuth, async (req: AuthRequest, res: Res
 
       const histLookupIds = [history.callerId, history.receiverId].filter(Boolean) as string[];
       const histProfiles = histLookupIds.length > 0
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for profile in GET /:callId/status is bounded by parent ID set
         ? await db.profile
             .findMany({
               where: { tenantId, userId: { in: histLookupIds } },

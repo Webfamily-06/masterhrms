@@ -3,7 +3,7 @@ import Decimal from "decimal.js";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 function getDb() {
-  return rawPrisma || proxiedPrisma;
+  return proxiedPrisma;
 }
 
 const FINANCE_EXTENSIONS_SETTING_GROUP = "finance_extensions";

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 /**
  * MASTERHRMS — Performance Gamification Service (Plan 2.2)

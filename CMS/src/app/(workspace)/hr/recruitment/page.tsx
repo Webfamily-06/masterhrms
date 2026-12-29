@@ -26,6 +26,7 @@ import type { RecruitmentSetupSubTab } from "./_tabs/setup-tab";
 
 const RECRUITMENT_TABS = [
   "jobs",
+  "requisitions",
   "candidates",
   "interviews",
   "offers",
@@ -66,6 +67,10 @@ const JobsTab = dynamic(() => import("./job-postings/page"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Job Postings..." />,
 });
+const RequisitionsToolsTab = dynamic(() => import("./_components/ats-wave4-tools"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading Requisitions, Resume Parser & Offer CTC..." />,
+});
 const CandidatesTab = dynamic(() => import("./_tabs/candidates-tab"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Candidates..." />,
@@ -93,6 +98,7 @@ const SetupTab = dynamic(() => import("./_tabs/setup-tab"), {
 
 const TAB_ITEMS: ReadonlyArray<HrHubTabItem<RecruitmentTab>> = [
   { id: "jobs", label: "Jobs", icon: Briefcase },
+  { id: "requisitions", label: "Requisitions & ATS Tools", icon: UserCheck },
   { id: "candidates", label: "Candidates", icon: Users },
   { id: "interviews", label: "Interviews", icon: Calendar },
   { id: "offers", label: "Offers", icon: Gift },
@@ -148,6 +154,7 @@ function HrRecruitmentHubContent() {
       <HrHubTabBar tabs={TAB_ITEMS} activeTab={activeTab} onSelect={setActiveTab} />
       <div>
         {activeTab === "jobs" && <JobsTab />}
+        {activeTab === "requisitions" && <RequisitionsToolsTab />}
         {activeTab === "candidates" && <CandidatesTab initialSub={candidatesSub} />}
         {activeTab === "interviews" && <InterviewsTab />}
         {activeTab === "offers" && <OffersTab />}

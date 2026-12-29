@@ -13,6 +13,7 @@ import {
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { InsufficientStockError } from "../services/inventory-movement.errors";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const returnsRouter = Router();
 
@@ -139,6 +140,7 @@ returnsRouter.post(
       if (!sale) return res.status(404).json({ error: "Sale not found" });
 
       // Calculate already returned quantities across existing non-cancelled returns for this sale
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /sales (salesReturn) requires complete scoped set for transactional/business integrity
       const existingReturns = await prisma.salesReturn.findMany({
         where: { saleId, tenantId, status: { not: "cancelled" } },
         include: { details: true },
@@ -410,6 +412,8 @@ returnsRouter.get(
           sale: { select: { invoiceNo: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       res.json(notes);
     } catch (err: any) {
@@ -529,6 +533,7 @@ returnsRouter.post(
       if (!purchase) return res.status(404).json({ error: "Purchase not found" });
 
       // Calculate already returned quantities across existing non-cancelled returns for this purchase
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /purchases (purchaseReturn) requires complete scoped set for transactional/business integrity
       const existingReturns = await prisma.purchaseReturn.findMany({
         where: { purchaseId, tenantId, status: { not: "cancelled" } },
         include: { details: true },
@@ -792,6 +797,8 @@ returnsRouter.get(
           purchase: { select: { purchaseNo: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       res.json(notes);
     } catch (err: any) {

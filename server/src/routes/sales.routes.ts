@@ -9,7 +9,7 @@ import { broadcastToTenant } from "../socket";
 import { autoPostSaleToLedger, autoPostCustomerPaymentToLedger, PeriodPostingError } from "../services/ledger-posting.service";
 import { resolveTenantId } from "../lib/tenant";
 import { resolvePartnerScope } from "../services/partner-portal-auth.service";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { InsufficientStockError, StockConcurrencyError } from "../services/inventory-movement.errors";
@@ -125,6 +125,7 @@ salesRouter.get("/", requireRetailPermission("pos.sales.view", "customer"), asyn
     const saleIds = sales.map((s) => s.id);
     const metaRows = saleIds.length
       ? await safeRetailQuery(
+          // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for saleRetailMeta in GET / is bounded by parent ID set
           () => (prisma as any).saleRetailMeta.findMany({ where: { tenantId, saleId: { in: saleIds } } }),
           [] as any[]
         )
@@ -600,7 +601,9 @@ salesRouter.post("/", requireRetailPermission("pos.sales.create"), async (req: S
       const itemProductIds = Array.from(new Set(items.map((it: any) => it.id).filter(Boolean)));
       if (itemProductIds.length && warehouseId) {
         Promise.all([
+          // @bounded-exception: mutation-batch-or-cascade — Internal POST / (product) requires complete scoped set for transactional/business integrity
           prisma.product.findMany({ where: { id: { in: itemProductIds } } }),
+          // @bounded-exception: mutation-batch-or-cascade — Internal POST / (productWarehouse) requires complete scoped set for transactional/business integrity
           prisma.productWarehouse.findMany({ where: { productId: { in: itemProductIds }, warehouseId } }),
         ]).then(([products, productWarehouses]) => {
           const pwMap = new Map(productWarehouses.map((pw) => [pw.productId, pw.quantity]));
@@ -674,6 +677,8 @@ salesRouter.get("/held", requireRetailPermission("pos.terminal.view"), async (re
     const held = await prisma.heldOrder.findMany({
       where: { tenantId },
       orderBy: { heldAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const formatted = held.map((h) => ({
@@ -1158,6 +1163,7 @@ salesRouter.get("/register/history/overview", requireRetailPermission("pos.shift
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /register/history/overview (registerShift) totals
     const shifts = await prisma.registerShift.findMany({
       where: { tenantId },
       select: { status: true, variance: true, cashSales: true, cardSales: true, upiSales: true },
@@ -1193,6 +1199,7 @@ salesRouter.get("/register/history", requireRetailPermission("pos.shifts.view"),
     const shiftIds = shifts.map((s) => s.id);
     const metaRows = shiftIds.length
       ? await safeRetailQuery(
+          // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for shiftRetailMeta in GET /register/history is bounded by parent ID set
           () => (prisma as any).shiftRetailMeta.findMany({ where: { tenantId, shiftId: { in: shiftIds } }, include: { store: true } }),
           [] as any[]
         )
@@ -1262,9 +1269,10 @@ salesRouter.get("/registers", requireRetailPermission("pos.terminals.view"), asy
         shifts: { orderBy: { openedAt: "desc" }, take: 1 },
       },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
     });
     const links = await safeRetailQuery(
-      () => (prisma as any).storeRegisterLink.findMany({ where: { tenantId }, include: { store: true } }),
+      () => (prisma as any).storeRegisterLink.findMany({ where: { tenantId }, include: { store: true } , take: resolveSafeTake(req) }),
       [] as any[]
     );
     const linkByReg = new Map<string, any>(links.map((l: any) => [l.registerId, l]));
@@ -1479,6 +1487,7 @@ salesRouter.post("/approvals/verify-override", requireRetailPermission("pos.term
     } else if (pin) {
       // Option 2: Verify fast PIN against any manager/admin PIN registered in this tenant
       const pins = await safeRetailQuery(
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /approvals/verify-override (userPosPin) requires complete scoped set for transactional/business integrity
         () => (prisma as any).userPosPin.findMany({ where: { tenantId }, include: { user: { include: { profile: true } } } }),
         [] as any[]
       );
@@ -1613,6 +1622,7 @@ salesRouter.get("/today-summary", requireRetailPermission("pos.terminal.view"), 
     const where: any = { tenantId, date: { gte: startOfDay } };
     applyWarehouseScopeToWhere(where, req);
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /today-summary (sale) totals
     const sales = await prisma.sale.findMany({
       where,
       include: { payments: true },
@@ -1739,6 +1749,8 @@ salesRouter.get("/customer-statements", requireRetailPermission("pos.sales.view"
       where: saleWhere,
       include: { customer: true, payments: true },
       orderBy: { date: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const map = new Map<string, any>();
@@ -2027,6 +2039,8 @@ salesRouter.get("/:id/payments", requireRetailPermission("pos.sales.view", "cust
     const payments = await prisma.salePayment.findMany({
       where: { saleId: id },
       orderBy: { paidAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -2073,6 +2087,8 @@ salesRouter.get("/:id/returns", requireRetailPermission("pos.sales.view", "custo
         creditNote: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(returns);

@@ -632,7 +632,7 @@ export default function ManagerHubPage() {
 
       {/* ── Rejection Confirmation Dialog ── */}
       <Dialog open={rejectDialog.open} onOpenChange={(open) => !open && closeRejectModal()}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
               <i className="ph ph-warning-circle text-lg" />

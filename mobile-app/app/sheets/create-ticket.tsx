@@ -18,7 +18,14 @@ import { type CreateMobileTicketPayload, hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 
-const CATEGORIES = ['IT Support', 'HR & Payroll', 'Facilities', 'Access & Security'] as const;
+// FIX-084: Align ticket categories with server helpdesk.routes.ts defaultAgentMap
+const CATEGORIES = [
+  'IT & Hardware',
+  'Payroll & Salary',
+  'Leave & Attendance',
+  'HR Policies',
+  'Workplace & Facilities',
+] as const;
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 
 export default function CreateTicketSheet() {
@@ -27,7 +34,7 @@ export default function CreateTicketSheet() {
   const queryClient = useQueryClient();
 
   const [subject, setSubject] = useState('');
-  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('IT Support');
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('IT & Hardware');
   const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('medium');
   const [description, setDescription] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);

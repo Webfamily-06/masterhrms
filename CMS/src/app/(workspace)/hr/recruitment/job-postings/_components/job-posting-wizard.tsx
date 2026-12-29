@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -687,8 +688,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
                 <label className="text-xs font-semibold text-foreground">
                   Start Date <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={form.startDate}
                   onChange={(e) => setForm((p) => ({ ...p, startDate: e.target.value }))}
                   className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground outline-none focus:border-emerald-500"
@@ -700,8 +700,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
                 <label className="text-xs font-semibold text-foreground">
                   Application Deadline <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={form.closingDate}
                   onChange={(e) => setForm((p) => ({ ...p, closingDate: e.target.value }))}
                   className="w-full h-9 px-3 rounded-lg border border-border bg-background text-sm text-foreground outline-none focus:border-emerald-500"

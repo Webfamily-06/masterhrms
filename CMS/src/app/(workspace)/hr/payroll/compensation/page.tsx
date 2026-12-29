@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -595,7 +596,7 @@ export default function HrCompensationPlanningPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold block mb-1">Effective Date *</label>
-                <input required type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <DatePickerInput required value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold block mb-1">Org Merit Budget % (0–100) *</label>

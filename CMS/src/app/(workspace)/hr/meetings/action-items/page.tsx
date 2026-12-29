@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -897,8 +898,7 @@ export default function HrMeetingActionItemsPage() {
               <Label>
                 Due Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formDueDate}
                 onChange={(e) => setFormDueDate(e.target.value)}
                 required
@@ -1102,7 +1102,7 @@ export default function HrMeetingActionItemsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Action Item</DialogTitle>
           </DialogHeader>

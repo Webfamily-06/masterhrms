@@ -618,6 +618,7 @@ timesheetsRouter.post("/lock-period", async (req: AuthRequest, res: Response) =>
     let payrollSyncedCount = 0;
     try {
       if ((prisma as any)?.payrollVariableInput?.create && updateResult.count > 0) {
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /lock-period (timesheet) requires complete scoped set for transactional/business integrity
         const lockedRows = await prisma.timesheet.findMany({
           where: {
             tenantId,
@@ -790,6 +791,7 @@ timesheetsRouter.get("/payroll-summary", async (req: AuthRequest, res: Response)
       where.employeeId = String(employeeId);
     }
 
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /payroll-summary (timesheet) totals
     const timesheets = await prisma.timesheet.findMany({
       where,
       include: {

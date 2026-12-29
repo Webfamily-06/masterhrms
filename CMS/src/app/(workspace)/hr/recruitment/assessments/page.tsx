@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -768,8 +769,7 @@ export default function HrCandidateAssessmentsPage() {
                 <label className="text-xs font-semibold text-foreground">
                   Assessment Date <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={form.assessmentDate}
                   onChange={(e) => setForm((p) => ({ ...p, assessmentDate: e.target.value }))}
                   className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"

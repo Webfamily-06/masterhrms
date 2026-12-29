@@ -5,7 +5,7 @@ import { resolveTenantContext } from "../../middleware/tenant-context.middleware
 import { requireHrAdminGuard } from "../../middleware/domain-rbac.middleware";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 export const noticeBoardRouter = Router();
 
 const requireNoticeManager = requireHrAdminGuard({

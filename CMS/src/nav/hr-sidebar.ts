@@ -86,6 +86,7 @@ export const hrSidebar: HRMenuItem[] = [
     children: [
       { label: "Employee Directory", path: "/hr/employees", icon: "ph-users", permission: "hrm.employees.view" },
       { label: "Organization Hub", path: "/hr/organization", icon: "ph-buildings", permission: "hrm.departments.view" },
+      { label: "Legal Entities & Positions", path: "/hr/organization?tab=entities", icon: "ph-identification-badge", permission: "hrm.departments.view" },
       { label: "Attendance Hub", path: "/hr/attendance", icon: "ph-clock", permission: "hrm.attendance.view" },
       { label: "Attendance Setup", path: "/hr/attendance/setup", icon: "ph-sliders-horizontal", permission: "hrm.attendance.manage" },
       { label: "Shop-Floor Kiosk", path: "/hr/attendance/kiosk", icon: "ph-device-tablet-camera", permission: "hrm.attendance.manage", addonSlug: "smart-attendance" },
@@ -102,6 +103,7 @@ export const hrSidebar: HRMenuItem[] = [
     children: [
       { label: "Recruitment (ATS)", path: "/hr/recruitment", icon: "ph-briefcase", permission: "hrm.recruitment.view" },
       { label: "Employee Lifecycle", path: "/hr/lifecycle", icon: "ph-git-branch", permission: "hrm.employees.view" },
+      { label: "Exit & Offboarding", path: "/hr/lifecycle?tab=exits", icon: "ph-sign-out", permission: "hrm.employees.view" },
       { label: "Performance & OKRs", path: "/hr/performance", icon: "ph-chart-line-up", permission: "hrm.performance.view" },
       { label: "Training & LMS", path: "/hr/training", icon: "ph-graduation-cap", permission: "hrm.training.view" },
       { label: "Engagement & Awards", path: "/hr/engagement", icon: "ph-trophy", permission: "hrm.awards.view" },
@@ -116,6 +118,7 @@ export const hrSidebar: HRMenuItem[] = [
     children: [
       { label: "Run Payroll", path: "/hr/payroll", icon: "ph-play-circle", permission: "hrm.payroll.view" },
       { label: "People Pay", path: "/hr/payroll/people", icon: "ph-users-three", permission: "hrm.payroll.view" },
+      { label: "Expenses & Claims", path: "/expenses", icon: "ph-receipt", permission: "hrm.payroll.view" },
       { label: "Compliance & Tax", path: "/hr/payroll/compliance", icon: "ph-shield-check", permission: "hrm.payroll.view" },
       { label: "Payroll Settings", path: "/hr/payroll/settings", icon: "ph-gear", permission: "hrm.payrolls.manage" },
     ],

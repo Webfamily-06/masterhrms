@@ -18,6 +18,9 @@ import { prisma } from "../prisma";
 import { MediaService, getUploadsRoot } from "../services/media/media.service";
 import { computeSha256 } from "../services/storage/integrity-hasher";
 import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import { validateBranchGeofenceMiddleware } from "../lib/branch-geofence-validation";
+import { validateDepartmentHierarchyMiddleware } from "../lib/org-hierarchy-validation";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const organizationRouter = Router();
 
@@ -58,6 +61,9 @@ export const BRANCH_PHYSICAL_COLUMNS_SELECT = {
   address: true,
   phone: true,
   email: true,
+  latitude: true,
+  longitude: true,
+  geofenceRadius: true,
   status: true,
   createdAt: true,
   updatedAt: true,
@@ -69,6 +75,7 @@ export const BRANCH_PHYSICAL_COLUMNS_SELECT = {
 organizationRouter.use(
   "/branches",
   requireOrgMutationGuard,
+  validateBranchGeofenceMiddleware,
   createMasterDataRouter({
     modelName: "branch",
     entityName: "Branch",
@@ -98,6 +105,7 @@ organizationRouter.use(
 organizationRouter.use(
   "/departments",
   requireOrgMutationGuard,
+  validateDepartmentHierarchyMiddleware,
   createMasterDataRouter({
     modelName: "department",
     entityName: "Department",
@@ -462,6 +470,8 @@ organizationRouter.get("/holidays", requireAuth, async (req: AuthRequest, res: R
         db.branch.findMany({
           where: { tenantId },
           select: { id: true, name: true },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       ]);
 
@@ -687,9 +697,9 @@ organizationRouter.get(
 
       const db = getTenantDb();
       const [branches, departments, designations] = await Promise.all([
-        db.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-        db.department.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-        db.designation.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
+        db.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req) }),
+        db.department.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req) }),
+        db.designation.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req) }),
       ]);
 
       return res.json({

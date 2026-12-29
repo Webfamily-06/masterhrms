@@ -7,6 +7,12 @@ import { broadcastToTenant } from "../socket";
 import { SandwichLeaveService } from "./sandwich-leave.service";
 import { CalendarSyncService } from "./ecosystem/calendar-sync.service";
 import { SupergroupsService } from "./supergroups.service";
+import {
+  filterHolidaysForEmployeeState,
+  validateLeaveClubbing,
+  validateOptionalHolidayQuota,
+  type ClubbingRule,
+} from "../lib/leave-policy-guards";
 
 export interface LeaveDryRunOptions {
   tenantId: string;
@@ -1593,17 +1599,102 @@ export class LeaveService {
       }
     }
 
-    // 8. Calculate deductible days + intra-range sandwich days
+    // 8. Calculate deductible days + intra-range sandwich days (FIX-055: filter holidays by employee work state)
+    const employeeState = (empRecord as any)?.state || (empRecord as any)?.workState || null;
+    const stateScopedHolidays = filterHolidaysForEmployeeState(holidays as any[], employeeState);
     const holidayDates = new Set(
-      holidays
+      stateScopedHolidays
         .filter(
-          (h) =>
+          (h: any) =>
             !h.branchIds ||
             h.branchIds.length === 0 ||
             (empRecord.branchId && h.branchIds.includes(empRecord.branchId))
         )
-        .map((h) => h.date.toISOString().slice(0, 10))
+        .map((h: any) => h.date.toISOString().slice(0, 10))
     );
+
+    // 8a. FIX-055: Leave Clubbing Rules & Optional/Restricted Holiday Quota checks
+    try {
+      const [clubbingSetting, rhQuotaSetting] = await Promise.all([
+        rawPrisma.setting
+          ?.findFirst?.({
+            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "clubbing_rules" },
+            select: { valueJson: true },
+          })
+          .catch(() => null),
+        rawPrisma.setting
+          ?.findFirst?.({
+            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "optional_holiday_quota" },
+            select: { valueJson: true },
+          })
+          .catch(() => null),
+      ]);
+
+      const clubbingRules: ClubbingRule[] = Array.isArray(clubbingSetting?.valueJson)
+        ? (clubbingSetting!.valueJson as any[])
+        : [];
+      if (clubbingRules.length > 0) {
+        const dayBefore = new Date(start.getTime() - 86400000);
+        const dayAfter = new Date(end.getTime() + 86400000);
+        const adjacentReqs = await rawPrisma.leaveRequest
+          .findMany({
+            where: {
+              tenantId,
+              employeeId,
+              status: { in: ["pending", "approved"] },
+              ...(options.excludeRequestId ? { NOT: { id: options.excludeRequestId } } : {}),
+              OR: [
+                { endDate: { gte: dayBefore, lte: dayBefore } },
+                { startDate: { gte: dayAfter, lte: dayAfter } },
+              ],
+            },
+            include: { leaveType: { select: { code: true, name: true } } },
+          })
+          .catch(() => []);
+        const adjacentTypes = adjacentReqs.map((r: any) => r.leaveType?.code || r.leaveType?.name || "");
+        const clubCheck = validateLeaveClubbing(
+          leaveType.code || leaveType.name,
+          adjacentTypes,
+          clubbingRules
+        );
+        if (!clubCheck.ok && clubCheck.reason) {
+          warnings.push(clubCheck.reason);
+        }
+      }
+
+      const isOptionalHolidayLeave = /\b(rh|restricted|optional)\b/i.test(
+        `${leaveType.code || ""} ${leaveType.name || ""}`
+      );
+      if (isOptionalHolidayLeave) {
+        const quotaVal =
+          typeof (rhQuotaSetting?.valueJson as any)?.annualQuota === "number"
+            ? Number((rhQuotaSetting!.valueJson as any).annualQuota)
+            : typeof rhQuotaSetting?.valueJson === "number"
+              ? Number(rhQuotaSetting.valueJson)
+              : Number(leaveType.daysPerYear || 2);
+        const yr = start.getUTCFullYear();
+        const yearStart = new Date(Date.UTC(yr, 0, 1));
+        const yearEnd = new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999));
+        const usedRhCount = await rawPrisma.leaveRequest
+          .count({
+            where: {
+              tenantId,
+              employeeId,
+              leaveTypeId,
+              status: { in: ["pending", "approved"] },
+              startDate: { gte: yearStart, lte: yearEnd },
+              ...(options.excludeRequestId ? { NOT: { id: options.excludeRequestId } } : {}),
+            },
+          })
+          .catch(() => 0);
+        const rhCheck = validateOptionalHolidayQuota(usedRhCount, quotaVal);
+        if (!rhCheck.ok && rhCheck.reason) {
+          warnings.push(rhCheck.reason);
+        }
+      }
+    } catch {
+      // Non-fatal fallback preserves backward compatibility when optional settings are absent
+    }
 
     const calc = this.calculateDeductibleDays(
       start,
@@ -1844,6 +1935,39 @@ export class LeaveService {
         },
         select: { id: true },
       });
+
+      // FIX-055: Concurrency-safe optional/restricted holiday quota check inside transaction
+      const txLeaveType = await tx.leaveType
+        .findFirst({ where: { id: data.leaveTypeId, tenantId }, select: { code: true, name: true, daysPerYear: true } })
+        .catch(() => null);
+      if (txLeaveType && /\b(rh|restricted|optional)\b/i.test(`${txLeaveType.code || ""} ${txLeaveType.name || ""}`)) {
+        const rhQuotaSetting = await tx.setting
+          ?.findFirst?.({
+            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "optional_holiday_quota" },
+            select: { valueJson: true },
+          })
+          .catch(() => null);
+        const annualQuota =
+          typeof (rhQuotaSetting?.valueJson as any)?.annualQuota === "number"
+            ? Number((rhQuotaSetting!.valueJson as any).annualQuota)
+            : typeof rhQuotaSetting?.valueJson === "number"
+              ? Number(rhQuotaSetting.valueJson)
+              : Number(txLeaveType.daysPerYear || 2);
+        const yr = start.getUTCFullYear();
+        const usedCount = await tx.leaveRequest.count({
+          where: {
+            tenantId,
+            employeeId,
+            leaveTypeId: data.leaveTypeId,
+            status: { in: ["pending", "approved"] },
+            startDate: { gte: new Date(Date.UTC(yr, 0, 1)), lte: new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999)) },
+          },
+        });
+        const quotaCheck = validateOptionalHolidayQuota(usedCount, annualQuota);
+        if (!quotaCheck.ok) {
+          throw new LeaveHttpError(quotaCheck.reason || "Annual optional holiday quota exhausted.", 409, "OPTIONAL_HOLIDAY_QUOTA_EXCEEDED");
+        }
+      }
       if (concurrentOverlap) {
         throw new LeaveHttpError(
           "An overlapping leave application already exists for this period.",

@@ -8,6 +8,13 @@ import {
   EsignatureEnvelopeError,
   EsignatureEnvelopeService,
 } from "../services/esignature-envelope.service";
+import {
+  getAadhaarEsignEspStatus,
+  HR_LETTER_WORKFLOW_TYPES,
+  HrLetterWorkflowType,
+  resolveConfiguredEsignAdapter,
+} from "../services/esign/aadhaar-esign-adapter.service";
+import { AuditService } from "../services/audit.service";
 
 export const esignatureRouter = Router();
 
@@ -297,5 +304,183 @@ esignatureRouter.post("/envelopes/:id/verify", async (req: AuthRequest, res: Res
     });
   } catch (err) {
     return handleEsignatureError(res, err, "Failed to verify envelope integrity.");
+  }
+});
+
+// =========================================================================
+// 3. FIX-049 (GAP-039): FAIL-CLOSED AADHAAR eSIGN / CCA DSC ESP ROUTES
+// =========================================================================
+
+/**
+ * GET /api/esignature/aadhaar-esp/status
+ * Reports honest CCA Aadhaar eSign ESP configuration state (Leegality/Digio vs unconfigured).
+ */
+esignatureRouter.get("/aadhaar-esp/status", (_req: AuthRequest, res: Response) => {
+  return res.json(getAadhaarEsignEspStatus());
+});
+
+/**
+ * POST /api/esignature/envelopes/:id/initiate-aadhaar-esign
+ * Initiates CCA-licensed Aadhaar eSign / DSC signing for a tenant-scoped envelope.
+ * Strictly fails closed (HTTP 503 ESIGN_ESP_NOT_CONFIGURED) when no ESP credentials exist.
+ */
+esignatureRouter.post("/envelopes/:id/initiate-aadhaar-esign", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ error: "Tenant context is required." });
+    }
+
+    const envelope = await EsignatureEnvelopeService.getEnvelope(tenantId, req.params.id);
+    if (["completed", "voided", "declined"].includes(envelope.status)) {
+      return res.status(409).json({
+        ok: false,
+        code: "ENVELOPE_NOT_SIGNABLE",
+        error: `Envelope in status '${envelope.status}' cannot be dispatched for Aadhaar eSign.`,
+      });
+    }
+
+    const rawWorkflow = String(req.body?.workflowType || envelope.entityType || "offer_letter").trim();
+    const workflowType: HrLetterWorkflowType = (HR_LETTER_WORKFLOW_TYPES as readonly string[]).includes(rawWorkflow)
+      ? (rawWorkflow as HrLetterWorkflowType)
+      : "offer_letter";
+
+    const rawSignMode = String(req.body?.signMode || "aadhaar_esign").trim().toLowerCase();
+    const signMode: "aadhaar_esign" | "dsc" | "virtual_sign" =
+      rawSignMode === "dsc" ? "dsc" : rawSignMode === "virtual_sign" ? "virtual_sign" : "aadhaar_esign";
+
+    const signers = (envelope.signers || []).map((s: any) => ({
+      name: String(s.name || "Signer"),
+      email: String(s.email || ""),
+      phone: s.phone ? String(s.phone) : undefined,
+      signMode,
+    }));
+    if (signers.length === 0) {
+      return res.status(400).json({ ok: false, code: "NO_SIGNERS", error: "Envelope has no signers configured." });
+    }
+
+    const documentBase64Pdf =
+      typeof req.body?.documentBase64Pdf === "string" && req.body.documentBase64Pdf.trim()
+        ? req.body.documentBase64Pdf.trim()
+        : Buffer.from(envelope.documentContent || envelope.documentTitle || "", "utf8").toString("base64");
+
+    const adapter = resolveConfiguredEsignAdapter();
+    const result = await adapter.initiateSigning({
+      tenantId,
+      workflowType,
+      referenceId: envelope.id,
+      documentName: envelope.documentTitle || `${envelope.title}.pdf`,
+      documentBase64Pdf,
+      signers,
+      expiryDays: req.body?.expiryDays ? Number(req.body.expiryDays) : 10,
+    });
+
+    if (result.status === "unconfigured") {
+      return res.status(503).json({
+        ok: false,
+        provider: result.provider,
+        status: result.status,
+        code: "ESIGN_ESP_NOT_CONFIGURED",
+        error: result.error,
+      });
+    }
+    if (!result.ok) {
+      return res.status(502).json({
+        ok: false,
+        provider: result.provider,
+        status: result.status,
+        code: "ESIGN_ESP_PROVIDER_ERROR",
+        error: result.error,
+      });
+    }
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || req.user?.email || "system",
+      action: "AADHAAR_ESIGN_INITIATED",
+      entityType: "EsignatureEnvelope",
+      entityId: envelope.id,
+      details: {
+        provider: result.provider,
+        workflowType,
+        externalDocumentId: result.externalDocumentId,
+      },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (err) {
+    return handleEsignatureError(res, err, "Failed to initiate Aadhaar eSign.");
+  }
+});
+
+/**
+ * POST /api/esignature/aadhaar-esp/initiate
+ * Direct HR workflow initiation (Offer Letter, Appointment/Contract, Salary Revision, Exit Relieving Letter).
+ * Strictly fails closed (HTTP 503 ESIGN_ESP_NOT_CONFIGURED) when ESP credentials are absent.
+ */
+esignatureRouter.post("/aadhaar-esp/initiate", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ error: "Tenant context is required." });
+    }
+
+    const { workflowType, referenceId, documentName, documentBase64Pdf, signers, expiryDays } = req.body || {};
+    if (!workflowType || !(HR_LETTER_WORKFLOW_TYPES as readonly string[]).includes(String(workflowType))) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_WORKFLOW_TYPE",
+        error: `workflowType must be one of: ${HR_LETTER_WORKFLOW_TYPES.join(", ")}.`,
+      });
+    }
+    if (!referenceId || !documentName || !Array.isArray(signers) || signers.length === 0) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_ESIGN_PAYLOAD",
+        error: "referenceId, documentName, and at least one signer are required.",
+      });
+    }
+
+    const adapter = resolveConfiguredEsignAdapter();
+    const result = await adapter.initiateSigning({
+      tenantId,
+      workflowType: workflowType as HrLetterWorkflowType,
+      referenceId: String(referenceId).trim(),
+      documentName: String(documentName).trim(),
+      documentBase64Pdf: String(documentBase64Pdf || ""),
+      signers: signers.map((s: any) => ({
+        name: String(s.name || "").trim(),
+        email: String(s.email || "").trim().toLowerCase(),
+        phone: s.phone ? String(s.phone).trim() : undefined,
+        signMode: s.signMode === "dsc" ? "dsc" : "aadhaar_esign",
+      })),
+      expiryDays: expiryDays ? Number(expiryDays) : 10,
+    });
+
+    if (result.status === "unconfigured") {
+      return res.status(503).json({
+        ok: false,
+        provider: result.provider,
+        status: result.status,
+        code: "ESIGN_ESP_NOT_CONFIGURED",
+        error: result.error,
+      });
+    }
+    if (!result.ok) {
+      return res.status(502).json({
+        ok: false,
+        provider: result.provider,
+        status: result.status,
+        code: "ESIGN_ESP_PROVIDER_ERROR",
+        error: result.error,
+      });
+    }
+
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return handleEsignatureError(res, err, "Failed to initiate Aadhaar eSign workflow.");
   }
 });

@@ -59,7 +59,7 @@ async function resolveSafeTenantBranding(tenantId: string): Promise<{
   primaryColor?: string;
   timezone?: string;
 }> {
-  const db: any = rawPrisma || proxiedPrisma;
+  const db: any = proxiedPrisma;
   if (typeof db?.tenant?.findUnique !== "function") {
     return {};
   }

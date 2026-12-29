@@ -85,10 +85,20 @@ export function matchesPermissionCode(
   requiredCode: string,
   grantedCodes: readonly string[] = []
 ): boolean {
-  const req = String(requiredCode || "").toLowerCase().trim();
+  const req = normalizeCanonicalPermissionCode(requiredCode);
   if (!req) return true;
 
-  const granted = grantedCodes.map((c) => String(c || "").toLowerCase().trim()).filter(Boolean);
+  const granted = Array.from(
+    new Set(
+      grantedCodes
+        .flatMap((c) => {
+          const raw = String(c || "").toLowerCase().trim();
+          const norm = normalizeCanonicalPermissionCode(raw);
+          return norm && norm !== raw ? [raw, norm] : raw ? [raw] : [];
+        })
+        .filter(Boolean)
+    )
+  );
   if (granted.length === 0) return false;
 
   if (granted.includes(req) || granted.includes("*") || granted.includes("admin")) {
@@ -441,3 +451,54 @@ export const ROLE_PERMISSION_TEMPLATES: RolePermissionTemplate[] = [
     ],
   },
 ];
+
+/**
+ * FIX-088 (GAP-076): Backward-compatible canonical permission normalizer.
+ * Maps deprecated colon-delimited and 2-part legacy permission codes into the
+ * standard `module.resource.action` grammar without breaking existing tenant
+ * RolePermission rows in production.
+ */
+export const DEPRECATED_PERMISSION_ALIASES: Readonly<Record<string, string>> = {
+  "hr:employee:sensitive:read": "hrm.employees.view_sensitive",
+  "hr:employee:sensitive:write": "hrm.employees.edit_sensitive",
+  "hr:sensitive:write": "hrm.employees.edit_sensitive",
+  "hr:employees:read": "hrm.employees.view",
+  "hr:employees:write": "hrm.employees.edit",
+  "hr:documents:verify": "hrm.documents.verify",
+  "hr:documents:delete": "hrm.documents.delete",
+  "documents:verify": "hrm.documents.verify",
+  "documents:delete": "hrm.documents.delete",
+  "hr:payroll:approve": "hrm.payroll.approve",
+  "hr:payroll:run": "hrm.payroll.run",
+  "hr:statutory:manage": "hrm.payroll.manage_statutory",
+  "hrm.sensitive.view": "hrm.employees.view_sensitive",
+  "hrm.sensitive.edit": "hrm.employees.edit_sensitive",
+  "meetings.view": "hrm.meetings.view",
+  "meetings.create": "hrm.meetings.create",
+  "meetings.edit": "hrm.meetings.edit",
+  "meetings.delete": "hrm.meetings.delete",
+  "meetings.manage": "hrm.meetings.manage",
+  "meetings.cancel": "hrm.meetings.cancel",
+  "meetings.manage_rooms": "hrm.meetings.manage_rooms",
+  "meetings.manage_attendees": "hrm.meetings.manage_attendees",
+};
+
+export function normalizeCanonicalPermissionCode(rawCode: string): string {
+  const clean = String(rawCode || "").trim().toLowerCase();
+  if (!clean) return "";
+  if (DEPRECATED_PERMISSION_ALIASES[clean]) {
+    return DEPRECATED_PERMISSION_ALIASES[clean];
+  }
+  if (clean.includes(":")) {
+    const colonParts = clean.split(":").filter(Boolean);
+    if (colonParts.length >= 3) {
+      const modulePrefix = colonParts[0] === "hr" ? "hrm" : colonParts[0];
+      return `${modulePrefix}.${colonParts[1]}.${colonParts.slice(2).join("_")}`;
+    }
+  }
+  const dotParts = clean.split(".");
+  if (dotParts.length === 2 && dotParts[0] === "meetings") {
+    return `hrm.meetings.${dotParts[1]}`;
+  }
+  return clean;
+}

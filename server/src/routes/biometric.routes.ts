@@ -21,6 +21,8 @@ import {
   evaluateSingleDayBiometricAttendance,
   syncEmployeeBiometricAttendanceAndPolicies,
 } from "../services/biometric-attendance-evaluator.service";
+import { AttendanceService, MonthLockedError } from "../services/attendance.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const biometricRouter = Router();
 export const publicBiometricRouter = Router();
@@ -260,6 +262,20 @@ export async function processBiometricPunch({
     // Calculate attendance calendar date using explicit tenant timezone
     const punchDateOnly = getTenantAttendanceDateUtc(punchTime, tenantRecord?.timezone);
 
+    // FIX-009: Enforce attendance month lock — never mutate Attendance inside a locked payroll month
+    const monthLocked = await AttendanceService.isMonthLocked(tenantId, punchDateOnly).catch(() => false);
+    if (monthLocked) {
+      await db.biometricPunchLog.updateMany({
+        where: { tenantId, deviceId: deviceRecord.id, employeeId: employee.id, punchTime },
+        data: { syncStatus: "month_locked_pending_review" },
+      }).catch(() => {});
+      return {
+        synced: true,
+        monthLocked: true,
+        message: "Punch logged for review; attendance month is locked.",
+      };
+    }
+
     let existing = await db.attendance.findUnique({
       where: {
         tenantId_employeeId_date: {
@@ -269,6 +285,38 @@ export async function processBiometricPunch({
         },
       },
     });
+
+    // FIX-034: Cross-midnight night-shift OUT-punch pairing — attach morning OUT to yesterday's open shift
+    if (!existing) {
+      const yesterdayUtc = new Date(punchDateOnly.getTime() - 24 * 60 * 60 * 1000);
+      const openYesterday = await db.attendance.findUnique({
+        where: {
+          tenantId_employeeId_date: {
+            tenantId,
+            employeeId: employee.id,
+            date: yesterdayUtc,
+          },
+        },
+      });
+      if (openYesterday?.checkIn && !openYesterday.checkOut) {
+        const hoursSinceIn = (punchTime.getTime() - new Date(openYesterday.checkIn).getTime()) / (1000 * 60 * 60);
+        if (hoursSinceIn > 0 && hoursSinceIn <= 16) {
+          const prevMonthLocked = await AttendanceService.isMonthLocked(tenantId, yesterdayUtc).catch(() => false);
+          if (prevMonthLocked) {
+            await db.biometricPunchLog.updateMany({
+              where: { tenantId, deviceId: deviceRecord.id, employeeId: employee.id, punchTime },
+              data: { syncStatus: "month_locked_pending_review" },
+            }).catch(() => {});
+            return {
+              synced: true,
+              monthLocked: true,
+              message: "Cross-midnight punch logged for review; previous shift month is locked.",
+            };
+          }
+          existing = openYesterday;
+        }
+      }
+    }
 
     if (!existing) {
       const initialMetrics = await evaluateSingleDayBiometricAttendance({
@@ -456,6 +504,8 @@ biometricRouter.get("/devices", requireAuth, async (req: AuthRequest, res: Respo
         },
       },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(devices);
@@ -507,6 +557,7 @@ biometricRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res:
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (biometricDevice) totals
     const devices = await prisma.biometricDevice.findMany({ where: { tenantId } });
 
     const todayStart = new Date();
@@ -601,6 +652,8 @@ biometricRouter.get("/devices/:id/passport", requireAuth, async (req: AuthReques
     const allDevicePunches = await prisma.biometricPunchLog.findMany({
       where: { deviceId: id },
       select: { employeeCode: true, verificationMode: true },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const uniqueFingerprintStaff = new Set(
@@ -841,10 +894,12 @@ biometricRouter.get("/devices/:id/hardware-users", requireAuth, async (req: Auth
       prisma.employee.findMany({
         where: { tenantId },
         include: { department: true },
+        take: resolveSafeTake(req),
       }),
       prisma.biometricEmployeeMapping.findMany({
         where: { deviceId: id, tenantId, isActive: true },
         include: { employee: { include: { department: true } } },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -941,6 +996,7 @@ biometricRouter.post("/devices/:id/apply-sync", requireAuth, async (req: AuthReq
     }
 
     let createdEmployeesCount = 0;
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /devices/:id/apply-sync (employee) requires complete scoped set for transactional/business integrity
     const existingEmployees = await prisma.employee.findMany({ where: { tenantId } });
 
     // 2. Auto-create/map Employees from Machine Enrolled Users
@@ -1066,8 +1122,11 @@ biometricRouter.post("/devices/:id/apply-sync", requireAuth, async (req: AuthReq
       }
       syncedPunchesCount = punchLogsToInsert.length;
 
-      // Upsert Daily Attendance Records for all matched employees
+      // Upsert Daily Attendance Records for all matched employees (skip locked months — FIX-009)
       for (const [key, group] of dailyPunchesGroup.entries()) {
+        const isLocked = await AttendanceService.isMonthLocked(group.tenantId, group.date).catch(() => false);
+        if (isLocked) continue;
+
         group.punches.sort((a, b) => a.getTime() - b.getTime());
         const firstPunch = group.punches[0];
         const lastPunch = group.punches.length > 1 ? group.punches[group.punches.length - 1] : null;
@@ -2034,10 +2093,12 @@ publicBiometricRouter.post("/device-sync-bundle", async (req: Request, res: Resp
 
     // Preload PIN mappings & employees once per batch
     const [mappings, employees] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /device-sync-bundle (biometricEmployeeMapping) requires complete scoped set for transactional/business integrity
       rawPrisma.biometricEmployeeMapping.findMany({
         where: { tenantId: device.tenantId, isActive: true },
         select: { devicePin: true, employeeId: true, deviceId: true },
       }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /device-sync-bundle (employee) requires complete scoped set for transactional/business integrity
       rawPrisma.employee.findMany({
         where: { tenantId: device.tenantId },
         select: { id: true, employeeCode: true },
@@ -2110,6 +2171,7 @@ publicBiometricRouter.post("/device-sync-bundle", async (req: Request, res: Resp
 
     if (parsedLogs.length > 0) {
       // Single query to find already-stored punches in this batch's time window
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /device-sync-bundle (biometricPunchLog) requires complete scoped set for transactional/business integrity
       const existingInWindow = await rawPrisma.biometricPunchLog.findMany({
         where: {
           tenantId: device.tenantId,
@@ -2462,6 +2524,8 @@ biometricRouter.get("/devices/:id/mappings", requireAuth, async (req: AuthReques
       where: { deviceId: id, tenantId },
       include: { employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(mappings);
@@ -2556,10 +2620,12 @@ biometricRouter.post("/reprocess-attendance", requireAuth, async (req: AuthReque
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const [mappings, employees] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /reprocess-attendance (biometricEmployeeMapping) requires complete scoped set for transactional/business integrity
       rawPrisma.biometricEmployeeMapping.findMany({
         where: { tenantId, isActive: true },
         include: { device: { select: { deviceName: true } } },
       }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /reprocess-attendance (employee) requires complete scoped set for transactional/business integrity
       rawPrisma.employee.findMany({
         where: { tenantId },
         select: { id: true, employeeCode: true },

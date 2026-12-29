@@ -22,6 +22,7 @@ import {
 } from "../_shared/use-hr-hub-tab";
 
 const HR_SETTINGS_TABS = [
+  "company-profile",
   "policies",
   "working-days",
   "reminders",
@@ -36,8 +37,7 @@ const TAB_ALIASES: Record<string, HrSettingsTab> = {
   "hr-policies": "policies",
   organization: "working-days",
   "office-timings": "working-days",
-  "company-profile": "policies",
-  "workspace-branding": "policies",
+  "workspace-branding": "company-profile",
   "leave-types": "services",
   departments: "services",
   "salary-settings": "services",
@@ -49,6 +49,14 @@ const TAB_ALIASES: Record<string, HrSettingsTab> = {
   enterprise: "integrations",
   "system-settings": "integrations",
 };
+
+const CompanyProfileTab = dynamic(
+  () => import("@/components/settings/company-profile-settings").then((m) => m.CompanyProfileSettings),
+  {
+    ssr: false,
+    loading: () => <HrHubTabLoader label="Loading Company Statutory Profile..." />,
+  }
+);
 
 const PoliciesTab = dynamic(() => import("./_tabs/policies-tab"), {
   ssr: false,
@@ -76,6 +84,7 @@ const ServicesTab = dynamic(() => import("./_tabs/services-tab"), {
 });
 
 const TAB_ITEMS: ReadonlyArray<HrHubTabItem<HrSettingsTab>> = [
+  { id: "company-profile", label: "Company Profile", icon: Building2 },
   { id: "policies", label: "HR Policies", icon: Sliders },
   { id: "working-days", label: "Working Days", icon: CalendarDays },
   { id: "reminders", label: "Reminders", icon: Bell },
@@ -108,6 +117,7 @@ function HrSettingsHubContent() {
       <HrHubTabBar tabs={TAB_ITEMS} activeTab={activeTab} onSelect={setActiveTab} />
 
       <div>
+        {activeTab === "company-profile" && <CompanyProfileTab />}
         {activeTab === "policies" && <PoliciesTab />}
         {activeTab === "working-days" && <WorkingDaysTab />}
         {activeTab === "reminders" && <RemindersTab />}

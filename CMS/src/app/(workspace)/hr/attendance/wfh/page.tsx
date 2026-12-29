@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -438,28 +440,17 @@ export default function HrWorkFromHomePage() {
               <Label className="text-xs font-semibold">
                 Employee <span className="text-rose-500">*</span>
               </Label>
-              <Select
+              <EmployeeCombobox
                 value={form.employeeId}
-                onValueChange={(val) => setForm((p) => ({ ...p, employeeId: val }))}
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Select Employee" />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.employeeCode})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setForm((p) => ({ ...p, employeeId: val }))}
+                placeholder="Select Employee"
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">From Date <span className="text-rose-500">*</span></Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.fromDate}
                   onChange={(e) => setForm((p) => ({ ...p, fromDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -468,8 +459,7 @@ export default function HrWorkFromHomePage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">To Date <span className="text-rose-500">*</span></Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.toDate}
                   onChange={(e) => setForm((p) => ({ ...p, toDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -509,7 +499,7 @@ export default function HrWorkFromHomePage() {
 
       {/* ── Dialog: Review WFH Request ── */}
       <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-foreground">
               <i className="ph ph-shield-check text-primary text-lg" />

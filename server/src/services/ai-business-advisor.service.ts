@@ -2,7 +2,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { TenantAiGatewayService } from "./ai-gateway.service";
 import { ManagedScheduler, ManagedSchedulerService } from "./scheduler/managed-scheduler.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export const AI_ADVISOR_DAILY_JOB_KEY = "ai.business_advisor.daily";
 

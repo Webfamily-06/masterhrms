@@ -425,7 +425,7 @@ export default function HrProbationPage() {
 
       {/* CONFIRM DIALOG */}
       <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
-        <DialogContent>
+        <DialogContent variant="modal">
           <DialogHeader>
             <DialogTitle>Confirm Employee Appointment</DialogTitle>
             <DialogDescription>

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -247,9 +248,8 @@ export function QuickHireDrawer({
             <Label htmlFor="qh-doj" className="text-xs font-semibold">
               3. Date of Joining <span className="text-rose-500">*</span>
             </Label>
-            <Input
+            <DatePickerInput
               id="qh-doj"
-              type="date"
               value={joinedAt}
               onChange={(e) => setJoinedAt(e.target.value)}
               required

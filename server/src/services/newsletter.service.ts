@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { EmailOutboxService } from "./email-outbox.service";
 import { stripHtmlToPlainText } from "../lib/email-deliverability";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export type SubscriberStatus = "SUBSCRIBED" | "UNSUBSCRIBED" | "PENDING";
 export type CampaignStatus = "DRAFT" | "SCHEDULED" | "SENT" | "CANCELLED";

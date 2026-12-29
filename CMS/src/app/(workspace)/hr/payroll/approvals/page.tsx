@@ -780,7 +780,7 @@ function PayrollApprovalsContent() {
 
       {/* 04b Approve Confirm Modal */}
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
+        <DialogContent variant="modal" className="sm:max-w-[540px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
               <i className="ph ph-shield-check text-lg text-primary" />

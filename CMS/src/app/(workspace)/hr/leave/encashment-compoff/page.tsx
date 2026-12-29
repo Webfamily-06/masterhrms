@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1518,26 +1520,18 @@ export default function HrLeaveEncashmentCompOffPage() {
               />
             </div>
 
-            {/* Employee */}
-            <Select
+            {/* Employee (FIX-042 EmployeeCombobox) */}
+            <EmployeeCombobox
               value={employeeFilter}
-              onValueChange={(v) => {
-                setEmployeeFilter(v);
+              onChange={(v) => {
+                setEmployeeFilter(v || "all");
                 setPage(1);
               }}
-            >
-              <SelectTrigger className="h-9 text-xs border-slate-200 dark:border-slate-700 rounded-lg">
-                <SelectValue placeholder="All Employees" />
-              </SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Employees</SelectItem>
-                {employees.map((emp) => (
-                  <SelectItem key={emp.id} value={emp.id}>
-                    {emp.firstName} {emp.lastName} ({emp.employeeCode})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              allOptionLabel="All Employees"
+              allOptionValue="all"
+              placeholder="All Employees"
+              className="w-full sm:w-64"
+            />
 
             {/* Department */}
             <Select
@@ -1628,8 +1622,7 @@ export default function HrLeaveEncashmentCompOffPage() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-medium text-slate-500">From:</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={startDateFilter}
                   onChange={(e) => {
                     setStartDateFilter(e.target.value);
@@ -1640,8 +1633,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-medium text-slate-500">To:</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={endDateFilter}
                   onChange={(e) => {
                     setEndDateFilter(e.target.value);
@@ -2845,28 +2837,17 @@ export default function HrLeaveEncashmentCompOffPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Employee *</Label>
-                <Select
+                <EmployeeCombobox
                   value={encashForm.employeeId}
-                  onValueChange={(val) => setEncashForm((p) => ({ ...p, employeeId: val }))}
+                  onChange={(val) => setEncashForm((p) => ({ ...p, employeeId: val }))}
                   disabled={Boolean(editingEncashId)}
-                >
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="Select employee" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {employees.map((emp) => (
-                      <SelectItem key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName} ({emp.employeeCode})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Select employee"
+                />
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={encashForm.effectiveDate}
                   onChange={(e) => setEncashForm((p) => ({ ...p, effectiveDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -3113,8 +3094,7 @@ export default function HrLeaveEncashmentCompOffPage() {
 
               <div className="space-y-1.5">
                 <Label className="text-xs">Worked Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   max={todayIso}
                   value={compOffForm.workedOnDate}
                   onChange={(e) => setCompOffForm((p) => ({ ...p, workedOnDate: e.target.value }))}
@@ -3990,8 +3970,7 @@ export default function HrLeaveEncashmentCompOffPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective From *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={encashCfgForm.effectiveFrom}
                   onChange={(e) =>
                     setEncashCfgForm((p) => ({ ...p, effectiveFrom: e.target.value }))
@@ -4001,8 +3980,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective To (Optional)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={encashCfgForm.effectiveTo}
                   onChange={(e) =>
                     setEncashCfgForm((p) => ({ ...p, effectiveTo: e.target.value }))
@@ -4215,8 +4193,7 @@ export default function HrLeaveEncashmentCompOffPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective From *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={compOffCfgForm.effectiveFrom}
                   onChange={(e) =>
                     setCompOffCfgForm((p) => ({ ...p, effectiveFrom: e.target.value }))
@@ -4226,8 +4203,7 @@ export default function HrLeaveEncashmentCompOffPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective To (Optional)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={compOffCfgForm.effectiveTo}
                   onChange={(e) =>
                     setCompOffCfgForm((p) => ({ ...p, effectiveTo: e.target.value }))

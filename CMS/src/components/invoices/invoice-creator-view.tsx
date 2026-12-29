@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import React, { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "@/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -608,8 +609,7 @@ export function InvoiceCreatorView({
             <CardContent className="p-4 space-y-3.5">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Invoice Issue Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
                   className="text-xs"
@@ -618,8 +618,7 @@ export function InvoiceCreatorView({
 
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Payment Due Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
                   className="text-xs"

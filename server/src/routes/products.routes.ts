@@ -3,7 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { requireWithinLimit } from "../middleware/limits";
@@ -46,6 +46,7 @@ productsRouter.get("/summary", requirePermission("inventory.products.view"), asy
       req.storeScope?.activeWarehouseId ||
       null;
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (product) totals
     const products = await prisma.product.findMany({
       where: { tenantId, isActive: true },
       include: {
@@ -112,6 +113,7 @@ productsRouter.post("/bulk-price", requirePermission("inventory.products.edit"),
     const value = Number(req.body.value || 0);
     if (ids.length === 0) return res.status(400).json({ error: "ids array is required" });
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-price (product) requires complete scoped set for transactional/business integrity
     const rows = await prisma.product.findMany({ where: { tenantId, id: { in: ids } }, select: { id: true, salePrice: true } });
     await prisma.$transaction(
       rows.map((r) => {
@@ -282,6 +284,8 @@ productsRouter.get("/variant-attributes", requirePermission("inventory.categorie
           where: { tenantId },
           include: { options: { orderBy: { sortOrder: "asc" } } },
           orderBy: { name: "asc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -383,6 +387,8 @@ productsRouter.get("/warranties", requirePermission("inventory.categories.view")
           where: { tenantId },
           include: { _count: { select: { productMetas: true } } },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -551,6 +557,7 @@ productsRouter.get("/", requirePermission("inventory.products.view"), async (req
       ? await Promise.all([
           safeRetailQuery(
             () =>
+              // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for productRetailMeta in GET / is bounded by parent ID set
               (prisma as any).productRetailMeta.findMany({
                 where: { tenantId, productId: { in: prodIds } },
                 include: { warranty: { select: { id: true, name: true, durationValue: true, durationUnit: true } } },
@@ -559,6 +566,7 @@ productsRouter.get("/", requirePermission("inventory.products.view"), async (req
           ),
           safeRetailQuery(
             () =>
+              // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for productVariant in GET / is bounded by parent ID set
               (prisma as any).productVariant.findMany({
                 where: { tenantId, productId: { in: prodIds }, isActive: true },
                 include: { stocks: true },
@@ -845,6 +853,7 @@ productsRouter.get("/categories", requirePermission("inventory.categories.view")
       where: { tenantId },
       include: { _count: { select: { products: true } } },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
     });
 
     if (categories.length === 0) {
@@ -861,11 +870,12 @@ productsRouter.get("/categories", requirePermission("inventory.categories.view")
         where: { tenantId },
         include: { _count: { select: { products: true } } },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       });
     }
 
     const metas = await safeRetailQuery(
-      () => (prisma as any).productCategoryMeta.findMany({ where: { tenantId } }),
+      () => (prisma as any).productCategoryMeta.findMany({ where: { tenantId } , take: resolveSafeTake(req) }),
       [] as any[]
     );
     const metaByCat = new Map<string, any>(metas.map((m: any) => [m.categoryId, m]));
@@ -899,6 +909,8 @@ productsRouter.get("/warehouses", requirePermission("inventory.warehouses.view")
     const warehouses = await prisma.warehouse.findMany({
       where: { tenantId },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(warehouses);
   } catch (err: any) {
@@ -914,6 +926,7 @@ productsRouter.get("/brands", requirePermission("inventory.categories.view"), as
     let brands = await prisma.brand.findMany({
       where: { tenantId },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
     });
 
     if (brands.length === 0) {
@@ -929,7 +942,7 @@ productsRouter.get("/brands", requirePermission("inventory.categories.view"), as
           data: { tenantId, name: d.name, description: d.description, image: d.image },
         });
       }
-      brands = await prisma.brand.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
+      brands = await prisma.brand.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req) });
     }
 
     return res.json(
@@ -1155,6 +1168,7 @@ productsRouter.get("/taxes", requirePermission("inventory.products.view"), async
     let taxes = await prisma.taxRate.findMany({
       where: { tenantId },
       orderBy: { rate: "asc" },
+      take: resolveSafeTake(req),
     });
     if (taxes.length === 0) {
       const defaults = [
@@ -1168,7 +1182,7 @@ productsRouter.get("/taxes", requirePermission("inventory.products.view"), async
           data: { tenantId, name: d.name, rate: d.rate, isDefault: !!d.isDefault },
         });
       }
-      taxes = await prisma.taxRate.findMany({ where: { tenantId }, orderBy: { rate: "asc" } });
+      taxes = await prisma.taxRate.findMany({ where: { tenantId }, orderBy: { rate: "asc" } , take: resolveSafeTake(req) });
     }
     return res.json(taxes.map(t => ({ id: t.id, name: t.name, rate: Number(t.rate), isDefault: t.isDefault })));
   } catch (err: any) {
@@ -1250,13 +1264,14 @@ productsRouter.get("/units", requirePermission("inventory.categories.view"), asy
     let units = await prisma.unit.findMany({
       where: { tenantId },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
     });
     if (units.length === 0) {
       const defaults = ["Piece (Pcs)", "Pair (Pr)", "Kilogram (Kg)", "Box (Bx)", "Meter (Mtr)", "Hours (Hr)", "Month (Mo)"];
       for (const d of defaults) {
         await prisma.unit.create({ data: { tenantId, name: d } });
       }
-      units = await prisma.unit.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
+      units = await prisma.unit.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req) });
     }
     return res.json(units.map(u => ({ id: u.id, name: u.name, shortName: u.shortName })));
   } catch (err: any) {
@@ -1602,6 +1617,8 @@ productsRouter.get("/:id/variants", requirePermission("inventory.products.view")
           where: { tenantId, productId: req.params.id },
           include: { stocks: true },
           orderBy: { createdAt: "asc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );

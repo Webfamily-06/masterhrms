@@ -8,7 +8,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { DocumentPreviewService } from "../files/document-preview.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface DlpInspectionResult {
   hasViolations: boolean;

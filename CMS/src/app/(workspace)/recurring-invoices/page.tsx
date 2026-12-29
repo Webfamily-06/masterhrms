@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useMemo, useRef } from "react";
@@ -1116,8 +1117,7 @@ export default function RecurringInvoicesPage() {
                     <Label className="text-xs font-semibold text-gray-900 mb-1 block">
                       Start Date <span className="text-rose-500">*</span>
                     </Label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={formData.startDate}
                       onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                       className="h-8 text-xs border-border-color bg-white"
@@ -1128,8 +1128,7 @@ export default function RecurringInvoicesPage() {
                     <Label className="text-xs font-semibold text-gray-900 mb-1 block">
                       Next Issue Date <span className="text-rose-500">*</span>
                     </Label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={formData.nextIssueDate}
                       onChange={(e) => setFormData({ ...formData, nextIssueDate: e.target.value })}
                       className="h-8 text-xs border-border-color bg-white"
@@ -1140,8 +1139,7 @@ export default function RecurringInvoicesPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <Label className="text-xs font-semibold text-gray-900 mb-1 block">Due Date (Payment Terms)</Label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={formData.dueDate}
                       onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
                       className="h-8 text-xs border-border-color bg-white"
@@ -1595,7 +1593,7 @@ export default function RecurringInvoicesPage() {
 
       {/* ─── DELETE CONFIRMATION MODAL (Exact match to ui/recurring-invoices.html) ─── */}
       <Dialog open={deleteModalOpen} onOpenChange={setDeleteModalOpen}>
-        <DialogContent className="max-w-sm p-6 text-center">
+        <DialogContent variant="modal" className="max-w-sm p-6 text-center">
           <div className="size-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
             <Trash2 className="size-6 text-rose-600" />
           </div>

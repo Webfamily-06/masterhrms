@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { prisma } from "../prisma.js";
 import { getDynamicEmailConfig } from "../lib/email.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrMailTemplatesRouter = Router();
 
@@ -509,6 +510,7 @@ export function interpolateTemplate(template: string, values: Record<string, str
 }
 
 async function ensureDefaultTemplates(tenantId: string) {
+  // @bounded-exception: internal-service-helper — Internal FN ensureDefaultTemplates (tenantMailTemplate) requires complete scoped set for transactional/business integrity
   const existing = await prisma.tenantMailTemplate.findMany({
     where: { tenantId },
     select: { eventKey: true },
@@ -540,6 +542,8 @@ hrMailTemplatesRouter.get("/", requireAuth, async (req: AuthRequest, res: Respon
     const list = await prisma.tenantMailTemplate.findMany({
       where: { tenantId },
       orderBy: [{ module: "asc" }, { name: "asc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(list);
   } catch (err: any) {

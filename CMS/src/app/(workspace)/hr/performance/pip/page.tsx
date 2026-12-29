@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -45,14 +46,15 @@ export default function HrPerformancePipPage() {
   const [selectedPip, setSelectedPip] = useState<any>(null);
   const [isConcludeOpen, setIsConcludeOpen] = useState(false);
   const [concludeData, setConcludeData] = useState({
-    outcome: "completed",
-    notes: "",
+    status: "successful",
+    finalRemarks: "",
   });
 
   const [formData, setFormData] = useState({
     employeeId: "",
+    supervisorId: "",
     reason: "",
-    actionPlan: "",
+    expectedOutcomes: "",
     checkpoints: "",
     startDate: new Date().toISOString().split("T")[0],
     endDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
@@ -76,7 +78,15 @@ export default function HrPerformancePipPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
-      return await api.post("/hr/performance/pip", data);
+      return await api.post("/hr/performance/pip", {
+        employeeId: data.employeeId,
+        supervisorId: data.supervisorId || undefined,
+        reason: data.reason,
+        expectedOutcomes: data.expectedOutcomes,
+        checkpoints: data.checkpoints ? [{ label: data.checkpoints, completed: false }] : undefined,
+        startDate: data.startDate,
+        endDate: data.endDate,
+      });
     },
     onSuccess: () => {
       toast.success("Performance Improvement Plan (PIP) initiated");
@@ -84,8 +94,9 @@ export default function HrPerformancePipPage() {
       setIsModalOpen(false);
       setFormData({
         employeeId: "",
+        supervisorId: "",
         reason: "",
-        actionPlan: "",
+        expectedOutcomes: "",
         checkpoints: "",
         startDate: new Date().toISOString().split("T")[0],
         endDate: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
@@ -97,8 +108,8 @@ export default function HrPerformancePipPage() {
   });
 
   const concludeMutation = useMutation({
-    mutationFn: async ({ id, outcome, notes }: { id: string; outcome: string; notes: string }) => {
-      return await api.put(`/hr/performance/pip/${id}/conclude`, { outcome, notes });
+    mutationFn: async ({ id, status, finalRemarks }: { id: string; status: string; finalRemarks: string }) => {
+      return await api.put(`/hr/performance/pip/${id}/conclude`, { status, finalRemarks });
     },
     onSuccess: () => {
       toast.success("PIP concluded with lifecycle event recorded");
@@ -112,7 +123,7 @@ export default function HrPerformancePipPage() {
   });
 
   const activePips = pips.filter((p: any) => p.status === "active");
-  const successfulPips = pips.filter((p: any) => p.status === "completed");
+  const successfulPips = pips.filter((p: any) => p.status === "completed" || p.status === "successful");
   const failedPips = pips.filter((p: any) => p.status === "failed");
 
   return (
@@ -196,20 +207,20 @@ export default function HrPerformancePipPage() {
                     <TableCell className="text-xs max-w-[200px] truncate" title={p.reason}>
                       {p.reason}
                     </TableCell>
-                    <TableCell className="text-xs max-w-[200px] truncate" title={p.actionPlan}>
-                      {p.actionPlan}
+                    <TableCell className="text-xs max-w-[200px] truncate" title={p.expectedOutcomes || p.actionPlan || ""}>
+                      {p.expectedOutcomes || p.actionPlan || "—"}
                     </TableCell>
                     <TableCell>
                       <Badge
                         variant={
-                          p.status === "completed"
+                          p.status === "completed" || p.status === "successful"
                             ? "default"
                             : p.status === "active"
                             ? "secondary"
                             : "destructive"
                         }
                       >
-                        {p.status.toUpperCase()}
+                        {String(p.status || "").toUpperCase()}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-right">
@@ -250,7 +261,14 @@ export default function HrPerformancePipPage() {
               <Label>Employee</Label>
               <Select
                 value={formData.employeeId}
-                onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
+                onValueChange={(val) => {
+                  const emp = employees.find((e: any) => e.id === val);
+                  setFormData({
+                    ...formData,
+                    employeeId: val,
+                    supervisorId: emp?.managerId || formData.supervisorId || "",
+                  });
+                }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="Select employee..." />
@@ -265,19 +283,36 @@ export default function HrPerformancePipPage() {
               </Select>
             </div>
 
+            <div>
+              <Label>Reviewing Supervisor</Label>
+              <Select
+                value={formData.supervisorId}
+                onValueChange={(val) => setFormData({ ...formData, supervisorId: val })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Auto-defaults to manager (or pick supervisor)..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {employees.map((emp: any) => (
+                    <SelectItem key={emp.id} value={emp.id}>
+                      {emp.firstName} {emp.lastName} ({emp.employeeCode || emp.email})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Start Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.startDate}
                   onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                 />
               </div>
               <div>
                 <Label>End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.endDate}
                   onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
                 />
@@ -294,11 +329,11 @@ export default function HrPerformancePipPage() {
             </div>
 
             <div>
-              <Label>Action Plan & Required Milestones</Label>
+              <Label>Expected Outcomes & Required Milestones</Label>
               <Textarea
                 placeholder="List required deliverables, training, and target outputs..."
-                value={formData.actionPlan}
-                onChange={(e) => setFormData({ ...formData, actionPlan: e.target.value })}
+                value={formData.expectedOutcomes}
+                onChange={(e) => setFormData({ ...formData, expectedOutcomes: e.target.value })}
               />
             </div>
 
@@ -316,7 +351,7 @@ export default function HrPerformancePipPage() {
               Cancel
             </Button>
             <Button
-              disabled={createMutation.isPending || !formData.employeeId || !formData.reason}
+              disabled={createMutation.isPending || !formData.employeeId || !formData.reason || !formData.expectedOutcomes}
               onClick={() => createMutation.mutate(formData)}
             >
               {createMutation.isPending ? "Initiating..." : "Initiate PIP"}
@@ -339,14 +374,14 @@ export default function HrPerformancePipPage() {
             <div>
               <Label>Final Outcome</Label>
               <Select
-                value={concludeData.outcome}
-                onValueChange={(val) => setConcludeData({ ...concludeData, outcome: val })}
+                value={concludeData.status}
+                onValueChange={(val) => setConcludeData({ ...concludeData, status: val })}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="completed">Completed - Performance Restored</SelectItem>
+                  <SelectItem value="successful">Successful - Performance Restored</SelectItem>
                   <SelectItem value="failed">Failed - Unsuccessful Improvement</SelectItem>
                   <SelectItem value="extended">Extended - Further Trial Required</SelectItem>
                 </SelectContent>
@@ -356,8 +391,8 @@ export default function HrPerformancePipPage() {
               <Label>Closing Evaluation & Notes</Label>
               <Textarea
                 placeholder="Detail final assessment results and next organizational steps..."
-                value={concludeData.notes}
-                onChange={(e) => setConcludeData({ ...concludeData, notes: e.target.value })}
+                value={concludeData.finalRemarks}
+                onChange={(e) => setConcludeData({ ...concludeData, finalRemarks: e.target.value })}
               />
             </div>
           </div>
@@ -371,8 +406,8 @@ export default function HrPerformancePipPage() {
                 if (selectedPip) {
                   concludeMutation.mutate({
                     id: selectedPip.id,
-                    outcome: concludeData.outcome,
-                    notes: concludeData.notes,
+                    status: concludeData.status,
+                    finalRemarks: concludeData.finalRemarks,
                   });
                 }
               }}

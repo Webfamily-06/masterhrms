@@ -109,8 +109,23 @@ export default function EnterpriseAnalyticsPage() {
     queryKey: ["analytics-payroll"],
     enabled: canViewPayroll,
     queryFn: async () => {
-      const res = await api.get("/api/payroll/runs").catch(() => []);
-      return Array.isArray(res) ? res : res?.data || [];
+      const res: any = await api.get("/api/v1/hr/payroll/runs").catch(() => []);
+      const runs = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.runs)
+          ? res.runs
+          : Array.isArray(res?.data)
+            ? res.data
+            : [];
+      return runs.map((run: any) => ({
+        ...run,
+        month: run.month ?? run.periodMonth,
+        year: run.year ?? run.periodYear,
+        basicPay: run.basicPay ?? run.grossPay ?? run.totalAmount ?? 0,
+        deductions: run.deductions ?? run.totalDeductions ?? 0,
+        netPay: run.netPay ?? run.totalNet ?? 0,
+        status: run.displayStatus ?? run.status,
+      }));
     },
   });
 

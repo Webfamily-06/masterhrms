@@ -673,7 +673,7 @@ export default function PosOrdersPage() {
 
       {/* CANCEL SALE (ADMIN / STORE MANAGER ONLY) */}
       <Dialog open={!!cancelSale} onOpenChange={(o) => !o && setCancelSale(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="size-5" /> Cancel Sale & Restock

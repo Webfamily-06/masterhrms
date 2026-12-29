@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const clientRouter = Router();
 
@@ -104,6 +105,8 @@ clientRouter.get("/my-invoices", async (req: AuthRequest, res: Response) => {
         details: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const formatted = sales.map((s) => ({
@@ -156,6 +159,7 @@ clientRouter.get("/my-projects", async (req: AuthRequest, res: Response) => {
     const clientMatches = [customer.name];
     if (customer.email) clientMatches.push(customer.email);
 
+    // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for project in GET /my-projects is bounded by parent ID set
     const projects = await prisma.project.findMany({
       where: {
         tenantId,
@@ -321,6 +325,8 @@ clientRouter.get("/my-projects/:id/milestones", async (req: AuthRequest, res: Re
     const milestones = await prisma.projectMilestone.findMany({
       where: { projectId: id, tenantId },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(

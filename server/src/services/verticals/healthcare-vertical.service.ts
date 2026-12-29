@@ -28,7 +28,7 @@ const MS_PER_DAY = 86_400_000;
 const LICENSE_EXPIRING_SOON_DAYS = 30;
 
 function getDb(): any {
-  return (rawPrisma || proxiedPrisma) as any;
+  return proxiedPrisma as any;
 }
 
 function deepClone<T>(value: T): T {

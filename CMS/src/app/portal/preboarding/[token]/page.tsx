@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect, use } from "react";
 import { BadgeCheck, Loader2, PenLine, Save } from "lucide-react";
@@ -135,8 +136,19 @@ export default function PublicCandidatePreboardingPortalPage({
 
   const handleUploadDoc = async (docId: string, file: File | null) => {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("File size exceeds 10 MB limit.");
+      return;
+    }
     setSaving(true);
     try {
+      // FIX-036: Send real base64 file bytes instead of fake uploaded:// URL
+      const fileDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Failed to read selected file."));
+        reader.readAsDataURL(file);
+      });
       const res = await fetch(
         `${API_BASE}/public/preboarding/${encodeURIComponent(token)}/documents/${docId}/upload`,
         {
@@ -144,7 +156,7 @@ export default function PublicCandidatePreboardingPortalPage({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fileName: file.name,
-            fileUrl: `uploaded://${encodeURIComponent(file.name)}`,
+            fileDataUrl,
           }),
         }
       );
@@ -244,7 +256,7 @@ export default function PublicCandidatePreboardingPortalPage({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="text-xs font-medium block mb-1">Date of Birth</label>
-                <input type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+                <DatePickerInput value={dob} onChange={(e) => setDob(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
               </div>
               <div>
                 <label className="text-xs font-medium block mb-1">Gender</label>

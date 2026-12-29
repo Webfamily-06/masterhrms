@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -462,8 +464,7 @@ export default function HrTransfersPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -473,8 +474,7 @@ export default function HrTransfersPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -760,22 +760,12 @@ export default function HrTransfersPage() {
                 <Label>
                   Employee <span className="text-destructive">*</span>
                 </Label>
-                <Select
+                <EmployeeCombobox
                   value={formData.employeeId}
-                  onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
+                  onChange={(val) => setFormData({ ...formData, employeeId: val })}
                   disabled={!!editingItem}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select Employee" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-60">
-                    {employees.map((emp: any) => (
-                      <SelectItem key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  placeholder="Select Employee"
+                />
               </div>
             )}
 
@@ -844,8 +834,7 @@ export default function HrTransfersPage() {
               <Label>
                 Transfer Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.transferDate}
                 onChange={(e) => setFormData({ ...formData, transferDate: e.target.value })}
               />
@@ -855,8 +844,7 @@ export default function HrTransfersPage() {
               <Label>
                 Effective Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.effectiveDate}
                 onChange={(e) => setFormData({ ...formData, effectiveDate: e.target.value })}
               />
@@ -1065,7 +1053,7 @@ export default function HrTransfersPage() {
           }
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>
               {statusAction?.status === "APPROVED" ? "Approve Employee Transfer" : "Reject Employee Transfer"}

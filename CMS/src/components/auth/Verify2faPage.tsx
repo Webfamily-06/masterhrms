@@ -72,6 +72,7 @@ function Verify2faContent() {
     sessionStorage.removeItem('mfa_masked_email');
     sessionStorage.removeItem('mfa_is_setup');
     sessionStorage.removeItem('mfa_method');
+    sessionStorage.removeItem('mfa_remember_me');
 
     setToken(res.token, res.pqcProof);
     qc.invalidateQueries({ queryKey: ['current-session-user'] });

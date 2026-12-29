@@ -1172,7 +1172,7 @@ export default function SuperDomainsPage() {
           }
         }}
       >
-        <DialogContent className="max-w-md p-6">
+        <DialogContent variant="modal" className="max-w-md p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-rose-600">
               <AlertTriangle className="size-5" />

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -585,15 +586,13 @@ export default function TimesheetsPage() {
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <Input
-                type="date"
+              <DatePickerInput
                 value={periodStart}
                 onChange={(e) => setPeriodStart(e.target.value)}
                 className="h-8 w-36 text-xs font-mono"
               />
               <span className="text-muted-foreground">to</span>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={periodEnd}
                 onChange={(e) => setPeriodEnd(e.target.value)}
                 className="h-8 w-36 text-xs font-mono"
@@ -977,8 +976,7 @@ export default function TimesheetsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formDate}
                   onChange={(e) => setFormDate(e.target.value)}
                   className="text-xs font-mono"
@@ -1098,8 +1096,7 @@ export default function TimesheetsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formDate}
                   onChange={(e) => setFormDate(e.target.value)}
                   className="text-xs font-mono"
@@ -1166,7 +1163,7 @@ export default function TimesheetsPage() {
 
       {/* REJECT MODAL */}
       <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent variant="modal" className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Reject Timesheet Entry</DialogTitle>
             <DialogDescription className="text-xs">
@@ -1205,7 +1202,7 @@ export default function TimesheetsPage() {
 
       {/* LOCK PERIOD MODAL */}
       <Dialog open={lockOpen} onOpenChange={setLockOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               <Lock className="size-4 text-primary" /> Lock Timesheet Period for Payroll
@@ -1218,8 +1215,7 @@ export default function TimesheetsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Start Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={periodStart}
                   onChange={(e) => setPeriodStart(e.target.value)}
                   className="font-mono text-xs"
@@ -1227,8 +1223,7 @@ export default function TimesheetsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">End Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={periodEnd}
                   onChange={(e) => setPeriodEnd(e.target.value)}
                   className="font-mono text-xs"
@@ -1265,7 +1260,7 @@ export default function TimesheetsPage() {
 
       {/* DELETE MODAL */}
       <Dialog open={Boolean(deletingEntry)} onOpenChange={(o) => !o && setDeletingEntry(null)}>
-        <DialogContent className="max-w-sm text-center">
+        <DialogContent variant="modal" className="max-w-sm text-center">
           <div className="size-12 rounded-full bg-rose-500/10 text-rose-600 mx-auto grid place-items-center mb-2">
             <AlertTriangle className="size-6" />
           </div>

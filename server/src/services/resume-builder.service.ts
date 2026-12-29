@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import crypto from "crypto";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export type ResumeTemplate = "MODERN" | "CLASSIC" | "TECH_EXECUTIVE" | "MINIMAL";
 

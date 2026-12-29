@@ -4,7 +4,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { getTenantDb } from "../context/tenant-context";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { ChatService } from "../services/chat.service";
 import { broadcastToUser } from "../socket";
 
@@ -121,6 +121,7 @@ async function getEligibleEmployees(
     }
   }
 
+  // @bounded-exception: internal-service-helper — Internal FN getEligibleEmployees (employee) requires complete scoped set for transactional/business integrity
   return await db.employee.findMany({
     where,
     select: {
@@ -155,6 +156,7 @@ async function notifyEligibleEmployees(tenantId: string, announcement: any, db: 
 
     // For all_company announcements, also include active workspace users whose Profile belongs strictly to THIS tenant
     if (announcement.targetType === "all_company") {
+      // @bounded-exception: internal-service-helper — Internal FN notifyEligibleEmployees (profile) requires complete scoped set for transactional/business integrity
       const tenantProfiles = await db.profile.findMany({
         where: { tenantId },
         select: { userId: true },
@@ -167,6 +169,7 @@ async function notifyEligibleEmployees(tenantId: string, announcement: any, db: 
     if (candidateUserIds.size === 0) return;
 
     // Cross-verify every recipient user belongs strictly to THIS tenantId (prevents any cross-tenant leak)
+    // @bounded-exception: internal-service-helper — Internal FN notifyEligibleEmployees (profile) requires complete scoped set for transactional/business integrity
     const verifiedProfiles = await db.profile.findMany({
       where: {
         tenantId,
@@ -256,6 +259,8 @@ announcementsRouter.get("/categories", async (req: AuthRequest, res: Response) =
         },
       },
       orderBy: { displayOrder: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(categories);
@@ -577,6 +582,7 @@ announcementsRouter.get("/summary/stats", async (req: AuthRequest, res: Response
     const db = getTenantDb(req);
     await syncAnnouncementLifecycle(tenantId, db);
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (announcement) totals
     const all = await db.announcement.findMany({
       where: { tenantId },
       include: { acknowledgements: true, views: true },
@@ -1073,6 +1079,7 @@ announcementsRouter.post("/bulk", async (req: AuthRequest, res: Response) => {
 
     // PARTIAL-003: Report actual affected count vs missing/foreign IDs (HTTP 207 on partial match)
     if (action === "publish") {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk (announcement) requires complete scoped set for transactional/business integrity
       const existing = await db.announcement.findMany({
         where: { tenantId, id: { in: uniqueIds } },
         select: { id: true },
@@ -1099,6 +1106,7 @@ announcementsRouter.post("/bulk", async (req: AuthRequest, res: Response) => {
     }
 
     if (action === "archive") {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk (announcement) requires complete scoped set for transactional/business integrity
       const existing = await db.announcement.findMany({
         where: { tenantId, id: { in: uniqueIds } },
         select: { id: true },
@@ -1125,6 +1133,7 @@ announcementsRouter.post("/bulk", async (req: AuthRequest, res: Response) => {
     }
 
     if (action === "delete") {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk (announcement) requires complete scoped set for transactional/business integrity
       const existing = await db.announcement.findMany({
         where: { tenantId, id: { in: uniqueIds } },
         select: { id: true },

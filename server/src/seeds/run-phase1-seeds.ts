@@ -1,10 +1,21 @@
 import { PrismaClient } from '@prisma/client';
+import { ensureLocalEnvLoaded } from '../lib/db-url';
+import { assertDatabaseOperationAllowed, emitDatabaseSafetyAuditLog } from '../lib/db-safety-guard';
 import { seedStateUTMaster } from './state-master.seed';
 import { seedStatutoryRules } from './statutory-rules.seed';
+
+ensureLocalEnvLoaded();
 
 const prisma = new PrismaClient();
 
 async function main() {
+  const decision = assertDatabaseOperationAllowed({
+    operation: 'seed_reference_data',
+    scriptName: 'server/src/seeds/run-phase1-seeds.ts',
+    cliArgs: process.argv.slice(2),
+  });
+  emitDatabaseSafetyAuditLog(decision);
+
   console.log('Seeding State/UT Master (all 36 States/UTs)...');
   await seedStateUTMaster(prisma);
 

@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 /**
  * Canonical Billing Durations and Asia/Kolkata Timezone Utilities
  * Single source of truth across Frontend and Backend.
@@ -54,7 +55,7 @@ export function getBillingDurationLabel(key: string): string {
 
 /**
  * Formats a Date / ISO string into YYYY-MM-DD in the Asia/Kolkata timezone
- * for HTML `<input type="date" />`.
+ * for HTML `<DatePickerInput />`.
  */
 export function toKolkataDateInputString(dateInput?: string | Date | null): string {
   if (!dateInput) return "";

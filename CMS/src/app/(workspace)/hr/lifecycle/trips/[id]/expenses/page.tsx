@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
@@ -438,8 +439,7 @@ export default function TripExpensesPage() {
               <Label>
                 Expense Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.receiptDate}
                 onChange={(e) => setFormData({ ...formData, receiptDate: e.target.value })}
               />

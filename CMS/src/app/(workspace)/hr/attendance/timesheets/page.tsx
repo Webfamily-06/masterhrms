@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -712,9 +713,8 @@ export default function HrAttendanceTimesheetsPage() {
               <Label htmlFor="ts-date" className="text-xs font-semibold">
                 Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
+              <DatePickerInput
                 id="ts-date"
-                type="date"
                 disabled={Boolean(editingEntry)}
                 value={form.date}
                 onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
@@ -942,7 +942,7 @@ export default function HrAttendanceTimesheetsPage() {
 
       {/* ── Delete Confirmation Dialog ── */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Timesheet Entry</DialogTitle>
             <DialogDescription>

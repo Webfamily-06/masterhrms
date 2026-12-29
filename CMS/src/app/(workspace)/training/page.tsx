@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { createFileRoute } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
@@ -2013,8 +2014,7 @@ function TrainingPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Start Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   required
                   value={sessionForm.startDate}
                   onChange={(e) => setSessionForm({ ...sessionForm, startDate: e.target.value })}
@@ -2024,8 +2024,7 @@ function TrainingPage() {
 
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">End Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   required
                   value={sessionForm.endDate}
                   onChange={(e) => setSessionForm({ ...sessionForm, endDate: e.target.value })}
@@ -2333,8 +2332,7 @@ function TrainingPage() {
 
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Due Date *</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 required
                 value={taskForm.dueDate}
                 onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })}

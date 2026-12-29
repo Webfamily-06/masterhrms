@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -746,8 +747,7 @@ export default function HrPreboardingBgvPage() {
               </div>
               <div>
                 <label className="text-xs font-medium text-foreground block mb-1">Joining Date</label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={joiningDate}
                   onChange={(e) => setJoiningDate(e.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"

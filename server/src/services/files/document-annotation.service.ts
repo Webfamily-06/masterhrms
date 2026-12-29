@@ -5,7 +5,7 @@
  */
 
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface CreateAnnotationDTO {
   fileId: string;

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -547,8 +548,7 @@ export default function ProposalsPage() {
                   <label className="text-xs font-semibold text-foreground">Date Range</label>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="relative">
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={draftDateFrom}
                         onChange={(e) => setDraftDateFrom(e.target.value)}
                         aria-label="Proposal date from"
@@ -556,8 +556,7 @@ export default function ProposalsPage() {
                       />
                     </div>
                     <div className="relative">
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={draftDateTo}
                         onChange={(e) => setDraftDateTo(e.target.value)}
                         aria-label="Proposal date to"

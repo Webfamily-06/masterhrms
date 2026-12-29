@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -349,8 +350,7 @@ export default function HrTrainingSessionsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -360,8 +360,7 @@ export default function HrTrainingSessionsPage() {
             aria-label="Start Date"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -743,8 +742,7 @@ export default function HrTrainingSessionsPage() {
                 <Label>
                   Start Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.startDate}
                   onChange={(e) => setFormData((p) => ({ ...p, startDate: e.target.value }))}
                   required
@@ -754,8 +752,7 @@ export default function HrTrainingSessionsPage() {
                 <Label>
                   End Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.endDate}
                   onChange={(e) => setFormData((p) => ({ ...p, endDate: e.target.value }))}
                   required
@@ -928,7 +925,7 @@ export default function HrTrainingSessionsPage() {
 
       {/* Delete Confirm Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Training Session</DialogTitle>
           </DialogHeader>

@@ -8,7 +8,58 @@ export const AUTH_REFRESH_COOKIE = "hrms_refresh_token";
 export const AUTH_SESSION_HINT_COOKIE = "hrms_session_present";
 export const IMPERSONATION_BACKUP_COOKIE = "hrms_impersonation_backup";
 
-const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const EPHEMERAL_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface AuthCookieOptionsInput {
+  kind: "access" | "refresh" | "session_hint";
+  rememberMe?: boolean;
+  secure: boolean;
+  sameSite: "lax" | "strict" | "none";
+  domain?: string;
+  accessMaxAgeMs?: number;
+}
+
+/**
+ * FIX-082: Pure builder for auth cookie attributes.
+ * - Preserves HttpOnly (access & refresh), Secure, SameSite, Path, and Domain.
+ * - When `rememberMe === false`, omits `maxAge` so browsers create a session-scoped cookie
+ *   that expires on browser close (while JWT `exp` & 24h DB DeviceSession bound server lifetime).
+ * - When `rememberMe !== false` (default true), sets persistent `maxAge` (access JWT TTL / 30d refresh).
+ */
+export function buildAuthCookieOptions(input: AuthCookieOptionsInput): {
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "lax" | "strict" | "none";
+  path: string;
+  maxAge?: number;
+  domain?: string;
+} {
+  const isPersistent = input.rememberMe !== false;
+  const base: {
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: "lax" | "strict" | "none";
+    path: string;
+    maxAge?: number;
+    domain?: string;
+  } = {
+    httpOnly: input.kind !== "session_hint",
+    secure: input.secure,
+    sameSite: input.sameSite,
+    path: input.kind === "refresh" ? "/api" : "/",
+  };
+  if (isPersistent) {
+    base.maxAge =
+      input.kind === "access"
+        ? Math.max(60_000, input.accessMaxAgeMs ?? getJwtExpiresInMs())
+        : REFRESH_COOKIE_MAX_AGE_MS;
+  }
+  if (input.domain) {
+    base.domain = input.domain;
+  }
+  return base;
+}
 
 function shouldUseSecureCookie(req?: Request): boolean {
   if (process.env.COOKIE_SECURE === "true") return true;
@@ -94,12 +145,13 @@ export function setAuthCookies(
   res: Response,
   accessToken?: string | null,
   refreshToken?: string | null,
-  req?: Request
+  req?: Request,
+  options?: { rememberMe?: boolean }
 ): void {
   const secure = shouldUseSecureCookie(req);
   const sameSite = resolveSameSite();
   const domain = resolveCookieDomain(req);
-  const domainOpts = domain ? { domain } : {};
+  const rememberMe = options?.rememberMe !== false;
 
   if (accessToken) {
     // When issuing a domain-scoped cookie (e.g. .masterhrms.com), expire any legacy
@@ -107,42 +159,33 @@ export function setAuthCookies(
     if (domain) {
       res.clearCookie(AUTH_ACCESS_COOKIE, { path: "/", httpOnly: true, secure, sameSite });
     }
-    res.cookie(AUTH_ACCESS_COOKIE, accessToken, {
-      httpOnly: true,
-      secure,
-      sameSite,
-      path: "/",
-      maxAge: Math.max(60_000, getJwtExpiresInMs()),
-      ...domainOpts,
-    });
+    res.cookie(
+      AUTH_ACCESS_COOKIE,
+      accessToken,
+      buildAuthCookieOptions({ kind: "access", rememberMe, secure, sameSite, domain })
+    );
   }
 
   if (refreshToken) {
     if (domain) {
       res.clearCookie(AUTH_REFRESH_COOKIE, { path: "/api", httpOnly: true, secure, sameSite });
     }
-    res.cookie(AUTH_REFRESH_COOKIE, refreshToken, {
-      httpOnly: true,
-      secure,
-      sameSite,
-      path: "/api",
-      maxAge: REFRESH_COOKIE_MAX_AGE_MS,
-      ...domainOpts,
-    });
+    res.cookie(
+      AUTH_REFRESH_COOKIE,
+      refreshToken,
+      buildAuthCookieOptions({ kind: "refresh", rememberMe, secure, sameSite, domain })
+    );
   }
 
   if (accessToken || refreshToken) {
     if (domain) {
       res.clearCookie(AUTH_SESSION_HINT_COOKIE, { path: "/", httpOnly: false, secure, sameSite });
     }
-    res.cookie(AUTH_SESSION_HINT_COOKIE, "1", {
-      httpOnly: false,
-      secure,
-      sameSite,
-      path: "/",
-      maxAge: REFRESH_COOKIE_MAX_AGE_MS,
-      ...domainOpts,
-    });
+    res.cookie(
+      AUTH_SESSION_HINT_COOKIE,
+      "1",
+      buildAuthCookieOptions({ kind: "session_hint", rememberMe, secure, sameSite, domain })
+    );
   }
 }
 

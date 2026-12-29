@@ -36,7 +36,7 @@ const MAX_FUTURE_PUNCH_SKEW_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MIN_VALID_PUNCH_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
 
 function getDb(): any {
-  return (rawPrisma || proxiedPrisma) as any;
+  return proxiedPrisma as any;
 }
 
 function deepClone<T>(value: T): T {

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -461,8 +462,7 @@ function PublicCareerApplyContent() {
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-foreground">Date of Birth</label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={form.dateOfBirth}
                   onChange={(e) => setForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
                   className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs outline-none focus:border-emerald-500"

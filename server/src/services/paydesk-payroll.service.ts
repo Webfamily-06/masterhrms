@@ -3780,14 +3780,45 @@ export class PaydeskPayrollService {
     );
     const completedYears = Math.floor(serviceMonths / 12);
 
-    const monthlyCtc = Number((emp as any).salaryAssignments?.[0]?.ctcMonthly || emp.salary || 0);
-    const lastBasic = round2(monthlyCtc * 0.5);
+    // FIX-032: Pull real active salary assignment + BASIC component, EL leave balance, Sec 10(10)/10(10AA) exemptions & slab TDS
+    const activeAssignment = await db.employeeSalaryAssignment
+      .findFirst({
+        where: { tenantId, employeeId: emp.id, isCurrent: true },
+        include: { items: { include: { component: true } } },
+      })
+      .catch(() => null);
+    const monthlyCtc = Number(activeAssignment?.ctcMonthly || (emp as any).salaryAssignments?.[0]?.ctcMonthly || emp.salary || 0);
+    const basicItem = Array.isArray(activeAssignment?.items)
+      ? activeAssignment.items.find((it: any) => {
+          const code = String(it?.component?.code || "").toUpperCase();
+          const name = String(it?.component?.name || "").toLowerCase();
+          return code === "BASIC" || code === "BASIC_SALARY" || name === "basic" || name === "basic salary";
+        })
+      : null;
+    const lastBasic = basicItem && Number(basicItem.monthlyAmount || 0) > 0
+      ? round2(Number(basicItem.monthlyAmount))
+      : round2(monthlyCtc * 0.5);
     const monthDays = new Date(Date.UTC(lastWorkingDay.getUTCFullYear(), lastWorkingDay.getUTCMonth() + 1, 0)).getUTCDate();
     const proratedDays = Math.min(monthDays, lastWorkingDay.getUTCDate());
     const proratedSalary =
       body.proratedSalary !== undefined ? round2(body.proratedSalary) : round2((monthlyCtc / monthDays) * proratedDays);
 
-    const leaveEncashmentDays = Number(body.leaveEncashmentDays ?? 0);
+    let leaveEncashmentDays = body.leaveEncashmentDays !== undefined ? Number(body.leaveEncashmentDays) : 0;
+    if (body.leaveEncashmentDays === undefined && db.leaveBalance?.findMany) {
+      const bals = await db.leaveBalance
+        .findMany({
+          where: { tenantId, employeeId: emp.id, year: lastWorkingDay.getUTCFullYear() },
+          include: { leaveType: { select: { name: true, code: true } } },
+        })
+        .catch(() => []);
+      const elBal = (bals as any[]).find((b) => {
+        const nm = `${b?.leaveType?.code || ""} ${b?.leaveType?.name || ""}`.toLowerCase();
+        return nm.includes("el") || nm.includes("earned") || nm.includes("privilege") || nm.includes("pl");
+      });
+      if (elBal) {
+        leaveEncashmentDays = Math.max(0, Number(elBal.remaining ?? elBal.available ?? elBal.balance ?? 0));
+      }
+    }
     const leaveEncashment =
       body.leaveEncashment !== undefined
         ? round2(body.leaveEncashment)
@@ -3821,9 +3852,15 @@ export class PaydeskPayrollService {
         : round2(unrecoveredEwa.reduce((s: number, e: any) => s + Number(e.requestedAmountInr || 0), 0));
     const noticeBuyoutAmount = round2(body.noticeBuyoutAmount ?? 0);
     const totalPaid = round2(proratedSalary + leaveEncashment + gratuityAmount + bonusOrReimbursement);
-    const taxablePortion = Math.max(0, totalPaid - gratuityAmount);
+    // Sec 10(10) Gratuity exemption (cap ₹20,00,000) & Sec 10(10AA) Leave Encashment exemption (cap ₹25,00,000)
+    const exemptGratuity = Math.min(gratuityAmount, 2000000);
+    const exemptLeaveEncashment = Math.min(leaveEncashment, 2500000);
+    const taxablePortion = Math.max(0, totalPaid - exemptGratuity - exemptLeaveEncashment);
+    const regime = String(activeAssignment?.taxRegime || (emp as any).taxRegime || "new").toLowerCase() === "old" ? "old" : "new";
+    const tdsCalc = calculateAnnualTDS(Math.max(monthlyCtc * 12, taxablePortion), regime);
+    const effectiveRate = monthlyCtc * 12 > 0 ? tdsCalc.totalAnnualTds / (monthlyCtc * 12) : 0;
     const taxDeduction =
-      body.taxDeduction !== undefined ? round2(body.taxDeduction) : round2(taxablePortion * 0.1);
+      body.taxDeduction !== undefined ? round2(body.taxDeduction) : round2(taxablePortion * effectiveRate);
     const totalDeducted = round2(noticeBuyoutAmount + loanRecovery + advanceRecovery + taxDeduction);
     const netPayable = round2(totalPaid - totalDeducted);
 

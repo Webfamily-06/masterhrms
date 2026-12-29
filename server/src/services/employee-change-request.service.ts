@@ -6,6 +6,7 @@ import { NotificationService } from "./notification.service";
 import { OutboxService } from "./outbox.service";
 import { AuditService } from "./audit.service";
 import { maskBankAccount, maskPan, maskAadhaar } from "../lib/field-security";
+import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
 
 export type ChangeRequestCategory =
   | "personal"
@@ -1032,10 +1033,13 @@ export class EmployeeChangeRequestService {
           }
         }
 
-        // Apply authoritative update to Employee table
+        // Apply authoritative update to Employee table (including FIX-017 PII dual-write)
         const updatedEmployee = await tx.employee.update({
           where: { id: changeReq.employeeId },
-          data: safeUpdateData,
+          data: {
+            ...safeUpdateData,
+            ...buildEmployeePiiDualWriteData(input.tenantId, safeUpdateData),
+          },
         });
 
         // Mark Change Request APPROVED

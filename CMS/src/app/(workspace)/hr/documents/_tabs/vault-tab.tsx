@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -1775,8 +1776,7 @@ export default function HrDocumentsPage() {
 
               <div className="space-y-1.5">
                 <Label>Effective Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formEffectiveDate}
                   onChange={(e) => setFormEffectiveDate(e.target.value)}
                 />
@@ -1784,8 +1784,7 @@ export default function HrDocumentsPage() {
 
               <div className="space-y-1.5">
                 <Label>Expiry Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formExpiryDate}
                   onChange={(e) => setFormExpiryDate(e.target.value)}
                 />
@@ -1995,7 +1994,7 @@ export default function HrDocumentsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Document</DialogTitle>
           </DialogHeader>
@@ -2050,7 +2049,7 @@ export default function HrDocumentsPage() {
 
       {/* HR Reject Letter Request Modal */}
       <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Reject Letter Request</DialogTitle>
             <DialogDescription>

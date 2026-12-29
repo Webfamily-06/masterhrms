@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { Suspense, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -436,8 +437,7 @@ export default function ProjectPortfolioPage() {
                                 </div>
                                 <div className="space-y-1">
                                   <label className="text-[10px] font-semibold uppercase text-muted-foreground">Start Date</label>
-                                  <Input
-                                    type="date"
+                                  <DatePickerInput
                                     value={editStartDate}
                                     onChange={(e) => setEditStartDate(e.target.value)}
                                     className="h-8 text-xs bg-card"
@@ -445,8 +445,7 @@ export default function ProjectPortfolioPage() {
                                 </div>
                                 <div className="space-y-1">
                                   <label className="text-[10px] font-semibold uppercase text-muted-foreground">Due Date (Calendar Sync)</label>
-                                  <Input
-                                    type="date"
+                                  <DatePickerInput
                                     value={editDueDate}
                                     onChange={(e) => setEditDueDate(e.target.value)}
                                     className="h-8 text-xs bg-card"

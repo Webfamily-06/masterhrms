@@ -24,6 +24,7 @@ import {
   parseCalendarMetadata,
   serializeCalendarMetadata,
 } from "../services/calendar-reminder.scheduler.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const chatExtensionsRouter = Router();
 chatExtensionsRouter.use((req, res, next) => {
@@ -245,6 +246,8 @@ chatExtensionsRouter.get("/messages/scheduled", async (req: AuthRequest, res: Re
         isDeletedForEveryone: false,
       },
       orderBy: { scheduledFor: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(scheduled);
   } catch (err: any) {
@@ -414,6 +417,8 @@ chatExtensionsRouter.get("/messages/:id/thread", async (req: AuthRequest, res: R
         isDeletedForEveryone: false,
       },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     const visibleReplies = rawReplies.filter(
       (r: any) => !((r.deletedForUserIds as string[]) || []).includes(userId)
@@ -587,6 +592,8 @@ chatExtensionsRouter.get("/push/status", async (req: AuthRequest, res: Response)
     const subs = await prisma.chatPushSubscription.findMany({
       where: { tenantId, userId, isActive: true },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ enabled: subs.length > 0, configured, count: subs.length, subscriptions: subs });
   } catch (err: any) {
@@ -658,6 +665,7 @@ chatExtensionsRouter.get(
         });
       }
 
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /conversations/:threadId/export (chatMessage) export/statutory accuracy
       const messages = await prisma.chatMessage.findMany({
         where: { tenantId, threadId },
         orderBy: { createdAt: "asc" },
@@ -860,6 +868,7 @@ chatExtensionsRouter.get("/upcoming-meetings", async (req: AuthRequest, res: Res
       const shareRecipientIds = (ce.shares || []).map((s) => s.recipientId).filter(Boolean);
       const profiles =
         shareRecipientIds.length > 0
+          // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for profile in GET /upcoming-meetings is bounded by parent ID set
           ? await prisma.profile.findMany({
               where: { tenantId, userId: { in: shareRecipientIds } },
               select: { userId: true, fullName: true, avatarUrl: true },
@@ -1042,6 +1051,7 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
       if (rid && rid !== userId) candidateUserIds.add(rid);
     }
     if (rawEmpIds.length > 0) {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /schedule-meeting (employee) requires complete scoped set for transactional/business integrity
       const empRows = await prisma.employee.findMany({
         where: {
           tenantId,
@@ -1057,6 +1067,7 @@ chatExtensionsRouter.post("/schedule-meeting", async (req: AuthRequest, res: Res
 
     const validProfiles =
       candidateUserIds.size > 0
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /schedule-meeting (profile) requires complete scoped set for transactional/business integrity
         ? await prisma.profile.findMany({
             where: { tenantId, userId: { in: Array.from(candidateUserIds) } },
             select: { userId: true, email: true, fullName: true },

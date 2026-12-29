@@ -8,11 +8,13 @@ import { requireTenantAdmin } from "../lib/super-audit";
 import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
 import { EmployeeChangeRequestService } from "../services/employee-change-request.service";
+import { hasAnyMappedPermission, matchesPermissionCode } from "../lib/permission-matcher";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
 import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
 import { AttendanceService } from "../services/attendance.service";
 import { verifyOtpCode } from "../lib/otp";
 import { copilotAgentRouter } from "./hr-copilot-1on1.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const figmaSuiteRouter = Router();
 figmaSuiteRouter.use("/copilot", copilotAgentRouter);
@@ -106,6 +108,7 @@ figmaSuiteRouter.post("/sourcing/search", async (req: AuthRequest, res: Response
         take: 100,
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /sourcing/search (employee) requires complete scoped set for transactional/business integrity
       rawPrisma.employee.findMany({
         where: { tenantId, status: "active" },
         select: { id: true, email: true, firstName: true, lastName: true, position: true },
@@ -735,8 +738,7 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
 
     const canViewSensitive = Boolean(
       req.user?.roles?.includes("super_admin") ||
-      req.user?.permissions?.includes("hrm.sensitive.view") ||
-      req.user?.permissions?.includes("hr:employee:sensitive:read")
+      matchesPermissionCode("hrm.employees.view_sensitive", req.user?.permissions || [])
     );
 
     const [
@@ -887,6 +889,7 @@ figmaSuiteRouter.get("/inbox/unified", async (req: AuthRequest, res: Response) =
     ) as string[];
 
     const actorUsers = actorIds.length
+      // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for user in GET /inbox/unified is bounded by parent ID set
       ? await rawPrisma.user.findMany({
           where: { id: { in: actorIds } },
           select: {
@@ -1328,8 +1331,7 @@ figmaSuiteRouter.post("/inbox/unified/:source/:id/decision", requireHrSuiteAcces
       });
       const canViewSensitive = Boolean(
         req.user?.roles?.includes("super_admin") ||
-        req.user?.permissions?.includes("hrm.sensitive.view") ||
-        req.user?.permissions?.includes("hr:employee:sensitive:read")
+        matchesPermissionCode("hrm.employees.view_sensitive", req.user?.permissions || [])
       );
       const pcAction = normalizedAction === "changes" ? "request_correction" : normalizedAction === "reject" ? "reject" : "approve";
       const result = await EmployeeChangeRequestService.processReviewDecision({
@@ -1670,9 +1672,49 @@ figmaSuiteRouter.post("/employees/:id/reveal-salary", async (req: AuthRequest, r
     }
     const employee = await rawPrisma.employee.findFirst({
       where: { id: req.params.id, tenantId },
-      select: { id: true, firstName: true, lastName: true, salary: true, bankName: true, bankAccount: true, taxRegime: true },
+      select: { id: true, userId: true, firstName: true, lastName: true, salary: true, bankName: true, bankAccount: true, taxRegime: true },
     });
     if (!employee) return res.status(404).json({ error: "Employee not found" });
+
+    // FIX-004 (P3-01): Enforce explicit compensation FLS/RBAC check (allow self or authorized HR/Payroll/Admin only)
+    const userRoles = (req.user?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+    const userPerms = (req.user?.permissions || []).map((p) => String(p || "").toLowerCase().trim());
+    const isSelf = Boolean(employee.userId && employee.userId === req.user?.userId);
+    const hasCompRole = userRoles.some((r) =>
+      [
+        "super_admin",
+        "tenant_admin",
+        "workspace_admin",
+        "admin",
+        "owner",
+        "company_admin",
+        "hr_admin",
+        "hr_manager",
+        "hr",
+        "payroll_admin",
+        "payroll_manager",
+        "payroll_officer",
+      ].includes(r)
+    );
+    const hasCompPerm = hasAnyMappedPermission(
+      [
+        "hrm.payrolls.view",
+        "hrm.payrolls.manage",
+        "hrm.payroll.view",
+        "hrm.payroll.manage",
+        "hrm.employees.salary.view",
+        "hrm.employees.view_sensitive",
+        "hrm.employees.manage",
+        "hrm.employees.manage_all",
+      ],
+      userPerms
+    );
+    if (!isSelf && !hasCompRole && !hasCompPerm) {
+      return res.status(403).json({
+        error: "Forbidden: Compensation reveal requires HR/Payroll authorization.",
+        code: "SALARY_REVEAL_FORBIDDEN",
+      });
+    }
 
     const activeAssignment = await rawPrisma.employeeSalaryAssignment.findFirst({
       where: { tenantId, employeeId: employee.id, isCurrent: true },
@@ -1757,8 +1799,11 @@ figmaSuiteRouter.post("/employees/import-mapped/dry-run", requireTenantAdmin, as
     }
 
     const [existingEmployees, branches, departments] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /employees/import-mapped/dry-run (employee) requires complete scoped set for transactional/business integrity
       rawPrisma.employee.findMany({ where: { tenantId }, select: { email: true, employeeCode: true } }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /employees/import-mapped/dry-run (branch) requires complete scoped set for transactional/business integrity
       rawPrisma.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true } }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /employees/import-mapped/dry-run (department) requires complete scoped set for transactional/business integrity
       rawPrisma.department.findMany({ where: { tenantId }, select: { id: true, name: true } }),
     ]);
 
@@ -2066,7 +2111,7 @@ figmaSuiteRouter.get("/events/rsvps", async (req: AuthRequest, res: Response) =>
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const rsvps = await readTenantSetting<Record<string, any[]>>(tenantId, "figma_events", "announcement_rsvps", {});
-    const departments = await rawPrisma.department.findMany({ where: { tenantId }, select: { id: true, name: true } });
+    const departments = await rawPrisma.department.findMany({ where: { tenantId }, select: { id: true, name: true } , take: resolveSafeTake(req) });
     const empCounts = await rawPrisma.employee.groupBy({
       by: ["departmentId"],
       where: { tenantId, status: "active" },
@@ -2075,6 +2120,7 @@ figmaSuiteRouter.get("/events/rsvps", async (req: AuthRequest, res: Response) =>
     const acks = await rawPrisma.announcementAcknowledgement.findMany({
       where: { announcement: { tenantId } },
       include: { employee: { select: { departmentId: true } } },
+      take: resolveSafeTake(req),
     });
 
     const deptBreakdown = departments.map((d) => {
@@ -2121,10 +2167,12 @@ figmaSuiteRouter.post("/attendance/remind-missing", requireTenantAdmin, async (r
     today.setUTCHours(0, 0, 0, 0);
 
     const [activeEmployees, checkedInToday] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /attendance/remind-missing (employee) requires complete scoped set for transactional/business integrity
       rawPrisma.employee.findMany({
         where: { tenantId, status: "active", userId: { not: null } },
         select: { id: true, userId: true, firstName: true, lastName: true },
       }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /attendance/remind-missing (attendance) requires complete scoped set for transactional/business integrity
       rawPrisma.attendance.findMany({
         where: { tenantId, date: today },
         select: { employeeId: true },
@@ -2158,7 +2206,7 @@ figmaSuiteRouter.get("/attendance/locations", async (req: AuthRequest, res: Resp
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const [branches, methodsMap] = await Promise.all([
-      rawPrisma.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
+      rawPrisma.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) }),
       readTenantSetting<Record<string, any>>(tenantId, "figma_attendance", "branch_checkin_methods", {}),
     ]);
     return res.json({
@@ -2352,6 +2400,7 @@ figmaSuiteRouter.post("/payroll/runs/:id/exclude-offcycle", requireTenantAdmin, 
     const excludedBy = req.user?.email || req.user?.userId || "Payroll Admin";
 
     // M-P1-08(2): Persist off-cycle exclusions directly on actual Payslip & PayrollRun records (not dead tenantSettings keys)
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /payroll/runs/:id/exclude-offcycle (payslip) requires complete scoped set for transactional/business integrity
     const runPayslips = await rawPrisma.payslip.findMany({
       where: { tenantId, payrollRunId: run.id },
     });

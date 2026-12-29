@@ -1,10 +1,27 @@
+const path = require('path');
 const { PrismaClient } = require('@prisma/client');
-require('dotenv').config();
+const { evaluateCliDatabaseOperation, logDecision } = require('../../scripts/db-safety-guard.cjs');
 
-const prisma = new PrismaClient();
+async function runMigration(cliArgs = process.argv.slice(2), env = null) {
+  const decision = evaluateCliDatabaseOperation({
+    operation: 'custom_ddl_migration',
+    scriptName: 'server/scripts/apply_a3_6_governance_migration.cjs',
+    cliArgs,
+    env,
+    repoRoot: path.resolve(__dirname, '../..'),
+  });
+  logDecision(decision);
+  if (!decision.allowed) {
+    console.log(`[DRY-RUN / BLOCKED: ${decision.code}] ${decision.reason}`);
+    if (decision.requiredProcedure) console.log(`Required procedure: ${decision.requiredProcedure}`);
+    if (cliArgs.includes('--apply') || cliArgs.includes('--execute')) process.exitCode = 1;
+    return { executed: false, decision };
+  }
 
-async function runMigration() {
-  console.log('Beginning Phase A3.6 Schema Migration (OD-1, OD-3, OD-10)...');
+  require('dotenv').config();
+  const prisma = new PrismaClient();
+  try {
+    console.log('Beginning Phase A3.6 Schema Migration (OD-1, OD-3, OD-10)...');
 
   await prisma.$executeRawUnsafe(`SET lock_timeout = '5s';`);
 
@@ -76,11 +93,17 @@ async function runMigration() {
   console.log('Verified commercial_price_schedules table:', regclass);
 
   console.log('Phase A3.6 Schema Migration completed successfully.');
+    return { executed: true, decision };
+  } finally {
+    await prisma.$disconnect();
+  }
 }
 
-runMigration()
-  .catch((err) => {
+if (require.main === module) {
+  runMigration().catch((err) => {
     console.error('Migration failed:', err);
     process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}
+
+module.exports = { runMigration };

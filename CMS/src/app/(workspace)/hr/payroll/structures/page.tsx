@@ -74,7 +74,7 @@ export default function HrSalaryStructuresPage() {
   const { data: structuresData, isLoading: structuresLoading, refetch: refetchStructures } = useQuery({
     queryKey: ["hr-salary-structures"],
     queryFn: async () => {
-      const res = await api.get("/api/payroll/salary-structures");
+      const res = await api.get("/api/v1/hr/payroll/salary-structures");
       return Array.isArray(res) ? res : (res as any)?.data || [];
     },
   });
@@ -83,7 +83,7 @@ export default function HrSalaryStructuresPage() {
   const { data: componentsData } = useQuery({
     queryKey: ["hr-salary-components"],
     queryFn: async () => {
-      const res = await api.get("/api/payroll/salary-components");
+      const res = await api.get("/api/v1/hr/payroll/salary-components");
       return Array.isArray(res) ? res : (res as any)?.data || [];
     },
   });
@@ -227,7 +227,7 @@ export default function HrSalaryStructuresPage() {
         items: selectedItems,
         state: simState,
       };
-      const res = await api.post("/api/payroll/salary-structures/preview", payload);
+      const res = await api.post("/api/v1/hr/payroll/salary-structures/preview", payload);
       return (res as any)?.data || res;
     },
     onSuccess: (data: any) => {
@@ -256,9 +256,9 @@ export default function HrSalaryStructuresPage() {
       };
 
       if (editingId) {
-        return api.put(`/api/payroll/salary-structures/${editingId}`, payload);
+        return api.put(`/api/v1/hr/payroll/salary-structures/${editingId}`, payload);
       } else {
-        return api.post("/api/payroll/salary-structures", payload);
+        return api.post("/api/v1/hr/payroll/salary-structures", payload);
       }
     },
     onSuccess: () => {
@@ -274,7 +274,7 @@ export default function HrSalaryStructuresPage() {
   // Delete Structure Mutation
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return api.delete(`/api/payroll/salary-structures/${id}`);
+      return api.delete(`/api/v1/hr/payroll/salary-structures/${id}`);
     },
     onSuccess: () => {
       toast.success("Salary structure deleted successfully");

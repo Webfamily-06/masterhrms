@@ -10,7 +10,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { broadcastToTenant } from "../socket";
 import { autoPostPayrollToLedger } from "../services/ledger-posting.service";
 import crypto from "crypto";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import {
   computeEmployeePayrollBreakdown,
   calculateAnnualTDS,
@@ -21,6 +21,7 @@ import {
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
 import { TdsCalculatorService } from "../services/tds-calculator.service";
 import { getBaseDomain } from "../lib/workspace-host";
+import { isTaxDeclarationVerified } from "../lib/india-tax-surcharge";
 import { AuditService } from "../services/audit.service";
 import { csvCell } from "../lib/csv";
 import {
@@ -342,7 +343,7 @@ async function ensureSeedStatutoryRules(tenantId: string) {
   }
 }
 
-async function ensureSeedSalaryComponents(tenantId: string) {
+export async function ensureSeedSalaryComponents(tenantId: string) {
   const count = await prisma.salaryComponent.count({ where: { tenantId } });
   if (count === 0) {
     for (const comp of DEFAULT_SALARY_COMPONENTS) {
@@ -367,6 +368,7 @@ async function ensureSeedSalaryComponents(tenantId: string) {
 
   const structCount = await prisma.salaryStructure.count({ where: { tenantId } });
   if (structCount === 0) {
+    // @bounded-exception: payroll-calculation-helper — Internal FN ensureSeedSalaryComponents (salaryComponent) requires complete scoped set for transactional/business integrity
     const components = await prisma.salaryComponent.findMany({ where: { tenantId } });
     const compMap = new Map(components.map((c) => [c.code, c.id]));
 
@@ -425,6 +427,8 @@ payrollRouter.get("/salary-components", requireAuth, requireHrOrAdmin({ allowedP
     const components = await prisma.salaryComponent.findMany({
       where: { tenantId, isActive: true },
       orderBy: { sortOrder: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(components);
@@ -571,6 +575,8 @@ payrollRouter.get("/salary-structures", requireAuth, requireHrOrAdmin({ allowedP
         },
       },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(structures);
@@ -786,6 +792,8 @@ payrollRouter.get("/employees", requireAuth, async (req: AuthRequest, res: Respo
         },
       },
       orderBy: { firstName: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const mapped = employees.map((emp) => {
@@ -1092,6 +1100,8 @@ payrollRouter.get("/tax-declarations", requireAuth, async (req: AuthRequest, res
         proofs: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(declarations);
@@ -1422,6 +1432,7 @@ payrollRouter.patch("/tax-declarations/:id/proofs/:proofId/status", requireAuth,
         },
       });
 
+      // @bounded-exception: mutation-batch-or-cascade — Internal PATCH /tax-declarations/:id/proofs/:proofId/status (taxDeclarationProof) requires complete scoped set for transactional/business integrity
       const allProofs = await tx.taxDeclarationProof.findMany({
         where: { declarationId: parentDeclaration.id },
       });
@@ -1568,6 +1579,7 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
     const includeAttendance = req.body.includeAttendance !== false;
 
     // 1. Fetch active employees
+    // @bounded-exception: payroll-calculation-helper — Internal OTHER module (employee) requires complete scoped set for transactional/business integrity
     const activeEmployees = await prisma.employee.findMany({
       where: { tenantId, status: "active" },
       include: {
@@ -1608,11 +1620,13 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
 
     const [allAttendance, allLeaves, approvedExpenseClaims] = await Promise.all([
       includeAttendance
+        // @bounded-exception: payroll-calculation-helper — Internal OTHER module (attendance) requires complete scoped set for transactional/business integrity
         ? prisma.attendance.findMany({
             where: { tenantId, date: { gte: startDate, lte: endDate } },
           })
         : [],
       includeAttendance
+        // @bounded-exception: payroll-calculation-helper — Internal OTHER module (leaveRequest) requires complete scoped set for transactional/business integrity
         ? prisma.leaveRequest.findMany({
             where: {
               tenantId,
@@ -1622,10 +1636,13 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
             include: { leaveType: true },
           })
         : [],
+      // @bounded-exception: payroll-calculation-helper — Internal OTHER module (expenseClaim) requires complete scoped set for transactional/business integrity
       prisma.expenseClaim.findMany({
         where: {
           tenantId,
           status: "finance_approved",
+          // FIX-014: Prevent double-paying claims already attached to another payroll run
+          payrollRunId: null,
           OR: [
             { reimbursementMethod: "payroll_addition" },
             { reimbursementMethod: null },
@@ -1635,6 +1652,7 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
     ]);
 
     // 3. Fetch active versioned statutory rules (tenant overrides + global published rules)
+    // @bounded-exception: payroll-calculation-helper — Internal OTHER module (statutoryRule) requires complete scoped set for transactional/business integrity
     const dbStatutoryRules = await prisma.statutoryRule.findMany({
       where: {
         OR: [
@@ -1734,6 +1752,7 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
       const remainingPeriods = Math.max(1, 12 - elapsedMonthsInFy);
 
       // Prior authoritative payslips in current FY (exclude current run, require completed/paid status)
+      // @bounded-exception: payroll-calculation-helper — Internal OTHER module (payslip) requires complete scoped set for transactional/business integrity
       const priorPayslips = await prisma.payslip.findMany({
         where: {
           tenantId,
@@ -1862,16 +1881,18 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
               });
 
       const activeDeclaration = emp.taxDeclarations?.[0] as any;
+      // FIX-018: Unverified/draft proofs must NOT reduce monthly TDS deductions
+      const declVerified = isTaxDeclarationVerified(activeDeclaration);
       const breakdown = computeEmployeePayrollBreakdown(empContext, attContext, {
         structureComponents: structureComponents.length > 0 ? structureComponents : undefined,
         declarations: activeDeclaration
           ? {
               taxRegime: activeDeclaration.taxRegime || emp.taxRegime || "new",
-              houseRentPaid: Number(activeDeclaration.houseRentPaid || 0),
-              section80C: Number(activeDeclaration.section80C || 0),
-              section80D: Number(activeDeclaration.section80D || 0),
-              section80G: Number(activeDeclaration.section80G || 0),
-              homeLoanInterest: Number(activeDeclaration.homeLoanInterest || 0),
+              houseRentPaid: declVerified ? Number(activeDeclaration.houseRentPaid || 0) : 0,
+              section80C: declVerified ? Number(activeDeclaration.section80C || 0) : 0,
+              section80D: declVerified ? Number(activeDeclaration.section80D || 0) : 0,
+              section80G: declVerified ? Number(activeDeclaration.section80G || 0) : 0,
+              homeLoanInterest: declVerified ? Number(activeDeclaration.homeLoanInterest || 0) : 0,
               otherIncome: Number(activeDeclaration.otherIncome || 0),
             }
           : undefined,
@@ -1890,17 +1911,26 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
       totalPayrollNet += breakdown.netPay;
       totalPayrollDeductions += breakdown.deductions.totalDeductions;
 
-      // Mark claims as reimbursed
+      // FIX-014: Atomically claim & mark reimbursements with payrollRunId guard to prevent double-pay
       for (const claim of empClaims) {
-        await prisma.expenseClaim.update({
-          where: { id: claim.id },
+        const claimed = await prisma.expenseClaim.updateMany({
+          where: {
+            id: claim.id,
+            tenantId,
+            status: "finance_approved",
+            payrollRunId: null,
+          },
           data: {
             status: "reimbursed",
+            payrollRunId: payrollRun.id,
             reimbursementMethod: "payroll_addition",
             payrollMonth: `${periodYear}-${String(periodMonth).padStart(2, "0")}`,
             reimbursedAt: new Date(),
           },
         });
+        if (claimed.count === 0) {
+          console.warn(`[payroll] Skipped claim ${claim.id} — already reimbursed or attached to another payroll run.`);
+        }
       }
 
       const slip = await prisma.payslip.create({
@@ -2254,6 +2284,8 @@ payrollRouter.get("/runs/:id/snapshots", requireRole("super_admin", "tenant_admi
           },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(snapshots);
@@ -2508,7 +2540,9 @@ payrollRouter.get("/statutory-forms/form138", requireAuth, async (req: AuthReque
 
     const [tenant, employees, payslips] = await Promise.all([
       prisma.tenant.findUnique({ where: { id: tenantId } }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-forms/form138 (employee) export/statutory accuracy
       prisma.employee.findMany({ where: { tenantId, status: "active" } }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-forms/form138 (payslip) export/statutory accuracy
       prisma.payslip.findMany({ where: { tenantId } }),
     ]);
 
@@ -2607,6 +2641,8 @@ payrollRouter.get("/statutory-rules", requireAuth, async (req: AuthRequest, res:
     const rules = await prisma.statutoryRule.findMany({
       where: { tenantId },
       orderBy: [{ ruleType: "asc" }, { stateCode: "asc" }, { effectiveFrom: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(rules);
@@ -2720,6 +2756,7 @@ payrollRouter.get("/:id/export-bank", requireAuth, async (req: AuthRequest, res:
       return res.status(404).json({ error: "Payroll run not found." });
     }
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /:id/export-bank (payslip) export/statutory accuracy
     const payslips = await prisma.payslip.findMany({
       where: { payrollRunId: run.id, tenantId },
       include: {

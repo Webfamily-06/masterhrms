@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -328,11 +329,11 @@ export default function ProjectTemplatesAndRulesPage() {
                   <div className="grid grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <label className="font-semibold">Start Date</label>
-                      <Input type="date" value={newProjStart} onChange={(e) => setNewProjStart(e.target.value)} className="h-9 text-xs" />
+                      <DatePickerInput value={newProjStart} onChange={(e) => setNewProjStart(e.target.value)} className="h-9 text-xs" />
                     </div>
                     <div className="space-y-1">
                       <label className="font-semibold">Target Due Date</label>
-                      <Input type="date" value={newProjDue} onChange={(e) => setNewProjDue(e.target.value)} className="h-9 text-xs" />
+                      <DatePickerInput value={newProjDue} onChange={(e) => setNewProjDue(e.target.value)} className="h-9 text-xs" />
                     </div>
                     <div className="space-y-1">
                       <label className="font-semibold">Budget ($)</label>

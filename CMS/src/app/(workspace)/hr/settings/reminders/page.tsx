@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -426,8 +427,7 @@ export default function HrSettingsRemindersPage() {
 
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Due Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formDueAt}
                 onChange={(e) => setFormDueAt(e.target.value)}
                 className="h-9 text-xs"

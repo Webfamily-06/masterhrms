@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2457,8 +2458,7 @@ export function UnifiedTodoApp({
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Start Date (Gantt)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.startDate}
                   onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                   className="text-xs"
@@ -2467,8 +2467,7 @@ export function UnifiedTodoApp({
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Due Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.dueDate}
                   onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })}
                   className="text-xs"

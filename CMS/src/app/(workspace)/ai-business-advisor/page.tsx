@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, lazy, Suspense } from "react";
@@ -164,8 +165,7 @@ export default function AiBusinessAdvisorPage() {
           {/* Date Selector */}
           <div className="flex items-center gap-2 bg-card border px-3 py-1.5 rounded-lg shadow-xs text-xs">
             <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-            <input
-              type="date"
+            <DatePickerInput
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
               className="bg-transparent border-none text-xs font-medium focus:outline-none cursor-pointer"

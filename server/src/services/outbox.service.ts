@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { getTenantDb, getTenantContext } from "../context/tenant-context";
 import { getIO } from "../socket";
 import { rawPrisma, prisma } from "../prisma";
+import { WorkflowOutboxConsumerService } from "./workflow-outbox-consumer.service";
 
 export interface CreateOutboxEventParams {
   tenantId: string;
@@ -207,6 +208,15 @@ export class OutboxService {
               .update({ where: { id: event.id }, data: { status: "PENDING" } })
               .catch(() => {});
             continue;
+          }
+
+          // FIX-030: Execute transactional domain workflow synchronization BEFORE marking PROCESSED.
+          // If domain sync fails transiently, the catch block retries cleanly without losing the event.
+          if (
+            evtTypeLower === "workflow.approved" ||
+            evtTypeLower === "workflow.rejected"
+          ) {
+            await WorkflowOutboxConsumerService.consumeWorkflowEvent(event, db);
           }
 
           const metadata = (event.payload as any)?._metadata;

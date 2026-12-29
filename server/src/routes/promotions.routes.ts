@@ -18,6 +18,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { resolveStoreScope, StoreScopedRequest } from "../middleware/store-scope.middleware";
 import { canRevealGiftCardCode, maskGiftCardCode, safeRetailQuery } from "../lib/retail-schema-guard";
 import { PromotionPricingService } from "../services/promotion-pricing.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const promotionsRouter = Router();
 
@@ -66,6 +67,8 @@ promotionsRouter.get("/discount-plans", requirePermission("promotions.plans.view
             promotions: { select: { id: true, name: true, discountType: true, discountValue: true, isActive: true } },
           },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -170,6 +173,8 @@ promotionsRouter.get("/discounts", requirePermission("promotions.discounts.view"
           where: { tenantId },
           include: { discountPlan: { select: { id: true, name: true } } },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -261,7 +266,7 @@ promotionsRouter.get("/coupons", requirePermission("promotions.coupons.view"), a
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const coupons = await safeRetailQuery(
-      () => (prisma as any).retailCoupon.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
+      () => (prisma as any).retailCoupon.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) }),
       [] as any[]
     );
     return res.json(coupons);
@@ -358,6 +363,8 @@ promotionsRouter.get("/gift-cards", requirePermission("promotions.gift_cards.vie
             transactions: { orderBy: { createdAt: "desc" }, take: 10 },
           },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );

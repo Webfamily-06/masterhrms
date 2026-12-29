@@ -7,6 +7,8 @@ import { getTenantDb } from "../context/tenant-context.js";
 import { sendMail } from "../services/email/mail-delivery.service.js";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types.js";
 import { hrLmsRouter } from "./alumni-lms.routes.js";
+import PDFDocument from "pdfkit";
+import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination.js";
 
 export const hrTrainingRouter = Router();
 
@@ -47,12 +49,24 @@ hrTrainingRouter.get("/meta", requireAuth, async (req: AuthRequest, res: Respons
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const [branches, departments, types, trainers, courses, employees] = await Promise.all([
-      db.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true }, orderBy: { name: "asc" } }),
-      db.department.findMany({ where: { tenantId }, select: { id: true, name: true, branchId: true }, orderBy: { name: "asc" } }),
-      db.trainingTypeMaster.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-      db.trainer.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-      db.trainingCourse.findMany({ where: { tenantId }, select: { id: true, title: true, category: true }, orderBy: { title: "asc" } }),
-      db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, employeeCode: true, departmentId: true, branchId: true }, orderBy: { firstName: "asc" } }),
+      db.branch.findMany({ where: { tenantId }, select: { id: true, name: true, code: true }, orderBy: { name: "asc" },
+  take: 500,
+}),
+      db.department.findMany({ where: { tenantId }, select: { id: true, name: true, branchId: true }, orderBy: { name: "asc" },
+  take: 500,
+}),
+      db.trainingTypeMaster.findMany({ where: { tenantId }, orderBy: { name: "asc" },
+  take: 500,
+}),
+      db.trainer.findMany({ where: { tenantId }, orderBy: { name: "asc" },
+  take: 500,
+}),
+      db.trainingCourse.findMany({ where: { tenantId }, select: { id: true, title: true, category: true }, orderBy: { title: "asc" },
+  take: 500,
+}),
+      db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, employeeCode: true, departmentId: true, branchId: true }, orderBy: { firstName: "asc" },
+  take: 500,
+}),
     ]);
     return res.json({ branches, departments, types, trainers, courses, employees });
   } catch (err: any) {
@@ -89,14 +103,17 @@ hrTrainingRouter.get("/types", requireAuth, async (req: AuthRequest, res: Respon
           _count: { select: { courses: true, sessions: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       db.department.findMany({
         where: { tenantId },
         select: { id: true, name: true, branchId: true },
+        take: 500,
       }),
       db.branch.findMany({
         where: { tenantId },
         select: { id: true, name: true },
+        take: 500,
       }),
     ]);
 
@@ -361,6 +378,7 @@ async function syncTrainingSessionToCalendar(
       ? await db.employee.findMany({
           where: { tenantId, id: { in: allEmpIds } },
           select: { id: true, userId: true },
+          take: 500,
         })
       : [];
     const participantUserIds = Array.from(
@@ -471,6 +489,7 @@ hrTrainingRouter.get("/sessions", requireAuth, async (req: AuthRequest, res: Res
           attendances: { select: { id: true, employeeId: true, status: true } },
         },
         orderBy: [{ startDate: "desc" }, { createdAt: "desc" }],
+        take: 500,
       }),
       db.employee.findMany({
         where: { tenantId },
@@ -481,6 +500,7 @@ hrTrainingRouter.get("/sessions", requireAuth, async (req: AuthRequest, res: Res
           email: true,
           user: { select: { profile: { select: { avatarUrl: true } } } },
         },
+        take: 500,
       }),
     ]);
 
@@ -606,6 +626,7 @@ hrTrainingRouter.get("/sessions/:id", requireAuth, async (req: AuthRequest, res:
             email: true,
             user: { select: { profile: { select: { avatarUrl: true } } } },
           },
+          take: 500,
         })
       : [];
 
@@ -702,6 +723,7 @@ hrTrainingRouter.post("/sessions", requireAuth, async (req: AuthRequest, res: Re
       const tEmps = await db.employee.findMany({
         where: { tenantId, id: { in: resolvedTrainerIds } },
         select: { firstName: true, lastName: true },
+        take: 500,
       });
       if (tEmps.length > 0) {
         trainerNames = tEmps.map((e) => `${e.firstName} ${e.lastName}`.trim()).join(", ").slice(0, 145);
@@ -735,6 +757,7 @@ hrTrainingRouter.post("/sessions", requireAuth, async (req: AuthRequest, res: Re
     const enrolled = await db.courseEnrollment.findMany({
       where: { tenantId, courseId: course.id },
       select: { employeeId: true },
+      take: 500,
     });
     await syncTrainingSessionToCalendar(
       tenantId,
@@ -785,6 +808,7 @@ hrTrainingRouter.put("/sessions/:id", requireAuth, async (req: AuthRequest, res:
       const tEmps = await db.employee.findMany({
         where: { tenantId, id: { in: resolvedTrainerIds } },
         select: { firstName: true, lastName: true },
+        take: 500,
       });
       if (tEmps.length > 0) {
         trainerNames = tEmps.map((e) => `${e.firstName} ${e.lastName}`.trim()).join(", ").slice(0, 145);
@@ -812,6 +836,7 @@ hrTrainingRouter.put("/sessions/:id", requireAuth, async (req: AuthRequest, res:
     const enrolled = await db.courseEnrollment.findMany({
       where: { tenantId, courseId: updated.courseId },
       select: { employeeId: true },
+      take: 500,
     });
     const attendeeIds = Array.from(
       new Set([...existing.attendances.map((a) => a.employeeId), ...enrolled.map((e) => e.employeeId)])
@@ -878,6 +903,7 @@ hrTrainingRouter.put("/sessions/:id/attendance", requireAuth, async (req: AuthRe
     const allAttendances = await db.sessionAttendance.findMany({
       where: { tenantId, sessionId: session.id },
       select: { employeeId: true },
+      take: 500,
     });
     await syncTrainingSessionToCalendar(
       tenantId,
@@ -1114,6 +1140,7 @@ hrTrainingRouter.get("/programs", requireAuth, async (req: AuthRequest, res: Res
         enrollments: { select: { id: true, status: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     let formatted = programs.map(formatProgramRecord);
@@ -1449,6 +1476,7 @@ hrTrainingRouter.get("/employee-trainings/dashboard", requireAuth, async (req: A
       where: { tenantId },
       include: ENROLLMENT_INCLUDE,
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     const formatted = enrollments.map(formatEnrollmentRecord);
@@ -1528,6 +1556,7 @@ hrTrainingRouter.get("/employee-trainings", requireAuth, async (req: AuthRequest
       },
       include: ENROLLMENT_INCLUDE,
       orderBy: [{ assignedDate: "desc" }, { createdAt: "desc" }],
+      take: 500,
     });
 
     let formatted = enrollments.map(formatEnrollmentRecord);
@@ -1657,12 +1686,14 @@ hrTrainingRouter.post("/employee-trainings/bulk", requireAuth, async (req: AuthR
     const validEmployees = await db.employee.findMany({
       where: { tenantId, id: { in: ids } },
       select: { id: true },
+      take: 500,
     });
     const validEmpSet = new Set(validEmployees.map((e: any) => e.id));
 
     const existingEnrollments = await db.courseEnrollment.findMany({
       where: { tenantId, courseId: course.id, employeeId: { in: Array.from(validEmpSet) } },
       select: { employeeId: true },
+      take: 500,
     });
     const existingSet = new Set(existingEnrollments.map((e: any) => e.employeeId));
 
@@ -1924,5 +1955,353 @@ hrTrainingRouter.post("/sessions/:id/notify", requireAuth, async (req: AuthReque
       return res.status(err.status).json({ success: false, error: err.message, code: err.code });
     }
     return res.status(502).json({ success: false, error: err?.message || "Failed to send training email." });
+  }
+});
+
+
+// =========================================================================
+// FIX-071: CANONICAL ACADEMY COURSES, ENROLLMENTS, SUMMARY, CERTIFICATIONS & ANALYTICS EXPORT
+// (Migrated from legacy /api/training; legacy routes preserved)
+// =========================================================================
+
+hrTrainingRouter.get("/courses", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const { category, search } = req.query;
+    const where: any = { tenantId };
+    if (category && category !== "all") where.category = String(category);
+    if (search) {
+      where.OR = [
+        { title: { contains: String(search), mode: "insensitive" } },
+        { description: { contains: String(search), mode: "insensitive" } },
+        { instructor: { contains: String(search), mode: "insensitive" } },
+      ];
+    }
+
+    const pagination = parsePaginationParams(req, "createdAt", 50);
+    const [total, courses] = await Promise.all([
+      db.trainingCourse.count({ where }),
+      db.trainingCourse.findMany({
+        where,
+        include: {
+          modules: { orderBy: { orderIndex: "asc" } },
+          _count: { select: { enrollments: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        skip: pagination.isPaginated ? pagination.skip : 0,
+        take: pagination.isPaginated ? pagination.limit : 500,
+      }),
+    ]);
+
+    if (pagination.isPaginated) {
+      return res.json(formatPaginatedResponse(courses, total, pagination));
+    }
+    return res.json(courses);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to list courses." });
+  }
+});
+
+hrTrainingRouter.get("/enrollments", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const { courseId, employeeId, status, search } = req.query;
+    const where: any = { tenantId };
+    if (courseId && courseId !== "all") where.courseId = String(courseId);
+    if (employeeId && employeeId !== "all") where.employeeId = String(employeeId);
+    if (status && status !== "all") where.status = String(status);
+    if (search) {
+      where.OR = [
+        { course: { title: { contains: String(search), mode: "insensitive" } } },
+        { employee: { firstName: { contains: String(search), mode: "insensitive" } } },
+        { employee: { lastName: { contains: String(search), mode: "insensitive" } } },
+        { certificateId: { contains: String(search), mode: "insensitive" } },
+      ];
+    }
+
+    const pagination = parsePaginationParams(req, "createdAt", 50);
+    const [total, enrollments] = await Promise.all([
+      db.courseEnrollment.count({ where }),
+      db.courseEnrollment.findMany({
+        where,
+        include: {
+          course: true,
+          employee: { include: { department: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        skip: pagination.isPaginated ? pagination.skip : 0,
+        take: pagination.isPaginated ? pagination.limit : 500,
+      }),
+    ]);
+
+    if (pagination.isPaginated) {
+      return res.json(formatPaginatedResponse(enrollments, total, pagination));
+    }
+    return res.json(enrollments);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to list enrollments." });
+  }
+});
+
+hrTrainingRouter.get("/summary", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const [totalCourses, allEnrollments] = await Promise.all([
+      db.trainingCourse.count({ where: { tenantId } }),
+      db.courseEnrollment.findMany({ where: { tenantId }, select: { status: true }, take: 5000 }),
+    ]);
+
+    const totalEnrolled = allEnrollments.length;
+    const completedCount = allEnrollments.filter((e: any) => e.status === "completed").length;
+    const inProgressCount = allEnrollments.filter((e: any) => e.status === "in_progress").length;
+    const complianceRate = totalEnrolled > 0 ? Math.round((completedCount / totalEnrolled) * 100) : 100;
+
+    return res.json({
+      totalCourses,
+      totalEnrolled,
+      completedCount,
+      inProgressCount,
+      complianceRate,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to generate academy summary." });
+  }
+});
+
+hrTrainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const { search, courseId, employeeId } = req.query;
+    const where: any = {
+      tenantId,
+      certificateId: { not: null },
+    };
+    if (courseId && courseId !== "all") where.courseId = String(courseId);
+    if (employeeId && employeeId !== "all") where.employeeId = String(employeeId);
+    if (search) {
+      where.OR = [
+        { certificateId: { contains: String(search), mode: "insensitive" } },
+        { course: { title: { contains: String(search), mode: "insensitive" } } },
+        { employee: { firstName: { contains: String(search), mode: "insensitive" } } },
+        { employee: { lastName: { contains: String(search), mode: "insensitive" } } },
+      ];
+    }
+
+    const pagination = parsePaginationParams(req, "certifiedAt", 50);
+    const [total, certifications] = await Promise.all([
+      db.courseEnrollment.count({ where }),
+      db.courseEnrollment.findMany({
+        where,
+        include: {
+          course: true,
+          employee: { include: { department: true } },
+        },
+        orderBy: { certifiedAt: "desc" },
+        skip: pagination.isPaginated ? pagination.skip : 0,
+        take: pagination.isPaginated ? pagination.limit : 500,
+      }),
+    ]);
+
+    if (pagination.isPaginated) {
+      return res.json(formatPaginatedResponse(certifications, total, pagination));
+    }
+    return res.json(certifications);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to list certifications." });
+  }
+});
+
+hrTrainingRouter.post("/certifications", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const roles = req.user?.roles || [];
+    const isAuthorized = roles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r));
+    if (!isAuthorized) {
+      return res.status(403).json({ error: "Forbidden: Insufficient privileges to issue certifications." });
+    }
+
+    const { employeeId, courseId, certifiedAt, expiryDate, certificateId, score } = req.body;
+    if (!employeeId || !courseId) {
+      return res.status(400).json({ error: "Both employeeId and courseId are required." });
+    }
+
+    const emp = await db.employee.findFirst({
+      where: { id: employeeId, tenantId },
+      select: { id: true, tenantId: true },
+    });
+    if (!emp) {
+      return res.status(400).json({ error: "Invalid employee or cross-tenant assignment rejected." });
+    }
+
+    const crs = await db.trainingCourse.findFirst({
+      where: { id: courseId, tenantId },
+      select: { id: true, tenantId: true },
+    });
+    if (!crs) {
+      return res.status(400).json({ error: "Invalid training course or cross-tenant course rejected." });
+    }
+
+    const finalCertId = certificateId?.trim() || `CERT-${Math.floor(100000 + Math.random() * 900000)}`;
+    const certification = await db.courseEnrollment.upsert({
+      where: {
+        tenantId_courseId_employeeId: {
+          tenantId,
+          courseId,
+          employeeId,
+        },
+      },
+      create: {
+        tenantId,
+        courseId,
+        employeeId,
+        status: "completed",
+        progressPercent: 100,
+        score: score !== undefined ? Number(score) : 100,
+        certificateId: finalCertId,
+        certifiedAt: certifiedAt ? new Date(certifiedAt) : new Date(),
+        expiryDate: expiryDate ? new Date(expiryDate) : null,
+      },
+      update: {
+        status: "completed",
+        progressPercent: 100,
+        score: score !== undefined ? Number(score) : 100,
+        certificateId: finalCertId,
+        certifiedAt: certifiedAt ? new Date(certifiedAt) : new Date(),
+        expiryDate: expiryDate ? new Date(expiryDate) : null,
+      },
+      include: {
+        course: true,
+        employee: { include: { department: true } },
+      },
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: `Certification issued successfully (${finalCertId})`,
+      certification,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to issue certification." });
+  }
+});
+
+hrTrainingRouter.delete("/certifications/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+
+    const roles = req.user?.roles || [];
+    const isAuthorized = roles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r));
+    if (!isAuthorized) {
+      return res.status(403).json({ error: "Forbidden: Insufficient privileges to revoke certifications." });
+    }
+
+    const existing = await db.courseEnrollment.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Certification record not found." });
+    }
+
+    await db.courseEnrollment.delete({ where: { id: existing.id } });
+    return res.json({ success: true, message: "Certification record revoked successfully." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to revoke certification." });
+  }
+});
+
+hrTrainingRouter.get("/analytics/export", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const db = getTenantDb();
+    const format = String(req.query.format || "csv").toLowerCase();
+
+    const enrollments = await db.courseEnrollment.findMany({
+      where: { tenantId },
+      include: {
+        course: { select: { title: true, category: true } },
+        employee: { select: { employeeCode: true, firstName: true, lastName: true, position: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 2000,
+    });
+
+    const rows = (enrollments as any[]).map((en) => ({
+      employeeCode: en.employee?.employeeCode || "",
+      employeeName: `${en.employee?.firstName || ""} ${en.employee?.lastName || ""}`.trim(),
+      designation: en.employee?.position || "",
+      courseTitle: en.course?.title || "",
+      category: en.course?.category || "",
+      status: en.status || "",
+      progressPercent: Number(en.progressPercent ?? 0),
+      score: en.score ?? "",
+      certificateId: en.certificateId || "",
+    }));
+
+    if (format === "pdf") {
+      const pdfBuf = await new Promise<Buffer>((resolve, reject) => {
+        const doc = new PDFDocument({ margin: 36, size: "A4", layout: "landscape" });
+        const chunks: Buffer[] = [];
+        doc.on("data", (c: Buffer) => chunks.push(c));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+
+        doc.fontSize(15).font("Helvetica-Bold").text("MasterHRMS Learning Analytics Report");
+        doc.fontSize(9).font("Helvetica").text(`Generated: ${new Date().toISOString()} | Total Records: ${rows.length}`);
+        doc.moveDown(0.8);
+
+        const headers = ["Emp Code", "Employee", "Course", "Category", "Status", "Progress%", "Certificate"];
+        const colW = 105;
+        let y = doc.y;
+        doc.font("Helvetica-Bold").fontSize(8.5);
+        headers.forEach((h, i) => doc.text(h, 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+        y += 16;
+        doc.font("Helvetica").fontSize(8);
+        for (const r of rows) {
+          if (y > doc.page.height - 50) {
+            doc.addPage();
+            y = 36;
+          }
+          const vals = [r.employeeCode, r.employeeName, r.courseTitle, r.category, r.status, `${r.progressPercent}%`, r.certificateId];
+          vals.forEach((v, i) => doc.text(String(v ?? "").slice(0, 22), 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+          y += 14;
+        }
+        doc.end();
+      });
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    const esc = (v: any) => {
+      let s = v === null || v === undefined ? "" : String(v);
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ["Employee Code", "Employee", "Designation", "Course", "Category", "Status", "Progress %", "Score", "Certificate ID"].join(",");
+    const body = rows.map((r) => [r.employeeCode, r.employeeName, r.designation, r.courseTitle, r.category, r.status, r.progressPercent, r.score, r.certificateId].map(esc).join(","));
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return res.send([header, ...body].join("\r\n"));
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to export training analytics." });
   }
 });

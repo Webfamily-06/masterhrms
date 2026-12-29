@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -165,7 +166,7 @@ export default function HrEmployeeSalariesPage() {
     queryFn: async () => {
       const [compRes, structRes] = await Promise.all([
         api.get("/api/v1/hr/payroll/components", { params: { status: "active" } }).catch(() => ({})),
-        api.get("/api/payroll/salary-structures").catch(() => []),
+        api.get("/api/v1/hr/payroll/salary-structures").catch(() => []),
       ]);
       const compPayload = (compRes as any)?.data ?? compRes ?? {};
       const comps = Array.isArray(compPayload.components) ? compPayload.components : [];
@@ -893,8 +894,7 @@ export default function HrEmployeeSalariesPage() {
 
             <div className="space-y-1.5">
               <Label>Effective Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.effectiveFrom}
                 onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
               />
@@ -1045,7 +1045,7 @@ export default function HrEmployeeSalariesPage() {
 
       {/* 4. DELETE CONFIRMATION MODAL */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Employee Salary</DialogTitle>
             <DialogDescription>

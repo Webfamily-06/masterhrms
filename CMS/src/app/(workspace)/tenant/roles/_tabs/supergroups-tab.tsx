@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1237,8 +1238,7 @@ export default function SupergroupsTab() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Start Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={delStartDate}
                     onChange={(e) => setDelStartDate(e.target.value)}
                     className="h-9 text-xs bg-background"
@@ -1246,8 +1246,7 @@ export default function SupergroupsTab() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">End Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={delEndDate}
                     onChange={(e) => setDelEndDate(e.target.value)}
                     className="h-9 text-xs bg-background"

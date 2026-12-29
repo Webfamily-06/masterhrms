@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray, unwrapData } from "@/lib/api";
@@ -54,6 +55,9 @@ export default function MeLeaveApplicationsPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchInput, setSearchInput] = useState<string>("");
   const debouncedSearch = useDebouncedValue(searchInput, 250);
+  // FIX-069: Paginated ESS Leave Applications UI
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 15;
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -501,7 +505,9 @@ export default function MeLeaveApplicationsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {filteredApplications.map((a: any) => (
+                    {filteredApplications
+                      .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                      .map((a: any) => (
                       <tr key={a.id} className="hover:bg-muted/30">
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
@@ -619,7 +625,9 @@ export default function MeLeaveApplicationsPage() {
 
               {/* Mobile Stacked Cards (< md) */}
               <div className="md:hidden divide-y divide-border">
-                {filteredApplications.map((a: any) => (
+                {filteredApplications
+                  .slice((currentPage - 1) * pageSize, currentPage * pageSize)
+                  .map((a: any) => (
                   <div key={a.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -706,6 +714,43 @@ export default function MeLeaveApplicationsPage() {
                   </div>
                 ))}
               </div>
+
+              {/* FIX-069: Pagination Controls for /me/leave applications */}
+              {filteredApplications.length > pageSize && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t border-border bg-muted/20 text-xs">
+                  <span className="text-muted-foreground">
+                    Showing{" "}
+                    <strong>{(currentPage - 1) * pageSize + 1}</strong>–
+                    <strong>{Math.min(currentPage * pageSize, filteredApplications.length)}</strong> of{" "}
+                    <strong>{filteredApplications.length}</strong> applications
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="min-h-11 px-3 text-xs"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    >
+                      Previous
+                    </Button>
+                    <span className="font-semibold tabular-nums">
+                      Page {currentPage} of {Math.max(1, Math.ceil(filteredApplications.length / pageSize))}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="min-h-11 px-3 text-xs"
+                      disabled={currentPage >= Math.ceil(filteredApplications.length / pageSize)}
+                      onClick={() =>
+                        setCurrentPage((p) => Math.min(Math.ceil(filteredApplications.length / pageSize), p + 1))
+                      }
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </CardContent>
@@ -797,8 +842,7 @@ export default function MeLeaveApplicationsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold block mb-1">Start Date *</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   data-testid="ess-leave-start-date"
                   value={form.startDate}
                   onChange={(e) =>
@@ -815,8 +859,7 @@ export default function MeLeaveApplicationsPage() {
               </div>
               <div>
                 <label className="text-xs font-semibold block mb-1">End Date *</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   data-testid="ess-leave-end-date"
                   value={form.halfDay ? form.startDate : form.endDate}
                   disabled={form.halfDay}
@@ -1121,7 +1164,7 @@ export default function MeLeaveApplicationsPage() {
 
       {/* Modal: Withdraw / Cancel */}
       <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Withdraw Leave Application</DialogTitle>
             <DialogDescription>

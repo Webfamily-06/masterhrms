@@ -54,7 +54,7 @@ const DAY_NAMES: Record<number, string> = {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function getDb(): any {
-  return (rawPrisma || proxiedPrisma) as any;
+  return proxiedPrisma as any;
 }
 
 function deepClone<T>(value: T): T {

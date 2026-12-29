@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -795,8 +796,7 @@ export default function HrAssetDetailsPage() {
               <Label>
                 Checkout Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assignForm.checkoutDate}
                 onChange={(e) => setAssignForm({ ...assignForm, checkoutDate: e.target.value })}
                 required
@@ -806,8 +806,7 @@ export default function HrAssetDetailsPage() {
               <Label>
                 Expected Return Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assignForm.expectedReturnDate}
                 onChange={(e) =>
                   setAssignForm({ ...assignForm, expectedReturnDate: e.target.value })
@@ -878,8 +877,7 @@ export default function HrAssetDetailsPage() {
               <Label>
                 Check-in Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={returnForm.checkInDate}
                 onChange={(e) => setReturnForm({ ...returnForm, checkInDate: e.target.value })}
                 required
@@ -962,8 +960,7 @@ export default function HrAssetDetailsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Start Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={maintForm.startDate}
                   onChange={(e) => setMaintForm({ ...maintForm, startDate: e.target.value })}
                   required
@@ -971,8 +968,7 @@ export default function HrAssetDetailsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={maintForm.endDate}
                   onChange={(e) => setMaintForm({ ...maintForm, endDate: e.target.value })}
                 />

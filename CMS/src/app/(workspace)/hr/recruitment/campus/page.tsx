@@ -763,7 +763,7 @@ export default function HrCampusHiringPage() {
 
       {/* ── Dialog: Delete Confirmation ── */}
       <Dialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent variant="modal" className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
               <i className="ph ph-warning-circle text-lg" />

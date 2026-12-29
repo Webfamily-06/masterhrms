@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import ServiceDetailsMarkdown from '@/src/components/service-details/service-details-markdown';
 import WhyUse from '@/src/components/service-details/why-use';
 import CTA from '@/src/components/shared/cta';
@@ -79,7 +80,7 @@ const Page = async ({ params }: { params: Promise<{ slug: string }> }) => {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(serviceJsonLd) }}
       />
       <section className="pt-[165px] pb-4">
         <div className="main-container space-y-6">

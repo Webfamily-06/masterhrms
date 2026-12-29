@@ -7,6 +7,7 @@ import crypto from "crypto";
 import { calculateAnnualTDS } from "../services/payroll-engine.service";
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
 import { HtmlSanitizerService } from "../services/security/html-sanitizer.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const FORM_SHARE_SETTING_GROUP = "form_share_tokens";
 
@@ -527,6 +528,7 @@ async function resolvePublicFormByShareToken(shareToken: string): Promise<{
   const tokenHash = sha256FormTokenHex(cleaned);
   const db = getPublicDb();
 
+  // @bounded-exception: internal-service-helper — Internal FN resolvePublicFormByShareToken (setting) requires complete scoped set for transactional/business integrity
   const rows = await db.setting.findMany({
     where: {
       scope: "TENANT",
@@ -775,6 +777,8 @@ formsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(forms);
@@ -793,6 +797,7 @@ formsRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res: Res
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (customForm) totals
     const forms = await prisma.customForm.findMany({
       where: { tenantId },
       include: {
@@ -1213,6 +1218,8 @@ formsRouter.get("/:id/submissions", requireAuth, async (req: AuthRequest, res: R
         responseValues: true,
       },
       orderBy: { submittedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(submissions);
@@ -1859,6 +1866,8 @@ formsRouter.get("/statutory/immutable-records", requireAuth, async (req: AuthReq
         category: "immutable_statutory_archive",
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(records);
@@ -1912,6 +1921,8 @@ formsRouter.get("/templates", requireAuth, async (req: AuthRequest, res: Respons
     const customTemplates = await prisma.genericFormTemplate.findMany({
       where: { tenantId, category: { not: "immutable_statutory_archive" } },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(customTemplates);

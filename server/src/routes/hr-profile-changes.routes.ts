@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { EmployeeChangeRequestService } from "../services/employee-change-request.service";
 import { rawPrisma, prisma } from "../prisma";
 
@@ -55,8 +56,7 @@ hrProfileChangesRouter.get("/", async (req: AuthRequest, res: Response) => {
   // Determine if caller has permission to view unmasked sensitive statutory/banking details
   const canViewSensitive = Boolean(
     req.user?.roles?.includes("super_admin") ||
-    req.user?.permissions?.includes("hrm.sensitive.view") ||
-    req.user?.permissions?.includes("hr:employee:sensitive:read")
+    matchesPermissionCode("hrm.employees.view_sensitive", req.user?.permissions || [])
   );
 
   try {
@@ -96,8 +96,7 @@ hrProfileChangesRouter.get("/:id", async (req: AuthRequest, res: Response) => {
 
   const canViewSensitive = Boolean(
     req.user?.roles?.includes("super_admin") ||
-    req.user?.permissions?.includes("hrm.sensitive.view") ||
-    req.user?.permissions?.includes("hr:employee:sensitive:read")
+    matchesPermissionCode("hrm.employees.view_sensitive", req.user?.permissions || [])
   );
 
   try {
@@ -145,8 +144,7 @@ hrProfileChangesRouter.post("/:id/action", async (req: AuthRequest, res: Respons
 
   const canViewSensitive = Boolean(
     req.user?.roles?.includes("super_admin") ||
-    req.user?.permissions?.includes("hrm.sensitive.view") ||
-    req.user?.permissions?.includes("hr:employee:sensitive:read")
+    matchesPermissionCode("hrm.employees.view_sensitive", req.user?.permissions || [])
   );
 
   try {

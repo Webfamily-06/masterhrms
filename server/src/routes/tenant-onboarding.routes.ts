@@ -2,7 +2,9 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/auth";
-import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail } from "../lib/otp";
+import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail, OTP_EXPIRY_MINUTES } from "../lib/otp";
+import { STRONG_PASSWORD_REGEX } from "../lib/password-policy";
+import { requireTurnstile } from "../middleware/turnstile.middleware";
 import { sendEmailVerificationEmail } from "../lib/email";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { issueHybridSessionToken } from "../lib/jwt";
@@ -11,6 +13,10 @@ import { createDeviceSession } from "../services/device-session.service";
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
 import { getWorkspaceUrl } from "../lib/workspace-host";
 import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
+import {
+  validateFinancialYearStartMonth,
+  validateIncorporationDate,
+} from "../lib/company-fiscal-validation";
 import {
   getInvitationTokenRecord,
   getTenantOnboardingState,
@@ -26,8 +32,6 @@ import {
 
 const db = rawPrisma || proxiedPrisma;
 export const tenantOnboardingRouter = Router();
-
-const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
 
 const ALLOWED_DATE_FORMATS = new Set([
   "YYYY-MM-DD",
@@ -267,7 +271,7 @@ tenantOnboardingRouter.get("/invitation/:token", async (req: Request, res: Respo
 // 2. PUBLIC — POST /api/onboarding/invitation/:token/send-otp
 // Sends a 6-digit email verification code via the existing secure OTP system
 // ---------------------------------------------------------------------------
-tenantOnboardingRouter.post("/invitation/:token/send-otp", async (req: Request, res: Response) => {
+tenantOnboardingRouter.post("/invitation/:token/send-otp", requireTurnstile("onboarding_send_otp"), async (req: Request, res: Response) => {
   try {
     const rawToken = String(req.params.token || "").trim();
     const { record } = await getInvitationTokenRecord(rawToken);
@@ -288,7 +292,7 @@ tenantOnboardingRouter.post("/invitation/:token/send-otp", async (req: Request, 
 
     const [tenant, otp] = await Promise.all([
       db.tenant.findUnique({ where: { id: record.tenantId }, select: { id: true, name: true, slug: true } }),
-      createOrReplaceOtp(record.userId),
+      createOrReplaceOtp(record.userId, "email_verify"),
     ]);
 
     const emailResult = await sendEmailVerificationEmail({
@@ -296,6 +300,7 @@ tenantOnboardingRouter.post("/invitation/:token/send-otp", async (req: Request, 
       userName: record.adminName,
       otpCode: otp.otp,
       verificationUrl: `${getWorkspaceUrl(tenant?.slug || "app")}/tenant/activate?token=${encodeURIComponent(rawToken)}`,
+      expiryMinutes: OTP_EXPIRY_MINUTES,
       tenantId: record.tenantId,
       scope: "PLATFORM",
     });
@@ -343,7 +348,7 @@ tenantOnboardingRouter.post("/invitation/:token/verify-email", async (req: Reque
       return res.status(410).json({ error: "Invitation link has expired.", code: "INVITATION_EXPIRED" });
     }
 
-    const verification = await verifyOtpCode(record.userId, parsed.data.code);
+    const verification = await verifyOtpCode(record.userId, parsed.data.code, "email_verify");
     if (!verification.valid) {
       return res.status(400).json({
         error: verification.error || "Invalid or expired verification code.",
@@ -448,6 +453,7 @@ tenantOnboardingRouter.post("/setup-password", async (req: Request, res: Respons
     await saveTenantOnboardingState(record.tenantId, state, record.userId);
 
     // Issue authenticated session scoped to this tenant admin (onboarding guard still prevents dashboard bypass!)
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /setup-password (userRole) requires complete scoped set for transactional/business integrity
     const userRoles = await db.userRole.findMany({
       where: { userId: record.userId, tenantId: record.tenantId },
       select: { role: true },
@@ -530,6 +536,7 @@ tenantOnboardingRouter.get("/state", requireAuth, async (req: AuthRequest, res: 
         ?.findFirst?.({ where: { tenantId, isPrimary: true }, select: { gstin: true } })
         .catch(() => null) ?? Promise.resolve(null),
       db.cmsPage.findUnique({ where: { slug: `tenant-${tenantId}-settings` }, select: { content: true } }).catch(() => null),
+      // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET /state integrity
       db.setting
         ?.findMany?.({
           where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings" },
@@ -816,6 +823,8 @@ const CompanyProfileOnboardingSchema = z.object({
   gstin: z.string().trim().max(20).optional().or(z.literal("")),
   pan: z.string().trim().max(20).optional().or(z.literal("")),
   cin: z.string().trim().max(30).optional().or(z.literal("")),
+  incorporationDate: z.string().trim().max(20).optional().nullable().or(z.literal("")),
+  financialYearStartMonth: z.union([z.number(), z.string()]).optional().nullable(),
   currency: z.string().trim().min(3).max(10).optional(),
   currencySymbol: z.string().trim().max(8).optional(),
   currencyName: z.string().trim().max(80).optional(),
@@ -847,6 +856,17 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
     }
 
     const data = parsed.data;
+    // FIX-081: Validate incorporationDate (YYYY-MM-DD, non-future) and financialYearStartMonth (1..12)
+    const incCheck = validateIncorporationDate(data.incorporationDate);
+    if (!incCheck.valid) {
+      return res.status(400).json({ error: incCheck.error, code: "INVALID_INCORPORATION_DATE" });
+    }
+    const fyCheck = validateFinancialYearStartMonth(data.financialYearStartMonth);
+    if (!fyCheck.valid) {
+      return res.status(400).json({ error: fyCheck.error, code: "INVALID_FINANCIAL_YEAR" });
+    }
+    const resolvedIncorporationDate = incCheck.value || "";
+    const resolvedFinancialYearStartMonth = fyCheck.value;
     const logoHorizontalLight = data.logoHorizontalLight ?? data.logoLight ?? data.logoUrl ?? "";
     const logoHorizontalDark = data.logoHorizontalDark ?? data.logoDark ?? "";
     const logoVerticalLight = data.logoVerticalLight ?? "";
@@ -897,36 +917,44 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
       },
     });
 
-    // 2. Upsert authoritative CompanyProfile
-    await CompanyProfileService.upsertProfile(
-      tenantId,
-      {
-        legalName: data.legalName || data.companyName,
-        tradeName: data.companyName,
-        businessType: (data.companyType as any) || "pvt_ltd",
-        email: data.email,
-        phone: data.phone,
-        website: data.website || null,
-        pan: data.pan ? data.pan.toUpperCase() : null,
-        cin: data.cin ? data.cin.toUpperCase() : null,
-        registeredAddress: combinedAddress,
-        registeredAddressLine1: data.addressLine1,
-        registeredAddressLine2: data.addressLine2 || null,
-        registeredCity: data.city,
-        registeredState: data.state,
-        registeredPostalCode: data.pincode,
-        registeredCountry: data.country,
-        billingAddress: combinedAddress,
-        billingCity: data.city,
-        billingState: data.state,
-        billingPostalCode: data.pincode,
-        billingCountry: data.country,
-        sameAsRegistered: true,
-      },
-      { userId, ipAddress: req.ip, userAgent: req.get("user-agent") }
-    ).catch((err: any) => {
-      console.warn("[TenantOnboarding] CompanyProfile upsert warning:", err?.message);
-    });
+    // 2. Upsert authoritative CompanyProfile (FIX-024: fail visibly on validation error instead of silently swallowing)
+    try {
+      await CompanyProfileService.upsertProfile(
+        tenantId,
+        {
+          legalName: data.legalName || data.companyName,
+          tradeName: data.companyName,
+          businessType: (data.companyType as any) || "pvt_ltd",
+          email: data.email,
+          phone: data.phone,
+          website: data.website || null,
+          pan: data.pan ? data.pan.toUpperCase() : null,
+          cin: data.cin ? data.cin.toUpperCase() : null,
+          registeredAddress: combinedAddress,
+          registeredAddressLine1: data.addressLine1,
+          registeredAddressLine2: data.addressLine2 || null,
+          registeredCity: data.city,
+          registeredState: data.state,
+          registeredPostalCode: data.pincode,
+          registeredCountry: data.country,
+          billingAddress: combinedAddress,
+          billingCity: data.city,
+          billingState: data.state,
+          billingPostalCode: data.pincode,
+          billingCountry: data.country,
+          sameAsRegistered: true,
+        },
+        { userId, ipAddress: req.ip, userAgent: req.get("user-agent") }
+      );
+    } catch (err: any) {
+      if (err?.name === "ZodError" && Array.isArray(err.errors)) {
+        return res.status(400).json({
+          error: err.errors[0]?.message || "Invalid company profile details.",
+          code: "INVALID_COMPANY_PROFILE",
+        });
+      }
+      throw err;
+    }
 
     // 3. Upsert primary GSTIN if provided
     const cleanGstin = (data.gstin || "").trim().toUpperCase();
@@ -1040,6 +1068,8 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
           taxNumberEnabled: Boolean(cleanGstin),
           taxType: "GST",
           taxNumber: cleanGstin,
+          incorporationDate: resolvedIncorporationDate || null,
+          financialYearStartMonth: resolvedFinancialYearStartMonth,
         },
         userId
       ),
@@ -1105,6 +1135,8 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
       defaultLanguage: resolvedLanguage,
       workingDays: resolvedWorkingDays,
       gstin: cleanGstin || undefined,
+      incorporationDate: resolvedIncorporationDate || undefined,
+      financialYearStartMonth: resolvedFinancialYearStartMonth,
     };
     state.steps.companyProfileCompletedAt = nowIso;
     if (!isStepAtLeast(state.status, "COMPANY_PROFILE")) {

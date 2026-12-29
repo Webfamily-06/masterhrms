@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute, Link, useNavigate  } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -709,8 +710,7 @@ function PurchasesPageContent() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Order Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={poDate}
                   onChange={(e) => setPoDate(e.target.value)}
                   className="h-9 text-xs"

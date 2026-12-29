@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -904,8 +905,7 @@ export default function HrPerformanceGoalsPage() {
                 <Label>
                   Start Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.startDate}
                   onChange={(e) => setFormData((p) => ({ ...p, startDate: e.target.value }))}
                   required
@@ -915,8 +915,7 @@ export default function HrPerformanceGoalsPage() {
                 <Label>
                   End Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.endDate}
                   onChange={(e) => setFormData((p) => ({ ...p, endDate: e.target.value }))}
                   required
@@ -1024,7 +1023,7 @@ export default function HrPerformanceGoalsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteGoal)} onOpenChange={(o) => !o && setDeleteGoal(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Employee Goal</DialogTitle>
           </DialogHeader>

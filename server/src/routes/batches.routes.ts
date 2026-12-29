@@ -14,6 +14,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { resolveStoreScope, applyWarehouseScopeToWhere, StoreScopedRequest } from "../middleware/store-scope.middleware";
 import { canViewInventoryCosts, redactBatchCostFields, safeRetailQuery } from "../lib/retail-schema-guard";
 import { SettingsService } from "../services/settings/settings.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const batchesRouter = Router();
 
@@ -36,6 +37,7 @@ export async function deductFromFefoBatches(params: {
 
   const batches = await safeRetailQuery(
     () =>
+      // @bounded-exception: internal-service-helper — Internal FN deductFromFefoBatches (productBatch) requires complete scoped set for transactional/business integrity
       tx.productBatch.findMany({
         where: {
           tenantId,
@@ -107,7 +109,7 @@ batchesRouter.get("/counts", requirePermission("inventory.batches.view"), async 
     if (scopeCheck.forbidden) return res.status(403).json({ error: "Forbidden warehouse scope" });
 
     const [batches, soonDays] = await Promise.all([
-      safeRetailQuery(() => (prisma as any).productBatch.findMany({ where }), [] as any[]),
+      safeRetailQuery(() => (prisma as any).productBatch.findMany({ where , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) }), [] as any[]),
       getExpiringSoonDays(tenantId),
     ]);
 
@@ -169,6 +171,8 @@ batchesRouter.get("/", requirePermission("inventory.batches.view"), async (req: 
               store: { select: { id: true, name: true, code: true } },
             },
             orderBy: [{ expiresAt: "asc" }, { createdAt: "desc" }],
+            take: resolveSafeTake(req),
+            skip: resolveSafeSkip(req, resolveSafeTake(req)),
           }),
         [] as any[]
       ),

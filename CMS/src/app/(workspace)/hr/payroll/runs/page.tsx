@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -1219,8 +1220,7 @@ export default function HrPayrollRunsPage() {
               <Label>
                 Pay Period Start <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.payPeriodStart}
                 onChange={(e) => setForm({ ...form, payPeriodStart: e.target.value })}
                 required
@@ -1231,8 +1231,7 @@ export default function HrPayrollRunsPage() {
               <Label>
                 Pay Period End <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.payPeriodEnd}
                 onChange={(e) => setForm({ ...form, payPeriodEnd: e.target.value })}
                 required
@@ -1243,8 +1242,7 @@ export default function HrPayrollRunsPage() {
               <Label>
                 Pay Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.payDate}
                 onChange={(e) => setForm({ ...form, payDate: e.target.value })}
                 required
@@ -1280,7 +1278,7 @@ export default function HrPayrollRunsPage() {
 
       {/* Delete Confirmation Modal (Preserved) */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Payroll Run</DialogTitle>
             <DialogDescription>

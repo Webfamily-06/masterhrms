@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Router, Response } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
@@ -6,7 +7,7 @@ import { StatutoryFormRegistryService } from "../services/statutory/statutory-fo
 import { StatutoryExcelExporterService } from "../services/statutory/exporters/statutory-excel-exporter.service";
 import { StatutoryPdfExporterService } from "../services/statutory/exporters/statutory-pdf-exporter.service";
 
-const db = rawPrisma || prisma;
+const db = prisma;
 
 export const statutoryRegistersRouter = Router();
 
@@ -349,7 +350,8 @@ statutoryRegistersRouter.post(
             columnCount: generated.metadata.columnCount,
             governingRule: generated.metadata.governingRule,
             version: "v1.0-TN",
-            hash: `SHA256-${Buffer.from(JSON.stringify(generated.model)).length}`,
+            // FIX-020: Compute genuine SHA-256 integrity digest instead of byte-length stub
+            hash: `sha256:${crypto.createHash("sha256").update(JSON.stringify(generated.model)).digest("hex")}`,
           };
 
           await db.payrollRun.update({

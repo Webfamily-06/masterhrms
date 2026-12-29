@@ -2206,7 +2206,7 @@ function WorkflowsPage() {
           open={Boolean(deleteDagTarget)}
           onOpenChange={(o) => !o && setDeleteDagTarget(null)}
         >
-          <DialogContent className="sm:max-w-md overscroll-contain">
+          <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
             <DialogHeader>
               <DialogTitle>Delete Workflow DAG</DialogTitle>
               <DialogDescription>

@@ -32,6 +32,8 @@ import {
   getStatutoryLabels,
 } from "@/components/payroll-ui";
 import { toast } from "sonner";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
+import { IndianLocaleSwitcher } from "@/components/layout/IndianLocaleSwitcher";
 
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const FULL_MONTHS = [
@@ -121,6 +123,7 @@ export default function MeEmployeePayslipsPage() {
   const [askOpen, setAskOpen] = useState(false);
   const [askText, setAskText] = useState("");
   const [downloadingFormat, setDownloadingFormat] = useState<"pdf" | "xlsx" | null>(null);
+  const { t: tLocale } = useIndianLocale();
   const trackedOpensRef = useRef<Set<string>>(new Set());
 
   const { data: payslips = [], isLoading } = useQuery<any[]>({
@@ -392,10 +395,11 @@ export default function MeEmployeePayslipsPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
       <PageHeader
-        title="My Payslips & Tax Center"
+        title={tLocale("payslip.title", "My Payslips & Tax Center")}
         description="Inspect itemized earnings, employer contributions, YTD totals, delivery security audit, or ask AI about your payslip."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <IndianLocaleSwitcher />
             <div className="inline-flex rounded-lg border border-border/80 bg-muted/40 p-0.5">
               <button
                 type="button"

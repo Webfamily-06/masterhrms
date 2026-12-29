@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -391,8 +392,7 @@ export default function MeReimbursementsLoansPage() {
               </div>
               <div className="space-y-1">
                 <label className="text-sm font-medium">Expense Date</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={claimForm.expenseDate}
                   onChange={(e) => setClaimForm({ ...claimForm, expenseDate: e.target.value })}
                 />

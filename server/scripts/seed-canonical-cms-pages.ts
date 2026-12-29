@@ -1,4 +1,5 @@
 import { prisma } from "../src/prisma";
+import { assertDatabaseOperationAllowed, emitDatabaseSafetyAuditLog } from "../src/lib/db-safety-guard";
 
 const canonicalPages = [
   {
@@ -164,6 +165,12 @@ const canonicalPages = [
 ];
 
 async function seed() {
+  const decision = assertDatabaseOperationAllowed({
+    operation: "seed_reference_data",
+    scriptName: "server/scripts/seed-canonical-cms-pages.ts",
+    cliArgs: process.argv.slice(2),
+  });
+  emitDatabaseSafetyAuditLog(decision);
   console.log("Seeding canonical CMS pages...");
   for (const page of canonicalPages) {
     const existing = await prisma.cmsPage.findUnique({ where: { slug: page.slug } });

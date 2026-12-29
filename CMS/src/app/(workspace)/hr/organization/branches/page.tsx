@@ -58,6 +58,9 @@ interface BranchRecord {
   address?: string;
   phone?: string;
   email?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  geofenceRadius?: number | string | null;
   status: "active" | "inactive";
   createdAt?: string;
   allowedActions?: string[];
@@ -69,6 +72,9 @@ const initialBranch: BranchRecord = {
   address: "",
   phone: "",
   email: "",
+  latitude: "",
+  longitude: "",
+  geofenceRadius: 500,
   status: "active",
 };
 
@@ -186,10 +192,50 @@ export default function BranchesPage() {
       address: branch.address || "",
       phone: branch.phone || "",
       email: branch.email || "",
+      latitude: branch.latitude !== null && branch.latitude !== undefined ? String(branch.latitude) : "",
+      longitude: branch.longitude !== null && branch.longitude !== undefined ? String(branch.longitude) : "",
+      geofenceRadius:
+        branch.geofenceRadius !== null && branch.geofenceRadius !== undefined ? branch.geofenceRadius : 500,
       status: branch.status || "active",
     });
     setErrors({});
     setIsDialogOpen(true);
+  };
+
+  // FIX-089: Client-side geofence validation before invoking useMasterForm submit
+  const handleBranchFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const latStr = String(values.latitude ?? "").trim();
+    const lngStr = String(values.longitude ?? "").trim();
+    const radStr = String(values.geofenceRadius ?? "").trim();
+    const validationErrors: Record<string, string> = {};
+
+    if ((latStr && !lngStr) || (!latStr && lngStr)) {
+      validationErrors._form = "Both latitude and longitude must be provided together (or leave both blank).";
+    } else if (latStr && lngStr) {
+      const lat = Number(latStr);
+      const lng = Number(lngStr);
+      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+        validationErrors.latitude = "Latitude must be between -90 and 90.";
+      }
+      if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+        validationErrors.longitude = "Longitude must be between -180 and 180.";
+      }
+    }
+
+    if (radStr) {
+      const rad = Number(radStr);
+      if (!Number.isInteger(rad) || rad < 50 || rad > 50000) {
+        validationErrors.geofenceRadius = "Geofence radius must be a whole number between 50 and 50,000 meters.";
+      }
+    }
+
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      return;
+    }
+
+    await handleSubmit(e);
   };
 
   const handleSort = (column: string) => {
@@ -492,6 +538,20 @@ export default function BranchesPage() {
                 <span className="text-muted-foreground">Address</span>
                 <p className="font-medium text-foreground mt-0.5">{viewTarget.address || "—"}</p>
               </div>
+              <div>
+                <span className="text-muted-foreground">Coordinates (Lat, Lng)</span>
+                <p className="font-medium font-mono text-foreground mt-0.5">
+                  {viewTarget.latitude != null && viewTarget.longitude != null
+                    ? `${viewTarget.latitude}, ${viewTarget.longitude}`
+                    : "Not configured"}
+                </p>
+              </div>
+              <div>
+                <span className="text-muted-foreground">Geofence Radius</span>
+                <p className="font-medium text-foreground mt-0.5">
+                  {viewTarget.geofenceRadius != null ? `${viewTarget.geofenceRadius} m` : "500 m (default)"}
+                </p>
+              </div>
             </div>
           )}
           <DialogFooter className="pt-2">
@@ -511,7 +571,7 @@ export default function BranchesPage() {
               {isEdit ? "Update branch details and contact information." : "Create a new company branch location."}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
+          <form onSubmit={handleBranchFormSubmit} className="space-y-4 pt-2">
             {error && (
               <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600">
                 {error}
@@ -562,6 +622,69 @@ export default function BranchesPage() {
                   placeholder="Street, City, State"
                 />
               </div>
+
+              {/* FIX-089: Branch Geofence Coordinates & Radius (informational unless attendance policy enables enforcement) */}
+              <div className="sm:col-span-2 pt-3 border-t border-border/70 space-y-3">
+                <div>
+                  <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
+                    Geofence Location (Optional)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Saved for branch location mapping. Strict clock-in blocking remains controlled by your Attendance Policy.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="branch-latitude" className="text-xs font-semibold">
+                      Latitude
+                    </Label>
+                    <Input
+                      id="branch-latitude"
+                      type="number"
+                      step="any"
+                      min={-90}
+                      max={90}
+                      value={values.latitude ?? ""}
+                      onChange={(e) => handleChange("latitude", e.target.value)}
+                      placeholder="e.g. 13.0827"
+                      className="min-h-11 text-base"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="branch-longitude" className="text-xs font-semibold">
+                      Longitude
+                    </Label>
+                    <Input
+                      id="branch-longitude"
+                      type="number"
+                      step="any"
+                      min={-180}
+                      max={180}
+                      value={values.longitude ?? ""}
+                      onChange={(e) => handleChange("longitude", e.target.value)}
+                      placeholder="e.g. 80.2707"
+                      className="min-h-11 text-base"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="branch-geofence-radius" className="text-xs font-semibold">
+                      Radius (meters)
+                    </Label>
+                    <Input
+                      id="branch-geofence-radius"
+                      type="number"
+                      step={1}
+                      min={50}
+                      max={50000}
+                      value={values.geofenceRadius ?? 500}
+                      onChange={(e) => handleChange("geofenceRadius", e.target.value)}
+                      placeholder="500"
+                      className="min-h-11 text-base"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
             <DialogFooter className="pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setIsDialogOpen(false)}>
@@ -583,7 +706,7 @@ export default function BranchesPage() {
 
       {/* ── Toggle Status Dialog ── */}
       <Dialog open={Boolean(statusConfirmTarget)} onOpenChange={(o) => !o && setStatusConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>
               {statusConfirmTarget?.targetStatus === "inactive" ? "Deactivate Branch" : "Activate Branch"}
@@ -617,7 +740,7 @@ export default function BranchesPage() {
 
       {/* ── Delete Branch Dialog ── */}
       <Dialog open={Boolean(deleteConfirmTarget)} onOpenChange={(o) => !o && setDeleteConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Branch</DialogTitle>
             <DialogDescription>

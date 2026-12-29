@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import Decimal from "decimal.js";
+import { calculateSurchargeWithMarginalRelief, isTaxDeclarationVerified } from "../lib/india-tax-surcharge";
 
 export interface TaxCalculationInput {
   annualGrossSalary: number;
@@ -29,6 +30,9 @@ export interface TaxBreakdownResult {
   taxBeforeRebate: number;
   rebate87A: number;
   taxAfterRebate: number;
+  surcharge?: number;
+  surchargeRate?: number;
+  marginalRelief?: number;
   cess: number; // 4% Health & Education Cess
   totalAnnualTax: number;
   monthlyTds: number;
@@ -313,8 +317,39 @@ export class TdsCalculatorService {
     }
 
     const taxAfterRebate = Math.max(0, tax - rebate);
-    const cess = Math.round(taxAfterRebate * 0.04 * 100) / 100;
-    const totalTax = Math.round((taxAfterRebate + cess) * 100) / 100;
+    const computeNewTaxAt = (inc: number): number => {
+      if (Array.isArray(customSlabs) && customSlabs.length > 0) {
+        let r = Math.max(0, inc);
+        let t = 0;
+        for (const slab of customSlabs) {
+          if (r <= 0) break;
+          const span = slab.max !== null && slab.max !== undefined ? slab.max - slab.min : Infinity;
+          const slice = Math.min(r, span);
+          if (slice > 0 && slab.rate > 0) t += slice * slab.rate;
+          r = Math.max(0, r - slice);
+        }
+        return t;
+      }
+      if (isFY2024) {
+        if (inc > 1500000) return (inc - 1500000) * 0.30 + 150000;
+        if (inc > 1200000) return (inc - 1200000) * 0.20 + 90000;
+        if (inc > 900000) return (inc - 900000) * 0.15 + 45000;
+        if (inc > 600000) return (inc - 600000) * 0.10 + 15000;
+        if (inc > 300000) return (inc - 300000) * 0.05;
+        return 0;
+      }
+      if (inc > 2400000) return (inc - 2400000) * 0.30 + 300000;
+      if (inc > 2000000) return (inc - 2000000) * 0.25 + 200000;
+      if (inc > 1600000) return (inc - 1600000) * 0.20 + 120000;
+      if (inc > 1200000) return (inc - 1200000) * 0.15 + 60000;
+      if (inc > 800000) return (inc - 800000) * 0.10 + 20000;
+      if (inc > 400000) return (inc - 400000) * 0.05;
+      return 0;
+    };
+    // FIX-018: Surcharge (10%/15%/25% capped) + marginal relief before 4% cess
+    const surchargeRes = calculateSurchargeWithMarginalRelief(netTaxableIncome, taxAfterRebate, "new", computeNewTaxAt);
+    const cess = Math.round(surchargeRes.taxPlusSurcharge * 0.04 * 100) / 100;
+    const totalTax = Math.round((surchargeRes.taxPlusSurcharge + cess) * 100) / 100;
 
     return {
       regime: "new",
@@ -328,6 +363,9 @@ export class TdsCalculatorService {
       taxBeforeRebate: Math.round(tax),
       rebate87A: Math.round(rebate),
       taxAfterRebate: Math.round(taxAfterRebate),
+      surcharge: Math.round(surchargeRes.surcharge),
+      surchargeRate: surchargeRes.surchargeRate,
+      marginalRelief: Math.round(surchargeRes.marginalRelief),
       cess,
       totalAnnualTax: Math.round(totalTax),
       monthlyTds: Math.round(totalTax / 12),
@@ -412,8 +450,16 @@ export class TdsCalculatorService {
       rebate = Math.min(tax, 12500);
     }
     const taxAfterRebate = Math.max(0, tax - rebate);
-    const cess = Math.round(taxAfterRebate * 0.04);
-    const totalTax = taxAfterRebate + cess;
+    const computeOldTaxAt = (inc: number): number => {
+      if (inc > 1000000) return (inc - 1000000) * 0.30 + 112500;
+      if (inc > 500000) return (inc - 500000) * 0.20 + 12500;
+      if (inc > 250000) return (inc - 250000) * 0.05;
+      return 0;
+    };
+    // FIX-018: Surcharge (10%/15%/25%/37%) + marginal relief before 4% cess
+    const surchargeRes = calculateSurchargeWithMarginalRelief(netTaxableIncome, taxAfterRebate, "old", computeOldTaxAt);
+    const cess = Math.round(surchargeRes.taxPlusSurcharge * 0.04);
+    const totalTax = surchargeRes.taxPlusSurcharge + cess;
 
     return {
       regime: "old",
@@ -427,6 +473,9 @@ export class TdsCalculatorService {
       taxBeforeRebate: Math.round(tax),
       rebate87A: Math.round(rebate),
       taxAfterRebate: Math.round(taxAfterRebate),
+      surcharge: Math.round(surchargeRes.surcharge),
+      surchargeRate: surchargeRes.surchargeRate,
+      marginalRelief: Math.round(surchargeRes.marginalRelief),
       cess,
       totalAnnualTax: Math.round(totalTax),
       monthlyTds: Math.round(totalTax / 12),
@@ -505,17 +554,19 @@ export class TdsCalculatorService {
     // PO-DEC-05: Default to New Regime if not elected
     const regime = declaration ? (declaration.taxRegime === "old" ? "old" : "new") : "new";
 
+    // FIX-018: Restrict Chapter VI-A & HRA deductions strictly to verified/approved declarations
+    const declarationVerified = isTaxDeclarationVerified(declaration);
     const calcInput: TaxCalculationInput = {
       annualGrossSalary: annualGross,
       basicSalaryAnnual: basicAnnual,
       hraReceivedAnnual: hraAnnual,
       regime,
-      houseRentPaidAnnual: declaration ? Number(declaration.houseRentPaid) : 0,
-      landlordPan: declaration?.landlordPan,
-      section80C: declaration ? Number(declaration.section80C) : 0,
-      section80D: declaration ? Number(declaration.section80D) : 0,
-      section80G: declaration ? Number(declaration.section80G) : 0,
-      homeLoanInterest: declaration ? Number(declaration.homeLoanInterest) : 0,
+      houseRentPaidAnnual: declarationVerified && declaration ? Number(declaration.houseRentPaid) : 0,
+      landlordPan: declarationVerified ? declaration?.landlordPan : undefined,
+      section80C: declarationVerified && declaration ? Number(declaration.section80C) : 0,
+      section80D: declarationVerified && declaration ? Number(declaration.section80D) : 0,
+      section80G: declarationVerified && declaration ? Number(declaration.section80G) : 0,
+      homeLoanInterest: declarationVerified && declaration ? Number(declaration.homeLoanInterest) : 0,
       otherIncome: declaration ? Number(declaration.otherIncome) : 0,
     };
 

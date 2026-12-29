@@ -23,8 +23,9 @@ import {
 import { VideoConferenceOrchestrator } from "../services/video-conferencing/conferencing-orchestrator.service";
 import { ConferencingRbacService } from "../services/video-conferencing/conferencing-rbac.service";
 import { VideoConferenceError } from "../services/video-conferencing/types";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
-const db = (rawPrisma || proxiedPrisma) as any;
+const db = proxiedPrisma as any;
 
 export const projectsWorkspaceRouter = Router();
 
@@ -448,6 +449,7 @@ async function createNotification(
     } else if (typeof targetUserIds === "string" && targetUserIds && allowedUserIds.has(targetUserIds)) {
       recipients = [targetUserIds];
     } else {
+      // @bounded-exception: internal-service-helper — Internal FN createNotification (projectMember) requires complete scoped set for transactional/business integrity
       const members = await db.projectMember.findMany({
         where: { tenantId, projectId, accessLevel: { not: "no_access" } },
         select: { userId: true },
@@ -460,6 +462,7 @@ async function createNotification(
     const uniqueRecipients = Array.from(new Set(recipients));
     const prefRows =
       uniqueRecipients.length > 0 && db.projectNotificationPreference?.findMany
+        // @bounded-exception: internal-service-helper — Internal FN createNotification (projectNotificationPreference) requires complete scoped set for transactional/business integrity
         ? await db.projectNotificationPreference
             .findMany({
               where: { tenantId, userId: { in: uniqueRecipients } },
@@ -655,6 +658,8 @@ projectsWorkspaceRouter.get(
           members: true,
         },
         orderBy: [{ updatedAt: "desc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       const visible = allRaw.filter((p: any) => {
@@ -1012,8 +1017,11 @@ projectsWorkspaceRouter.delete(
       const tenantId = req.user!.tenantId!;
       const { id } = req.params;
       const [childTasks, childMilestones, childSprints] = await Promise.all([
+        // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id/permanent (projectTask) requires complete scoped set for transactional/business integrity
         db.projectTask.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+        // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id/permanent (projectMilestone) requires complete scoped set for transactional/business integrity
         db.projectMilestone.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+        // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id/permanent (projectSprint) requires complete scoped set for transactional/business integrity
         db.projectSprint?.findMany?.({ where: { tenantId, projectId: id }, select: { id: true } }) || [],
       ]);
 
@@ -1075,6 +1083,8 @@ projectsWorkspaceRouter.get(
       const rows = await db.projectTask.findMany({
         where,
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       let tasks = rows.map(formatTask);
@@ -1485,6 +1495,7 @@ projectsWorkspaceRouter.delete(
       if (result.count === 0) return res.status(404).json({ error: "Task not found" });
 
       // Remove dangling blocker references from sibling tasks in the same project
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id/tasks/:taskId (projectTask) requires complete scoped set for transactional/business integrity
       const remaining = await db.projectTask.findMany({
         where: { tenantId, projectId },
         select: { id: true, blockedByTaskIds: true },
@@ -1776,6 +1787,7 @@ projectsWorkspaceRouter.get(
         db.projectMember.findMany({
           where: { tenantId, projectId },
           orderBy: { createdAt: "asc" },
+          take: resolveSafeTake(req),
         }),
         getOrganizationUsers(tenantId),
       ]);
@@ -1783,6 +1795,7 @@ projectsWorkspaceRouter.get(
       const superUsers = await db.user.findMany({
         where: { roles: { some: { role: "super_admin" } } },
         select: { email: true, id: true },
+        take: resolveSafeTake(req),
       });
       const superEmails = new Set(superUsers.map((u: any) => String(u.email || "").toLowerCase()));
       const safeRows = rows
@@ -2001,6 +2014,8 @@ projectsWorkspaceRouter.get(
       const records = await db.projectFileRecord.findMany({
         where: { tenantId, projectId },
         orderBy: { updatedAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       return res.json({ files: records });
     } catch (err: any) {
@@ -2186,6 +2201,8 @@ projectsWorkspaceRouter.get(
       const { id: projectId } = req.params;
       const saved = await db.projectIntegrationConnection.findMany({
         where: { tenantId, projectId },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       const integrations = await ProjectConnectorsService.listMaskedConnectorConfigs(
         tenantId,
@@ -2288,6 +2305,7 @@ projectsWorkspaceRouter.post(
         });
       }
 
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/integrations/:providerKey/sync (projectTask) requires complete scoped set for transactional/business integrity
       const existingTasks = await db.projectTask.findMany({
         where: { tenantId, projectId },
         select: { id: true, taskKey: true, customFields: true, activities: true },

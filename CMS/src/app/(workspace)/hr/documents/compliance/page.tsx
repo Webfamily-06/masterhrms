@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -541,9 +542,8 @@ export default function HrDocumentCompliancePage() {
 
             <div>
               <Label htmlFor="renew-expiryDate">New Expiry Date *</Label>
-              <Input
+              <DatePickerInput
                 id="renew-expiryDate"
-                type="date"
                 value={renewalForm.expiryDate}
                 onChange={(e) => setRenewalForm({ ...renewalForm, expiryDate: e.target.value })}
               />
@@ -589,7 +589,7 @@ export default function HrDocumentCompliancePage() {
         open={!!selectedDocForReject}
         onOpenChange={(open) => !open && setSelectedDocForReject(null)}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-rose-600 flex items-center gap-2">
               <FileX className="h-5 w-5" />

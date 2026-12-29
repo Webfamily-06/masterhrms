@@ -4,7 +4,7 @@ import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth"
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
 import { CalendarSyncService } from "../services/ecosystem/calendar-sync.service";
 import { EcosystemDispatchService } from "../services/ecosystem/ecosystem-dispatch.service";
@@ -134,6 +134,8 @@ projectsRouter.get("/", requireAuth, requirePermission("project.projects.view"),
         _count: { select: { tasks: true, milestones: true, members: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const visibleDbProjects = callerIsAdmin
@@ -557,8 +559,11 @@ projectsRouter.delete("/:id", requireAuth, requirePermission("project.projects.d
     }
 
     const [childTasks, childMilestones, childSprints] = await Promise.all([
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id (projectTask) requires complete scoped set for transactional/business integrity
       prisma.projectTask.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id (projectMilestone) requires complete scoped set for transactional/business integrity
       prisma.projectMilestone.findMany({ where: { tenantId, projectId: id }, select: { id: true } }),
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /:id (projectSprint) requires complete scoped set for transactional/business integrity
       (prisma as any).projectSprint?.findMany?.({ where: { tenantId, projectId: id }, select: { id: true } }) || [],
     ]);
 
@@ -613,6 +618,8 @@ projectsRouter.get("/tasks", requireAuth, async (req: AuthRequest, res: Response
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(
@@ -1256,6 +1263,8 @@ projectsRouter.get("/:id/tasks", requireAuth, async (req: AuthRequest, res: Resp
     const tasks = await prisma.projectTask.findMany({
       where: { projectId: project.id, tenantId },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -1464,6 +1473,7 @@ projectsRouter.post("/:id/generate-invoice", requireAuth, requirePermission("pro
     if (!(await ensureProjectAccess(req, res, tenantId, project))) return;
 
     // Aggregate real approved/locked unbilled billable timesheets
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /:id/generate-invoice (timesheet) requires complete scoped set for transactional/business integrity
     const unbilledTimesheets = await prisma.timesheet.findMany({
       where: {
         tenantId,
@@ -1681,6 +1691,8 @@ projectsRouter.get("/:id/milestones", requireAuth, async (req: AuthRequest, res:
     const milestones = await prisma.projectMilestone.findMany({
       where: { projectId: id, tenantId },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(
@@ -1816,6 +1828,7 @@ projectsRouter.patch("/:id/milestones/:mid", requireAuth, requirePermission("pro
     }
 
     if (status === "completed" && existing.status !== "completed") {
+      // @bounded-exception: mutation-batch-or-cascade — Internal PATCH /:id/milestones/:mid (projectMember) requires complete scoped set for transactional/business integrity
       const members = await prisma.projectMember.findMany({
         where: { tenantId, projectId: id, accessLevel: { not: "no_access" } },
         select: { userId: true },
@@ -1838,6 +1851,7 @@ projectsRouter.patch("/:id/milestones/:mid", requireAuth, requirePermission("pro
     }
 
     // Update project progress percentage based on completed milestones
+    // @bounded-exception: mutation-batch-or-cascade — Internal PATCH /:id/milestones/:mid (projectMilestone) requires complete scoped set for transactional/business integrity
     const allMilestones = await prisma.projectMilestone.findMany({
       where: { projectId: id, tenantId },
     });

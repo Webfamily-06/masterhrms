@@ -99,7 +99,14 @@ export default function HelpDeskDashboardPage() {
   const openCount = tickets.filter((t) => t.status === "Open").length;
   const inProgressCount = tickets.filter((t) => t.status === "In Progress").length;
   const resolvedCount = tickets.filter((t) => t.status === "Resolved" || t.status === "Closed").length;
-  const slaCompliance = 96.4;
+  // FIX-045: Compute SLA compliance from actual ticket data instead of hardcoded 96.4%
+  const resolvedTickets = tickets.filter((t) => t.status === "Resolved" || t.status === "Closed");
+  const slaBreachedCount = tickets.filter((t: any) => Boolean(t.slaBreached)).length;
+  const slaCompliance =
+    totalTickets > 0
+      ? Number((((totalTickets - slaBreachedCount) / totalTickets) * 100).toFixed(1))
+      : null;
+  void resolvedTickets;
 
   const handleExport = (format: "pdf" | "excel") => {
     try {
@@ -283,7 +290,9 @@ export default function HelpDeskDashboardPage() {
         <div className="bg-white dark:bg-slate-900 border border-border-color rounded-md p-4 flex items-center justify-between">
           <div>
             <p className="text-xs text-default mb-1">SLA Compliance</p>
-            <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">{slaCompliance}%</h3>
+            <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-0">
+              {slaCompliance !== null ? `${slaCompliance}%` : "—"}
+            </h3>
             <span className="text-[11px] text-emerald-600 font-medium inline-flex items-center mt-1">
               {resolvedCount} Resolved within SLA
             </span>
@@ -559,7 +568,7 @@ export default function HelpDeskDashboardPage() {
 
       {/* ── Delete Modal ── */}
       <Dialog open={deleteModalOpen} onOpenChange={setDeleteModalOpen}>
-        <DialogContent className="max-w-sm p-4 text-center bg-white dark:bg-slate-900 border border-border-color">
+        <DialogContent variant="modal" className="max-w-sm p-4 text-center bg-white dark:bg-slate-900 border border-border-color">
           <div className="size-12 rounded-full bg-danger-transparent text-danger mx-auto flex items-center justify-center mb-3">
             <i className="ph-duotone ph-trash text-2xl"></i>
           </div>

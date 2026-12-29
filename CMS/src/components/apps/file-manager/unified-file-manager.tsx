@@ -3380,7 +3380,7 @@ export function UnifiedFileManager({
           if (!open) setDeleteTargets([]);
         }}
       >
-        <DialogContent style={{ fontFamily: SYSTEM_FONT_STACK }} className="sm:max-w-md font-sans">
+        <DialogContent variant="modal" style={{ fontFamily: SYSTEM_FONT_STACK }} className="sm:max-w-md font-sans">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive text-sm font-semibold">
               <img src="/FILE-MANAGER/Trash%20Empty.ico" alt="" className="size-4 object-contain shrink-0" draggable={false} />
@@ -3415,7 +3415,7 @@ export function UnifiedFileManager({
       {/* DIALOG: PERMANENT PURGE DELETE CONFIRMATION                            */}
       {/* ----------------------------------------------------------------------- */}
       <Dialog open={isPermanentDeleteOpen} onOpenChange={setIsPermanentDeleteOpen}>
-        <DialogContent style={{ fontFamily: SYSTEM_FONT_STACK }} className="sm:max-w-md font-sans">
+        <DialogContent variant="modal" style={{ fontFamily: SYSTEM_FONT_STACK }} className="sm:max-w-md font-sans">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive text-sm font-semibold">
               <ShieldAlert className="size-5 shrink-0 text-destructive" />

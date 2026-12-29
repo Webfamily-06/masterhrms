@@ -3,6 +3,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { getTenantDb } from "../context/tenant-context";
 import { PerformanceService } from "../services/performance.service";
 import { me1on1Router } from "./hr-copilot-1on1.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const mePerformanceRouter = Router();
 
@@ -41,6 +42,8 @@ mePerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
         reviewer: { select: { id: true, firstName: true, lastName: true, position: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     // Mask manager ratings if not yet released/approved
@@ -143,6 +146,8 @@ mePerformanceRouter.get("/goals", requireAuth, async (req: AuthRequest, res: Res
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(goals);

@@ -859,7 +859,7 @@ export default function HrTrainingProgramsPage() {
 
       {/* Delete Confirm Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Training Program</DialogTitle>
           </DialogHeader>

@@ -100,6 +100,7 @@ import {
 } from "lucide-react";
 import { QuickHireDrawer } from "@/components/hr/quick-hire-drawer";
 import { cn } from "@/lib/utils";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
 import { EmptyState } from "@/components/system-states";
 import {
   KpiGridSkeleton,
@@ -230,6 +231,7 @@ const employeeExportColumns: ExportColumn[] = [
 ];
 
 export default function EmployeesDirectoryPage() {
+  const { t } = useIndianLocale();
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
@@ -733,9 +735,9 @@ export default function EmployeesDirectoryPage() {
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       <HzPageHeader
-        title="Employees Directory"
-        description="Search, filter, import, export, and manage employee records across all branches and departments."
-        badge={<HzStatusPill label={`${allCount} Total`} tone="brand" />}
+        title={t("employees.title", "Employee Directory")}
+        description={t("employees.subtitle", "Manage workforce profiles, departments, designations, and employment records.")}
+        badge={<HzStatusPill label={`${allCount} ${t("dashboard.totalEmployees", "Total Employees")}`} tone="brand" />}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {!isEmployeePortal && (
@@ -1949,7 +1951,7 @@ export default function EmployeesDirectoryPage() {
           if (!open && !isTogglingStatus) setStatusTargetEmployee(null);
         }}
       >
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader className="space-y-1">
             <DialogTitle className="text-lg font-semibold tracking-tight text-foreground flex items-center gap-2">
               {statusTargetEmployee?.loginStatus === "active" ? (
@@ -2088,7 +2090,7 @@ export default function EmployeesDirectoryPage() {
           if (!open && !isDeletingEmployee) setDeleteTargetEmployee(null);
         }}
       >
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader className="space-y-1">
             <DialogTitle className="text-lg font-semibold tracking-tight text-foreground flex items-center gap-2">
               <Trash2 className="h-5 w-5 text-rose-600 dark:text-rose-400" />

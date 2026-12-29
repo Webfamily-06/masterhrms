@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -502,9 +503,8 @@ export function VideoConferencingSchedulerPanel({
             <Label htmlFor="vc-date" className="text-sm font-semibold text-foreground">
               Date *
             </Label>
-            <Input
+            <DatePickerInput
               id="vc-date"
-              type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="h-11 text-base"

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useEffect, useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -300,9 +301,16 @@ export default function HrPayrollSettingsPage() {
         description="Comprehensive All-India 36 Jurisdictions (28 States & 8 UTs) statutory rule registry, official gazette ingestion, employer policies, and real-time calculation simulation."
       >
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="bg-red-50 text-red-700 border-red-300 font-medium px-2.5 py-1 flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5" /> RELEASE GATE: BLOCKED
-          </Badge>
+          {/* FIX-080: Drive statutory registry gate badge dynamically from loaded rules instead of hardcoded BLOCKED */}
+          {(rulesData?.rules?.length ?? 0) > 0 ? (
+            <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300 font-medium px-2.5 py-1 flex items-center gap-1.5">
+              REGISTRY ACTIVE ({rulesData?.rules?.length ?? 0} RULES)
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-medium px-2.5 py-1 flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5" /> REGISTRY PENDING SETUP
+            </Badge>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -1174,8 +1182,7 @@ export default function HrPayrollSettingsPage() {
 
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective From Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={ingestForm.effectiveFrom}
                   onChange={(e) => setIngestForm({ ...ingestForm, effectiveFrom: e.target.value })}
                 />

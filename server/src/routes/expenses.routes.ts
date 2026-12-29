@@ -18,6 +18,7 @@ import { tesseractOcrService } from "../services/ocr/tesseract-ocr.service";
 import { ReimbursementApprovalService } from "../services/reimbursement-approval.service";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const expensesRouter = Router();
 expensesRouter.use(requireAuth, resolveTenantContext, requireCoreModule("finance"));
@@ -78,6 +79,8 @@ expensesRouter.get("/categories", requireAuth, async (req: AuthRequest, res: Res
         },
       },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(categories);
@@ -232,6 +235,8 @@ expensesRouter.get("/claims", requireAuth, async (req: AuthRequest, res: Respons
         category: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(claims);
@@ -348,15 +353,39 @@ expensesRouter.post("/claims", requireAuth, async (req: AuthRequest, res: Respon
       isDuplicateWarning,
     } = req.body;
 
-    if (!employeeId || !categoryId || !title || !amount || !merchant) {
-      return res.status(400).json({ error: "Employee, category, title, amount, and merchant are required." });
+    if (!categoryId || !title || !amount || !merchant) {
+      return res.status(400).json({ error: "Category, title, amount, and merchant are required." });
+    }
+
+    // FIX-007: Prevent employee IDOR — only HR/Finance/Admin may submit claims on behalf of another employee
+    const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+    const canSubmitForOthers = isPayrollOrFinanceActor(req) || isManagerOrAboveActor(req);
+    const resolvedEmployeeId =
+      employeeId && String(employeeId).trim()
+        ? String(employeeId).trim()
+        : actorEmp?.id || "";
+
+    if (!resolvedEmployeeId) {
+      return res.status(400).json({ error: "A valid employee profile is required to submit an expense claim." });
+    }
+    if (!canSubmitForOthers && actorEmp?.id && resolvedEmployeeId !== actorEmp.id) {
+      return res.status(403).json({
+        error: "Forbidden: You can only submit expense claims for your own employee profile.",
+        code: "EXPENSE_IDOR_FORBIDDEN",
+      });
+    }
+    if (!canSubmitForOthers && !actorEmp?.id) {
+      return res.status(403).json({
+        error: "Forbidden: No linked employee profile found for your account.",
+        code: "EXPENSE_EMPLOYEE_REQUIRED",
+      });
     }
 
     const claim = await prisma.$transaction(async (tx) => {
       // PO-DEC-03: Enforce category monthly spending limit inside transaction
       const limitCheck = await approvalService.checkCategoryMonthlyLimit(
         tenantId,
-        employeeId,
+        resolvedEmployeeId,
         categoryId,
         Number(amount),
         expenseDate ? new Date(expenseDate) : new Date(),
@@ -379,7 +408,7 @@ expensesRouter.post("/claims", requireAuth, async (req: AuthRequest, res: Respon
       const dupClaim = await tx.expenseClaim.findFirst({
         where: {
           tenantId,
-          employeeId,
+          employeeId: resolvedEmployeeId,
           amount: Number(amount),
           merchant: String(merchant).trim(),
           expenseDate: { gte: sixtyDaysAgo },
@@ -396,7 +425,7 @@ expensesRouter.post("/claims", requireAuth, async (req: AuthRequest, res: Respon
       const created = await tx.expenseClaim.create({
         data: {
           tenantId,
-          employeeId,
+          employeeId: resolvedEmployeeId,
           categoryId,
           claimCode,
           title,
@@ -891,24 +920,53 @@ expensesRouter.post(
         return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
       }
 
+      // FIX-014: Atomic guard preventing double-pay of reimbursed or payroll-queued expense claims
       const existing = await prisma.expenseClaim.findUnique({ where: { id } });
       if (!existing || existing.tenantId !== tenantId) {
         return res.status(404).json({ error: "Expense claim not found." });
       }
+      if (existing.status === "reimbursed") {
+        return res.status(409).json({
+          error: "Expense claim has already been reimbursed.",
+          code: "EXPENSE_ALREADY_REIMBURSED",
+        });
+      }
+      if (existing.payrollRunId) {
+        return res.status(409).json({
+          error: "Expense claim is already queued in a payroll run and cannot be reimbursed directly.",
+          code: "EXPENSE_QUEUED_IN_PAYROLL",
+        });
+      }
 
-      const updated = await prisma.expenseClaim.update({
-        where: { id },
-        data: {
-          status: "reimbursed",
-          reimbursementMethod: reimbursementMethod || "payroll_addition",
-          payrollMonth: payrollMonth || new Date().toISOString().slice(0, 7),
-          reimbursedAt: new Date(),
-          approverNotes: approverNotes || existing.approverNotes,
-        },
-        include: {
-          employee: { include: { department: true } },
-          category: true,
-        },
+      const updated = await prisma.$transaction(async (tx: any) => {
+        const claimed = await tx.expenseClaim.updateMany({
+          where: {
+            id,
+            tenantId,
+            payrollRunId: null,
+            status: { not: "reimbursed" },
+          },
+          data: {
+            status: "reimbursed",
+            reimbursementMethod: reimbursementMethod || "payroll_addition",
+            payrollMonth: payrollMonth || new Date().toISOString().slice(0, 7),
+            reimbursedAt: new Date(),
+            approverNotes: approverNotes || existing.approverNotes,
+          },
+        });
+        if (claimed.count === 0) {
+          const err: any = new Error("Expense claim was already reimbursed or attached to a payroll run.");
+          err.statusCode = 409;
+          err.code = "EXPENSE_REIMBURSEMENT_CONFLICT";
+          throw err;
+        }
+        return tx.expenseClaim.findUnique({
+          where: { id },
+          include: {
+            employee: { include: { department: true } },
+            category: true,
+          },
+        });
       });
 
       // ⚡ Auto-post to Double-Entry General Ledger
@@ -1015,6 +1073,7 @@ expensesRouter.get("/summary", requireAuth, async (req: AuthRequest, res: Respon
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (expenseClaim) totals
     const allClaims = await prisma.expenseClaim.findMany({
       where: { tenantId },
       include: { category: true },

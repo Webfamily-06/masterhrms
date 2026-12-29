@@ -1,5 +1,6 @@
 import { ApiError, apiRequest, apiUpload, unwrapData } from './api';
 import { resolveDeviceTimeZone } from '@/utils/calendar';
+import { serializeLocalDateTimeWithOffset } from '@/utils/attendance-timestamp';
 import {
   type ConferencingReadiness,
   type ExternalCalendarCaldavConnectResult,
@@ -3197,29 +3198,18 @@ export const hrmsApi = {
     regularizationType?: string;
     reason: string;
   }) {
-    const toIsoTimestamp = (dateStr: string, val?: string) => {
-      if (!val || !val.trim()) return undefined;
-      const clean = val.trim();
-      if (/^\d{4}-\d{2}-\d{2}T/.test(clean)) return clean;
-      const hm = clean.match(/^(\d{1,2}):(\d{2})/);
-      if (hm) {
-        const hh = hm[1].padStart(2, '0');
-        const mm = hm[2].padStart(2, '0');
-        return `${dateStr}T${hh}:${mm}:00`;
-      }
-      return undefined;
-    };
     const dateOnly = payload.attendanceDate.trim().slice(0, 10);
     const taggedReason =
       payload.regularizationType && payload.regularizationType !== 'general'
         ? `[${payload.regularizationType.replace(/_/g, ' ').toUpperCase()}] ${payload.reason.trim()}`
         : payload.reason.trim();
+    // FIX-084: Always serialize local wall-clock times with explicit ISO-8601 timezone offsets
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/regularizations', {
       method: 'POST',
       body: {
         attendanceDate: dateOnly,
-        proposedIn: toIsoTimestamp(dateOnly, payload.proposedIn),
-        proposedOut: toIsoTimestamp(dateOnly, payload.proposedOut),
+        proposedIn: serializeLocalDateTimeWithOffset(dateOnly, payload.proposedIn),
+        proposedOut: serializeLocalDateTimeWithOffset(dateOnly, payload.proposedOut),
         reason: taggedReason,
       },
     });
@@ -3446,6 +3436,50 @@ export const hrmsApi = {
   async getMyReimbursementsAndLoans() {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/payroll/reimbursements-loans');
     return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  /**
+   * FIX-044: Upload expense receipt binary via tenant-isolated R2 presigned flow
+   * (returning a short stored URL instead of overflowing VarChar(500) with base64 dataUrl).
+   */
+  async uploadExpenseReceipt(file: {
+    uri: string;
+    name: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  }): Promise<{ receiptUrl: string; fileId?: string; fileName: string }> {
+    const allowedMimes = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/jpg']);
+    const mime = String(file.mimeType || 'image/jpeg').toLowerCase();
+    if (!allowedMimes.has(mime)) {
+      throw new Error('Only PDF, PNG, or JPG/JPEG receipt files are allowed.');
+    }
+    if (file.sizeBytes && file.sizeBytes > 10 * 1024 * 1024) {
+      throw new Error('Receipt file size must be 10 MB or smaller.');
+    }
+
+    const uploaded = await this.uploadPersonalFile({
+      uri: file.uri,
+      name: file.name || 'receipt.jpg',
+      mimeType: mime,
+      sizeBytes: file.sizeBytes,
+    });
+    const rec = (uploaded?.data as Record<string, unknown>) || uploaded;
+    const fileId = String(rec?.id || rec?.fileId || '');
+    const explicitUrl = String(rec?.url || rec?.downloadUrl || rec?.streamUrl || '').trim();
+    const resolvedUrl =
+      explicitUrl && explicitUrl.length <= 490
+        ? explicitUrl
+        : fileId
+          ? `/api/v1/files/${encodeURIComponent(fileId)}/download`
+          : '';
+    if (!resolvedUrl) {
+      throw new Error('Receipt upload completed without a valid file URL. Please retry.');
+    }
+    return {
+      receiptUrl: resolvedUrl,
+      fileId: fileId || undefined,
+      fileName: file.name || 'receipt.jpg',
+    };
   },
 
   async submitMyReimbursement(payload: {

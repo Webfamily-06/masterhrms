@@ -6,7 +6,80 @@ import {
   CompanyProfileSchema,
   GSTRegistrationSchema,
 } from "../services/company-profile/company-profile.service";
+import {
+  validateFinancialYearStartMonth,
+  validateIncorporationDate,
+} from "../lib/company-fiscal-validation";
 import { ZodError } from "zod";
+
+const db = rawPrisma || prisma;
+
+async function readCompanyFiscalMeta(tenantId: string): Promise<{
+  incorporationDate: string | null;
+  financialYearStartMonth: number;
+}> {
+  try {
+    const row = await db.setting?.findFirst?.({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "tenant_system_settings",
+        key: "company",
+      },
+      select: { valueJson: true },
+    });
+    const val = (row?.valueJson as Record<string, any>) || {};
+    const fy = validateFinancialYearStartMonth(val.financialYearStartMonth);
+    const inc = validateIncorporationDate(val.incorporationDate);
+    return {
+      incorporationDate: inc.valid ? inc.value : null,
+      financialYearStartMonth: fy.valid ? fy.value : 4,
+    };
+  } catch {
+    return { incorporationDate: null, financialYearStartMonth: 4 };
+  }
+}
+
+async function saveCompanyFiscalMeta(
+  tenantId: string,
+  meta: { incorporationDate: string | null; financialYearStartMonth: number },
+  updatedBy?: string | null
+): Promise<void> {
+  const existing = await db.setting
+    ?.findFirst?.({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "tenant_system_settings",
+        key: "company",
+      },
+    })
+    .catch(() => null);
+  const merged = {
+    ...((existing?.valueJson as Record<string, any>) || {}),
+    incorporationDate: meta.incorporationDate,
+    financialYearStartMonth: meta.financialYearStartMonth,
+  };
+  if (existing?.id) {
+    await db.setting.update({
+      where: { id: existing.id },
+      data: { valueJson: merged as any, valueType: "json", updatedBy: updatedBy || null },
+    });
+  } else {
+    await db.setting.create({
+      data: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "tenant_system_settings",
+        key: "company",
+        valueJson: merged as any,
+        valueType: "json",
+        isSecret: false,
+        updatedBy: updatedBy || null,
+      },
+    });
+  }
+}
 
 export const companyProfileRouter = Router();
 
@@ -49,13 +122,25 @@ function assertAdminOrHr(req: AuthRequest) {
 companyProfileRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req);
-    const profile = await CompanyProfileService.getProfile(tenantId);
+    const [profile, fiscalMeta] = await Promise.all([
+      CompanyProfileService.getProfile(tenantId),
+      readCompanyFiscalMeta(tenantId),
+    ]);
     const gstRegistrations = profile?.gstRegistrations || [];
     const primaryGst = gstRegistrations.find((g: any) => g.isPrimary && g.status === "ACTIVE") || null;
 
     return res.json({
       success: true,
-      profile,
+      profile: profile
+        ? {
+            ...profile,
+            incorporationDate: fiscalMeta.incorporationDate,
+            financialYearStartMonth: fiscalMeta.financialYearStartMonth,
+          }
+        : {
+            incorporationDate: fiscalMeta.incorporationDate,
+            financialYearStartMonth: fiscalMeta.financialYearStartMonth,
+          },
       gstRegistrations,
       primaryGst,
     });
@@ -76,16 +161,54 @@ companyProfileRouter.put("/", requireAuth, async (req: AuthRequest, res: Respons
     assertAdminOrHr(req);
     const tenantId = resolveTenantId(req);
 
+    // FIX-081: Validate incorporationDate and financialYearStartMonth strictly before persisting
+    const incCheck = validateIncorporationDate(req.body?.incorporationDate);
+    if (!incCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        error: incCheck.error,
+        code: "INVALID_INCORPORATION_DATE",
+      });
+    }
+    const fyCheck = validateFinancialYearStartMonth(req.body?.financialYearStartMonth);
+    if (!fyCheck.valid) {
+      return res.status(400).json({
+        success: false,
+        error: fyCheck.error,
+        code: "INVALID_FINANCIAL_YEAR",
+      });
+    }
+
     const updated = await CompanyProfileService.upsertProfile(tenantId, req.body, {
       userId: req.user?.userId,
       ipAddress: req.ip,
       userAgent: req.get("user-agent"),
     });
 
+    const hasFiscalInput =
+      Object.prototype.hasOwnProperty.call(req.body || {}, "incorporationDate") ||
+      Object.prototype.hasOwnProperty.call(req.body || {}, "financialYearStartMonth");
+    let fiscalMeta = await readCompanyFiscalMeta(tenantId);
+    if (hasFiscalInput) {
+      fiscalMeta = {
+        incorporationDate: Object.prototype.hasOwnProperty.call(req.body || {}, "incorporationDate")
+          ? incCheck.value
+          : fiscalMeta.incorporationDate,
+        financialYearStartMonth: Object.prototype.hasOwnProperty.call(req.body || {}, "financialYearStartMonth")
+          ? fyCheck.value
+          : fiscalMeta.financialYearStartMonth,
+      };
+      await saveCompanyFiscalMeta(tenantId, fiscalMeta, req.user?.userId);
+    }
+
     return res.json({
       success: true,
       message: "Company profile updated successfully",
-      profile: updated,
+      profile: {
+        ...updated,
+        incorporationDate: fiscalMeta.incorporationDate,
+        financialYearStartMonth: fiscalMeta.financialYearStartMonth,
+      },
     });
   } catch (err: any) {
     if (err instanceof ZodError) {

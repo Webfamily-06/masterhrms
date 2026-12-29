@@ -938,7 +938,7 @@ function ContactsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={deletingContactId !== null} onOpenChange={() => setDeletingContactId(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
               <Trash2 className="w-4 h-4" />

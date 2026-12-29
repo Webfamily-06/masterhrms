@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -424,21 +426,11 @@ export default function HrShiftSwapsPage() {
           <form onSubmit={handleCreateSubmit} className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Requesting Employee</Label>
-              <Select
+              <EmployeeCombobox
                 value={requesterEmployeeId || (employees[0]?.id || "")}
-                onValueChange={setRequesterEmployeeId}
-              >
-                <SelectTrigger className="h-9 text-xs">
-                  <SelectValue placeholder="Select Requester" />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.employeeCode})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setRequesterEmployeeId(val)}
+                placeholder="Select Requester"
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -465,8 +457,7 @@ export default function HrShiftSwapsPage() {
               <Label className="text-xs font-semibold">
                 Target Shift Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={shiftDate}
                 onChange={(e) => setShiftDate(e.target.value)}
                 className="h-9 text-xs"

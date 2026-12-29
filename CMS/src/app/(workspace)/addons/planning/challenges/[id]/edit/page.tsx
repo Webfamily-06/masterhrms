@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 'use client';
 import React, { useEffect, useState } from "react";
 import {  createFileRoute, useNavigate  } from "@/src/lib/router-compat";
@@ -172,8 +173,7 @@ export default function EditChallengePage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label>Target End Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.endAt}
                   onChange={(e) => setForm((p) => ({ ...p, endAt: e.target.value }))}
                   required

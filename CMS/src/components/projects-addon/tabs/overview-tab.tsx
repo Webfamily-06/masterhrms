@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -426,8 +427,7 @@ export function OverviewTab({
               <div>
                 <p className="text-muted-foreground">Target Due Date (Calendar Sync)</p>
                 {canEditProject && onUpdateDueDate ? (
-                  <input
-                    type="date"
+                  <DatePickerInput
                     value={project.dueDate || ""}
                     onChange={(e) => onUpdateDueDate(e.target.value)}
                     className="mt-0.5 h-7 rounded-md border border-border/70 bg-background px-2 text-xs font-semibold text-foreground"
@@ -590,8 +590,7 @@ export function OverviewTab({
                   className="h-8 text-xs"
                 />
                 <div className="flex gap-2">
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={newMilestoneDate}
                     onChange={(e) => setNewMilestoneDate(e.target.value)}
                     className="h-8 text-xs flex-1"
@@ -781,8 +780,7 @@ export function OverviewTab({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Start Date</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={projectForm.startDate}
                   onChange={(e) => setProjectForm((s) => ({ ...s, startDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -790,8 +788,7 @@ export function OverviewTab({
               </div>
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Target Due Date</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={projectForm.dueDate}
                   onChange={(e) => setProjectForm((s) => ({ ...s, dueDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -850,8 +847,7 @@ export function OverviewTab({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="font-medium text-muted-foreground block mb-1">Due Date</label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={milestoneEditForm.dueDate}
                   onChange={(e) => setMilestoneEditForm((s) => ({ ...s, dueDate: e.target.value }))}
                   className="h-9 text-xs"

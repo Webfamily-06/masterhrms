@@ -684,7 +684,7 @@ export function HrSuperAgentPanel({
 
       {/* Undo Confirmation Dialog */}
       <Dialog open={Boolean(undoTarget)} onOpenChange={(open) => !open && setUndoTarget(null)}>
-        <DialogContent>
+        <DialogContent variant="modal">
           <DialogHeader>
             <DialogTitle>Confirm 7-Day Governance Rollback</DialogTitle>
             <DialogDescription>

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createFileRoute, Link, Outlet, useChildMatches, Route } from "@/src/lib/router-compat";
 import { format } from "date-fns";
@@ -750,8 +751,14 @@ function Employee360Page() {
                     />
                     <DetailField
                       label="Personal Email"
-                      value={emp.user?.email || null}
+                      value={emp.personalEmail || emp.metadata?.personalEmail || null}
                       icon={<Mail className="size-3.5" />}
+                    />
+                    <DetailField
+                      label="Login Account Identity"
+                      value={emp.user?.email || null}
+                      icon={<ShieldCheck className="size-3.5" />}
+                      mono
                     />
                     <DetailField
                       label="Primary Phone Number"
@@ -3668,8 +3675,7 @@ function Employee360Page() {
             {/* Award Date */}
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">Conferred Date *</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={awardFormData.awardDate}
                 onChange={(e) => setAwardFormData((prev) => ({ ...prev, awardDate: e.target.value }))}
                 required
@@ -3759,7 +3765,7 @@ function Employee360Page() {
           }
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-600">
               <XCircle className="size-5" />

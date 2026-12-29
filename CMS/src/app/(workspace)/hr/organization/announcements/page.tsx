@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { format } from "date-fns";
@@ -441,16 +442,14 @@ export default function AnnouncementsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={fromDate}
             onChange={(e) => setFromDate(e.target.value)}
             className="w-[150px] h-9 text-xs bg-background"
             aria-label="Start date"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={toDate}
             onChange={(e) => setToDate(e.target.value)}
             className="w-[150px] h-9 text-xs bg-background"
@@ -751,8 +750,7 @@ export default function AnnouncementsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Start Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.publishDate}
                   onChange={(e) => setForm((p) => ({ ...p, publishDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -760,8 +758,7 @@ export default function AnnouncementsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.expiryDate}
                   onChange={(e) => setForm((p) => ({ ...p, expiryDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -922,7 +919,7 @@ export default function AnnouncementsPage() {
 
       {/* ── Delete Announcement Dialog ── */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Announcement</DialogTitle>
             <DialogDescription>

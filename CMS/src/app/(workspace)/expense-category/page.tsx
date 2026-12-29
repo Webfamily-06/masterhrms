@@ -44,6 +44,7 @@ export default function ExpenseCategoryPage() {
   const [selectedCat, setSelectedCat] = useState<any | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [name, setName] = useState('');
+  const [code, setCode] = useState('');
 
   const { data: categories = [], isLoading } = useQuery<any[]>({
     queryKey: ['expense-categories-list'],
@@ -54,17 +55,19 @@ export default function ExpenseCategoryPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async (catName: string) => {
+    mutationFn: async (payload: { name: string; code: string }) => {
+      const normalizedCode = payload.code.trim() || payload.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 24) || 'EXP';
       if (selectedCat) {
-        return api.put(`/api/expenses/categories/${selectedCat.id}`, { name: catName });
+        return api.put(`/api/expenses/categories/${selectedCat.id}`, { name: payload.name.trim(), code: normalizedCode });
       }
-      return api.post('/api/expenses/categories', { name: catName });
+      return api.post('/api/expenses/categories', { name: payload.name.trim(), code: normalizedCode });
     },
     onSuccess: () => {
       toast.success(selectedCat ? 'Expense category updated' : 'Expense category created');
       queryClient.invalidateQueries({ queryKey: ['expense-categories-list'] });
       setIsDialogOpen(false);
       setName('');
+      setCode('');
       setSelectedCat(null);
     },
     onError: (err: any) => {
@@ -153,6 +156,7 @@ export default function ExpenseCategoryPage() {
                           onClick={() => {
                             setSelectedCat(c);
                             setName(c.name);
+                            setCode(c.code || '');
                             setIsDialogOpen(true);
                           }}
                         >
@@ -186,19 +190,21 @@ export default function ExpenseCategoryPage() {
             <DialogTitle>{selectedCat ? 'Edit Category' : 'Add Expense Category'}</DialogTitle>
             <DialogDescription>Define an expense classification head.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label>Category Name *</Label>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Travel & Lodging, Hardware"
-            />
+          <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <Label>Category Name *</Label>
+              <Input className="text-base min-h-11" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Travel & Lodging, Hardware" />
+            </div>
+            <div className="space-y-1">
+              <Label>Category Code *</Label>
+              <Input className="text-base min-h-11" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Auto-generated if left blank (e.g. TRAVEL)" />
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancel</Button>
             <Button
               disabled={createMutation.isPending || !name.trim()}
-              onClick={() => createMutation.mutate(name)}
+              onClick={() => createMutation.mutate({ name, code })}
             >
               Save Category
             </Button>

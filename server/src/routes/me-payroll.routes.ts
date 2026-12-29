@@ -14,6 +14,7 @@ import {
   servePayslipExcel,
 } from "./hr-payroll.routes";
 import { mePayrollPhase3Router } from "./payroll-phase3.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const mePayrollRouter = Router();
 
@@ -95,6 +96,8 @@ mePayrollRouter.get("/payslips", async (req: AuthRequest, res: Response) => {
         employee: { select: EMPLOYEE_AVATAR_SELECT },
       },
       orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const enriched = rawPayslips.map(enrichPayslip);
@@ -216,6 +219,8 @@ mePayrollRouter.get("/salary", async (req: AuthRequest, res: Response) => {
         taxRegime: true,
         remarks: true,
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -464,6 +469,7 @@ mePayrollRouter.get("/reimbursements-loans", async (req: AuthRequest, res: Respo
       where: { tenantId, employeeId: employee.id },
       include: { category: true },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
     });
 
     const loans = await db.employeeLoan.findMany({
@@ -472,6 +478,7 @@ mePayrollRouter.get("/reimbursements-loans", async (req: AuthRequest, res: Respo
         installments: { orderBy: { installmentNumber: "asc" } },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
     });
 
     return res.json({ claims, loans });

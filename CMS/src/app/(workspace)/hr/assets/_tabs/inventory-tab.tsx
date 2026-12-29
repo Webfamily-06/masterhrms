@@ -1,4 +1,6 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -625,16 +627,14 @@ export default function AssetInventoryTab({
               <option value="poor">Poor</option>
             </select>
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={dateFromInput}
               onChange={(e) => setDateFromInput(e.target.value)}
               className="h-9 w-full"
               aria-label="Purchase Date From"
             />
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={dateToInput}
               onChange={(e) => setDateToInput(e.target.value)}
               className="h-9 w-full"
@@ -1103,8 +1103,7 @@ export default function AssetInventoryTab({
               <Label>
                 Purchase Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assetForm.purchaseDate}
                 onChange={(e) => setAssetForm({ ...assetForm, purchaseDate: e.target.value })}
                 required
@@ -1202,8 +1201,7 @@ export default function AssetInventoryTab({
 
             <div className="space-y-1.5">
               <Label>Warranty Expiry Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assetForm.warrantyExpiry}
                 onChange={(e) => setAssetForm({ ...assetForm, warrantyExpiry: e.target.value })}
               />
@@ -1371,27 +1369,18 @@ export default function AssetInventoryTab({
               <Label>
                 Employee <span className="text-rose-500">*</span>
               </Label>
-              <select
+              <EmployeeCombobox
                 value={assignForm.employeeId}
-                onChange={(e) => setAssignForm({ ...assignForm, employeeId: e.target.value })}
-                required
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="">Select Employee</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {`${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setAssignForm({ ...assignForm, employeeId: val })}
+                placeholder="Select Employee"
+              />
             </div>
 
             <div className="space-y-1.5">
               <Label>
                 Checkout Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assignForm.checkoutDate}
                 onChange={(e) => setAssignForm({ ...assignForm, checkoutDate: e.target.value })}
                 required
@@ -1402,8 +1391,7 @@ export default function AssetInventoryTab({
               <Label>
                 Expected Return Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assignForm.expectedReturnDate}
                 onChange={(e) =>
                   setAssignForm({ ...assignForm, expectedReturnDate: e.target.value })
@@ -1481,8 +1469,7 @@ export default function AssetInventoryTab({
               <Label>
                 Check-in Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={returnForm.checkInDate}
                 onChange={(e) => setReturnForm({ ...returnForm, checkInDate: e.target.value })}
                 required
@@ -1580,8 +1567,7 @@ export default function AssetInventoryTab({
                 <Label>
                   Start Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={maintForm.startDate}
                   onChange={(e) => setMaintForm({ ...maintForm, startDate: e.target.value })}
                   required
@@ -1589,8 +1575,7 @@ export default function AssetInventoryTab({
               </div>
               <div className="space-y-1.5">
                 <Label>End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={maintForm.endDate}
                   onChange={(e) => setMaintForm({ ...maintForm, endDate: e.target.value })}
                 />
@@ -1653,7 +1638,7 @@ export default function AssetInventoryTab({
 
       {/* 5. DELETE CONFIRMATION MODAL */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Asset</DialogTitle>
             <DialogDescription>

@@ -1,0 +1,157 @@
+S.No,File Path,Change Type,FIX ID,Summary of Changes
+1,package.json,Modified,FIX-046,Aligned root Zod dependency from ^3.24.2 to ^3.25.76 and wired mobile TS hook in test:mobile
+2,server/package.json,Modified,FIX-046,Aligned server Zod dependency from ^3.23.8 to ^3.25.76
+3,CMS/package.json,Modified,FIX-046 / FIX-073,Aligned CMS Zod dependency from ^4.6.7 to ^3.25.76 and added test & test:legacy scripts
+4,package-lock.json,Modified,FIX-046,Removed duplicate CMS/node_modules/zod@4.6.7 and deduplicated all workspaces onto zod@3.25.76
+5,server/package-lock.json,Modified,FIX-046,Synchronized standalone server lockfile to zod@^3.25.76 (3.25.76)
+6,CMS/package-lock.json,Modified,FIX-046,Synchronized standalone CMS lockfile to zod@^3.25.76 (3.25.76)
+7,server/src/tests/cb5-zod-alignment.test.ts,Created,FIX-046,"Added 6 Zod alignment, lockfile parity, zodResolver, employee/shift/env schema regression tests"
+8,server/src/lib/pagination.ts,Modified,FIX-069,"Added canonical parseBoundedListParams, resolveSafeTake, and resolveSafeSkip helpers (capped <= 500)"
+9,server/src/lib/security-ci-scanners.ts,Modified,FIX-069,"Hardened scanner with line refs, shorthand take detection, canonical helper recognition, @bounded-exception tracking, and tenant filter warnings"
+10,server/src/tests/cb5-pagination-scanner.test.ts,Created,FIX-069,"Added 5 pagination edge-case, 10k-row slicing, Express tenant-isolation, and CI scanner regression tests"
+11,playwright.config.ts,Modified,FIX-073,Switched import to native playwright/test export and defaulted baseURL to http://localhost:3000
+12,tests/e2e/production-smoke.spec.ts,Modified,FIX-073,Switched import to native playwright/test export
+13,tests/e2e/helpers/test-fixtures.ts,Created,FIX-073,"Created isolated test-tenant E2E fixtures, JWT session seeder, CORS-safe mocked API layer & fail-closed external guards"
+14,tests/e2e/journey-1-employee-onboarding.spec.ts,Created,FIX-073,Added Journey 1 E2E spec (Employee Onboarding + feature-gated /register + RBAC 403)
+15,tests/e2e/journey-2-employee-create-edit.spec.ts,Created,FIX-073,Added Journey 2 E2E spec (Employee Create/Edit + bank mismatch + cross-tenant isolation + RBAC 403)
+16,tests/e2e/journey-3-attendance-leave.spec.ts,Created,FIX-073,Added Journey 3 E2E spec (Attendance regularization validation + Leave apply/approve/reject)
+17,tests/e2e/journey-4-payroll-run.spec.ts,Created,FIX-073,Added Journey 4 E2E spec (Payroll Run calculation/approval + fail-closed 503 direct bank payout + RBAC)
+18,tests/e2e/journey-5-exit-alumni.spec.ts,Created,FIX-073,Added Journey 5 E2E spec (Resignation/Exit transitions + F&F RBAC restriction + Alumni directory RBAC)
+19,CMS/vitest.config.ts,Created,FIX-073,Added Vitest config with @/ path alias & React automatic JSX transform for CMS component/form tests
+20,CMS/src/tests/cb5-employee-forms.test.tsx,Created,FIX-073,"Added Employee Create/Edit RHF zodResolver, EmployeeCombobox SSR render, and document MIME/size tests"
+21,CMS/src/tests/cb5-leave-attendance-shift-forms.test.tsx,Created,FIX-073,"Added Leave, Attendance Regularization & Overnight Shift form validation and 6-language i18n tests"
+22,CMS/src/tests/cb5-payroll-asset-expense-forms.test.tsx,Created,FIX-073,"Added Payroll, Asset Assignment, Expense Claim OCR/MIME validation & AadhaarEsignStatusBar tests"
+23,CMS/src/tests/cb5-approval-dialogs-rbac-i18n.test.tsx,Created,FIX-073,"Added Approval/Rejection dialogs, DPDP modal, RegistrationWizard, IndianLocaleSwitcher & 6-lang parity tests"
+24,mobile-app/package.json,Modified,FIX-073,Added npm test script backed by Node native test runner + TS resolve hook
+25,mobile-app/app/(tabs)/_layout.tsx,Modified,FIX-073,Preserved single-line requests href:null format to restore mobile-ux-guards.test.mjs 100% pass
+26,mobile-app/tests/helpers/ts-resolve-hook.mjs,Created,FIX-073,Added Node module.registerHooks TS/directory resolver enabling zero-dependency Mobile unit tests without altering Metro
+27,mobile-app/tests/helpers/mobile-test-fixtures.mjs,Created,FIX-073,Added isolated Mobile test tenant/user/role/locale fixtures
+28,mobile-app/tests/cb5-mobile-localization.test.mjs,Created,FIX-073,"Added 6-language (en/ta/hi/ml/te/kn) Mobile localization parity, BCP-47 & fallback unit tests"
+29,mobile-app/tests/cb5-mobile-auth-navigation.test.mjs,Created,FIX-073,"Added Mobile auth normalization, Super Admin block, HR/Employee separation & 5-tab capsule tests"
+30,mobile-app/tests/cb5-mobile-attendance-forms.test.mjs,Created,FIX-073,Added Mobile FIX-084 ISO-8601 offset serialization (+05:30/-07:00/UTC/DST/midnight) & form contract tests
+31,mobile-app/tests/cb5-mobile-api-utilities.test.mjs,Created,FIX-073,"Added Mobile API origin normalization, HTTPS prod guard & payload envelope utility tests"
+32,server/src/routes/auth.routes.ts,Modified,FIX-073 / FIX-041 Regression,Restored explicit CONSENT_REQUIRED route response check for wave2-batch-h.test.ts compatibility (plus FIX-069 bounding)
+33,server/src/routes/accounting.routes.ts,Modified,FIX-069,Bounded 5 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 9 intentional @bounded-exception queries
+34,server/src/routes/addons.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+35,server/src/routes/adjustments.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+36,server/src/routes/ai.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+37,server/src/routes/announcements.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+38,server/src/routes/appraisal-cycles.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 6 intentional @bounded-exception queries
+39,server/src/routes/assets.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 5 intentional @bounded-exception queries
+40,server/src/routes/attendance-verification.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+41,server/src/routes/attendance.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 9 intentional @bounded-exception queries
+42,server/src/routes/awards.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+43,server/src/routes/bank-disbursement.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+44,server/src/routes/batches.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+45,server/src/routes/benefits-admin.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+46,server/src/routes/billing.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+47,server/src/routes/biometric.routes.ts,Modified,FIX-069,Bounded 5 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+48,server/src/routes/budgets.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+49,server/src/routes/calendar.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+50,server/src/routes/call.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+51,server/src/routes/campaigns.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+52,server/src/routes/chat-extensions.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 4 intentional @bounded-exception queries
+53,server/src/routes/chat.routes.ts,Modified,FIX-069,Bounded 14 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 15 intentional @bounded-exception queries
+54,server/src/routes/client.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+55,server/src/routes/clra-management.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+56,server/src/routes/cms.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 8 intentional @bounded-exception queries
+57,server/src/routes/commerce.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+58,server/src/routes/common-flows.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+59,server/src/routes/compensation-planning.routes.ts,Modified,FIX-069,Bounded 9 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 5 intentional @bounded-exception queries
+60,server/src/routes/compliance-control.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+61,server/src/routes/compliance.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+62,server/src/routes/contract-billing.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+63,server/src/routes/crm.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+64,server/src/routes/custom-fields.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+65,server/src/routes/customers.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+66,server/src/routes/dashboard.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 20 intentional @bounded-exception queries
+67,server/src/routes/document-types.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+68,server/src/routes/documents.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+69,server/src/routes/employee-self-service.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+70,server/src/routes/employees.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+71,server/src/routes/engagement-suite.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+72,server/src/routes/exit-intelligence.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+73,server/src/routes/expenses.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+74,server/src/routes/field-operations.routes.ts,Modified,FIX-069,Bounded 8 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+75,server/src/routes/figma-suite.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 8 intentional @bounded-exception queries
+76,server/src/routes/files.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+77,server/src/routes/forms.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+78,server/src/routes/global-notifications.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+79,server/src/routes/helpdesk.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+80,server/src/routes/hr-assets.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+81,server/src/routes/hr-copilot-1on1.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+82,server/src/routes/hr-dashboard.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 5 intentional @bounded-exception queries
+83,server/src/routes/hr-employees.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+84,server/src/routes/hr-leave.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 8 intentional @bounded-exception queries
+85,server/src/routes/hr-lifecycle.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+86,server/src/routes/hr-mail-templates.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+87,server/src/routes/hr-meetings.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+88,server/src/routes/hr-org-entities.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+89,server/src/routes/hr-payroll.routes.ts,Modified,FIX-069,Bounded 7 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 38 intentional @bounded-exception queries
+90,server/src/routes/hr-performance.routes.ts,Modified,FIX-069,Bounded 9 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+91,server/src/routes/hr-zoom-meetings.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+92,server/src/routes/hrm-extensions.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+93,server/src/routes/invoices.routes.ts,Modified,FIX-069,Bounded 5 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+94,server/src/routes/leave.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+95,server/src/routes/mail.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+96,server/src/routes/masterhrms-suite-bridges.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 4 intentional @bounded-exception queries
+97,server/src/routes/me-assets.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+98,server/src/routes/me-attendance.routes.ts,Modified,FIX-069,Bounded 6 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+99,server/src/routes/me-documents.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+100,server/src/routes/me-lifecycle.routes.ts,Modified,FIX-069,Bounded 10 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+101,server/src/routes/me-payroll.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+102,server/src/routes/me-performance.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+103,server/src/routes/me-recruitment.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+104,server/src/routes/me-training.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+105,server/src/routes/notes.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+106,server/src/routes/offboarding.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+107,server/src/routes/okr.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+108,server/src/routes/organization.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+109,server/src/routes/paydesk-payroll.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+110,server/src/routes/payroll-cycles.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+111,server/src/routes/payroll-phase1.routes.ts,Modified,FIX-069,Bounded 7 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+112,server/src/routes/payroll.routes.ts,Modified,FIX-069,Bounded 6 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 11 intentional @bounded-exception queries
+113,server/src/routes/platform-foundation.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+114,server/src/routes/posh-compliance.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 4 intentional @bounded-exception queries
+115,server/src/routes/preboarding-bgv.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+116,server/src/routes/products.routes.ts,Modified,FIX-069,Bounded 13 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 4 intentional @bounded-exception queries
+117,server/src/routes/projects-expansion.routes.ts,Modified,FIX-069,Bounded 5 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 13 intentional @bounded-exception queries
+118,server/src/routes/projects-workspace.routes.ts,Modified,FIX-069,Bounded 6 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+119,server/src/routes/projects.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 6 intentional @bounded-exception queries
+120,server/src/routes/promotions.routes.ts,Modified,FIX-069,Bounded 4 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+121,server/src/routes/purchases.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+122,server/src/routes/quotations.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+123,server/src/routes/recruitment.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 5 intentional @bounded-exception queries
+124,server/src/routes/returns.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+125,server/src/routes/sales.routes.ts,Modified,FIX-069,Bounded 6 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 7 intentional @bounded-exception queries
+126,server/src/routes/shifts.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+127,server/src/routes/shopify.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+128,server/src/routes/smart-attendance.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+129,server/src/routes/statutory-returns.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+130,server/src/routes/stock-takes.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+131,server/src/routes/stores.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+132,server/src/routes/super-broadcasts.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 4 intentional @bounded-exception queries
+133,server/src/routes/super-insights.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+134,server/src/routes/super-tenant-lifecycle.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 11 intentional @bounded-exception queries
+135,server/src/routes/super.routes.ts,Modified,FIX-069,Bounded 7 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 18 intentional @bounded-exception queries
+136,server/src/routes/suppliers.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+137,server/src/routes/tenant-domain.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+138,server/src/routes/tenant-onboarding.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+139,server/src/routes/tenant-productivity-oauth.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+140,server/src/routes/tenant-storage.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+141,server/src/routes/timesheets.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+142,server/src/routes/todos.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+143,server/src/routes/training.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+144,server/src/routes/transfers.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+145,server/src/routes/user-email-accounts.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+146,server/src/routes/user-email-features.routes.ts,Modified,FIX-069,Bounded 5 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 9 intentional @bounded-exception queries
+147,server/src/routes/warnings.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+148,server/src/routes/wave3-talent-ewa-ai.routes.ts,Modified,FIX-069,Bounded 3 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 5 intentional @bounded-exception queries
+149,server/src/routes/wave3-vernacular-integrations-plant.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+150,server/src/routes/wave4-approved-apis.routes.ts,Modified,FIX-069,Bounded 2 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 3 intentional @bounded-exception queries
+151,server/src/routes/webdav.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+152,server/src/routes/whatsapp-embedded-signup.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 1 intentional @bounded-exception queries
+153,server/src/routes/workflows.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+154,server/src/routes/workspace-bootstrap.routes.ts,Modified,FIX-069,Bounded 0 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 2 intentional @bounded-exception queries
+155,server/src/routes/workspace-routing.routes.ts,Modified,FIX-069,Bounded 1 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 0 intentional @bounded-exception queries
+156,server/src/routes/workspace.routes.ts,Modified,FIX-069,Bounded 7 user-facing list queries via resolveSafeTake/resolveSafeSkip and documented 20 intentional @bounded-exception queries

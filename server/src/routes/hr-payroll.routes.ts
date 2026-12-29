@@ -28,12 +28,17 @@ import { StatutoryAmendmentIngestionService } from "../services/statutory-amendm
 import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
 import { getUploadsRoot } from "../services/media/media.service";
 import { SsrfGuardService } from "../services/security/ssrf-guard.service";
+import { getPriorEsiCyclePeriods } from "../lib/india-tax-surcharge";
 import { getFinancialYearFromPeriod, normalizeFinancialYear } from "../utils/financial-year";
 import {
   computeUnifiedOvertimeAmount,
   isBasicComponentName,
 } from "../services/payroll-orchestrator.service";
 import { hrPayrollPhase3Router } from "./payroll-phase3.routes";
+import { payrollCyclesRouter } from "./payroll-cycles.routes";
+import { PaydeskPayrollService } from "../services/paydesk-payroll.service";
+import { ensureSeedSalaryComponents } from "./payroll.routes";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrPayrollRouter = Router();
 
@@ -48,6 +53,8 @@ const HR_PAYROLL_ADMIN_ROLES = [
   "hr",
   "finance_admin",
   "payroll_admin",
+  "payroll_manager",
+  "payroll_officer",
 ];
 
 function requirePayrollAdmin(req: AuthRequest, res: Response, next: any) {
@@ -59,6 +66,8 @@ function requirePayrollAdmin(req: AuthRequest, res: Response, next: any) {
 // Apply Auth, Tenant Context, and Payroll Admin RBAC to all HR Payroll Endpoints
 hrPayrollRouter.use(requireAuth, resolveTenantContext, requirePayrollAdmin);
 hrPayrollRouter.use("/phase3", hrPayrollPhase3Router);
+// FIX-071: Canonical mount for payroll cycle orchestration (legacy /api/payroll/cycles remains mounted)
+hrPayrollRouter.use("/cycles", payrollCyclesRouter);
 
 function isBasicEntryName(name?: string | null, code?: string | null): boolean {
   return isBasicComponentName(name, code);
@@ -353,6 +362,8 @@ hrPayrollRouter.get("/runs", async (req: AuthRequest, res: Response) => {
       where: allYearWhere,
       orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
       select: PAYROLL_RUN_LIST_SELECT,
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const enrichedAll = allYearRuns.map((r: any) => enrichPayrollRun(r, { compact: true }));
@@ -432,6 +443,7 @@ hrPayrollRouter.post("/runs", async (req: AuthRequest, res: Response) => {
 
     // Enforce duplicate regular-run protection for (tenantId, periodMonth, periodYear, runType)
     if (runType === "regular") {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /runs (payrollRun) requires complete scoped set for transactional/business integrity
       const existingSamePeriod = await db.payrollRun.findMany({
         where: { tenantId, periodMonth, periodYear, runType: "regular" },
         orderBy: { createdAt: "desc" },
@@ -597,6 +609,7 @@ async function buildPrePayrollChecklist(db: any, tenantId: string, run: any) {
     approvedClaims,
     attendanceCount,
   ] = await Promise.all([
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (employee) totals
     db.employee.findMany({
       where: { tenantId, status: "active" },
       select: {
@@ -609,10 +622,12 @@ async function buildPrePayrollChecklist(db: any, tenantId: string, run: any) {
         pan: true,
       },
     }),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (employeeSalaryAssignment) totals
     db.employeeSalaryAssignment.findMany({
       where: { tenantId, isCurrent: true },
       select: { employeeId: true },
     }),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (leaveRequest) totals
     db.leaveRequest.findMany({
       where: {
         tenantId,
@@ -623,6 +638,7 @@ async function buildPrePayrollChecklist(db: any, tenantId: string, run: any) {
       include: { employee: { select: { firstName: true, lastName: true } } },
     }),
     db.attendanceRegularization
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (attendanceRegularization) totals
       ? db.attendanceRegularization
         .findMany({
           where: {
@@ -634,12 +650,14 @@ async function buildPrePayrollChecklist(db: any, tenantId: string, run: any) {
         })
         .catch(() => [])
       : Promise.resolve([]),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (employeeLoan) totals
     db.employeeLoan
       .findMany({
         where: { tenantId, status: { in: ["active", "approved"] } },
         select: { id: true, monthlyEmi: true, employeeId: true },
       })
       .catch(() => []),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN buildPrePayrollChecklist (expenseClaim) totals
     db.expenseClaim
       .findMany({
         where: {
@@ -967,6 +985,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
     scheduledEncashments,
     ewaPolicy,
   ] = await Promise.all([
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (employeeSalaryAssignment) totals
     db.employeeSalaryAssignment.findMany({
       where: { tenantId, isCurrent: true, employee: { status: "active" } },
       include: {
@@ -996,6 +1015,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
       },
     }),
     db.employee
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (employee) totals
       ? db.employee
           .findMany({
             where: { tenantId, status: "active", salary: { gt: 0 } },
@@ -1025,12 +1045,14 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
         periodYear: run.periodYear,
       })
       .catch(() => new Map()),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (employeeLoan) totals
     db.employeeLoan
       .findMany({
         where: { tenantId, status: { in: ["active", "approved"] }, outstandingBalance: { gt: 0 } },
         select: { id: true, employeeId: true, monthlyEmi: true, outstandingBalance: true },
       })
       .catch(() => []),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (expenseClaim) totals
     db.expenseClaim
       .findMany({
         where: {
@@ -1043,6 +1065,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
       })
       .catch(() => []),
     (db as any).payrollArrearEntry
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (payrollArrearEntry) totals
       ? (db as any).payrollArrearEntry
           .findMany({
             where: { tenantId, status: "pending" },
@@ -1050,24 +1073,39 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
           })
           .catch(() => [])
       : Promise.resolve([]),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (statutoryRule) totals
     db.statutoryRule
       .findMany({
         where: {
-          OR: [
-            { tenantId, isActive: true },
-            { isGlobal: true, isActive: true },
+          // FIX-026: Filter StatutoryRule by effectiveFrom/effectiveTo matching the payroll period
+          AND: [
+            {
+              OR: [
+                { tenantId, isActive: true },
+                { isGlobal: true, isActive: true },
+              ],
+            },
+            { effectiveFrom: { lte: periodEndDate } },
+            {
+              OR: [
+                { effectiveTo: null },
+                { effectiveTo: { gte: periodStartDate } },
+              ],
+            },
           ],
           publicationStatus: "published",
         },
         orderBy: [{ version: "desc" }, { effectiveFrom: "desc" }],
       })
       .catch(() => []),
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (employeeTaxDeclaration) totals
     db.employeeTaxDeclaration
       .findMany({
         where: { tenantId, financialYear: { in: fyVariants } },
       })
       .catch(() => []),
     (db as any).payrollVariableInput
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (payrollVariableInput) totals
       ? (db as any).payrollVariableInput
           .findMany({
             where: {
@@ -1082,6 +1120,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
           .catch(() => [])
       : Promise.resolve([]),
     (db as any).shiftAllowanceRule
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (shiftAllowanceRule) totals
       ? (db as any).shiftAllowanceRule
           .findMany({
             where: { tenantId, isActive: true },
@@ -1089,6 +1128,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
           .catch(() => [])
       : Promise.resolve([]),
     db.leaveEncashmentRequest
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (leaveEncashmentRequest) totals
       ? db.leaveEncashmentRequest
           .findMany({
             where: {
@@ -1137,6 +1177,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
 
   const [periodShiftRosters, ewaDrawdowns, priorFyPayslips] = await Promise.all([
     Array.isArray(activeShiftRules) && activeShiftRules.length > 0 && db.shiftRoster
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (shiftRoster) totals
       ? db.shiftRoster
           .findMany({
             where: {
@@ -1149,6 +1190,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
       : Promise.resolve([]),
     ewaPolicy?.autoRecoverInPayroll === false || !(db as any).ewaDrawdownRequest
       ? Promise.resolve([])
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (ewaDrawdownRequest) totals
       : (db as any).ewaDrawdownRequest
           .findMany({
             where: {
@@ -1159,6 +1201,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
           })
           .catch(() => []),
     priorFyPeriods.length > 0 && db.payslip
+      // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate FN executeUnifiedPayrollCalculation (payslip) totals
       ? db.payslip
           .findMany({
             where: {
@@ -1497,11 +1540,30 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
         deductionsList.push({ code: "PF", name: "Provident Fund (EPF)", amount: epfEmployee });
       }
 
-      // 2. ESIC (0.75% Employee / 3.25% Employer when statutoryGross <= ₹21,000 & esiEligible)
+      // 2. ESIC (0.75% Employee / 3.25% Employer; FIX-020: ESIC Reg 4 6-month contribution cycle lock)
       const hasEsiComp = hasDedMatch(["ESI", "ESIC", "ESI_EE"], ["esi", "state insurance"]);
+      const esiCyclePeriods = getPriorEsiCyclePeriods(Number(run.periodMonth), Number(run.periodYear));
+      const wasEsiEligibleInCycle =
+        esiCyclePeriods.length > 0 &&
+        (priorFyPayslips as any[]).some(
+          (ps: any) =>
+            ps.employeeId === emp.id &&
+            esiCyclePeriods.some(
+              (cp) => cp.periodMonth === Number(ps.periodMonth) && cp.periodYear === Number(ps.periodYear)
+            ) &&
+            (Number((ps.breakdown as any)?.esicEmployee || (ps.breakdown as any)?.esi || 0) > 0 ||
+              (Array.isArray((ps.breakdown as any)?.deductions) &&
+                (ps.breakdown as any).deductions.some(
+                  (d: any) =>
+                    ["ESI", "ESIC", "ESI_EE"].includes(String(d?.code || "").toUpperCase()) &&
+                    Number(d?.amount || 0) > 0
+                )))
+        );
       const esiCalc =
         emp.esiEligible !== false
-          ? calculateStatutoryESI(statutoryGross, false, esiRule)
+          ? calculateStatutoryESI(statutoryGross, false, esiRule, {
+              wasEligibleAtCycleStart: wasEsiEligibleInCycle,
+            })
           : { isEligible: false, employeeEsi: 0, employerEsi: 0 };
       const esicEmployee = hasEsiComp
         ? deductionsList
@@ -1529,7 +1591,7 @@ async function executeUnifiedPayrollCalculation(db: any, tenantId: string, run: 
             )
             .reduce((s: number, d: any) => s + Number(d.amount || 0), 0)
         : emp.ptEligible !== false && presentDays > 0
-          ? calculateProfessionalTax(statutoryGross, empState, run.periodMonth, statutoryRules as any)
+          ? calculateProfessionalTax(statutoryGross, empState, run.periodMonth, statutoryRules as any, { gender: emp.gender })
           : 0;
       if (!hasPtComp && ptAmount > 0) {
         deductionsList.push({ code: "PT", name: "Professional Tax (PT)", amount: ptAmount });
@@ -2440,12 +2502,30 @@ hrPayrollRouter.delete("/runs/:id", async (req: AuthRequest, res: Response) => {
     const existing = await db.payrollRun.findFirst({ where: { id: req.params.id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Payroll run not found" });
 
+    // FIX-013: Forbid hard-deleting non-draft payroll runs (preserves GL, loans, claims & audit trail)
+    const runStatus = String(existing.status || "draft").toLowerCase();
+    const approvalStatus = String(existing.approvalStatus || "draft").toLowerCase();
+    const lockedApprovalStates = new Set(["pending_approval", "approved", "published", "paid", "locked"]);
+    if (runStatus !== "draft" || lockedApprovalStates.has(approvalStatus)) {
+      return res.status(409).json({
+        error: `Cannot delete a payroll run in status '${runStatus}' / approval '${approvalStatus}'. Only draft runs may be deleted; use a reversal workflow for finalized runs.`,
+        code: "PAYROLL_RUN_DELETE_FORBIDDEN",
+      });
+    }
+
     await db.$transaction(async (tx: any) => {
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /runs/:id (payslip) requires complete scoped set for transactional/business integrity
       const runPayslips = await tx.payslip.findMany({
         where: { payrollRunId: existing.id, tenantId },
         select: { id: true },
       });
       const payslipIds = runPayslips.map((p: any) => p.id);
+
+      // 0. Release any expense claims linked to this draft payroll run
+      await tx.expenseClaim.updateMany({
+        where: { tenantId, payrollRunId: existing.id },
+        data: { payrollRunId: null, status: "finance_approved", reimbursedAt: null },
+      });
 
       // 1. Unlink leave encashment requests referencing this run or its payslips
       await tx.leaveEncashmentRequest.updateMany({
@@ -2465,6 +2545,7 @@ hrPayrollRouter.delete("/runs/:id", async (req: AuthRequest, res: Response) => {
       });
 
       // 3. Remove bank disbursement batches & their items linked to this run
+      // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /runs/:id (bankDisbursementBatch) requires complete scoped set for transactional/business integrity
       const batches = await tx.bankDisbursementBatch.findMany({
         where: { payrollRunId: existing.id, tenantId },
         select: { id: true },
@@ -2613,6 +2694,19 @@ hrPayrollRouter.post("/runs/:id/approve", async (req: AuthRequest, res: Response
       return res.status(400).json({ error: `Cannot approve payroll in status: ${run.approvalStatus}` });
     }
 
+    // FIX-032: Enforce maker-checker Segregation of Duties (approver must differ from creator/computer)
+    const runMeta = (run.varianceSummary as any) || {};
+    const makerId = runMeta?.computedBy || runMeta?.createdBy || run.publishedBy || null;
+    if (
+      makerId &&
+      (makerId === actorId || (req.user?.email && makerId === req.user.email))
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Maker-checker policy prevents approving a payroll run you created or calculated.",
+        code: "PAYROLL_SOD_VIOLATION",
+      });
+    }
+
     const updated = await db.payrollRun.update({
       where: { id: run.id },
       data: {
@@ -2663,6 +2757,7 @@ hrPayrollRouter.post("/runs/:id/publish", async (req: AuthRequest, res: Response
     }
 
     const publishedAt = new Date();
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /runs/:id/publish (payslip) requires complete scoped set for transactional/business integrity
     const runSlips = await db.payslip
       .findMany({
         where: { payrollRunId: run.id, tenantId },
@@ -2850,6 +2945,8 @@ hrPayrollRouter.get("/payslips", async (req: AuthRequest, res: Response) => {
         employee: { select: EMPLOYEE_AVATAR_SELECT },
       },
       orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const enriched = allInPeriod.map(enrichPayslip);
@@ -2893,6 +2990,7 @@ hrPayrollRouter.get("/payslips/export/excel", async (req: AuthRequest, res: Resp
     if (periodYear || year) where.periodYear = Number(periodYear || year);
     if (employeeId && employeeId !== "all") where.employeeId = String(employeeId);
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /payslips/export/excel (payslip) export/statutory accuracy
     const rows = await db.payslip.findMany({
       where,
       include: { employee: { select: EMPLOYEE_AVATAR_SELECT } },
@@ -3039,6 +3137,7 @@ export async function generatePayslipPdfBuffer(
       where: { id: tenantId },
       select: { name: true, logoUrl: true, address: true, phone: true },
     }),
+    // @bounded-exception: payroll-calculation-helper — Internal FN generatePayslipPdfBuffer (setting) requires complete scoped set for transactional/business integrity
     db.setting.findMany({
       where: {
         scope: "TENANT",
@@ -3623,6 +3722,7 @@ hrPayrollRouter.post("/payslips/bulk-publish", async (req: AuthRequest, res: Res
 
     let notFoundIds: string[] = [];
     if (requestedIds) {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /payslips/bulk-publish (payslip) requires complete scoped set for transactional/business integrity
       const found = await db.payslip.findMany({ where, select: { id: true } });
       const foundSet = new Set(found.map((p: any) => p.id));
       notFoundIds = requestedIds.filter((id) => !foundSet.has(id));
@@ -3901,6 +4001,7 @@ hrPayrollRouter.get("/components", async (req: AuthRequest, res: Response) => {
     let components = await db.salaryComponent.findMany({
       where,
       orderBy: [{ createdAt: "desc" }, { sortOrder: "asc" }],
+      take: resolveSafeTake(req),
     });
 
     if (calculationType && calculationType !== "all") {
@@ -3923,6 +4024,7 @@ hrPayrollRouter.get("/components", async (req: AuthRequest, res: Response) => {
           orderBy: { sortOrder: "asc" },
         },
       },
+      take: resolveSafeTake(req),
     });
 
     return res.json({ components: normalized, structures });
@@ -4080,6 +4182,7 @@ const handleUpdateComponent = async (req: AuthRequest, res: Response) => {
 
     // Propagate updated defaultValue / calculationType to active employee salary items so sheets stay in sync
     if (data.defaultValue !== undefined || data.calculationType !== undefined || data.formulaString !== undefined) {
+      // @bounded-exception: payroll-calculation-helper — Internal OTHER module (employeeSalaryItem) requires complete scoped set for transactional/business integrity
       const linkedItems = await db.employeeSalaryItem.findMany({
         where: {
           componentId: updated.id,
@@ -4213,6 +4316,8 @@ hrPayrollRouter.get("/employee-salaries", async (req: AuthRequest, res: Response
           items: { include: { component: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       db.employeeSalaryAssignment.count({ where: { tenantId } }),
       db.employeeSalaryAssignment.count({ where: { tenantId, isCurrent: true } }),
@@ -4329,6 +4434,7 @@ const handleCreateEmployeeSalary = async (req: AuthRequest, res: Response) => {
         }
       }
       if (selectedIds.length > 0) {
+        // @bounded-exception: payroll-calculation-helper — Internal OTHER module (salaryComponent) requires complete scoped set for transactional/business integrity
         const comps = await tx.salaryComponent.findMany({
           where: { tenantId, id: { in: selectedIds }, isActive: true },
         });
@@ -4437,6 +4543,7 @@ const handleUpdateEmployeeSalary = async (req: AuthRequest, res: Response) => {
         await tx.employeeSalaryItem.deleteMany({ where: { assignmentId: existing.id } });
         const selectedIds = req.body.componentIds.filter(Boolean);
         if (selectedIds.length > 0) {
+          // @bounded-exception: payroll-calculation-helper — Internal OTHER module (salaryComponent) requires complete scoped set for transactional/business integrity
           const comps = await tx.salaryComponent.findMany({
             where: { tenantId, id: { in: selectedIds }, isActive: true },
           });
@@ -4686,6 +4793,7 @@ hrPayrollRouter.patch("/loans/:id", async (req: AuthRequest, res: Response) => {
         }
       }
 
+      // @bounded-exception: mutation-batch-or-cascade — Internal PATCH /loans/:id (loanInstallment) requires complete scoped set for transactional/business integrity
       const installments = await tx.loanInstallment
         .findMany({
           where: { loanId: existing.id },
@@ -4739,6 +4847,8 @@ hrPayrollRouter.get("/reimbursements", async (req: AuthRequest, res: Response) =
         category: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -4871,6 +4981,8 @@ hrPayrollRouter.get("/tax/declarations", async (req: AuthRequest, res: Response)
         proofs: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -5114,6 +5226,7 @@ hrPayrollRouter.get("/forms/:code/download", requirePayrollAdmin, async (req: Au
     if (code === "LABOUR_CODE_WAGE_AUDIT") {
       const { calculateCodeOnWagesBase, calculateStatutoryGratuity } = await import("../services/payroll-engine.service");
       const [activeEmps, appointmentLetters] = await Promise.all([
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /forms/:code/download (employee) export/statutory accuracy
         db.employee.findMany({
           where: { tenantId, status: { not: "terminated" } },
           include: {
@@ -5126,6 +5239,7 @@ hrPayrollRouter.get("/forms/:code/download", requirePayrollAdmin, async (req: Au
           },
           orderBy: { firstName: "asc" },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /forms/:code/download (generatedLetter) export/statutory accuracy
         db.generatedLetter
           .findMany({
             where: {
@@ -5224,6 +5338,7 @@ hrPayrollRouter.get("/forms/:code/download", requirePayrollAdmin, async (req: Au
     if (month) where.periodMonth = month;
     if (year) where.periodYear = year;
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /forms/:code/download (payslip) export/statutory accuracy
     const payslips = await db.payslip.findMany({
       where,
       include: {
@@ -5402,6 +5517,7 @@ hrPayrollRouter.get("/statutory-registers/:code", async (req: AuthRequest, res: 
     const db = getTenantDb();
 
     const [employees, payslips] = await Promise.all([
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-registers/:code (employee) export/statutory accuracy
       db.employee.findMany({
         where: { tenantId, status: "active" },
         select: {
@@ -5420,6 +5536,7 @@ hrPayrollRouter.get("/statutory-registers/:code", async (req: AuthRequest, res: 
         },
         orderBy: { firstName: "asc" },
       }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-registers/:code (payslip) export/statutory accuracy
       db.payslip.findMany({
         where: { tenantId, periodMonth: month, periodYear: year },
       }),
@@ -5470,6 +5587,7 @@ hrPayrollRouter.get("/statutory-registers/:code/export", async (req: AuthRequest
 
     const [tenant, employees, payslips] = await Promise.all([
       db.tenant.findUnique({ where: { id: tenantId }, select: { name: true, address: true } }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-registers/:code/export (employee) export/statutory accuracy
       db.employee.findMany({
         where: { tenantId, status: "active" },
         select: {
@@ -5496,6 +5614,7 @@ hrPayrollRouter.get("/statutory-registers/:code/export", async (req: AuthRequest
         },
         orderBy: { firstName: "asc" },
       }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /statutory-registers/:code/export (payslip) export/statutory accuracy
       db.payslip.findMany({ where: { tenantId, periodMonth: month, periodYear: year } }),
     ]);
 
@@ -5828,6 +5947,7 @@ hrPayrollRouter.get("/statutory-summary", async (req: AuthRequest, res: Response
     const yearFilter = req.query.year ? Number(req.query.year) : undefined;
     const db = getTenantDb();
 
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /statutory-summary (payrollRun as any)) totals
     const runs: any[] = await (db.payrollRun as any).findMany({
       where: {
         tenantId,
@@ -6464,6 +6584,372 @@ hrPayrollRouter.post("/rules/:id/submit", async (req: AuthRequest, res: Response
     return res.json({ rule });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+});
+
+// =========================================================================
+// FIX-071: CANONICAL SALARY COMPONENTS, STRUCTURES & LEAVE-PAYROLL IMPACT
+// (Migrated from legacy /api/payroll and /api/payroll/suite; legacy routes preserved)
+// =========================================================================
+
+hrPayrollRouter.get("/people/leave-payroll-impact", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const month = req.query.month ? Number(req.query.month) : undefined;
+    const year = req.query.year ? Number(req.query.year) : undefined;
+    const data = await PaydeskPayrollService.getLeavePayrollImpact(tenantId, month, year);
+    return res.json({ success: true, data });
+  } catch (err: any) {
+    const status = err?.status || err?.statusCode || 500;
+    return res.status(status).json({
+      success: false,
+      error: err?.message || "Failed to load leave payroll impact.",
+    });
+  }
+});
+
+hrPayrollRouter.get("/salary-components", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+    await ensureSeedSalaryComponents(tenantId);
+
+    const pagination = parsePaginationParams(req, "sortOrder", 50);
+    const where = { tenantId, isActive: true };
+    const [total, components] = await Promise.all([
+      db.salaryComponent.count({ where }),
+      db.salaryComponent.findMany({
+        where,
+        orderBy: { sortOrder: "asc" },
+        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+      }),
+    ]);
+
+    if (pagination.isPaginated) {
+      return res.json(formatPaginatedResponse(components, total, pagination));
+    }
+    return res.json(components);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch salary components." });
+  }
+});
+
+hrPayrollRouter.post("/salary-components", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+    const {
+      name,
+      code,
+      type,
+      calculationType,
+      defaultValue,
+      formulaString,
+      isTaxable,
+      isStatutory,
+      includeInPf,
+      includeInEsi,
+      roundOff,
+      description,
+    } = req.body;
+
+    if (!name || !type) {
+      return res.status(400).json({ error: "Name and type (earning/deduction) are required." });
+    }
+
+    const cleanCode = String(code || name.replace(/\s+/g, "_").toUpperCase()).trim();
+    const created = await db.salaryComponent.create({
+      data: {
+        tenantId,
+        name: String(name).trim(),
+        code: cleanCode,
+        type: type === "deduction" ? "deduction" : "earning",
+        calculationType: calculationType || "percentage_of_ctc",
+        defaultValue: Number(defaultValue || 0),
+        formulaString: formulaString ? String(formulaString).trim() : null,
+        isTaxable: isTaxable !== undefined ? Boolean(isTaxable) : true,
+        isStatutory: Boolean(isStatutory),
+        includeInPf: Boolean(includeInPf),
+        includeInEsi: Boolean(includeInEsi),
+        roundOff: roundOff || "nearest",
+        description: description ? String(description).trim() : null,
+      },
+    });
+    return res.status(201).json(created);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create salary component." });
+  }
+});
+
+hrPayrollRouter.put("/salary-components/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+    const existing = await db.salaryComponent.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Salary component not found." });
+
+    const {
+      name,
+      code,
+      type,
+      calculationType,
+      defaultValue,
+      formulaString,
+      isTaxable,
+      isStatutory,
+      includeInPf,
+      includeInEsi,
+      roundOff,
+      description,
+      isActive,
+    } = req.body;
+
+    const updated = await db.salaryComponent.update({
+      where: { id: existing.id },
+      data: {
+        ...(name && { name: String(name).trim() }),
+        ...(code && { code: String(code).trim().toUpperCase() }),
+        ...(type && { type }),
+        ...(calculationType && { calculationType }),
+        ...(defaultValue !== undefined && { defaultValue: Number(defaultValue) }),
+        ...(formulaString !== undefined && { formulaString }),
+        ...(isTaxable !== undefined && { isTaxable: Boolean(isTaxable) }),
+        ...(isStatutory !== undefined && { isStatutory: Boolean(isStatutory) }),
+        ...(includeInPf !== undefined && { includeInPf: Boolean(includeInPf) }),
+        ...(includeInEsi !== undefined && { includeInEsi: Boolean(includeInEsi) }),
+        ...(roundOff && { roundOff }),
+        ...(description !== undefined && { description }),
+        ...(isActive !== undefined && { isActive: Boolean(isActive) }),
+      },
+    });
+    return res.json(updated);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update salary component." });
+  }
+});
+
+hrPayrollRouter.delete("/salary-components/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+    const existing = await db.salaryComponent.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Salary component not found." });
+
+    await db.salaryComponent.update({
+      where: { id: existing.id },
+      data: { isActive: false },
+    });
+    return res.json({ success: true, message: "Salary component deactivated." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to deactivate salary component." });
+  }
+});
+
+hrPayrollRouter.get("/salary-structures", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+    await ensureSeedSalaryComponents(tenantId);
+
+    const pagination = parsePaginationParams(req, "createdAt", 50);
+    const where = { tenantId };
+    const [total, structures] = await Promise.all([
+      db.salaryStructure.count({ where }),
+      db.salaryStructure.findMany({
+        where,
+        include: {
+          items: {
+            include: { component: true },
+            orderBy: { sortOrder: "asc" },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+      }),
+    ]);
+
+    if (pagination.isPaginated) {
+      return res.json(formatPaginatedResponse(structures, total, pagination));
+    }
+    return res.json(structures);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch salary structures." });
+  }
+});
+
+hrPayrollRouter.post("/salary-structures/preview", async (req: AuthRequest, res: Response) => {
+  try {
+    const { ctcMonthly, ctcAnnual, items, state } = req.body;
+    const monthlyCtc = Number(ctcMonthly || (ctcAnnual ? Number(ctcAnnual) / 12 : 50000));
+    if (monthlyCtc <= 0 || Number.isNaN(monthlyCtc)) {
+      return res.status(400).json({ error: "Valid monthly CTC is required for simulation." });
+    }
+
+    const structureComponents = Array.isArray(items)
+      ? items.map((item: any) => ({
+          code: item.code || item.componentCode || "CUSTOM",
+          name: item.name || item.componentName || "Component",
+          type: item.type || "earning",
+          calculationType: item.calculationType || "percentage_of_ctc",
+          value: Number(item.value || 0),
+          formula: item.formula || null,
+        }))
+      : [];
+
+    const breakdown = computeEmployeePayrollBreakdown(
+      {
+        id: "preview-emp",
+        employeeCode: "PREVIEW",
+        firstName: "Structure",
+        lastName: "Simulation",
+        email: "simulation@masterhrms.local",
+        state: state || "TN",
+        baseMonthlyCtc: monthlyCtc,
+        annualCtc: monthlyCtc * 12,
+      },
+      {
+        totalWorkingDays: 30,
+        payableDays: 30,
+        presentDays: 30,
+        halfDays: 0,
+        approvedLeaveDays: 0,
+        lossOfPayDays: 0,
+        prorationFactor: 1.0,
+      },
+      { structureComponents }
+    );
+
+    return res.json({
+      monthlyCtc,
+      annualCtc: monthlyCtc * 12,
+      breakdown,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to preview salary structure." });
+  }
+});
+
+hrPayrollRouter.post("/salary-structures", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+
+    const { name, description, isDefault, baseCalculationDays, items } = req.body;
+    if (!name) return res.status(400).json({ error: "Structure name is required." });
+
+    if (isDefault) {
+      await db.salaryStructure.updateMany({
+        where: { tenantId },
+        data: { isDefault: false },
+      });
+    }
+
+    const structure = await db.salaryStructure.create({
+      data: {
+        tenantId,
+        name: String(name).trim(),
+        description: description ? String(description).trim() : null,
+        isDefault: Boolean(isDefault),
+        baseCalculationDays: Number(baseCalculationDays || 26),
+        items: {
+          create: Array.isArray(items)
+            ? items.map((item: any, idx: number) => ({
+                componentId: item.componentId,
+                calculationType: item.calculationType || "percentage_of_ctc",
+                value: Number(item.value || 0),
+                formula: item.formula || null,
+                sortOrder: idx + 1,
+              }))
+            : [],
+        },
+      },
+      include: {
+        items: { include: { component: true } },
+      },
+    });
+    return res.status(201).json(structure);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to create salary structure." });
+  }
+});
+
+hrPayrollRouter.put("/salary-structures/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+
+    const existing = await db.salaryStructure.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Salary structure not found." });
+
+    const { name, description, isDefault, baseCalculationDays, items } = req.body;
+    if (isDefault) {
+      await db.salaryStructure.updateMany({
+        where: { tenantId },
+        data: { isDefault: false },
+      });
+    }
+    if (Array.isArray(items)) {
+      await db.salaryStructureItem.deleteMany({ where: { structureId: existing.id } });
+    }
+
+    const structure = await db.salaryStructure.update({
+      where: { id: existing.id },
+      data: {
+        ...(name && { name: String(name).trim() }),
+        ...(description !== undefined && { description }),
+        ...(isDefault !== undefined && { isDefault: Boolean(isDefault) }),
+        ...(baseCalculationDays && { baseCalculationDays: Number(baseCalculationDays) }),
+        ...(Array.isArray(items) && {
+          items: {
+            create: items.map((item: any, idx: number) => ({
+              componentId: item.componentId,
+              calculationType: item.calculationType || "percentage_of_ctc",
+              value: Number(item.value || 0),
+              formula: item.formula || null,
+              sortOrder: idx + 1,
+            })),
+          },
+        }),
+      },
+      include: {
+        items: { include: { component: true } },
+      },
+    });
+    return res.json(structure);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to update salary structure." });
+  }
+});
+
+hrPayrollRouter.delete("/salary-structures/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
+    const db = getTenantDb();
+
+    const existing = await db.salaryStructure.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+    if (!existing) return res.status(404).json({ error: "Salary structure not found." });
+
+    await db.salaryStructure.delete({ where: { id: existing.id } });
+    return res.json({ success: true, message: "Salary structure deleted." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete salary structure." });
   }
 });
 

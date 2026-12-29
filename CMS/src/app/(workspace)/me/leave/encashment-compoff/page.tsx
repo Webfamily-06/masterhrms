@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -1184,8 +1185,7 @@ export default function MeLeaveEncashmentCompOffPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs">Effective Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={encashForm.effectiveDate}
                   onChange={(e) =>
                     setEncashForm((p) => ({ ...p, effectiveDate: e.target.value }))
@@ -1299,8 +1299,7 @@ export default function MeLeaveEncashmentCompOffPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">Worked Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   max={todayIso}
                   value={compOffForm.workedOnDate}
                   onChange={(e) =>
@@ -1424,7 +1423,7 @@ export default function MeLeaveEncashmentCompOffPage() {
           if (!open) setCancelTarget(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">Cancel Request</DialogTitle>
             <DialogDescription className="text-xs">

@@ -375,9 +375,60 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
   };
 }
 
+export const DISPOSABLE_SCHEMA_PREFIX = "disposable_audit_";
+
+export const RESERVED_POSTGRES_SCHEMAS: ReadonlySet<string> = new Set([
+  "public",
+  "auth",
+  "storage",
+  "extensions",
+  "pg_catalog",
+  "information_schema",
+  "pg_toast",
+  "realtime",
+  "supabase_functions",
+  "supabase_migrations",
+  "vault",
+  "graphql",
+  "graphql_public",
+]);
+
+/**
+ * Batch S-0 guardrail: Strictly validates disposable restore schema names
+ * BEFORE any SQL is issued so DROP SCHEMA can never target `public` or any
+ * application/system schema.
+ */
+export function validateDisposableSchemaName(rawSchemaName: string): string {
+  const schemaName = String(rawSchemaName ?? "").trim();
+  if (!schemaName) {
+    throw new Error("Invalid disposable schema identifier: schema name cannot be empty.");
+  }
+
+  const lower = schemaName.toLowerCase();
+  if (RESERVED_POSTGRES_SCHEMAS.has(lower) || lower.startsWith("pg_")) {
+    throw new Error(
+      `Refusing to use reserved PostgreSQL/Supabase schema '${schemaName}' for disposable backup restore.`
+    );
+  }
+
+  if (!schemaName.startsWith(DISPOSABLE_SCHEMA_PREFIX)) {
+    throw new Error(
+      `Invalid disposable schema identifier '${schemaName}': must begin with '${DISPOSABLE_SCHEMA_PREFIX}'.`
+    );
+  }
+
+  if (!/^disposable_audit_[a-z0-9_]{1,45}$/.test(schemaName)) {
+    throw new Error(
+      `Invalid disposable schema identifier '${schemaName}': only lowercase letters, digits, and underscores are allowed after '${DISPOSABLE_SCHEMA_PREFIX}' (max 63 chars).`
+    );
+  }
+
+  return schemaName;
+}
+
 /**
  * Empirically tests backup integrity and executes a disposable restore simulation.
- * Restores into an isolated disposable test schema ("disposable_recovery_audit")
+ * Restores into an isolated disposable test schema ("disposable_audit_*")
  * without mutating or modifying real tenant tables in public schema!
  */
 export async function verifyBackupIntegrityAndDisposableRestore(
@@ -385,6 +436,12 @@ export async function verifyBackupIntegrityAndDisposableRestore(
   options?: { disposableSchema?: string }
 ): Promise<BackupRestoreVerificationResult> {
   const startTime = Date.now();
+
+  // 0. Validate disposable schema name FIRST — BEFORE reading files or issuing ANY SQL
+  const disposableSchema = validateDisposableSchemaName(
+    options?.disposableSchema ?? `${DISPOSABLE_SCHEMA_PREFIX}${Date.now()}`
+  );
+
   const filePath = getBackupFilePath(filename);
   if (!filePath || !fs.existsSync(filePath)) {
     throw new Error(`Backup snapshot file '${filename}' not found.`);
@@ -428,15 +485,13 @@ export async function verifyBackupIntegrityAndDisposableRestore(
 
   // 4. Isolated Disposable Restore Simulation
   // Creates an ephemeral schema, sets search_path, validates isolation, and drops it.
-  const disposableSchema = options?.disposableSchema || `disposable_audit_${Date.now()}`;
-  if (!/^[a-z_][a-z0-9_]{0,62}$/i.test(disposableSchema)) {
-    throw new Error("Invalid disposable schema identifier.");
-  }
   let disposableRestorePassed = false;
+  let schemaCreatedByThisRun = false;
 
   try {
     // A. Create isolated disposable schema
     await prisma.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${disposableSchema}";`);
+    schemaCreatedByThisRun = true;
 
     // B. Create a probe table within the disposable schema to verify restore execution
     await prisma.$executeRawUnsafe(`
@@ -466,10 +521,16 @@ export async function verifyBackupIntegrityAndDisposableRestore(
   } catch (schemaErr: any) {
     throw new Error(`Disposable restore isolation failed: ${schemaErr.message}`);
   } finally {
-    // D. Clean up: ALWAYS drop the disposable schema with CASCADE to leave zero residual data
-    try {
-      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${disposableSchema}" CASCADE;`);
-    } catch {}
+    // D. Clean up: ONLY drop schemas created by this run that strictly pass disposable validation
+    if (
+      schemaCreatedByThisRun &&
+      disposableSchema.startsWith(DISPOSABLE_SCHEMA_PREFIX) &&
+      !RESERVED_POSTGRES_SCHEMAS.has(disposableSchema.toLowerCase())
+    ) {
+      try {
+        await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${disposableSchema}" CASCADE;`);
+      } catch {}
+    }
   }
 
   const durationMs = Date.now() - startTime;

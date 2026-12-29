@@ -129,9 +129,16 @@ function ActivityLogsPage() {
     totalPages: (logsResponse as any)?.totalPages || 1,
   };
 
+  // FIX-086: Pass active search, entityType, and dateRange filters to CSV export endpoint
   const handleExportCsv = () => {
-    window.open("/api/activity-logs/export/csv", "_blank");
-    toast.success("Downloading RFC 4180 Activity Log CSV export...");
+    const params = new URLSearchParams();
+    if (search.trim()) params.set("search", search.trim());
+    if (selectedEntityType && selectedEntityType !== "all") params.set("entityType", selectedEntityType);
+    if (dateRange.dateFrom) params.set("dateFrom", dateRange.dateFrom);
+    if (dateRange.dateTo) params.set("dateTo", dateRange.dateTo);
+    const qs = params.toString();
+    window.open(`/api/activity-logs/export/csv${qs ? `?${qs}` : ""}`, "_blank");
+    toast.success("Downloading filtered RFC 4180 Activity Log CSV export...");
   };
 
   const ENTITY_OPTIONS = [
@@ -344,7 +351,14 @@ function ActivityLogsPage() {
                   Payload & Redacted State
                 </span>
                 <pre className="p-3 rounded-xl border bg-card text-[11px] font-mono overflow-x-auto max-h-64 leading-relaxed">
-                  {JSON.stringify(selectedLogForDetails.details || {}, null, 2)}
+                  {JSON.stringify(
+                    selectedLogForDetails.details ??
+                      (selectedLogForDetails as any).metadata ??
+                      (selectedLogForDetails as any).metadataJson ??
+                      {},
+                    null,
+                    2
+                  )}
                 </pre>
               </div>
             </div>

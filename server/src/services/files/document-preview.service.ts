@@ -20,7 +20,7 @@ import { buildStorageKey } from "../storage/storage-provider.interface";
 import { LocalStorageProvider } from "../storage/local-storage.provider";
 import { FileAclService } from "./file-acl.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 const localStorageProvider = new LocalStorageProvider();
 
 export interface WatermarkOptions {

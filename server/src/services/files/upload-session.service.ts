@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import path from "path";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 import { StorageProviderFactory } from "../storage/storage-provider.factory";
 import { FileInvariantsService } from "./file-invariants.service";
 import { QuotaService } from "./quota.service";

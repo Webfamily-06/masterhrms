@@ -19,6 +19,7 @@ import { zoomWebhookAdminRouter } from "./zoom-webhook.routes.js";
 import { VideoConferenceOrchestrator } from "../services/video-conferencing/conferencing-orchestrator.service.js";
 import { ConferencingRbacService } from "../services/video-conferencing/conferencing-rbac.service.js";
 import { VideoConferenceError } from "../services/video-conferencing/types.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrMeetingsRouter = Router();
 
@@ -47,7 +48,7 @@ hrMeetingsRouter.use(async (req: AuthRequest, res: Response, next: NextFunction)
       const canReadHrMeetings =
         actor.isAdminOrHrAdmin ||
         actor.roles.includes("manager") ||
-        isHrOrAdminUser(req, ["hrm.meetings.manage", "meetings.manage"], ["manager"]);
+        isHrOrAdminUser(req, ["hrm.meetings.manage"], ["manager"]);
       if (!canReadHrMeetings) {
         return res.status(403).json({
           error: "Access denied: HR Administrator or Manager privileges are required to view HR meetings. Use /api/v1/me/meetings for your scheduled meetings.",
@@ -158,6 +159,8 @@ hrMeetingsRouter.get("/rooms", requireAuth, async (req: AuthRequest, res: Respon
       where: { tenantId },
       include: { _count: { select: { meetings: true } } },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(rooms.map(formatRoom));
   } catch (err: any) {
@@ -344,6 +347,8 @@ hrMeetingsRouter.get("/types", requireAuth, async (req: AuthRequest, res: Respon
       where: { tenantId },
       include: { _count: { select: { meetings: true } } },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(types.map(formatMeetingType));
   } catch (err: any) {
@@ -547,7 +552,7 @@ hrMeetingsRouter.get("/action-items", requireAuth, async (req: AuthRequest, res:
   try {
     const tenantId = req.user?.tenantId!;
     let scopedAssigneeId: string | undefined;
-    if (!isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
+    if (!isHrOrAdminUser(req, ["hrm.meetings.manage"], ["manager"])) {
       const callerEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
@@ -566,6 +571,8 @@ hrMeetingsRouter.get("/action-items", requireAuth, async (req: AuthRequest, res:
       },
       include: ACTION_ITEM_INCLUDE,
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(items.map(formatActionItem));
   } catch (err: any) {
@@ -857,7 +864,7 @@ hrMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =
   try {
     const tenantId = req.user?.tenantId!;
     let callerEmpId: string | undefined;
-    if (!isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
+    if (!isHrOrAdminUser(req, ["hrm.meetings.manage"], ["manager"])) {
       const callerEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
@@ -891,6 +898,8 @@ hrMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =
         },
         include: MEETING_INCLUDE,
         orderBy: [{ startTime: "asc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
     ]);
     return res.json(meetings.map((m) => formatMeetingRecord(m, tenantTimezone)));
@@ -989,6 +998,7 @@ hrMeetingsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) 
 
     let validAttendeeIds: string[] = [];
     if (rawAttendeeIds.length > 0) {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST / (employee) requires complete scoped set for transactional/business integrity
       const validEmps = await prisma.employee.findMany({
         where: { tenantId, id: { in: rawAttendeeIds } },
         select: { id: true },
@@ -1456,7 +1466,7 @@ hrMeetingsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response
       }),
     ]);
     if (!meeting) return res.status(404).json({ error: "Meeting not found" });
-    if (!isHrOrAdminUser(req, ["hrm.meetings", "meetings.manage"], ["manager"])) {
+    if (!isHrOrAdminUser(req, ["hrm.meetings.manage"], ["manager"])) {
       const callerEmp = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },

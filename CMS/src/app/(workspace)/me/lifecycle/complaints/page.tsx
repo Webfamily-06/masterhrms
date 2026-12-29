@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -298,8 +299,7 @@ export default function MeComplaintsPage() {
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Incident Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.incidentDate}
                 onChange={(e) => setForm({ ...form, incidentDate: e.target.value })}
                 className="h-9 text-xs"

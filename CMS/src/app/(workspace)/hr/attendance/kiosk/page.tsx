@@ -10,6 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
+import { IndianLocaleSwitcher } from "@/components/layout/IndianLocaleSwitcher";
 
 const OFFLINE_STORAGE_KEY = "masterhrms_kiosk_offline_queue_v1";
 
@@ -24,6 +26,7 @@ interface QueuedKioskPunch {
 }
 
 export default function ShopFloorKioskModePage() {
+  const { t: tLocale } = useIndianLocale();
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -246,10 +249,11 @@ export default function ShopFloorKioskModePage() {
   return (
     <div className="w-full min-w-0 space-y-4 page-enter">
       <PageHeader
-        title="Shop-Floor Shared Kiosk Mode"
-        description="Shared tablet check-in/out station for factory gates, plants, and multi-shift sites with live selfie capture and offline buffer sync."
+        title={tLocale("kiosk.title", "Shop-Floor Shared Kiosk Mode")}
+        description={tLocale("kiosk.subtitle", "Shared tablet check-in/out station for factory gates, plants, and multi-shift sites with live selfie capture and offline buffer sync.")}
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <IndianLocaleSwitcher />
             <Button
               size="sm"
               variant={offlineMode ? "warning" : "outline"}

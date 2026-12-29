@@ -26,7 +26,7 @@ import { getUploadsRoot, MediaService } from "../services/media/media.service";
 import { ChatService } from "../services/chat.service";
 import { verifyToken } from "../lib/jwt";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 import { SystemFolderService } from "../services/files/system-folder.service";
 import { CertificateFolderService } from "../services/files/certificate-folder.service";
@@ -958,6 +958,7 @@ filesRouter.post("/purge", requireAuth, async (req: any, res: Response) => {
           ],
         };
 
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /purge (mediaFile) requires complete scoped set for transactional/business integrity
       const trashed = await prisma.mediaFile.findMany({
         where: {
           tenantId: effectiveTenantId,

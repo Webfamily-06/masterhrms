@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -690,8 +691,7 @@ function MarketingCampaignsPage() {
 
             <div className="col-span-12 sm:col-span-6">
               <Label className="text-xs font-semibold text-slate-700">Start Date *</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.startDate}
                 onChange={(e) => setForm({ ...form, startDate: e.target.value })}
                 className="mt-1"
@@ -700,8 +700,7 @@ function MarketingCampaignsPage() {
 
             <div className="col-span-12 sm:col-span-6">
               <Label className="text-xs font-semibold text-slate-700">End Date (Optional)</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.endDate}
                 onChange={(e) => setForm({ ...form, endDate: e.target.value })}
                 className="mt-1"
@@ -782,7 +781,7 @@ function MarketingCampaignsPage() {
 
       {/* ─── Delete Campaign Modal ─────────────────────────────────────────── */}
       <Dialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent variant="modal" className="sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-slate-900">Delete Campaign?</DialogTitle>
           </DialogHeader>

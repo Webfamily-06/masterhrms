@@ -7,6 +7,7 @@ import { ContractLifecycleService } from "../services/contract-lifecycle.service
 import { AuditService } from "../services/audit.service.js";
 import { OutboxService } from "../services/outbox.service.js";
 import { NotificationService } from "../services/notification.service.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meDocumentsRouter = Router();
 
@@ -53,6 +54,8 @@ meDocumentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         ],
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const formatted = docs.map((d: any) => ({

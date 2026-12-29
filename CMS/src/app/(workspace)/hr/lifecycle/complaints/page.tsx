@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -493,8 +494,7 @@ export default function HrComplaintsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -504,8 +504,7 @@ export default function HrComplaintsPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -898,8 +897,7 @@ export default function HrComplaintsPage() {
               <Label>
                 Complaint Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.incidentDate}
                 onChange={(e) => setFormData({ ...formData, incidentDate: e.target.value })}
               />
@@ -963,8 +961,7 @@ export default function HrComplaintsPage() {
 
                 <div className="space-y-1.5">
                   <Label>Resolution Deadline</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.resolutionDeadline}
                     onChange={(e) => setFormData({ ...formData, resolutionDeadline: e.target.value })}
                   />
@@ -992,8 +989,7 @@ export default function HrComplaintsPage() {
 
                 <div className="space-y-1.5">
                   <Label>Resolution Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.resolvedAt}
                     onChange={(e) => setFormData({ ...formData, resolvedAt: e.target.value })}
                   />
@@ -1011,8 +1007,7 @@ export default function HrComplaintsPage() {
 
                 <div className="space-y-1.5">
                   <Label>Follow-up Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.followUpDate}
                     onChange={(e) => setFormData({ ...formData, followUpDate: e.target.value })}
                   />
@@ -1244,8 +1239,7 @@ export default function HrComplaintsPage() {
 
             <div className="space-y-1.5">
               <Label>Resolution Deadline</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assignForm.resolutionDeadline}
                 onChange={(e) => setAssignForm({ ...assignForm, resolutionDeadline: e.target.value })}
               />
@@ -1336,8 +1330,7 @@ export default function HrComplaintsPage() {
               <Label>
                 Resolution Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={resolveForm.resolvedAt}
                 onChange={(e) => setResolveForm({ ...resolveForm, resolvedAt: e.target.value })}
               />
@@ -1355,8 +1348,7 @@ export default function HrComplaintsPage() {
 
             <div className="space-y-1.5">
               <Label>Follow-up Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={resolveForm.followUpDate}
                 onChange={(e) => setResolveForm({ ...resolveForm, followUpDate: e.target.value })}
               />
@@ -1415,8 +1407,7 @@ export default function HrComplaintsPage() {
               <Label>
                 Follow-up Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={followUpForm.followUpDate}
                 onChange={(e) => setFollowUpForm({ ...followUpForm, followUpDate: e.target.value })}
               />

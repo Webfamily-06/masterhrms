@@ -3,7 +3,7 @@ import { FileAclService } from "./file-acl.service";
 import path from "path";
 import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 import { getUploadsRoot, MediaService } from "../media/media.service";
 import { broadcastToTenant } from "../../socket";
 import { FileInvariantsService } from "./file-invariants.service";

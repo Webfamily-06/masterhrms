@@ -15,7 +15,7 @@ import {
   normalizeVideoProviderId,
 } from "../services/video-conferencing/types";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 export const videoConferencingRouter = Router();
 
 async function buildActor(req: AuthRequest) {

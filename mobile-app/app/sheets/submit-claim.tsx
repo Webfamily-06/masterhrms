@@ -33,9 +33,31 @@ export default function SubmitClaimSheet() {
   const [receipt, setReceipt] = useState<PickedProofAttachment | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [uploadingReceipt, setUploadingReceipt] = useState(false);
+
   const submitMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.submitMyReimbursement({
+    mutationFn: async () => {
+      let uploadedReceiptUrl: string | undefined;
+      if (receipt) {
+        // FIX-044: Upload binary receipt via R2 flow first; abort claim creation if upload fails
+        if (!receipt.uri) {
+          throw new Error('Selected receipt file has no readable path. Please pick the receipt again.');
+        }
+        setUploadingReceipt(true);
+        try {
+          const uploaded = await hrmsApi.uploadExpenseReceipt({
+            uri: receipt.uri,
+            name: receipt.name,
+            mimeType: receipt.mimeType,
+            sizeBytes: receipt.size,
+          });
+          uploadedReceiptUrl = uploaded.receiptUrl;
+        } finally {
+          setUploadingReceipt(false);
+        }
+      }
+
+      return hrmsApi.submitMyReimbursement({
         title: title.trim(),
         category,
         merchant: merchant.trim() || undefined,
@@ -44,8 +66,9 @@ export default function SubmitClaimSheet() {
         description: [category, description.trim(), receipt ? `Receipt: ${receipt.name}` : null]
           .filter(Boolean)
           .join(' · '),
-        receiptUrl: receipt?.dataUrl,
-      }),
+        receiptUrl: uploadedReceiptUrl,
+      });
+    },
     onSuccess: async () => {
       void notifySuccess();
       await Promise.all([

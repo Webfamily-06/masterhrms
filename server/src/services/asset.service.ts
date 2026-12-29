@@ -348,33 +348,348 @@ export class AssetService {
   }
 
   /**
-   * 4. DEPRECIATION CALCULATION ENGINE
+   * 3B. ASSET TRANSFER CUSTODY TRANSITION & HISTORY (FIX-060)
    */
-  static async calculateDepreciation(tenantId: string, assetId: string) {
-    const db = getTenantDb();
-    const asset = await db.asset.findUnique({ where: { id: assetId } });
+  static async transferAsset(
+    tenantId: string,
+    actorId: string,
+    assetId: string,
+    toEmployeeId: string,
+    conditionOnTransfer?: string,
+    notes?: string,
+    dbOverride?: any
+  ) {
+    const db = dbOverride || getTenantDb();
+    const asset = await db.asset.findFirst({ where: { id: assetId, tenantId } });
+    if (!asset || asset.tenantId !== tenantId) {
+      const err: any = new Error("Asset not found in this organization.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (asset.status !== "assigned" || !asset.assignedEmployeeId) {
+      const err: any = new Error("Only currently assigned assets can be transferred. Assign the asset first.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (asset.assignedEmployeeId === toEmployeeId) {
+      const err: any = new Error("Destination employee already holds custody of this asset.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const [fromEmployee, toEmployee] = await Promise.all([
+      db.employee.findFirst({ where: { id: asset.assignedEmployeeId, tenantId } }),
+      db.employee.findFirst({ where: { id: toEmployeeId, tenantId } }),
+    ]);
+
+    if (!toEmployee || toEmployee.tenantId !== tenantId) {
+      const err: any = new Error("Target employee not found in this organization.");
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const now = new Date();
+    const fromEmployeeId = asset.assignedEmployeeId;
+
+    const result = await db.$transaction(async (tx: any) => {
+      const activeAssignment = await tx.assetAssignment.findFirst({
+        where: { assetId, status: "active" },
+        orderBy: { assignedAt: "desc" },
+      });
+
+      if (activeAssignment) {
+        await tx.assetAssignment.update({
+          where: { id: activeAssignment.id },
+          data: {
+            status: "transferred",
+            returnedAt: now,
+            conditionOnReturn: conditionOnTransfer || asset.condition || "good",
+            notes: notes ? `Transferred to ${toEmployee.firstName} ${toEmployee.lastName}: ${notes}` : activeAssignment.notes,
+          },
+        });
+      }
+
+      const newAssignment = await tx.assetAssignment.create({
+        data: {
+          assetId,
+          employeeId: toEmployeeId,
+          departmentId: toEmployee.departmentId || null,
+          targetType: "employee",
+          quantity: 1,
+          assignedAt: now,
+          conditionOnAssign: conditionOnTransfer || asset.condition || "good",
+          status: "active",
+          notes: notes || `Transferred from ${fromEmployee ? `${fromEmployee.firstName} ${fromEmployee.lastName}` : fromEmployeeId}`,
+        },
+      });
+
+      const updatedAsset = await tx.asset.update({
+        where: { id: assetId },
+        data: {
+          status: "assigned",
+          assignedEmployeeId: toEmployeeId,
+          assignedAt: now,
+          condition: conditionOnTransfer || asset.condition,
+        },
+      });
+
+      await tx.assetActivityLog.create({
+        data: {
+          tenantId,
+          assetId,
+          actionType: "transfer",
+          performedBy: actorId,
+          details: `Custody transferred from ${fromEmployee ? `${fromEmployee.firstName} ${fromEmployee.lastName}` : fromEmployeeId} (${fromEmployeeId}) to ${toEmployee.firstName} ${toEmployee.lastName} (${toEmployeeId})${notes ? ` — ${notes}` : ""}`,
+        },
+      });
+
+      await AuditService.logMutation(
+        {
+          tenantId,
+          actorId,
+          action: "ASSET_CUSTODY_TRANSFERRED",
+          entityType: "Asset",
+          entityId: assetId,
+          oldState: { assignedEmployeeId: fromEmployeeId },
+          newState: { assignedEmployeeId: toEmployeeId, assignmentId: newAssignment.id, condition: conditionOnTransfer || asset.condition },
+        },
+        tx
+      );
+
+      return { asset: updatedAsset, assignment: newAssignment, fromEmployeeId, toEmployeeId };
+    });
+
+    return result;
+  }
+
+  static async getTransferHistory(tenantId: string, assetId: string, dbOverride?: any) {
+    const db = dbOverride || getTenantDb();
+    const asset = await db.asset.findFirst({ where: { id: assetId, tenantId }, select: { id: true, assetTag: true, name: true } });
+    if (!asset) {
+      const err: any = new Error("Asset not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+    const [assignments, logs] = await Promise.all([
+      db.assetAssignment.findMany({
+        where: { assetId },
+        include: { employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
+        orderBy: { assignedAt: "desc" },
+      }),
+      db.assetActivityLog.findMany({
+        where: { tenantId, assetId, actionType: { in: ["assign", "transfer", "return", "fnf_recovery"] } },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+    return { asset, assignments, logs };
+  }
+
+  /**
+   * 3C. IDEMPOTENT FULL & FINAL ASSET RECOVERY DEDUCTION (FIX-060)
+   */
+  static async applyFnfAssetRecovery(
+    tenantId: string,
+    actorId: string,
+    params: { exitId: string; assetId: string; recoveryAmount?: number; reason: string },
+    dbOverride?: any
+  ) {
+    const db = dbOverride || getTenantDb();
+    const [exitRec, asset] = await Promise.all([
+      db.employeeExit.findFirst({ where: { id: params.exitId, tenantId } }),
+      db.asset.findFirst({ where: { id: params.assetId, tenantId } }),
+    ]);
+
+    if (!exitRec) {
+      const err: any = new Error("Employee exit record not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (!asset) {
+      const err: any = new Error("Asset not found.");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (asset.assignedEmployeeId && asset.assignedEmployeeId !== exitRec.employeeId) {
+      const err: any = new Error("Asset is not assigned to the exiting employee.");
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const ledgerKey = `${exitRec.id}:${asset.id}`;
+    const existingLedger = await db.setting.findFirst({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "fnf_asset_recoveries",
+        key: ledgerKey,
+      },
+    });
+    if (existingLedger) {
+      const err: any = new Error("Asset recovery deduction has already been applied to this Full & Final settlement.");
+      err.statusCode = 409;
+      err.code = "DUPLICATE_ASSET_RECOVERY";
+      throw err;
+    }
+
+    // Derive book value via WDV/configured depreciation method if explicit recoveryAmount isn't specified
+    const dep = this.computeDepreciationValues(asset);
+    const amount = Math.round(Number(params.recoveryAmount ?? dep.currentBookValue) * 100) / 100;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      const err: any = new Error("Recovery amount must be a positive number.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    return await db.$transaction(async (tx: any) => {
+      const currentFnf = Number(exitRec.fnfSettlementAmount || 0);
+      const nextFnf = Math.round((currentFnf - amount) * 100) / 100;
+      const noteLine = `[Asset Recovery ${asset.assetTag}]: -INR ${amount} (${params.reason || "Unreturned/damaged asset"})`;
+      const combinedNotes = exitRec.financeNotes ? `${exitRec.financeNotes}\n${noteLine}` : noteLine;
+
+      const updatedExit = await tx.employeeExit.update({
+        where: { id: exitRec.id },
+        data: {
+          fnfSettlementAmount: new Prisma.Decimal(nextFnf),
+          financeNotes: combinedNotes,
+        },
+      });
+
+      const ledger = await tx.setting.create({
+        data: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          group: "fnf_asset_recoveries",
+          key: ledgerKey,
+          valueType: "json",
+          valueJson: {
+            exitId: exitRec.id,
+            employeeId: exitRec.employeeId,
+            assetId: asset.id,
+            assetTag: asset.assetTag,
+            recoveryAmount: amount,
+            bookValueAtRecovery: dep.currentBookValue,
+            depreciationMethod: dep.method,
+            reason: params.reason,
+            appliedBy: actorId,
+            appliedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      await tx.assetActivityLog.create({
+        data: {
+          tenantId,
+          assetId: asset.id,
+          actionType: "fnf_recovery",
+          performedBy: actorId,
+          details: `[exit:${exitRec.id}] F&F recovery deduction of INR ${amount} (${params.reason})`,
+        },
+      });
+
+      await AuditService.logMutation(
+        {
+          tenantId,
+          actorId,
+          action: "ASSET_FNF_RECOVERY_DEDUCTED",
+          entityType: "EmployeeExit",
+          entityId: exitRec.id,
+          oldState: { fnfSettlementAmount: currentFnf },
+          newState: { fnfSettlementAmount: nextFnf, assetId: asset.id, recoveryAmount: amount },
+        },
+        tx
+      );
+
+      return {
+        exitId: exitRec.id,
+        assetId: asset.id,
+        recoveryAmount: amount,
+        previousFnfAmount: currentFnf,
+        updatedFnfAmount: nextFnf,
+        ledgerId: ledger.id,
+        exit: updatedExit,
+      };
+    });
+  }
+
+  /**
+   * 4. DEPRECIATION CALCULATION ENGINE (SLM & Written Down Value / Declining Balance — FIX-060)
+   */
+  static computeDepreciationValues(asset: any, asOfDate: Date = new Date()) {
+    const purchasePrice = Math.max(0, Number(asset.purchasePrice || 0));
+    const salvageValue = Math.max(0, Math.min(purchasePrice, Number(asset.salvageValue || 0)));
+    const usefulLifeMonths = Math.max(1, Number(asset.usefulLifeMonths || 36));
+    const usefulLifeYears = usefulLifeMonths / 12;
+    const purchaseDate = asset.purchaseDate ? new Date(asset.purchaseDate) : asOfDate;
+
+    const monthsElapsed = Math.max(
+      0,
+      Math.min(
+        usefulLifeMonths,
+        (asOfDate.getFullYear() - purchaseDate.getFullYear()) * 12 +
+          (asOfDate.getMonth() - purchaseDate.getMonth())
+      )
+    );
+    const yearsElapsed = monthsElapsed / 12;
+
+    const rawMethod = String(asset.depreciationMethod || "straight_line")
+      .toLowerCase()
+      .trim()
+      .replace(/[\s-]+/g, "_");
+    const method =
+      rawMethod === "wdv" || rawMethod === "written_down_value" || rawMethod === "declining_balance" || rawMethod === "reducing_balance"
+        ? "wdv"
+        : rawMethod === "double_declining" || rawMethod === "double_declining_balance"
+        ? "double_declining"
+        : "straight_line";
+
+    const depreciableBase = Math.max(0, purchasePrice - salvageValue);
+    let totalAccumulatedDepreciation = 0;
+    let currentBookValue = purchasePrice;
+    let annualRate = 0;
+    let monthlyDepreciation = 0;
+
+    if (method === "wdv" || method === "double_declining") {
+      // Documented WDV formula: r = 1 - (salvage / cost)^(1/n) when salvage > 0, else existing 1.5/n or 2/n declining multiplier
+      if (method === "wdv" && purchasePrice > 0 && salvageValue > 0 && salvageValue < purchasePrice) {
+        annualRate = 1 - Math.pow(salvageValue / purchasePrice, 1 / Math.max(usefulLifeYears, 1 / 12));
+      } else {
+        const multiplier = method === "double_declining" ? 2 : 1.5;
+        annualRate = Math.min(1, multiplier / Math.max(usefulLifeYears, 1));
+      }
+      currentBookValue = Math.max(salvageValue, purchasePrice * Math.pow(1 - annualRate, yearsElapsed));
+      totalAccumulatedDepreciation = Math.min(depreciableBase, Math.max(0, purchasePrice - currentBookValue));
+      monthlyDepreciation = (currentBookValue * annualRate) / 12;
+    } else {
+      annualRate = usefulLifeYears > 0 ? 1 / usefulLifeYears : 0;
+      monthlyDepreciation = depreciableBase / usefulLifeMonths;
+      totalAccumulatedDepreciation = Math.min(depreciableBase, monthlyDepreciation * monthsElapsed);
+      currentBookValue = Math.max(salvageValue, purchasePrice - totalAccumulatedDepreciation);
+    }
+
+    return {
+      method,
+      annualRatePct: Math.round(annualRate * 10000) / 100,
+      purchasePrice: Math.round(purchasePrice * 100) / 100,
+      salvageValue: Math.round(salvageValue * 100) / 100,
+      usefulLifeMonths,
+      monthsElapsed,
+      monthlyDepreciation: Math.round(monthlyDepreciation * 100) / 100,
+      totalAccumulatedDepreciation: Math.round(totalAccumulatedDepreciation * 100) / 100,
+      currentBookValue: Math.round(currentBookValue * 100) / 100,
+    };
+  }
+
+  static async calculateDepreciation(tenantId: string, assetId: string, dbOverride?: any) {
+    const db = dbOverride || getTenantDb();
+    const asset = await db.asset.findFirst({ where: { id: assetId, tenantId } });
     if (!asset || asset.tenantId !== tenantId) {
       throw new Error("Asset not found.");
     }
 
-    const purchasePrice = Number(asset.purchasePrice || 0);
-    const salvageValue = Number(asset.salvageValue || 0);
-    const usefulLifeMonths = asset.usefulLifeMonths || 36;
-    const purchaseDate = asset.purchaseDate ? new Date(asset.purchaseDate) : new Date();
-
-    const monthlyDepreciation = (purchasePrice - salvageValue) / usefulLifeMonths;
     const now = new Date();
-    const monthsElapsed = Math.max(
-      0,
-      (now.getFullYear() - purchaseDate.getFullYear()) * 12 + (now.getMonth() - purchaseDate.getMonth())
-    );
-
-    const totalAccumulatedDepreciation = Math.min(
-      purchasePrice - salvageValue,
-      monthlyDepreciation * monthsElapsed
-    );
-    const currentBookValue = Math.max(salvageValue, purchasePrice - totalAccumulatedDepreciation);
-
+    const calc = this.computeDepreciationValues(asset, now);
     const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
     const schedule = await db.assetDepreciationSchedule.create({
@@ -383,22 +698,16 @@ export class AssetService {
         assetId,
         fiscalYear: now.getFullYear(),
         period,
-        startingBookValue: new Prisma.Decimal(purchasePrice),
-        depreciationAmount: new Prisma.Decimal(totalAccumulatedDepreciation),
-        endingBookValue: new Prisma.Decimal(currentBookValue),
+        startingBookValue: new Prisma.Decimal(calc.purchasePrice),
+        depreciationAmount: new Prisma.Decimal(calc.totalAccumulatedDepreciation),
+        endingBookValue: new Prisma.Decimal(calc.currentBookValue),
       },
     });
 
     return {
       assetId,
       assetName: asset.name,
-      purchasePrice,
-      salvageValue,
-      usefulLifeMonths,
-      monthsElapsed,
-      monthlyDepreciation: Math.round(monthlyDepreciation * 100) / 100,
-      totalAccumulatedDepreciation: Math.round(totalAccumulatedDepreciation * 100) / 100,
-      currentBookValue: Math.round(currentBookValue * 100) / 100,
+      ...calc,
       schedule,
     };
   }

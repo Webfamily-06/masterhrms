@@ -11,6 +11,7 @@ import {
   DEFAULT_APPRAISAL_WEIGHTAGES,
   resolveNineBoxCell,
 } from "../services/appraisal-comp-engine.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 const HR_ADMIN_ROLES = ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr", "hr_manager"];
 const requireHrOrManager = requireRole(...HR_ADMIN_ROLES, "manager");
@@ -101,6 +102,8 @@ hrAppraisalsRouter.get("/cycles", requireHrOrManager, async (req: AuthRequest, r
         participants: { select: { stage: true, calibratedRating: true, computedWeightedScore: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const enriched = cycles.map((c: any) => {
@@ -216,6 +219,7 @@ hrAppraisalsRouter.post("/cycles/:id/launch", requireHrOnly, async (req: AuthReq
     const cycle = await db.appraisalCycle.findFirst({ where: { id: req.params.id, tenantId } });
     if (!cycle) return res.status(404).json({ error: "Appraisal cycle not found." });
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/launch (employee) requires complete scoped set for transactional/business integrity
     const activeEmployees = await db.employee.findMany({
       where: { tenantId, status: { not: "terminated" } },
       select: { id: true, managerId: true, departmentId: true },
@@ -278,6 +282,7 @@ hrAppraisalsRouter.get("/cycles/:id/analytics", requireHrOrManager, async (req: 
     });
     if (!cycle) return res.status(404).json({ error: "Appraisal cycle not found." });
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /cycles/:id/analytics (appraisalParticipant) totals
     const participants = await db.appraisalParticipant.findMany({
       where: { tenantId, cycleId: cycle.id },
       include: {
@@ -464,6 +469,7 @@ hrAppraisalsRouter.post("/cycles/:id/publish", requireHrOnly, async (req: AuthRe
     if (!cycle) return res.status(404).json({ error: "Appraisal cycle not found." });
 
     const now = new Date();
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/publish (appraisalParticipant) requires complete scoped set for transactional/business integrity
     const participants = await db.appraisalParticipant.findMany({
       where: { tenantId, cycleId: cycle.id },
     });
@@ -619,6 +625,7 @@ meAppraisalsRouter.get("/my-overview", async (req: AuthRequest, res: Response) =
     }
 
     const [myAppraisals, peerInbox, teamReviews, continuousFeedback, colleagues] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalParticipant) totals
       db.appraisalParticipant.findMany({
         where: { tenantId, employeeId: emp.id },
         include: {
@@ -630,6 +637,7 @@ meAppraisalsRouter.get("/my-overview", async (req: AuthRequest, res: Response) =
         },
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalPeerFeedback) totals
       db.appraisalPeerFeedback.findMany({
         where: { tenantId, reviewerId: emp.id },
         include: {
@@ -642,6 +650,7 @@ meAppraisalsRouter.get("/my-overview", async (req: AuthRequest, res: Response) =
         },
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalParticipant) totals
       db.appraisalParticipant.findMany({
         where: {
           tenantId,

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {  createFileRoute, Link, redirect  } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -545,8 +546,7 @@ function EmployeeAttendancePage() {
           <form onSubmit={handleRegularizeSubmit} className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Attendance Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={regDate}
                 onChange={(e) => setRegDate(e.target.value)}
                 className="h-9 text-xs"

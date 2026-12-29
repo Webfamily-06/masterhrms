@@ -14,12 +14,14 @@ async function pushMissingDocumentAnnouncementIfNeeded(
   if (!isRequired) return false;
   try {
     const db = getTenantDb(req);
+    // @bounded-exception: internal-service-helper — Internal FN pushMissingDocumentAnnouncementIfNeeded (employee) requires complete scoped set for transactional/business integrity
     const activeEmployees = await db.employee.findMany({
       where: { tenantId, status: "active" },
       select: { id: true },
     });
     if (activeEmployees.length === 0) return false;
 
+    // @bounded-exception: internal-service-helper — Internal FN pushMissingDocumentAnnouncementIfNeeded (companyDocument) requires complete scoped set for transactional/business integrity
     const existingUploads = await db.companyDocument.findMany({
       where: {
         tenantId,

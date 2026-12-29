@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -120,7 +121,7 @@ export function OpeningBalancesPanel() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label className="text-xs font-bold">Opening Date</Label>
-            <Input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} className="h-9" />
+            <DatePickerInput value={entryDate} onChange={(e) => setEntryDate(e.target.value)} className="h-9" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs font-bold">Memo / Description</Label>

@@ -1,11 +1,17 @@
 /**
- * Per-Account Progressive Brute-Force Lockout Protection (PENTEST-005 / PERF-001)
+ * Per-Account Progressive Brute-Force Lockout Protection (PENTEST-005 / PERF-001 / FIX-068)
  *
- * Isolates brute-force attacks strictly to the targeted account email so:
+ * Isolates brute-force attacks strictly to the targeted account (and optional tenant scope) so:
  * - An attacker rotating proxy IPs against `admin@company.com` is locked out after 5 wrong passwords (HTTP 423).
- * - 999 other legitimate employees logging in behind the same corporate office NAT IP are NEVER affected.
- * - Bounded map size prevents memory exhaustion if an attacker spams random nonexistent emails.
+ * - Legitimate employees behind the same corporate office NAT IP are NEVER affected.
+ * - Uses the centralized `security-cache.ts` bounded TTL abstraction (strict max capacity, TTL expiry,
+ *   safe LRU eviction, and optional Redis write-through when Redis is configured).
  */
+
+import {
+  createBoundedSecurityCache,
+  getDefaultSecurityCacheStore,
+} from "./security-cache";
 
 export interface AccountLockoutState {
   locked: boolean;
@@ -30,28 +36,38 @@ const LOCKOUT_TIERS_MS = [
 ];
 const MAX_TRACKED_ACCOUNTS = 50_000;
 
-const failureStore = new Map<string, FailureRecord>();
-
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, rec] of failureStore.entries()) {
-    if (rec.lockedUntil <= now && now - rec.firstFailedAt > WINDOW_MS) {
-      failureStore.delete(key);
+const failureStore = createBoundedSecurityCache<FailureRecord>({
+  namespace: "auth:login_lockout",
+  maxKeys: MAX_TRACKED_ACCOUNTS,
+  defaultTtlMs: WINDOW_MS + LOCKOUT_TIERS_MS[LOCKOUT_TIERS_MS.length - 1],
+  serialize: (rec) => JSON.stringify(rec),
+  deserialize: (raw) => {
+    try {
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.failures === "number" &&
+        typeof parsed.firstFailedAt === "number" &&
+        typeof parsed.lockedUntil === "number" &&
+        typeof parsed.lockoutTier === "number"
+      ) {
+        return parsed as FailureRecord;
+      }
+      return null;
+    } catch {
+      return null;
     }
-  }
-}, 60_000);
-if (cleanupTimer.unref) cleanupTimer.unref();
+  },
+});
 
-function normalizeKey(email: string): string {
-  return String(email || "").trim().toLowerCase().slice(0, 254);
+function normalizeKey(email: string, tenantId?: string | null): string {
+  const cleanEmail = String(email || "").trim().toLowerCase().slice(0, 254);
+  if (!cleanEmail) return "";
+  const cleanTenant = tenantId ? String(tenantId).trim().slice(0, 64) : "";
+  return cleanTenant ? `${cleanTenant}:${cleanEmail}` : cleanEmail;
 }
 
-export function checkAccountLockout(email: string): AccountLockoutState {
-  const key = normalizeKey(email);
-  if (!key) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
-
-  const now = Date.now();
-  const rec = failureStore.get(key);
+function evaluateRecordState(rec: FailureRecord | undefined, key: string, now: number): AccountLockoutState {
   if (!rec) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
 
   if (rec.lockedUntil > now) {
@@ -72,43 +88,111 @@ export function checkAccountLockout(email: string): AccountLockoutState {
   return { locked: false, retryAfterSeconds: 0, failures: rec.failures, lockoutTier: rec.lockoutTier };
 }
 
-export function recordFailedLogin(email: string): AccountLockoutState {
-  const key = normalizeKey(email);
+function computeNextFailureRecord(existing: FailureRecord | undefined, now: number): FailureRecord {
+  const base: FailureRecord =
+    !existing || (existing.lockedUntil <= now && now - existing.firstFailedAt > WINDOW_MS)
+      ? { failures: 0, firstFailedAt: now, lockedUntil: 0, lockoutTier: 0 }
+      : { ...existing };
+
+  base.failures += 1;
+
+  if (base.failures >= MAX_FAILURES_BEFORE_LOCK && base.failures % MAX_FAILURES_BEFORE_LOCK === 0) {
+    const tierIdx = Math.min(
+      LOCKOUT_TIERS_MS.length - 1,
+      Math.floor(base.failures / MAX_FAILURES_BEFORE_LOCK) - 1
+    );
+    base.lockoutTier = tierIdx + 1;
+    base.lockedUntil = now + LOCKOUT_TIERS_MS[tierIdx];
+  }
+
+  return base;
+}
+
+function computeRecordTtlMs(rec: FailureRecord, now: number): number {
+  const remainingWindow = Math.max(1000, rec.firstFailedAt + WINDOW_MS - now);
+  const remainingLock = rec.lockedUntil > now ? rec.lockedUntil - now : 0;
+  return Math.max(remainingWindow, remainingLock);
+}
+
+export function checkAccountLockout(email: string, tenantId?: string | null): AccountLockoutState {
+  const key = normalizeKey(email, tenantId);
+  if (!key) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
+  const now = Date.now();
+  return evaluateRecordState(failureStore.get(key, now), key, now);
+}
+
+export async function checkAccountLockoutAsync(
+  email: string,
+  tenantId?: string | null
+): Promise<AccountLockoutState> {
+  const key = normalizeKey(email, tenantId);
+  if (!key) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
+  const now = Date.now();
+  const rec = await failureStore.getAsync(key, now);
+  return evaluateRecordState(rec, key, now);
+}
+
+export function recordFailedLogin(email: string, tenantId?: string | null): AccountLockoutState {
+  const key = normalizeKey(email, tenantId);
   if (!key) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
 
   const now = Date.now();
-  let rec = failureStore.get(key);
+  const nextRec = computeNextFailureRecord(failureStore.get(key, now), now);
+  failureStore.set(key, nextRec, computeRecordTtlMs(nextRec, now), now);
 
-  if (!rec || (rec.lockedUntil <= now && now - rec.firstFailedAt > WINDOW_MS)) {
-    // Evict oldest entry if map cap reached (DoS memory guard)
-    if (failureStore.size >= MAX_TRACKED_ACCOUNTS) {
-      const oldestKey = failureStore.keys().next().value;
-      if (oldestKey) failureStore.delete(oldestKey);
-    }
-    rec = { failures: 0, firstFailedAt: now, lockedUntil: 0, lockoutTier: 0 };
-  }
-
-  rec.failures += 1;
-
-  if (rec.failures >= MAX_FAILURES_BEFORE_LOCK && rec.failures % MAX_FAILURES_BEFORE_LOCK === 0) {
-    const tierIdx = Math.min(LOCKOUT_TIERS_MS.length - 1, Math.floor(rec.failures / MAX_FAILURES_BEFORE_LOCK) - 1);
-    rec.lockoutTier = tierIdx + 1;
-    rec.lockedUntil = now + LOCKOUT_TIERS_MS[tierIdx];
-  }
-
-  failureStore.set(key, rec);
-
-  const locked = rec.lockedUntil > now;
+  const locked = nextRec.lockedUntil > now;
   return {
     locked,
-    retryAfterSeconds: locked ? Math.max(1, Math.ceil((rec.lockedUntil - now) / 1000)) : 0,
-    failures: rec.failures,
-    lockoutTier: rec.lockoutTier,
+    retryAfterSeconds: locked ? Math.max(1, Math.ceil((nextRec.lockedUntil - now) / 1000)) : 0,
+    failures: nextRec.failures,
+    lockoutTier: nextRec.lockoutTier,
   };
 }
 
-export function clearFailedLogins(email: string): void {
-  const key = normalizeKey(email);
+const inFlightAccountOps = createBoundedSecurityCache<Promise<unknown>>({
+  namespace: "auth:login_lockout_inflight",
+  maxKeys: 10_000,
+  defaultTtlMs: 30_000,
+});
+
+export async function recordFailedLoginAsync(
+  email: string,
+  tenantId?: string | null
+): Promise<AccountLockoutState> {
+  const key = normalizeKey(email, tenantId);
+  if (!key) return { locked: false, retryAfterSeconds: 0, failures: 0, lockoutTier: 0 };
+
+  // Serialize concurrent increments for the same account key to avoid lost counts across async awaits
+  const previous = inFlightAccountOps.get(key) ?? Promise.resolve();
+  const nextOp = previous
+    .catch(() => undefined)
+    .then(async (): Promise<AccountLockoutState> => {
+      const now = Date.now();
+      const existing = await failureStore.getAsync(key, now);
+      const nextRec = computeNextFailureRecord(existing, now);
+      await failureStore.setAsync(key, nextRec, computeRecordTtlMs(nextRec, now), now);
+
+      const locked = nextRec.lockedUntil > now;
+      return {
+        locked,
+        retryAfterSeconds: locked ? Math.max(1, Math.ceil((nextRec.lockedUntil - now) / 1000)) : 0,
+        failures: nextRec.failures,
+        lockoutTier: nextRec.lockoutTier,
+      };
+    });
+
+  inFlightAccountOps.set(key, nextOp, 30_000);
+  try {
+    return await nextOp;
+  } finally {
+    if (inFlightAccountOps.get(key) === nextOp) {
+      inFlightAccountOps.delete(key);
+    }
+  }
+}
+
+export function clearFailedLogins(email: string, tenantId?: string | null): void {
+  const key = normalizeKey(email, tenantId);
   if (key) failureStore.delete(key);
 }
 
@@ -122,10 +206,16 @@ export function getLockoutTrackerStats() {
   for (const rec of failureStore.values()) {
     if (rec.lockedUntil > now) activeLocks++;
   }
+  const cacheStats = failureStore.getStats();
+  const defaultStore = getDefaultSecurityCacheStore();
   return {
     trackedAccounts: failureStore.size,
     activeLocks,
     maxTrackedAccounts: MAX_TRACKED_ACCOUNTS,
     threshold: MAX_FAILURES_BEFORE_LOCK,
+    backend: cacheStats.backend,
+    isDistributed: Boolean(defaultStore.isDistributed && cacheStats.isDistributed),
+    scope: cacheStats.scope,
+    evictions: cacheStats.evictions,
   };
 }

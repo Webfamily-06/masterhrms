@@ -13,7 +13,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { safeRetailQuery } from "../lib/retail-schema-guard";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export const RETAIL_REPORT_CATALOGUE = [
   {

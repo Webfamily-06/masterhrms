@@ -24,6 +24,8 @@ export const CompanyProfileSchema = z.object({
     "llp",
     "partnership",
     "proprietorship",
+    "llc",
+    "non_profit",
     "individual",
     "other",
   ]).default("pvt_ltd"),
@@ -350,6 +352,37 @@ export class CompanyProfileService {
 
     const previous = await db.companyProfile.findUnique({ where: { tenantId } });
 
+    // FIX-023: Partial-merge update — preserve existing CIN/PAN/TAN/website/address columns
+    // when omitted from partial caller payloads (e.g. saving display name in general settings).
+    const hasKey = (k: string) => Object.prototype.hasOwnProperty.call(data, k) && (data as any)[k] !== undefined;
+    const updateData: Record<string, any> = {};
+    if (hasKey("legalName")) updateData.legalName = validated.legalName;
+    if (hasKey("tradeName")) updateData.tradeName = validated.tradeName || null;
+    if (hasKey("businessType")) updateData.businessType = validated.businessType;
+    if (hasKey("cin")) updateData.cin = validated.cin || null;
+    if (hasKey("pan")) updateData.pan = validated.pan || null;
+    if (hasKey("tan")) updateData.tan = validated.tan || null;
+    if (hasKey("phone")) updateData.phone = validated.phone || null;
+    if (hasKey("email")) updateData.email = validated.email;
+    if (hasKey("website")) updateData.website = validated.website || null;
+    if (hasKey("registeredAddress") || hasKey("registeredAddressLine1") || hasKey("registeredAddressLine2")) {
+      updateData.registeredAddress = validated.registeredAddress || null;
+    }
+    if (hasKey("registeredCity")) updateData.registeredCity = validated.registeredCity || null;
+    if (hasKey("registeredState")) updateData.registeredState = validated.registeredState || null;
+    if (hasKey("registeredStateCode")) updateData.registeredStateCode = validated.registeredStateCode || null;
+    if (hasKey("registeredPostalCode")) updateData.registeredPostalCode = validated.registeredPostalCode || null;
+    if (hasKey("registeredCountry")) updateData.registeredCountry = validated.registeredCountry || "India";
+    if (hasKey("sameAsRegistered")) updateData.sameAsRegistered = validated.sameAsRegistered;
+    if (hasKey("billingAddress") || hasKey("billingAddressLine1") || hasKey("billingAddressLine2") || validated.sameAsRegistered) {
+      updateData.billingAddress = validated.billingAddress || null;
+    }
+    if (hasKey("billingCity") || validated.sameAsRegistered) updateData.billingCity = validated.billingCity || null;
+    if (hasKey("billingState") || validated.sameAsRegistered) updateData.billingState = validated.billingState || null;
+    if (hasKey("billingStateCode") || validated.sameAsRegistered) updateData.billingStateCode = validated.billingStateCode || null;
+    if (hasKey("billingPostalCode") || validated.sameAsRegistered) updateData.billingPostalCode = validated.billingPostalCode || null;
+    if (hasKey("billingCountry") || validated.sameAsRegistered) updateData.billingCountry = validated.billingCountry || "India";
+
     const updated = await db.companyProfile.upsert({
       where: { tenantId },
       create: {
@@ -377,30 +410,7 @@ export class CompanyProfileService {
         billingCountry: validated.billingCountry || "India",
         sameAsRegistered: validated.sameAsRegistered,
       },
-      update: {
-        legalName: validated.legalName,
-        tradeName: validated.tradeName || null,
-        businessType: validated.businessType,
-        cin: validated.cin || null,
-        pan: validated.pan || null,
-        tan: validated.tan || null,
-        phone: validated.phone || null,
-        email: validated.email,
-        website: validated.website || null,
-        registeredAddress: validated.registeredAddress || null,
-        registeredCity: validated.registeredCity || null,
-        registeredState: validated.registeredState || null,
-        registeredStateCode: validated.registeredStateCode || null,
-        registeredPostalCode: validated.registeredPostalCode || null,
-        registeredCountry: validated.registeredCountry || "India",
-        billingAddress: validated.billingAddress || null,
-        billingCity: validated.billingCity || null,
-        billingState: validated.billingState || null,
-        billingStateCode: validated.billingStateCode || null,
-        billingPostalCode: validated.billingPostalCode || null,
-        billingCountry: validated.billingCountry || "India",
-        sameAsRegistered: validated.sameAsRegistered,
-      },
+      update: updateData,
       include: {
         gstRegistrations: true,
       },

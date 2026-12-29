@@ -15,6 +15,7 @@ import { ConferencingRbacService } from "../services/video-conferencing/conferen
 import { VideoConferenceError } from "../services/video-conferencing/types";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const helpdeskRouter = Router();
 helpdeskRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
@@ -367,6 +368,8 @@ helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Respon
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(tickets);
@@ -928,6 +931,7 @@ const handleGetHelpdeskStats = async (req: AuthRequest, res: Response) => {
       statsWhere.employeeId = callerEmpId;
     }
 
+    // @bounded-exception: internal-service-helper — Internal OTHER module (helpdeskTicket) requires complete scoped set for transactional/business integrity
     const allTickets = await prisma.helpdeskTicket.findMany({
       where: statsWhere,
       include: {
@@ -1076,6 +1080,8 @@ helpdeskRouter.get("/sla-policies", requireAuth, async (req: AuthRequest, res: R
       prisma.helpdeskTicket.findMany({
         where: statsWhere,
         select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true, category: true, assignedAgent: true },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
     ]);
 

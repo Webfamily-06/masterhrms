@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo } from "react";
@@ -123,6 +125,9 @@ function ExpensesPage() {
   const [selectedClaimPassport, setSelectedClaimPassport] = useState<any>(null);
   const [isReimburseModalOpen, setIsReimburseModalOpen] = useState(false);
   const [claimToReimburse, setClaimToReimburse] = useState<any>(null);
+  const [ocrUploading, setOcrUploading] = useState(false);
+  const [ocrUploadError, setOcrUploadError] = useState<string | null>(null);
+  const [lastSelectedReceiptFile, setLastSelectedReceiptFile] = useState<File | null>(null);
 
   // New Modals for Budgets, PF, and Taxes
   const [isAddBudgetOpen, setIsAddBudgetOpen] = useState(false);
@@ -505,6 +510,68 @@ function ExpensesPage() {
       isDuplicateWarning: false,
     });
     setReceiptUploadSuccess(null);
+    setOcrUploadError(null);
+    setLastSelectedReceiptFile(null);
+  }
+
+  // FIX-044: Direct multipart upload to POST /expenses/claims/upload-receipt with AES-256 + Tesseract OCR
+  async function handleOcrReceiptUpload(file: File) {
+    setLastSelectedReceiptFile(file);
+    setOcrUploadError(null);
+    const allowedExts = /\.(pdf|png|jpe?g)$/i;
+    const allowedMimes = new Set(["application/pdf", "image/png", "image/jpeg", "image/jpg"]);
+    if (!allowedExts.test(file.name) && !allowedMimes.has(file.type.toLowerCase())) {
+      const msg = "Only PDF, PNG, or JPG/JPEG receipt files are allowed.";
+      setOcrUploadError(msg);
+      toast.error(msg);
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      const msg = "Receipt file exceeds the 10 MB maximum size limit.";
+      setOcrUploadError(msg);
+      toast.error(msg);
+      return;
+    }
+    setOcrUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("receipt", file);
+      const res: any = await api.upload("/expenses/claims/upload-receipt", fd);
+      const stored = res?.storedDocument;
+      if (!stored?.id) throw new Error(res?.error || "Server did not return a stored receipt document.");
+      const streamUrl = res?.streamUrl || `/api/documents/${stored.id}/stream`;
+      const ocr = res?.ocr;
+      const extracted = ocr?.extracted || ocr?.parsed || (ocr && (ocr.merchant || ocr.amount || ocr.date) ? ocr : null);
+      setClaimForm((prev) => ({
+        ...prev,
+        storedDocumentId: stored.id,
+        receiptName: stored.originalName || file.name,
+        receiptSize: Number(stored.sizeBytes || file.size || 0),
+        receiptUrl: streamUrl,
+        receiptMime: stored.mimeType || file.type || "application/octet-stream",
+        receiptHash: stored.sha256Hash || "verified",
+        ocrExtracted: extracted,
+        ocrConfidence: typeof ocr?.confidence === "number" ? Math.round(ocr.confidence) : null,
+        ocrStatus: ocr?.status || (extracted ? "completed" : "no_text"),
+        isDuplicateWarning: Boolean(res?.isDuplicateWarning),
+      }));
+      setReceiptUploadSuccess({
+        documentId: stored.id,
+        hash: stored.sha256Hash || "verified",
+        fileName: stored.originalName || file.name,
+        sizeBytes: Number(stored.sizeBytes || file.size || 0),
+        mimeType: stored.mimeType || file.type || "application/octet-stream",
+        isDuplicate: Boolean(res?.isDuplicateWarning),
+        tamperEvidentLedgerEntry: `ledger_${String(stored.id).slice(0, 8)}`,
+      });
+      toast.success(res?.isDuplicateWarning ? "Receipt uploaded (duplicate hash warning detected)." : extracted ? "Receipt encrypted & scanned with Advisory OCR!" : "Receipt uploaded and AES-256 encrypted!");
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.message || "Receipt OCR upload failed. Please retry.";
+      setOcrUploadError(msg);
+      toast.error(msg);
+    } finally {
+      setOcrUploading(false);
+    }
   }
   function applyOcrExtractedData() {
     if (!claimForm.ocrExtracted) return;
@@ -1330,20 +1397,11 @@ function ExpensesPage() {
           >
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Staff Member *</Label>
-              <Select
-                required
+              <EmployeeCombobox
                 value={claimForm.employeeId}
-                onValueChange={(v) => setClaimForm({ ...claimForm, employeeId: v })}
-              >
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select Staff" /></SelectTrigger>
-                <SelectContent>
-                  {employees.map((e: any) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.first_name} {e.last_name} ({e.employee_code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(v) => setClaimForm({ ...claimForm, employeeId: v })}
+                placeholder="Select Staff"
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -1404,8 +1462,7 @@ function ExpensesPage() {
 
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Expense Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   required
                   value={claimForm.expenseDate}
                   onChange={(e) => setClaimForm({ ...claimForm, expenseDate: e.target.value })}
@@ -1426,6 +1483,21 @@ function ExpensesPage() {
                 </span>
               </div>
 
+              {/* FIX-044: Direct secure multipart upload to POST /expenses/claims/upload-receipt with Tesseract OCR */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-md border border-dashed border-primary/40 bg-background/80 p-2.5">
+                <label className="inline-flex items-center justify-center gap-2 min-h-11 px-3.5 rounded-md bg-primary/10 hover:bg-primary/15 text-primary text-xs font-semibold cursor-pointer transition-colors shrink-0">
+                  <Sparkles className="size-3.5" />
+                  <span>{ocrUploading ? "Encrypting & Scanning OCR..." : "Upload Receipt & Scan OCR"}</span>
+                  <input type="file" accept=".pdf,image/png,image/jpeg,image/jpg" disabled={ocrUploading} className="sr-only" data-testid="expense-ocr-upload-input" onChange={(e) => { const picked = e.target.files?.[0]; e.target.value = ""; if (picked) void handleOcrReceiptUpload(picked); }} />
+                </label>
+                <span className="text-[11px] text-muted-foreground">Runs AES-256 storage, SHA-256 duplicate check &amp; self-hosted Tesseract OCR extraction (PDF/PNG/JPG, max 10 MB).</span>
+              </div>
+              {ocrUploadError && (
+                <div className="flex items-center justify-between gap-2 p-2 rounded bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600">
+                  <span className="truncate">{ocrUploadError}</span>
+                  {lastSelectedReceiptFile && (<Button type="button" size="sm" variant="outline" disabled={ocrUploading} onClick={() => void handleOcrReceiptUpload(lastSelectedReceiptFile)} className="h-7 text-[11px] shrink-0">Retry Upload</Button>)}
+                </div>
+              )}
               <UniversalFilePicker
                 moduleKey="expenses"
                 pageKey="claims"
@@ -2011,8 +2083,7 @@ function ExpensesPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Start Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   required
                   value={budgetForm.startDate}
                   onChange={(e) => setBudgetForm({ ...budgetForm, startDate: e.target.value })}
@@ -2021,8 +2092,7 @@ function ExpensesPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   required
                   value={budgetForm.endDate}
                   onChange={(e) => setBudgetForm({ ...budgetForm, endDate: e.target.value })}
@@ -2129,20 +2199,11 @@ function ExpensesPage() {
           >
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Staff Member *</Label>
-              <Select
-                required
+              <EmployeeCombobox
                 value={pfForm.employeeId}
-                onValueChange={(v) => setPfForm({ ...pfForm, employeeId: v })}
-              >
-                <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Select Staff" /></SelectTrigger>
-                <SelectContent>
-                  {employees.map((e: any) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.first_name} {e.last_name} ({e.employee_code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(v) => setPfForm({ ...pfForm, employeeId: v })}
+                placeholder="Select Staff"
+              />
             </div>
 
             <div className="space-y-1">

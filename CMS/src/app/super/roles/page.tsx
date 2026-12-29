@@ -303,7 +303,7 @@ function RolesAdminStudio() {
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [roleToDelete, setRoleToDelete] = useState<RoleDefinition | null>(null);
 
-  // Fetch stored role definitions from CMS config
+  // FIX-065: Fetch canonical role templates from `role_templates` table (with fallback to defaults)
   const {
     data: storedRoleDefs,
     isLoading,
@@ -312,10 +312,27 @@ function RolesAdminStudio() {
     queryKey: ["custom-role-definitions"],
     queryFn: async () => {
       try {
-        const res = await api.get("/cms/pages/system-role-definitions");
-        const page = res?.data || res || {};
-        if (page?.content && Array.isArray((page.content as any).roles)) {
-          return (page.content as any).roles as RoleDefinition[];
+        const res: any = await api.get("/hr/wave4/role-templates");
+        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        if (rows.length > 0) {
+          const COLOR_BY_CODE: Record<string, string> = {
+            super_admin: "bg-red-600 text-white",
+            tenant_admin: "bg-indigo-600 text-white",
+            hr_admin: "bg-blue-600 text-white",
+            payroll_admin: "bg-emerald-600 text-white",
+            recruiter: "bg-amber-600 text-white",
+            department_head: "bg-cyan-600 text-white",
+            manager: "bg-purple-600 text-white",
+            employee: "bg-secondary text-foreground",
+          };
+          return rows.map((tpl: any) => ({
+            key: tpl.code,
+            label: tpl.name,
+            description: tpl.description || "",
+            color: COLOR_BY_CODE[tpl.code] || "bg-indigo-600 text-white",
+            isSystem: Boolean(tpl.isSystem),
+            permissions: Array.isArray(tpl.permissionsJson) ? tpl.permissionsJson : [],
+          })) as RoleDefinition[];
         }
         return DEFAULT_ROLES;
       } catch {
@@ -326,23 +343,45 @@ function RolesAdminStudio() {
 
   const rolesList = storedRoleDefs ?? DEFAULT_ROLES;
 
-  // Mutation to persist role definitions
-  const saveRoleDefsMutation = useMutation({
-    mutationFn: async (updatedRoles: RoleDefinition[]) => {
-      await api.put("/cms/pages/system-role-definitions", {
-        title: "System Role Definitions",
-        meta_description: "Role permissions matrix configuration",
-        content: { roles: updatedRoles },
-        published: true,
-      });
+  // FIX-065: Persist canonical role templates directly to `role_templates` (never CmsPage JSON)
+  const upsertRoleTemplateMutation = useMutation({
+    mutationFn: async (role: RoleDefinition) => {
+      const exists = rolesList.some((r) => r.key === role.key);
+      if (exists) {
+        await api.put(`/hr/wave4/role-templates/${encodeURIComponent(role.key)}`, {
+          name: role.label,
+          description: role.description,
+          permissions: role.permissions,
+        });
+      } else {
+        await api.post("/hr/wave4/role-templates", {
+          code: role.key,
+          name: role.label,
+          description: role.description,
+          permissions: role.permissions,
+        });
+      }
     },
     onSuccess: () => {
-      toast.success("Role definitions saved to system");
+      toast.success("Canonical role template saved");
+      qc.invalidateQueries({ queryKey: ["custom-role-definitions"] });
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to save role template"),
+  });
+
+  const deleteRoleTemplateMutation = useMutation({
+    mutationFn: async (roleKey: string) => {
+      await api.delete(`/hr/wave4/role-templates/${encodeURIComponent(roleKey)}`);
+    },
+    onSuccess: () => {
+      toast.success("Role template deleted");
       setRoleToDelete(null);
       qc.invalidateQueries({ queryKey: ["custom-role-definitions"] });
     },
-    onError: (e: any) => toast.error(e?.message || "Failed to save role definitions"),
+    onError: (e: any) => toast.error(e?.message || "Failed to delete role template"),
   });
+
+  const saveRoleDefsMutation = upsertRoleTemplateMutation;
 
   const filteredRoles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -398,16 +437,7 @@ function RolesAdminStudio() {
     }
 
     const key = updatedRole.key.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
-    const existingIndex = rolesList.findIndex((r) => r.key === key);
-
-    let updatedList: RoleDefinition[];
-    if (existingIndex >= 0) {
-      updatedList = rolesList.map((r, i) => (i === existingIndex ? { ...updatedRole, key } : r));
-    } else {
-      updatedList = [...rolesList, { ...updatedRole, key }];
-    }
-
-    saveRoleDefsMutation.mutate(updatedList);
+    upsertRoleTemplateMutation.mutate({ ...updatedRole, key });
     setIsRoleModalOpen(false);
   }
 
@@ -416,8 +446,7 @@ function RolesAdminStudio() {
       toast.error("Cannot delete core system role");
       return;
     }
-    const updatedList = rolesList.filter((r) => r.key !== role.key);
-    saveRoleDefsMutation.mutate(updatedList);
+    deleteRoleTemplateMutation.mutate(role.key);
   }
 
   return (

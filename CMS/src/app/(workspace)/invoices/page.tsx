@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute, useNavigate, Link  } from "@/src/lib/router-compat";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -561,7 +562,7 @@ function InvoicesPage() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Due Date</Label>
-                  <Input type="date" value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="text-xs" />
+                  <DatePickerInput value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="text-xs" />
                 </div>
                 <div className="space-y-1 col-span-2">
                   <Label className="text-xs font-semibold">Client Address</Label>
@@ -836,8 +837,7 @@ function InvoicesPage() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Payment Date *</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={payDate}
                     onChange={(e) => setPayDate(e.target.value)}
                     className="text-xs h-8"

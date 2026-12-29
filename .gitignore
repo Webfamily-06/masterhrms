@@ -153,3 +153,11 @@ server/dist/.bla-hardened/
 
 # Tutorial Video Studio dependencies only (all media, scripts, episodes, sfx & exports are tracked)
 video-studio/remotion-studio/node_modules/
+
+# ML ONNX model binaries (verified & fetched via scripts/download_models.py — never commit weights)
+*.onnx
+services/face-recognition/models/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]

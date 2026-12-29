@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
@@ -173,8 +174,7 @@ export default function PublicProjectIntakeFormPage() {
                   </div>
                   <div className="space-y-1">
                     <label className="font-semibold">Target Needed Date</label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
                       className="h-9 text-xs"

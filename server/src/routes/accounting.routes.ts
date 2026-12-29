@@ -3,7 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { assertOpenPeriodForPosting, PeriodPostingError, parseAccountingDate } from "../services/fiscal-period.service";
 import { requireCoreModule, requireEntitlement } from "../middleware/entitlements";
 import { requirePayrollFinanceGuard } from "../middleware/domain-rbac.middleware";
@@ -77,6 +77,7 @@ accountingRouter.get("/dashboard", requireAuth, async (req: AuthRequest, res: Re
     if (!tenantId) return;
     await ensureSeedAccounts(tenantId);
 
+    // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /dashboard (chartOfAccount) totals
     const accounts = await prisma.chartOfAccount.findMany({ where: { tenantId } });
 
     // Calculate Assets, Liabilities, Equity, Revenue, Expense from real account balances
@@ -185,6 +186,8 @@ accountingRouter.get("/accounts", requirePermission("finance.accounts.view"), as
       include: {
         _count: { select: { journalItems: true } },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ success: true, data: accounts });
@@ -282,7 +285,7 @@ accountingRouter.delete("/accounts/:id", requirePermission("finance.accounts.del
 // existing tenants until they create their first fiscal year and monthly periods.
 accountingRouter.get("/fiscal-years", requirePermission("finance.accounts.view"), async (req: AuthRequest, res: Response) => {
   try { const tenantId = resolveTenantId(req, res); if (!tenantId) return;
-    const data = await prisma.fiscalYear.findMany({ where: { tenantId }, include: { periods: { orderBy: { startDate: "asc" } } }, orderBy: { startDate: "desc" } });
+    const data = await prisma.fiscalYear.findMany({ where: { tenantId }, include: { periods: { orderBy: { startDate: "asc" } } }, orderBy: { startDate: "desc" } , take: resolveSafeTake(req), skip: resolveSafeSkip(req, resolveSafeTake(req)) });
     return res.json({ success: true, data });
   } catch (error: any) { return res.status(500).json({ error: error.message || "Failed to list fiscal years" }); }
 });
@@ -696,6 +699,7 @@ accountingRouter.get("/reports/financial-statements", requireAuth, async (req: A
     if (!tenantId) return;
     await ensureSeedAccounts(tenantId);
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/financial-statements (chartOfAccount) export/statutory accuracy
     const accounts = await prisma.chartOfAccount.findMany({
       where: { tenantId },
       orderBy: { accountCode: "asc" },
@@ -757,6 +761,7 @@ accountingRouter.get("/reports/aging", requireAuth, async (req: AuthRequest, res
     const now = new Date();
 
     // 1. Calculate Accounts Receivable Invoice Aging
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/aging (sale) export/statutory accuracy
     const sales = await prisma.sale.findMany({
       where: {
         tenantId,
@@ -829,6 +834,7 @@ accountingRouter.get("/reports/aging", requireAuth, async (req: AuthRequest, res
     }));
 
     // 2. Calculate Accounts Payable Vendor Bill Aging
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/aging (purchase) export/statutory accuracy
     const purchases = await prisma.purchase.findMany({
       where: {
         tenantId,
@@ -938,6 +944,7 @@ accountingRouter.get("/reports/trial-balance", requireAuth, async (req: AuthRequ
     if (!tenantId) return;
     await ensureSeedAccounts(tenantId);
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/trial-balance (chartOfAccount) export/statutory accuracy
     const accounts = await prisma.chartOfAccount.findMany({
       where: { tenantId },
       orderBy: { accountCode: "asc" },
@@ -1015,6 +1022,7 @@ accountingRouter.get("/reports/comparative-pnl", requireAuth, async (req: AuthRe
     const prevEnd = req.query.previousEnd ? new Date(String(req.query.previousEnd)) : defaultPrevEnd;
 
     const [currentItems, prevItems] = await Promise.all([
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/comparative-pnl (journalItem) export/statutory accuracy
       prisma.journalItem.findMany({
         where: {
           journalEntry: {
@@ -1028,6 +1036,7 @@ accountingRouter.get("/reports/comparative-pnl", requireAuth, async (req: AuthRe
         },
         include: { account: true },
       }),
+      // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/comparative-pnl (journalItem) export/statutory accuracy
       prisma.journalItem.findMany({
         where: {
           journalEntry: {
@@ -1133,6 +1142,7 @@ accountingRouter.get("/reports/ledger/:accountId", requireAuth, async (req: Auth
       return res.status(404).json({ error: "Chart of account not found" });
     }
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/ledger/:accountId (journalItem) export/statutory accuracy
     const journalItems = await prisma.journalItem.findMany({
       where: {
         accountId: account.id,
@@ -1222,6 +1232,7 @@ accountingRouter.get("/reports/inventory-valuation", requireAuth, async (req: Au
     if (!tenantId) return;
 
     // 1. Fetch products with warehouses and purchase history
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports/inventory-valuation (product) export/statutory accuracy
     const products = await prisma.product.findMany({
       where: { tenantId, isActive: true },
       include: {
@@ -2468,15 +2479,17 @@ accountingRouter.get("/pos-mappings", requireAuth, requirePermission("finance.ac
         .findMany({
           where: { tenantId },
           include: { account: { select: { id: true, accountCode: true, accountName: true } }, store: { select: { id: true, name: true, code: true } } },
+          take: resolveSafeTake(req),
         })
         .catch(() => []),
       prisma.chartOfAccount.findMany({
         where: { tenantId, status: "active" },
         select: { id: true, accountCode: true, accountName: true, accountType: true },
         orderBy: { accountCode: "asc" },
+        take: resolveSafeTake(req),
       }),
       (prisma as any).store
-        .findMany({ where: { tenantId, isActive: true }, select: { id: true, name: true, code: true } })
+        .findMany({ where: { tenantId, isActive: true }, select: { id: true, name: true, code: true } , take: resolveSafeTake(req) })
         .catch(() => []),
     ]);
 

@@ -1,8 +1,26 @@
+const path = require('path');
 const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { evaluateCliDatabaseOperation, logDecision } = require('../../scripts/db-safety-guard.cjs');
 
-async function main() {
-  console.log('Applying non-destructive Wave 2.2 schema additions...');
+async function main(cliArgs = process.argv.slice(2), env = null) {
+  const decision = evaluateCliDatabaseOperation({
+    operation: 'custom_ddl_migration',
+    scriptName: 'server/scripts/wave2_2_migration.js',
+    cliArgs,
+    env,
+    repoRoot: path.resolve(__dirname, '../..'),
+  });
+  logDecision(decision);
+  if (!decision.allowed) {
+    console.log(`[DRY-RUN / BLOCKED: ${decision.code}] ${decision.reason}`);
+    if (decision.requiredProcedure) console.log(`Required procedure: ${decision.requiredProcedure}`);
+    if (cliArgs.includes('--apply') || cliArgs.includes('--execute')) process.exitCode = 1;
+    return { executed: false, decision };
+  }
+
+  const prisma = new PrismaClient();
+  try {
+    console.log('Applying non-destructive Wave 2.2 schema additions...');
 
   // 1. fbp_declarations table
   await prisma.$executeRawUnsafe(`
@@ -105,11 +123,17 @@ async function main() {
   }
 
   console.log('✔ All Wave 2.2 schema migrations applied non-destructively.');
+    return { executed: true, decision };
+  } finally {
+    await prisma.$disconnect();
+  }
 }
 
-main()
-  .catch((e) => {
+if (require.main === module) {
+  main().catch((e) => {
     console.error('Migration failed:', e);
     process.exit(1);
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}
+
+module.exports = { main };

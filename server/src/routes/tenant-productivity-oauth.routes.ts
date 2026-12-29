@@ -14,7 +14,7 @@ import { BookingConferencingService, isValidVideoProviderId } from "../services/
 import { MeetingOAuthBridgeService } from "../services/meeting-oauth-bridge.service";
 import { SsrfGuardError, SsrfGuardService } from "../services/security/ssrf-guard.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export type ProductivityOAuthProviderId =
   // Cloud Productivity (5)
@@ -669,6 +669,7 @@ async function isTenantAddonEntitledForProvider(
 ): Promise<boolean> {
   const slugs = PROVIDER_REQUIRED_ADDON_SLUGS[provider] || [provider];
   // Enforce Super Admin platform-level kill switch if catalog row is explicitly disabled
+  // @bounded-exception: internal-service-helper — Internal FN isTenantAddonEntitledForProvider (addon) requires complete scoped set for transactional/business integrity
   const catalogRows = await prisma.addon.findMany({
     where: { slug: { in: slugs } },
     select: { slug: true, status: true },
@@ -680,6 +681,7 @@ async function isTenantAddonEntitledForProvider(
     return false;
   }
 
+  // @bounded-exception: internal-service-helper — Internal FN isTenantAddonEntitledForProvider (tenantAddon) requires complete scoped set for transactional/business integrity
   const rows = await prisma.tenantAddon.findMany({
     where: {
       tenantId,
@@ -1912,6 +1914,7 @@ tenantProductivityOAuthRouter.get(
     try {
       const tenantId = (req as any).resolvedAdminTenantId as string;
       const [rows, platformReadyMap] = await Promise.all([
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET / integrity
         prisma.setting.findMany({
           where: { scope: "TENANT", scopeId: tenantId, group: TENANT_SETTING_GROUP },
         }),

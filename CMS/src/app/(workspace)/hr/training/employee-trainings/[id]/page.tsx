@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -583,8 +584,7 @@ export default function EmployeeTrainingDetailsPage() {
               <Label>
                 Assessment Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={assessmentForm.assessmentDate}
                 onChange={(e) =>
                   setAssessmentForm((p) => ({ ...p, assessmentDate: e.target.value }))

@@ -16,6 +16,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { resolveStoreScope, StoreScopedRequest } from "../middleware/store-scope.middleware";
 import { isAdminRequest, safeRetailQuery } from "../lib/retail-schema-guard";
 import { SettingsService } from "../services/settings/settings.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const storesRouter = Router();
 
@@ -46,6 +47,8 @@ storesRouter.get("/mine", async (req: StoreScopedRequest, res: Response) => {
             },
           },
           orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -83,6 +86,8 @@ storesRouter.get("/", requirePermission("inventory.warehouses.view"), async (req
               _count: { select: { userAccesses: true, registerLinks: true } },
             },
             orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+            take: resolveSafeTake(req),
+            skip: resolveSafeSkip(req, resolveSafeTake(req)),
           }),
         [] as any[]
       ),
@@ -259,6 +264,8 @@ storesRouter.get("/users/:userId/access", requirePermission("tenant.users.view")
         (prisma as any).userStoreAccess.findMany({
           where: { tenantId, userId },
           include: { store: { select: { id: true, name: true, code: true, warehouseId: true } } },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );
@@ -283,6 +290,7 @@ storesRouter.put("/users/:userId/access", requirePermission("tenant.users.edit")
     await prisma.$transaction(async (tx: any) => {
       await tx.userStoreAccess.deleteMany({ where: { tenantId, userId } });
       if (storeIds.length > 0) {
+        // @bounded-exception: mutation-batch-or-cascade — Internal PUT /users/:userId/access (store) requires complete scoped set for transactional/business integrity
         const validStores = await tx.store.findMany({
           where: { tenantId, id: { in: storeIds } },
           select: { id: true },

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -526,8 +527,7 @@ export default function CMSProfileChangeRequestsPage() {
                 </div>
                 <div className="space-y-2">
                   <Label>Date of Birth</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formChanges.dateOfBirth || ""}
                     onChange={(e) => handleFieldChange("dateOfBirth", e.target.value)}
                   />

@@ -47,15 +47,65 @@ const ManagerChangesPage = dynamic(() => import("../manager-changes/page"), {
   loading: () => <HrHubTabLoader label="Loading Reporting Manager Changes..." />,
 });
 
-type GradesSubTab = "grades" | "manager-changes";
+type GradesSubTab = "pay-grades" | "grades" | "manager-changes";
 
 export default function OrganizationGradesTab({
-  initialSubTab = "grades",
+  initialSubTab = "pay-grades",
 }: {
   initialSubTab?: GradesSubTab;
 }) {
   const queryClient = useQueryClient();
   const [subTab, setSubTab] = useState<GradesSubTab>(initialSubTab);
+  const [gradeCode, setGradeCode] = useState("");
+  const [gradeName, setGradeName] = useState("");
+  const [gradeRank, setGradeRank] = useState("1");
+  const [gradeMinCtc, setGradeMinCtc] = useState("400000");
+  const [gradeMaxCtc, setGradeMaxCtc] = useState("900000");
+  const [editingGradeId, setEditingGradeId] = useState<string | null>(null);
+
+  const { data: jobGrades = [], isLoading: loadingJobGrades } = useQuery<any[]>({
+    queryKey: ["wave4-job-grades"],
+    queryFn: async () => {
+      const res: any = await api.get("/hr/wave4/job-grades");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    },
+    enabled: subTab === "pay-grades",
+  });
+
+  const saveJobGradeMut = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        code: gradeCode.trim().toUpperCase(),
+        name: gradeName.trim(),
+        rank: Number(gradeRank) || 1,
+        minCtc: Number(gradeMinCtc) || 0,
+        maxCtc: Number(gradeMaxCtc) || 0,
+        currency: "INR",
+      };
+      if (editingGradeId) {
+        return api.put(`/hr/wave4/job-grades/${editingGradeId}`, payload);
+      }
+      return api.post("/hr/wave4/job-grades", payload);
+    },
+    onSuccess: () => {
+      toast.success(editingGradeId ? "Job grade updated." : "Job grade created.");
+      setEditingGradeId(null);
+      setGradeCode("");
+      setGradeName("");
+      setGradeRank("1");
+      queryClient.invalidateQueries({ queryKey: ["wave4-job-grades"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to save job grade."),
+  });
+
+  const deleteJobGradeMut = useMutation({
+    mutationFn: async (id: string) => api.delete(`/hr/wave4/job-grades/${id}`),
+    onSuccess: () => {
+      toast.success("Job grade deleted.");
+      queryClient.invalidateQueries({ queryKey: ["wave4-job-grades"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to delete job grade."),
+  });
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("all");
   const [modalOpen, setModalOpen] = useState(false);
@@ -187,7 +237,8 @@ export default function OrganizationGradesTab({
     <div className="space-y-5">
       <HrSubTabBar
         items={[
-          { id: "grades" as const, label: "Pay Grades & Job Levels" },
+          { id: "pay-grades" as const, label: "Job Grades (Pay Bands)" },
+          { id: "grades" as const, label: "Designation Levels" },
           { id: "manager-changes" as const, label: "Reporting Manager Changes" },
         ]}
         active={subTab}
@@ -209,7 +260,147 @@ export default function OrganizationGradesTab({
         }
       />
 
-      {subTab === "manager-changes" ? (
+      {subTab === "pay-grades" ? (
+        <div className="space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                {editingGradeId ? "Edit Job Grade & CTC Band" : "Add Job Grade & CTC Band"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 md:grid-cols-6 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Code *</Label>
+                <Input
+                  value={gradeCode}
+                  onChange={(e) => setGradeCode(e.target.value.toUpperCase())}
+                  placeholder="L1"
+                  className="min-h-11 text-base font-mono"
+                />
+              </div>
+              <div className="md:col-span-2 space-y-1">
+                <Label className="text-xs font-semibold">Grade Name *</Label>
+                <Input
+                  value={gradeName}
+                  onChange={(e) => setGradeName(e.target.value)}
+                  placeholder="Associate / Junior"
+                  className="min-h-11 text-base"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Rank</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={gradeRank}
+                  onChange={(e) => setGradeRank(e.target.value)}
+                  className="min-h-11 text-base"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Min CTC (INR)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={gradeMinCtc}
+                  onChange={(e) => setGradeMinCtc(e.target.value)}
+                  className="min-h-11 text-base"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold">Max CTC (INR)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={gradeMaxCtc}
+                  onChange={(e) => setGradeMaxCtc(e.target.value)}
+                  className="min-h-11 text-base"
+                />
+              </div>
+              <div className="md:col-span-6 flex items-center gap-2 justify-end">
+                {editingGradeId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setEditingGradeId(null);
+                      setGradeCode("");
+                      setGradeName("");
+                    }}
+                  >
+                    Cancel Edit
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  disabled={saveJobGradeMut.isPending || !gradeCode.trim() || !gradeName.trim()}
+                  onClick={() => saveJobGradeMut.mutate()}
+                >
+                  {saveJobGradeMut.isPending && <Loader2 className="size-4 animate-spin mr-1.5" />}
+                  {editingGradeId ? "Update Job Grade" : "Create Job Grade"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Configured Job Grades ({jobGrades.length})</CardTitle>
+            </CardHeader>
+            <CardContent className="divide-y">
+              {loadingJobGrades ? (
+                <div className="py-6 text-xs text-muted-foreground">Loading job grades...</div>
+              ) : jobGrades.length === 0 ? (
+                <div className="py-6 text-xs text-muted-foreground">
+                  No pay-banded job grades configured yet. Create your first grade above (e.g. L1, L2, M1).
+                </div>
+              ) : (
+                jobGrades.map((g: any) => (
+                  <div key={g.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" className="font-mono">{g.code}</Badge>
+                        <span className="font-semibold text-sm">{g.name}</span>
+                        <span className="text-xs text-muted-foreground">Rank #{g.rank}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        CTC Band: ₹{Number(g.minCtc || 0).toLocaleString("en-IN")} – ₹{Number(g.maxCtc || 0).toLocaleString("en-IN")} ({g.currency || "INR"})
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingGradeId(g.id);
+                          setGradeCode(g.code || "");
+                          setGradeName(g.name || "");
+                          setGradeRank(String(g.rank || 1));
+                          setGradeMinCtc(String(g.minCtc ?? 0));
+                          setGradeMaxCtc(String(g.maxCtc ?? 0));
+                        }}
+                      >
+                        <Pencil className="size-3.5 mr-1" /> Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-rose-600"
+                        disabled={deleteJobGradeMut.isPending}
+                        onClick={() => deleteJobGradeMut.mutate(g.id)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : subTab === "manager-changes" ? (
         <ManagerChangesPage />
       ) : (
         <div className="space-y-5">

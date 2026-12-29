@@ -1,5 +1,5 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 /**
  * Sanitizes a cell value to prevent CSV / Spreadsheet formula injection in Excel, Calc, etc.

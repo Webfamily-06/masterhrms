@@ -743,7 +743,7 @@ function CompaniesPage() {
 
       {/* ── Delete Confirmation Dialog ── */}
       <Dialog open={!!deleteTargetId} onOpenChange={(open) => !open && setDeleteTargetId(null)}>
-        <DialogContent className="max-w-sm text-center">
+        <DialogContent variant="modal" className="max-w-sm text-center">
           <DialogHeader>
             <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/10 text-rose-600 flex items-center justify-center mb-2">
               <Trash2 className="h-6 w-6" />

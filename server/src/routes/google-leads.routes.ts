@@ -8,7 +8,7 @@ import { resolveTenantId } from "../lib/tenant";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { SettingsService } from "../services/settings/settings.service";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 export const googleLeadsRouter = Router();
 
 function timingSafeEqualKey(a: string, b: string): boolean {

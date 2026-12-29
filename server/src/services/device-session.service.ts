@@ -14,8 +14,12 @@
 import crypto from "crypto";
 import { rawPrisma as prisma } from "../prisma";
 import { parseUserAgent } from "./login-history.service";
+import { revokeTokenInSecurityCache } from "../lib/security-cache";
 
-const SESSION_EXPIRY_DAYS = 30;
+const REVOCATION_CACHE_TTL_SECONDS = 24 * 60 * 60;
+
+export const SESSION_EXPIRY_DAYS = 30;
+export const EPHEMERAL_SESSION_EXPIRY_DAYS = 1;
 const REFRESH_TOKEN_BYTES = 48;
 
 export function generateSecureRefreshToken(): string {
@@ -31,20 +35,22 @@ export interface CreateSessionOptions {
   tenantId?: string | null;
   ipAddress?: string;
   userAgent?: string;
+  /** FIX-082: When false, binds DeviceSession expiry to 1 day (24h) matching session-scoped cookie. */
+  rememberMe?: boolean;
 }
 
 export async function createDeviceSession(options: CreateSessionOptions): Promise<{
   sessionId: string;
   refreshToken: string;
 }> {
-  const { userId, tenantId, ipAddress, userAgent } = options;
+  const { userId, tenantId, ipAddress, userAgent, rememberMe = true } = options;
   const { browser_name, os_name, device_type } = parseUserAgent(userAgent);
 
   const refreshToken = generateSecureRefreshToken();
   const refreshTokenHash = hashRefreshToken(refreshToken);
 
   const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + SESSION_EXPIRY_DAYS);
+  expiresAt.setDate(expiresAt.getDate() + (rememberMe ? SESSION_EXPIRY_DAYS : EPHEMERAL_SESSION_EXPIRY_DAYS));
 
   const session = await prisma.deviceSession.create({
     data: {
@@ -92,6 +98,7 @@ export async function rotateRefreshToken(
       where: { id: sessionId },
       data: { revoked: true, revokedAt: new Date() },
     });
+    await revokeTokenInSecurityCache(sessionId, REVOCATION_CACHE_TTL_SECONDS, session.tenantId || undefined);
     return null;
   }
 
@@ -119,6 +126,7 @@ export async function rotateRefreshToken(
       where: { id: sessionId },
       data: { revoked: true, revokedAt: new Date() },
     }).catch(() => {});
+    await revokeTokenInSecurityCache(sessionId, REVOCATION_CACHE_TTL_SECONDS, session.tenantId || undefined);
     return null;
   }
 
@@ -151,11 +159,20 @@ export async function revokeSession(sessionId: string, userId: string): Promise<
     where: { id: sessionId },
     data: { revoked: true, revokedAt: new Date() },
   });
+  await revokeTokenInSecurityCache(sessionId, REVOCATION_CACHE_TTL_SECONDS, session.tenantId || undefined);
   return true;
 }
 
 export async function revokeAllSessions(userId: string, tenantId?: string): Promise<number> {
   try {
+    const active = await prisma.deviceSession.findMany({
+      where: {
+        userId,
+        ...(tenantId ? { tenantId } : {}),
+        revoked: false,
+      },
+      select: { id: true, tenantId: true },
+    });
     const result = await prisma.deviceSession.updateMany({
       where: {
         userId,
@@ -164,6 +181,11 @@ export async function revokeAllSessions(userId: string, tenantId?: string): Prom
       },
       data: { revoked: true, revokedAt: new Date() },
     });
+    await Promise.all(
+      active.map((s) =>
+        revokeTokenInSecurityCache(s.id, REVOCATION_CACHE_TTL_SECONDS, s.tenantId || tenantId || undefined)
+      )
+    );
     return result.count;
   } catch (err: any) {
     console.warn("[DeviceSession] revokeAllSessions fallback:", err?.message);

@@ -5,9 +5,56 @@ export interface EmployeeDocumentCategory {
   description: string;
   isIdentity?: boolean;
   requiresExpiry?: boolean;
+  allowedExtensions?: readonly string[];
+  allowedMimeTypes?: readonly string[];
+  maxSizeBytes?: number;
 }
 
+const DEFAULT_ALLOWED_EXTENSIONS = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".doc",
+  ".docx",
+] as const;
+
+const DEFAULT_ALLOWED_MIME_TYPES = [
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+] as const;
+
+export const DEFAULT_EMPLOYEE_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+
 export const EMPLOYEE_DOCUMENT_CATEGORIES: EmployeeDocumentCategory[] = [
+  {
+    id: "resume",
+    name: "Resume",
+    slug: "Resume",
+    description: "Employee resume or curriculum vitae (PDF, DOC, DOCX)",
+    allowedExtensions: [".pdf", ".doc", ".docx"],
+    allowedMimeTypes: [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    maxSizeBytes: DEFAULT_EMPLOYEE_DOCUMENT_MAX_BYTES,
+  },
+  {
+    id: "photograph",
+    name: "Photograph",
+    slug: "Photograph",
+    description: "Employee passport-size or profile photograph (JPG, JPEG, PNG, WEBP)",
+    allowedExtensions: [".jpg", ".jpeg", ".png", ".webp"],
+    allowedMimeTypes: ["image/jpeg", "image/jpg", "image/png", "image/webp"],
+    maxSizeBytes: DEFAULT_EMPLOYEE_DOCUMENT_MAX_BYTES,
+  },
   {
     id: "aadhaar_national_id",
     name: "Aadhaar Card / National Identity Proof",
@@ -127,7 +174,62 @@ export const EMPLOYEE_DOCUMENT_CATEGORIES: EmployeeDocumentCategory[] = [
 
 export const EMPLOYEE_DOCUMENT_NAMES = EMPLOYEE_DOCUMENT_CATEGORIES.map((c) => c.name);
 
+export function getDocumentCategoryByName(categoryName: string): EmployeeDocumentCategory | undefined {
+  const norm = String(categoryName || "").trim().toLowerCase();
+  return EMPLOYEE_DOCUMENT_CATEGORIES.find(
+    (c) => c.name.toLowerCase() === norm || c.slug.toLowerCase() === norm || c.id.toLowerCase() === norm
+  );
+}
+
 export function getDocumentCategorySlug(categoryName: string): string {
-  const match = EMPLOYEE_DOCUMENT_CATEGORIES.find((c) => c.name === categoryName);
+  const match = getDocumentCategoryByName(categoryName);
   return match ? match.slug : "Other";
+}
+
+export function getAcceptAttributeForCategory(categoryName: string): string {
+  const cat = getDocumentCategoryByName(categoryName);
+  const exts = cat?.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS;
+  return exts.join(",");
+}
+
+export function getAllowedFormatSummaryForCategory(categoryName: string): string {
+  const cat = getDocumentCategoryByName(categoryName);
+  const exts = cat?.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS;
+  return exts.map((ext) => ext.replace(/^\./, "").toUpperCase()).join(", ");
+}
+
+export function validateClientDocumentFile(
+  categoryName: string,
+  file: { name: string; type?: string; size?: number },
+  maxSizeOverrideBytes?: number
+): { valid: boolean; error?: string } {
+  const cat = getDocumentCategoryByName(categoryName);
+  const allowedExtensions = cat?.allowedExtensions ?? DEFAULT_ALLOWED_EXTENSIONS;
+  const allowedMimeTypes = cat?.allowedMimeTypes ?? DEFAULT_ALLOWED_MIME_TYPES;
+  const maxBytes = maxSizeOverrideBytes ?? cat?.maxSizeBytes ?? DEFAULT_EMPLOYEE_DOCUMENT_MAX_BYTES;
+
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  if (!ext || !allowedExtensions.includes(ext)) {
+    return {
+      valid: false,
+      error: `${cat?.name || "This category"} only accepts ${allowedExtensions.map((e) => e.toUpperCase()).join(", ")} files.`,
+    };
+  }
+
+  if (file.type && !allowedMimeTypes.includes(file.type.toLowerCase())) {
+    return {
+      valid: false,
+      error: `File type '${file.type}' is not allowed for ${cat?.name || "this category"}.`,
+    };
+  }
+
+  if (typeof file.size === "number" && file.size > maxBytes) {
+    return {
+      valid: false,
+      error: `File exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB maximum size limit.`,
+    };
+  }
+
+  return { valid: true };
 }

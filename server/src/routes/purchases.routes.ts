@@ -6,7 +6,7 @@ import { broadcastToTenant } from "../socket";
 import { autoPostPurchaseToLedger, autoPostSupplierPaymentToLedger } from "../services/ledger-posting.service";
 import { resolveTenantId } from "../lib/tenant";
 import { resolvePartnerScope } from "../services/partner-portal-auth.service";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
 import { InsufficientStockError } from "../services/inventory-movement.errors";
@@ -551,6 +551,8 @@ purchasesRouter.get("/:id/payments", requireRetailPermission("procurement.purcha
     const payments = await prisma.purchasePayment.findMany({
       where: { purchaseId: id, tenantId },
       orderBy: { paidAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ data: payments });
@@ -594,6 +596,8 @@ purchasesRouter.get("/:id/returns", requireRetailPermission("procurement.purchas
         debitNote: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ data: returns });

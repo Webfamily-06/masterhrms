@@ -5,10 +5,11 @@ import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middlew
 import { prisma } from "../prisma.js";
 import { zoomWebhookAdminRouter } from "./zoom-webhook.routes.js";
 import { ZoomApiError, ZoomMeetingApiService } from "../services/zoom-meeting-api.service.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrZoomMeetingsRouter = Router();
 
-const ZOOM_MEETING_ADMIN_PERMS = ["hrm.meetings.manage", "hrm.meetings.manage_all", "meetings.manage", "zoom.manage"];
+const ZOOM_MEETING_ADMIN_PERMS = ["hrm.meetings.manage", "hrm.meetings.manage_all", "hrm.zoom.manage"];
 const ZOOM_MEETING_MANAGER_ROLES = ["manager"];
 
 // DEFECT-041 / M-P0-23: Allow tenant employees to read assigned Zoom meetings, but restrict creation/modification/deletion to HR/Admin/Manager
@@ -74,6 +75,7 @@ function formatZoomMeeting(m: any, empMap: Map<string, any>) {
 }
 
 async function buildEmployeeMap(tenantId: string) {
+  // @bounded-exception: internal-service-helper — Internal FN buildEmployeeMap (employee) requires complete scoped set for transactional/business integrity
   const employees = await prisma.employee.findMany({
     where: { tenantId },
     select: {
@@ -116,6 +118,8 @@ hrZoomMeetingsRouter.get("/", requireAuth, async (req: AuthRequest, res: Respons
       prisma.zoomMeeting.findMany({
         where: { tenantId },
         orderBy: [{ startDate: "asc" }, { startTime: "asc" }],
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       buildEmployeeMap(tenantId),
     ]);

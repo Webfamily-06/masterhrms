@@ -20,7 +20,7 @@ import {
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export const tenantStorageRouter = Router();
 
@@ -194,6 +194,7 @@ async function computeFastTenantStorageSummary(tenantId: string) {
         fileCount: true,
       },
     }),
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (fileTeam) totals
     prisma.fileTeam.findMany({
       where: { tenantId },
       select: {
@@ -280,6 +281,7 @@ async function computeFastTenantStorageSummary(tenantId: string) {
 
   const [users, customQuotas, teamAggResults] = await Promise.all([
     userIds.length > 0
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (user) totals
       ? prisma.user.findMany({
           where: { id: { in: userIds } },
           select: {
@@ -297,6 +299,7 @@ async function computeFastTenantStorageSummary(tenantId: string) {
         })
       : Promise.resolve([]),
     userIds.length > 0
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (storageQuota) totals
       ? prisma.storageQuota.findMany({
           where: {
             tenantId,

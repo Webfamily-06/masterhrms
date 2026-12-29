@@ -3,6 +3,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { TrainingService } from "../services/training.service.js";
 import { meLmsRouter } from "./alumni-lms.routes.js";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meTrainingRouter = Router();
 meTrainingRouter.use("/lms", meLmsRouter);
@@ -145,6 +146,8 @@ meTrainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, re
         },
       },
       orderBy: { certifiedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(certs);
   } catch (err: any) {

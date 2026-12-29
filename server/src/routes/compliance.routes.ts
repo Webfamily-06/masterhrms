@@ -19,6 +19,7 @@ import {
   calculateStatutoryGratuity,
 } from "../services/payroll-engine.service";
 import { normalizeFinancialYear } from "../utils/financial-year";
+import { resolveSafeTake } from "../lib/pagination";
 
 export const complianceRouter = Router();
 complianceRouter.use(requireAuth, resolveTenantContext);
@@ -164,7 +165,7 @@ complianceRouter.get(
   }),
   async (req: AuthRequest, res: Response) => {
   try {
-    const db = rawPrisma || prisma;
+    const db = prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });
@@ -182,6 +183,7 @@ complianceRouter.get(
           },
         },
         orderBy: { firstName: "asc" },
+        take: resolveSafeTake(req),
       }),
       db.generatedLetter.findMany({
         where: {
@@ -192,6 +194,7 @@ complianceRouter.get(
           ],
         },
         select: { employeeId: true, issuedAt: true },
+        take: resolveSafeTake(req),
       }).catch(() => []),
     ]);
 
@@ -347,7 +350,7 @@ complianceRouter.get(
  */
 const handleSalaryTdsCertificate = async (req: AuthRequest, res: Response) => {
   try {
-    const db = rawPrisma || prisma;
+    const db = prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });
@@ -389,6 +392,7 @@ const handleSalaryTdsCertificate = async (req: AuthRequest, res: Response) => {
             include: { department: true },
           })
         : Promise.resolve(null),
+      // @bounded-exception: internal-service-helper — Internal OTHER module (payslip) requires complete scoped set for transactional/business integrity
       db.payslip.findMany({
         where: {
           tenantId,
@@ -529,7 +533,7 @@ complianceRouter.get("/forms/form-16", requireAuth, handleSalaryTdsCertificate);
  */
 const handleQuarterlySalaryTdsReturn = async (req: AuthRequest, res: Response) => {
   try {
-    const db = rawPrisma || prisma;
+    const db = prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });
@@ -554,6 +558,7 @@ const handleQuarterlySalaryTdsReturn = async (req: AuthRequest, res: Response) =
     const [tenant, companyProfile, payslips] = await Promise.all([
       db.tenant.findUnique({ where: { id: tenantId } }),
       db.companyProfile.findUnique({ where: { tenantId } }).catch(() => null),
+      // @bounded-exception: internal-service-helper — Internal OTHER module (payslip) requires complete scoped set for transactional/business integrity
       db.payslip.findMany({
         where: {
           tenantId,
@@ -663,7 +668,7 @@ complianceRouter.get(
  */
 complianceRouter.get("/forms/:formType", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const db = rawPrisma || prisma;
+    const db = prisma;
     const tenantId = req.user?.tenantId;
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });

@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import crypto from "crypto";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export type RequestCategory = "IT_HARDWARE" | "STATIONERY" | "TRAVEL" | "FACILITIES" | "GENERAL";
 export type RequestPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";

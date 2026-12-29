@@ -68,6 +68,7 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
     const plansRange: "month" | "year" = rawPlansRange === "year" ? "year" : "month";
 
     const [tenants, totalUsers, totalEmployees, invoices, gatewayTxns, openTickets] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (tenant) totals
       prisma.tenant.findMany({
         select: {
           id: true,
@@ -120,6 +121,7 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
       }),
       prisma.user.count(),
       prisma.employee.count(),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (billingInvoice) totals
       prisma.billingInvoice.findMany({
         select: {
           id: true,
@@ -152,6 +154,7 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
         },
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (paymentGatewayTransaction) totals
       prisma.paymentGatewayTransaction.findMany({
         select: {
           id: true,

@@ -1,8 +1,10 @@
 import { Router, Response } from "express";
+import PDFDocument from "pdfkit";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrAdminActor, requireHrAdminGuard, resolveActorEmployee } from "../middleware/domain-rbac.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const trainingRouter = Router();
 trainingRouter.use(
@@ -53,6 +55,8 @@ trainingRouter.get("/courses", requireAuth, async (req: AuthRequest, res: Respon
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(courses);
@@ -236,6 +240,8 @@ trainingRouter.get("/enrollments", requireAuth, async (req: AuthRequest, res: Re
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(enrollments);
@@ -385,6 +391,7 @@ trainingRouter.get("/summary", requireAuth, async (req: AuthRequest, res: Respon
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const totalCourses = await prisma.trainingCourse.count({ where: { tenantId } });
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (courseEnrollment) totals
     const allEnrollments = await prisma.courseEnrollment.findMany({ where: { tenantId } });
 
     const totalEnrolled = allEnrollments.length;
@@ -441,6 +448,8 @@ trainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, res:
         },
       },
       orderBy: { certifiedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(certifications);
@@ -554,5 +563,85 @@ trainingRouter.delete("/certifications/:id", requireAuth, async (req: AuthReques
     return res.json({ success: true, message: "Certification record revoked successfully." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to revoke certification." });
+  }
+});
+
+// FIX-059: Real DB-backed Training Analytics Export (CSV / PDF)
+trainingRouter.get("/analytics/export", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+    const format = String(req.query.format || "csv").toLowerCase();
+
+    const enrollments = await prisma.courseEnrollment.findMany({
+      where: { tenantId },
+      include: {
+        course: { select: { title: true, category: true } },
+        employee: { select: { employeeCode: true, firstName: true, lastName: true, position: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 2000,
+    });
+
+    const rows = (enrollments as any[]).map((en) => ({
+      employeeCode: en.employee?.employeeCode || "",
+      employeeName: `${en.employee?.firstName || ""} ${en.employee?.lastName || ""}`.trim(),
+      designation: en.employee?.position || "",
+      courseTitle: en.course?.title || "",
+      category: en.course?.category || "",
+      status: en.status || "",
+      progressPercent: Number(en.progressPercent ?? 0),
+      score: en.score ?? "",
+      certificateId: en.certificateId || "",
+    }));
+
+    if (format === "pdf") {
+      const pdfBuf = await new Promise<Buffer>((resolve, reject) => {
+        const doc = new PDFDocument({ margin: 36, size: "A4", layout: "landscape" });
+        const chunks: Buffer[] = [];
+        doc.on("data", (c: Buffer) => chunks.push(c));
+        doc.on("end", () => resolve(Buffer.concat(chunks)));
+        doc.on("error", reject);
+
+        doc.fontSize(15).font("Helvetica-Bold").text("MasterHRMS Learning Analytics Report");
+        doc.fontSize(9).font("Helvetica").text(`Generated: ${new Date().toISOString()} | Total Records: ${rows.length}`);
+        doc.moveDown(0.8);
+
+        const headers = ["Emp Code", "Employee", "Course", "Category", "Status", "Progress%", "Certificate"];
+        const colW = 105;
+        let y = doc.y;
+        doc.font("Helvetica-Bold").fontSize(8.5);
+        headers.forEach((h, i) => doc.text(h, 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+        y += 16;
+        doc.font("Helvetica").fontSize(8);
+        for (const r of rows) {
+          if (y > doc.page.height - 50) {
+            doc.addPage();
+            y = 36;
+          }
+          const vals = [r.employeeCode, r.employeeName, r.courseTitle, r.category, r.status, `${r.progressPercent}%`, r.certificateId];
+          vals.forEach((v, i) => doc.text(String(v ?? "").slice(0, 22), 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+          y += 14;
+        }
+        doc.end();
+      });
+
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    const esc = (v: any) => {
+      let s = v === null || v === undefined ? "" : String(v);
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ["Employee Code", "Employee", "Designation", "Course", "Category", "Status", "Progress %", "Score", "Certificate ID"].join(",");
+    const body = rows.map((r) => [r.employeeCode, r.employeeName, r.designation, r.courseTitle, r.category, r.status, r.progressPercent, r.score, r.certificateId].map(esc).join(","));
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return res.send([header, ...body].join("\r\n"));
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to export training analytics." });
   }
 });

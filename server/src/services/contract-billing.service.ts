@@ -277,7 +277,7 @@ export class ContractBillingService {
       });
       if (est?.stateCode) return this.extractStateCode(est.stateCode);
 
-      return "33"; // Tamil Nadu default for reference contractor PreCede Workforce Solutions
+      return "33"; // Default Tamil Nadu state code when tenant establishment state is unset
     } catch {
       return "33";
     }

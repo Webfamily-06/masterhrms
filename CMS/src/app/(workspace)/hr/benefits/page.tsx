@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -456,7 +457,7 @@ export default function HrBenefitsAdminPage() {
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              <div><label className="text-xs font-medium block mb-1">Grant Date *</label><input required type="date" value={esopGrantDate} onChange={(e) => setEsopGrantDate(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" /></div>
+              <div><label className="text-xs font-medium block mb-1">Grant Date *</label><DatePickerInput required value={esopGrantDate} onChange={(e) => setEsopGrantDate(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" /></div>
               <div><label className="text-xs font-medium block mb-1">Total Options *</label><input required type="number" min={1} step={1} value={esopOptions} onChange={(e) => setEsopOptions(e.target.value)} className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm" /></div>
             </div>
             <div className="grid grid-cols-2 gap-2.5">

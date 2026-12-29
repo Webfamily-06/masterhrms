@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -92,9 +93,9 @@ export default function EmployeeShiftSwapsPage() {
     return s.requesterEmployeeId === currentEmpId || s.requesterEmployee?.email === currentEmail;
   });
 
-  // Fallback if no specific filter matches (display all for preview)
-  const displayIncoming = incomingRequests.length > 0 ? incomingRequests : swapRequests.filter((s: any) => s.status === "pending_peer");
-  const displayOutgoing = outgoingRequests.length > 0 ? outgoingRequests : swapRequests;
+  // FIX-084: Never leak unrelated colleagues' shift swaps when user has 0 own requests
+  const displayIncoming = incomingRequests;
+  const displayOutgoing = outgoingRequests;
 
   // Peer Action Mutation (Accept / Decline)
   const peerActionMut = useMutation({
@@ -503,8 +504,7 @@ export default function EmployeeShiftSwapsPage() {
               <Label className="text-xs font-semibold">
                 Shift Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={shiftDate}
                 onChange={(e) => setShiftDate(e.target.value)}
                 className="h-9 text-xs"

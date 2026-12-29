@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2634,9 +2635,8 @@ export default function HealthcareVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="doc-exp">License Expiry Date *</Label>
-                <Input
+                <DatePickerInput
                   id="doc-exp"
-                  type="date"
                   required
                   value={docLicenseExpiresAt}
                   onChange={(e) => setDocLicenseExpiresAt(e.target.value)}
@@ -2861,7 +2861,7 @@ export default function HealthcareVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="pat-dob">Date of Birth</Label>
-                <Input id="pat-dob" type="date" value={patDob} onChange={(e) => setPatDob(e.target.value)} />
+                <DatePickerInput id="pat-dob" value={patDob} onChange={(e) => setPatDob(e.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="pat-phone">Phone</Label>
@@ -3543,9 +3543,8 @@ export default function HealthcareVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="med-exp">Expiry Date *</Label>
-                <Input
+                <DatePickerInput
                   id="med-exp"
-                  type="date"
                   required
                   value={batchExpiresAt}
                   onChange={(e) => setBatchExpiresAt(e.target.value)}
@@ -3980,9 +3979,8 @@ export default function HealthcareVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="bag-exp">Expiry Date *</Label>
-                <Input
+                <DatePickerInput
                   id="bag-exp"
-                  type="date"
                   required
                   value={bloodExpiresAt}
                   onChange={(e) => setBloodExpiresAt(e.target.value)}

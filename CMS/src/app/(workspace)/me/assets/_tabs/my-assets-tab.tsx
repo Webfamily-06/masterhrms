@@ -354,7 +354,7 @@ export default function MeAssetsPage() {
 
       {/* Acknowledge Asset Modal */}
       <Dialog open={Boolean(ackAssignment)} onOpenChange={(o) => !o && setAckAssignment(null)}>
-        <DialogContent className="sm:max-w-md rounded-xl">
+        <DialogContent variant="modal" className="sm:max-w-md rounded-xl">
           <DialogHeader>
             <DialogTitle>Acknowledge Asset Receipt</DialogTitle>
             <DialogDescription>

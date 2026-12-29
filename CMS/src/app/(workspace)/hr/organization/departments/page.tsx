@@ -54,12 +54,15 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 interface DepartmentRecord {
   id?: string;
   name: string;
   description?: string;
   branchId?: string | null;
+  parentId?: string | null;
+  headEmployeeId?: string | null;
   status: "active" | "inactive";
   createdAt?: string;
   branch?: { id: string; name: string; code?: string };
@@ -69,6 +72,8 @@ const initialDept: DepartmentRecord = {
   name: "",
   description: "",
   branchId: null,
+  parentId: null,
+  headEmployeeId: null,
   status: "active",
 };
 
@@ -202,6 +207,8 @@ export default function DepartmentsPage() {
       name: dept.name || "",
       description: dept.description || "",
       branchId: dept.branchId || dept.branch?.id || null,
+      parentId: dept.parentId || null,
+      headEmployeeId: dept.headEmployeeId || null,
       status: dept.status || "active",
     });
     setErrors({});
@@ -630,6 +637,34 @@ export default function DepartmentsPage() {
                   </SelectContent>
                 </Select>
               </div>
+              {/* FIX-056: Parent Department & Department Head selectors */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Parent Department (Optional)</Label>
+                <Select
+                  value={values.parentId || "none"}
+                  onValueChange={(val) => handleChange("parentId", val === "none" ? null : val)}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Top-level department" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None (Top-Level Department)</SelectItem>
+                    {departments
+                      .filter((d: any) => d.id && d.id !== values.id)
+                      .map((d: any) => (
+                        <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Department Head (Optional)</Label>
+                <EmployeeCombobox
+                  value={values.headEmployeeId || ""}
+                  onChange={(empId) => handleChange("headEmployeeId", empId || null)}
+                  placeholder="Search and assign department head..."
+                />
+              </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Description</Label>
                 <Input
@@ -659,7 +694,7 @@ export default function DepartmentsPage() {
 
       {/* ── Toggle Status Dialog ── */}
       <Dialog open={Boolean(statusConfirmTarget)} onOpenChange={(o) => !o && setStatusConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>
               {statusConfirmTarget?.targetStatus === "inactive" ? "Deactivate Department" : "Activate Department"}
@@ -693,7 +728,7 @@ export default function DepartmentsPage() {
 
       {/* ── Delete Department Dialog ── */}
       <Dialog open={Boolean(deleteConfirmTarget)} onOpenChange={(o) => !o && setDeleteConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Department</DialogTitle>
             <DialogDescription>

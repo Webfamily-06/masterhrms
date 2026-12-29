@@ -307,12 +307,28 @@ alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requi
         replyText = `*Payslip Notice*: No published payslips found for this cycle. Please contact your HR department.`;
       }
     } else if (kw.includes("LEAVE") || kw.includes("PTO")) {
-      const leaves = await prisma.leaveRequest.findMany({
-        where: { tenantId },
-        take: 3,
-        orderBy: { createdAt: "desc" },
-      });
-      replyText = `*Leave & PTO Balance*: You have 18 Annual Leave days and 12 Casual Leave days remaining. Recent requests: ${leaves.length} approved/pending.`;
+      // FIX-083: Query real tenant leave types & requests instead of hardcoded 18/12 balances
+      const [leaveTypes, leaves] = await Promise.all([
+        prisma.leaveType.findMany({
+          where: { tenantId, status: "active" },
+          select: { name: true, daysPerYear: true },
+          take: 5,
+          orderBy: { name: "asc" },
+        }),
+        prisma.leaveRequest.findMany({
+          where: { tenantId },
+          take: 5,
+          orderBy: { createdAt: "desc" },
+        }),
+      ]);
+      if (leaveTypes.length > 0) {
+        const policySummary = leaveTypes
+          .map((lt) => `${lt.name}: ${lt.daysPerYear}d/yr`)
+          .join(", ");
+        replyText = `*Leave Policy & Activity*:\nConfigured quotas: ${policySummary}.\nRecent requests on record: ${leaves.length}. View personal balances in your ESS portal.`;
+      } else {
+        replyText = `*Leave Balance Notice*: No active leave types configured yet for this workspace. Recent requests: ${leaves.length}.`;
+      }
     } else if (kw.includes("INVOICE") || kw.includes("BILL") || kw.includes("BALANCE")) {
       const pendingInvoices = await prisma.sale.findMany({
         where: { tenantId, type: "invoice", paymentStatus: "pending" },

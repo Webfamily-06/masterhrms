@@ -17,6 +17,7 @@ import {
   getQuickTemplates,
   listRecentChatbotTickets,
 } from "../services/support-chatbot.service";
+import { resolveSafeTake } from "../lib/pagination";
 
 export const aiRouter = Router();
 
@@ -913,10 +914,12 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
           department: true,
           _count: { select: { candidates: true } },
         },
+        take: resolveSafeTake(req),
       }),
       prisma.jobCandidate.findMany({
         where: { tenantId },
         select: { id: true, stage: true, createdAt: true },
+        take: resolveSafeTake(req),
       }),
       prisma.employee.count({ where: { tenantId, status: "active" } }),
       prisma.employeeExit.count({ where: { tenantId } }),

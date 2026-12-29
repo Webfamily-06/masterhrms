@@ -121,6 +121,8 @@ export interface TenantOnboardingLifecycleState {
     gstin?: string;
     cin?: string;
     pan?: string;
+    incorporationDate?: string;
+    financialYearStartMonth?: number;
     currency?: string;
     currencySymbol?: string;
     currencyName?: string;
@@ -900,6 +902,27 @@ export async function executeWorkspaceInitialization(params: {
           },
         });
       }
+      // FIX-090: Also seed a default Headquarters HR Branch alongside the Warehouse
+      // so HR-only tenants immediately have a valid primary branch on first login.
+      if (db.branch?.findFirst && db.branch?.create) {
+        const existingBranch = await db.branch
+          .findFirst({ where: { tenantId }, select: { id: true, name: true } })
+          .catch(() => null);
+        if (!existingBranch) {
+          await db.branch.create({
+            data: {
+              tenantId,
+              name: "Headquarters",
+              code: "HQ",
+              address: hqAddress || "Headquarters",
+              phone: state.companyProfile?.phone || "",
+              email: state.companyProfile?.email || userEmail || "",
+              status: "active",
+            },
+          }).catch(() => {});
+        }
+      }
+
       return existingWh ? `Synced primary branch (${existingWh.name})` : "Provisioned default Headquarters branch";
     });
 

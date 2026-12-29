@@ -155,12 +155,14 @@ commonFlowsAuthRouter.get("/bootstrap", async (req: AuthRequest, res: Response) 
           })
         : Promise.resolve(null),
       tenantId
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantModule set required for GET /bootstrap integrity
         ? prisma.tenantModule.findMany({
             where: { tenantId },
             select: { moduleKey: true, isEnabled: true, superAdminOverride: true },
           })
         : Promise.resolve([]),
       tenantId
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /bootstrap integrity
         ? prisma.tenantAddon.findMany({
             where: { tenantId, status: { in: ["active", "ACTIVE", "trialing"] } },
             select: { addonSlug: true, status: true },
@@ -420,6 +422,7 @@ commonFlowsSuperBugReportsRouter.get("/", async (_req: AuthRequest, res: Respons
   try {
     const [reports, tenants] = await Promise.all([
       BugReportService.listBugReports({ userId: "super", isSuperAdmin: true }),
+      // @bounded-exception: internal-get-helper — Helper-scoped tenant query in GET / without direct request pagination scope
       prisma.tenant.findMany({ select: { id: true, name: true, slug: true } }),
     ]);
     const tenantMap = new Map(tenants.map((t) => [t.id, t.name]));

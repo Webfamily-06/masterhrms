@@ -6,6 +6,7 @@ import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middlew
 import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
 import { createShiftSchema, updateShiftSchema } from "../schemas/shift.schema";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const shiftsRouter = Router();
 shiftsRouter.use(requireAuth, resolveTenantContext);
@@ -72,6 +73,8 @@ shiftsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
     const shifts = await prisma.shiftDefinition.findMany({
       where: { tenantId },
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(shifts);
@@ -238,6 +241,8 @@ shiftsRouter.get("/roster", requireAuth, async (req: AuthRequest, res: Response)
         },
       },
       orderBy: { firstName: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(employees);
@@ -349,6 +354,7 @@ shiftsRouter.post(
       }
 
       // Validate employeeIds belong to this tenant (prevents cross-tenant assignment & partial FK crash)
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /roster/bulk-assign (employee) requires complete scoped set for transactional/business integrity
       const validEmployees = await prisma.employee.findMany({
         where: { tenantId, id: { in: uniqueEmpIds } },
         select: { id: true },
@@ -465,6 +471,8 @@ shiftsRouter.get("/swaps", requireAuth, async (req: AuthRequest, res: Response) 
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(swaps);
@@ -766,6 +774,7 @@ shiftsRouter.post("/reconcile", requireAuth, requireShiftAdmin, async (req: Auth
       empWhere.departmentId = String(departmentId);
     }
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (employee) totals
     const employees = await prisma.employee.findMany({
       where: empWhere,
       select: { id: true, firstName: true, lastName: true, employeeCode: true },

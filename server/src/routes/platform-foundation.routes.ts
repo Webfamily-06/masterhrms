@@ -36,6 +36,7 @@ import { meDocumentsRouter } from "./me-documents.routes";
 import { hrCollaborationRouter } from "./hr-collaboration.routes";
 import { meCollaborationRouter } from "./me-collaboration.routes";
 import { hrProfileChangesRouter } from "./hr-profile-changes.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const platformFoundationRouter = Router();
 
@@ -352,6 +353,8 @@ platformFoundationRouter.get(
       const workflows = await db.workflowDefinition.findMany({
         where: { tenantId },
         include: { steps: { orderBy: { stepOrder: "asc" } } },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       return res.json({ workflows });
     } catch (err: any) {
@@ -399,6 +402,60 @@ platformFoundationRouter.post(
       });
 
       return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+// FIX-030: Update/toggle workflow definition (HR / workspace administrators only)
+platformFoundationRouter.patch(
+  "/hr/workflows/:id",
+  requireTenantAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId!;
+      const db = getTenantDb();
+      const existing = await db.workflowDefinition.findFirst({
+        where: { id: req.params.id, tenantId },
+        select: { id: true },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Workflow definition not found." });
+      }
+      const data: Record<string, any> = {};
+      if (req.body.name !== undefined) data.name = String(req.body.name).trim();
+      if (req.body.description !== undefined) data.description = req.body.description ?? null;
+      if (req.body.isActive !== undefined) data.isActive = Boolean(req.body.isActive);
+      const updated = await db.workflowDefinition.update({
+        where: { id: existing.id },
+        data,
+        include: { steps: { orderBy: { stepOrder: "asc" } } },
+      });
+      return res.json(updated);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+// FIX-030: Delete workflow definition (HR / workspace administrators only)
+platformFoundationRouter.delete(
+  "/hr/workflows/:id",
+  requireTenantAdmin,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user?.tenantId!;
+      const db = getTenantDb();
+      const existing = await db.workflowDefinition.findFirst({
+        where: { id: req.params.id, tenantId },
+        select: { id: true },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Workflow definition not found." });
+      }
+      await db.workflowDefinition.delete({ where: { id: existing.id } });
+      return res.json({ deleted: true, id: existing.id });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -471,6 +528,7 @@ platformFoundationRouter.get(
         where: { tenantId, requesterId: userId },
         include: { workflow: true, actions: { orderBy: { createdAt: "desc" } } },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       });
 
       // 2. Requests awaiting MY action: current step must target me (USER), one of my roles (ROLE),
@@ -503,6 +561,7 @@ platformFoundationRouter.get(
           const reports = await db.employee.findMany({
             where: { tenantId, managerId: me.id, userId: { not: null } },
             select: { userId: true },
+            take: resolveSafeTake(req),
           });
           reports.forEach((e: any) => e.userId && reportUserIds.add(e.userId));
         }

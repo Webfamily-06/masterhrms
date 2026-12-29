@@ -27,6 +27,7 @@ import { MailCacheService, normalizeCanonicalFolderKey } from "../services/email
 import { detectCalendarInviteInEmail } from "../services/email/mail-rules-and-search.service";
 import { getPublicIcloudMailAvailability } from "../services/email/icloud-mail-config.service";
 import { userEmailFeaturesRouter } from "./user-email-features.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 const mailAttachmentUpload = multer({
   storage: multer.memoryStorage(),
@@ -398,6 +399,8 @@ userEmailAccountsRouter.get("/", async (req: AuthRequest, res: Response) => {
     const accounts = await prisma.userEmailAccount.findMany({
       where: { userId, tenantId },
       orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(accounts.map(sanitizeAccount));

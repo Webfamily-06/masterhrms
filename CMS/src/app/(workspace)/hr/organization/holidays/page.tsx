@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { format } from "date-fns";
@@ -516,16 +517,14 @@ export default function HolidaysPage() {
               </SelectContent>
             </Select>
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               aria-label="From date"
               className="w-[155px] h-9 text-xs bg-background"
             />
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               aria-label="To date"
@@ -871,8 +870,7 @@ export default function HolidaysPage() {
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={values.date}
                   onChange={(e) => {
                     handleChange("date", e.target.value);
@@ -955,7 +953,7 @@ export default function HolidaysPage() {
 
       {/* ── Delete Holiday Dialog ── */}
       <Dialog open={Boolean(deleteConfirmTarget)} onOpenChange={(o) => !o && setDeleteConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Holiday</DialogTitle>
             <DialogDescription>

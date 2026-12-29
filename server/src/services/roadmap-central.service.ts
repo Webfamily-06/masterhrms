@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import crypto from "crypto";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export type RoadmapHorizon = "Q1" | "Q2" | "Q3" | "Q4" | "FUTURE";
 export type RoadmapStatus = "PLANNED" | "IN_PROGRESS" | "DELIVERED" | "CANCELLED";

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -442,11 +443,11 @@ export default function MeLeaveOverviewPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">From Date</Label>
-                <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-9 text-xs" />
+                <DatePickerInput value={startDate} onChange={(e) => setStartDate(e.target.value)} className="h-9 text-xs" />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">To Date</Label>
-                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-9 text-xs" />
+                <DatePickerInput value={endDate} onChange={(e) => setEndDate(e.target.value)} className="h-9 text-xs" />
               </div>
             </div>
             <div className="space-y-1.5">

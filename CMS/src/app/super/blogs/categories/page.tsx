@@ -387,7 +387,7 @@ export default function BlogCategoriesPage() {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!deletingCategory} onOpenChange={(o) => !o && setDeletingCategory(null)}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent variant="modal" className="sm:max-w-[400px]">
           <DialogHeader>
             <DialogTitle className="text-destructive flex items-center gap-2">
               <AlertCircle className="size-5" /> Delete Category

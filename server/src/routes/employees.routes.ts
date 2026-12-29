@@ -14,6 +14,8 @@ import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator
 import { sendSubscriptionLifecycleEmail } from "../lib/email";
 import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { getWorkspaceUrl } from "../lib/workspace-host";
+import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
+import { hasAnyMappedPermission } from "../lib/permission-matcher";
 
 export const employeesRouter = Router();
 
@@ -47,9 +49,9 @@ function callerHasStatutoryPIIAccess(req: AuthRequest): boolean {
   if (["workspace admin", "tenant admin", "hr manager", "hr admin", "hr administrator"].includes(wsRole)) {
     return true;
   }
-  const hrPermissions = ["hrm.employees.manage", "hrm.payroll.manage", "hrm.sensitive.view", "hr:employee:sensitive:read"];
+  const hrPermissions = ["hrm.employees.manage", "hrm.payroll.manage", "hrm.employees.view_sensitive"];
   const userPerms: string[] = (req.user as any).permissions || [];
-  return hrPermissions.some((p) => userPerms.includes(p));
+  return hasAnyMappedPermission(hrPermissions, userPerms);
 }
 
 /**
@@ -151,7 +153,7 @@ async function getTenantId(req: AuthRequest): Promise<string> {
 }
 
 
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 // GET /api/employees (Stocky Rule 0: Universal Query Contract)
 employeesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
@@ -381,6 +383,15 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
         bankAccount: bankAccount ? String(bankAccount).trim() : null,
         bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null,
         bankBranch: bankBranch ? String(bankBranch).trim() : null,
+        // FIX-017 Phase 4: Dual-write encrypted PII envelopes & blind indexes
+        ...buildEmployeePiiDualWriteData(tenantId, {
+          pan: pan ? String(pan).toUpperCase().trim() : null,
+          aadhaar: aadhaar ? String(aadhaar).trim() : null,
+          uan: uan ? String(uan).trim() : null,
+          esiNumber: esiNumber ? String(esiNumber).trim() : null,
+          bankAccount: bankAccount ? String(bankAccount).trim() : null,
+          bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null,
+        }),
         dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null,
         gender: gender ? String(gender).trim() : null,
         taxRegime: taxRegime === "old" ? "old" : "new",
@@ -615,6 +626,14 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
             ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
             ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
             ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
+            ...buildEmployeePiiDualWriteData(existingEmp.tenantId, {
+              ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+              ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+              ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+              ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+              ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+              ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+            }),
             ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
             ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
             ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
@@ -697,6 +716,14 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
         ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
         ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
         ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
+        ...buildEmployeePiiDualWriteData(existingEmp.tenantId, {
+          ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+          ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+          ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+          ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+          ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+          ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+        }),
         ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
         ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
         ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
@@ -841,6 +868,8 @@ employeesRouter.get("/departments", requireAuth, async (req: AuthRequest, res: R
         },
       },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(departments);
@@ -1179,6 +1208,7 @@ employeesRouter.post("/bulk-import", requireAuth, requireHrEmployeeAdmin, async 
       .map((r: any) => (r.email || "").trim().toLowerCase())
       .filter(Boolean);
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-import (employee) requires complete scoped set for transactional/business integrity
     const existingEmps = await prisma.employee.findMany({
       where: { tenantId, email: { in: candidateEmails } },
       select: { email: true },
@@ -1235,6 +1265,7 @@ employeesRouter.post("/bulk-import", requireAuth, requireHrEmployeeAdmin, async 
     }
 
     // Cache departments to avoid repeated queries
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-import (department) requires complete scoped set for transactional/business integrity
     const existingDepts = await prisma.department.findMany({ where: { tenantId } });
     const deptMap = new Map<string, string>();
     for (const d of existingDepts) {
@@ -1318,6 +1349,14 @@ employeesRouter.post("/bulk-import", requireAuth, requireHrEmployeeAdmin, async 
             bankAccount: row.bankAccount || row.bank_account || null,
             bankIfsc: row.bankIfsc || row.bank_ifsc ? String(row.bankIfsc || row.bank_ifsc).toUpperCase().trim() : null,
             bankBranch: row.bankBranch || row.bank_branch || null,
+            ...buildEmployeePiiDualWriteData(tenantId, {
+              pan: row.pan ? String(row.pan).toUpperCase().trim() : null,
+              aadhaar: row.aadhaar ? String(row.aadhaar).trim() : null,
+              uan: row.uan ? String(row.uan).trim() : null,
+              esiNumber: row.esiNumber || row.esi_number ? String(row.esiNumber || row.esi_number).trim() : null,
+              bankAccount: row.bankAccount || row.bank_account || null,
+              bankIfsc: row.bankIfsc || row.bank_ifsc ? String(row.bankIfsc || row.bank_ifsc).toUpperCase().trim() : null,
+            }),
             taxRegime: row.taxRegime === "old" ? "old" : "new",
             state: row.state || "MH",
           },

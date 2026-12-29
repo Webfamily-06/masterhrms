@@ -19,6 +19,8 @@ import {
   Tag,
   Share2,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { toast } from "sonner";
 
 const Route = createFileRoute("/a/$tag")({
@@ -28,6 +30,11 @@ const Route = createFileRoute("/a/$tag")({
 
 export default function PublicQrAssetPage() {
   const { tag } = Route.useParams();
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    QRCode.toDataURL(window.location.href, { width: 160, margin: 1 }).then(setQrDataUrl).catch(() => setQrDataUrl(""));
+  }, [tag]);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["public-asset-qr", tag],
@@ -132,9 +139,7 @@ export default function PublicQrAssetPage() {
 
             {/* QR Mock code box */}
             <div className="p-2.5 rounded-xl border bg-muted/30 text-center shrink-0 w-28 space-y-1">
-              <div className="size-16 mx-auto bg-foreground text-background grid place-items-center rounded-lg font-mono text-[10px] font-bold">
-                [ QR CODE ]
-              </div>
+              {qrDataUrl ? <img src={qrDataUrl} alt={`QR code for ${asset.assetTag}`} className="size-16 mx-auto rounded-lg bg-white p-0.5" /> : <div className="size-16 mx-auto bg-muted text-muted-foreground grid place-items-center rounded-lg"><QrCode className="size-6" /></div>}
               <span className="text-[9px] font-mono text-muted-foreground block truncate">
                 {asset.assetTag}
               </span>

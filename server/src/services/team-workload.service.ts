@@ -1,6 +1,6 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export interface EmployeeWorkload {
   employeeId: string;

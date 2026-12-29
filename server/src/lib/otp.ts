@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { prisma } from "../prisma";
 import { timingSafeEqualHex } from "./crypto-config";
 
-const OTP_EXPIRY_MINUTES = 5;
+export const OTP_EXPIRY_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
 

@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import type { Metadata } from "next";
 import React from "react";
 import { resolveServerApiUrl } from "@/lib/api";
@@ -119,7 +120,7 @@ export default async function CareerJobDetailLayout({
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify(jobPostingJsonLd).replace(/</g, "\\u003c"),
+            __html: safeJsonLd(jobPostingJsonLd).replace(/</g, "\\u003c"),
           }}
         />
       ) : null}

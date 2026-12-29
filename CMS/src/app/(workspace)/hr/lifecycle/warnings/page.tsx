@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -877,16 +878,14 @@ export default function HrWarningsPage() {
                 <Label>
                   Warning Date <span className="text-destructive">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.warningDate}
                   onChange={(e) => setFormData({ ...formData, warningDate: e.target.value })}
                 />
               </div>
               <div className="space-y-1.5">
                 <Label>Expiry Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.expiryDate}
                   onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
                 />
@@ -941,8 +940,7 @@ export default function HrWarningsPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label>Improvement Plan Start Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.improvementPlanStartDate}
                     onChange={(e) =>
                       setFormData({ ...formData, improvementPlanStartDate: e.target.value })
@@ -951,8 +949,7 @@ export default function HrWarningsPage() {
                 </div>
                 <div className="space-y-1.5">
                   <Label>Improvement Plan End Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.improvementPlanEndDate}
                     onChange={(e) =>
                       setFormData({ ...formData, improvementPlanEndDate: e.target.value })
@@ -984,8 +981,7 @@ export default function HrWarningsPage() {
 
             <div className="space-y-1.5">
               <Label>Acknowledgment Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.acknowledgedAt}
                 onChange={(e) => setFormData({ ...formData, acknowledgedAt: e.target.value })}
               />
@@ -1222,8 +1218,7 @@ export default function HrWarningsPage() {
               <Label>
                 Acknowledgment Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={statusForm.acknowledgedAt}
                 onChange={(e) => setStatusForm({ ...statusForm, acknowledgedAt: e.target.value })}
               />
@@ -1293,8 +1288,7 @@ export default function HrWarningsPage() {
               <Label>
                 Improvement Plan Start Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={pipForm.improvementPlanStartDate}
                 onChange={(e) =>
                   setPipForm({ ...pipForm, improvementPlanStartDate: e.target.value })
@@ -1306,8 +1300,7 @@ export default function HrWarningsPage() {
               <Label>
                 Improvement Plan End Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={pipForm.improvementPlanEndDate}
                 onChange={(e) =>
                   setPipForm({ ...pipForm, improvementPlanEndDate: e.target.value })

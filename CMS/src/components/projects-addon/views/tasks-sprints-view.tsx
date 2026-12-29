@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -165,14 +166,12 @@ export function TasksSprintsView({
                   className="h-8 text-xs bg-card"
                 />
                 <div className="grid grid-cols-3 gap-2">
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
                     className="h-8 text-xs bg-card"
                   />
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={endDate}
                     onChange={(e) => setEndDate(e.target.value)}
                     className="h-8 text-xs bg-card"

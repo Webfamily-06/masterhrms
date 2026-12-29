@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 'use client';
 
 import RevealAnimation from '@/src/components/animation/reveal-animation';
@@ -56,7 +57,7 @@ export default function FaqHubPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(faqSchema) }}
       />
       <section className="pt-[175px] pb-16">
         <div className="main-container space-y-12">

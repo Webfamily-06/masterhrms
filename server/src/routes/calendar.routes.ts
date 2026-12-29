@@ -65,6 +65,7 @@ import {
   type ExternalCalendarProvider,
 } from "../services/calendar/external-calendar-sync.service";
 import { parseTodoMeta } from "./todos.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const calendarRouter = Router();
 
@@ -789,6 +790,8 @@ calendarRouter.get("/eligible-recipients", async (req: AuthRequest, res: Respons
           position: true,
           department: { select: { name: true } },
         },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
       for (const e of emps) {
         extraEmployees[e.email.toLowerCase()] = {
@@ -1178,6 +1181,7 @@ calendarRouter.get("/events", async (req: AuthRequest, res: Response) => {
     const seriesIds = recurringSeries.map((s) => s.id);
     const exceptions =
       windowStart && windowEnd && seriesIds.length > 0
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for calendarEvent in GET /events is bounded by parent ID set
         ? await prisma.calendarEvent.findMany({
             where: {
               tenantId,
@@ -4292,6 +4296,7 @@ calendarRouter.get("/rooms", async (req: AuthRequest, res: Response) => {
     let rooms = await prisma.meetingRoom.findMany({
       where: { tenantId, isActive: true },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
     });
 
     if (rooms.length === 0) {
@@ -4320,6 +4325,7 @@ calendarRouter.get("/rooms", async (req: AuthRequest, res: Response) => {
       rooms = await prisma.meetingRoom.findMany({
         where: { tenantId, isActive: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       });
     }
 

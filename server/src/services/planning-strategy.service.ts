@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export interface StratCategory {
   id: string;

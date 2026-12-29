@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -84,7 +85,7 @@ export default function HrCertificationsPage() {
     queryFn: async () => {
       try {
         const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
-        const res: any = await api.get(`/api/training/certifications${q}`);
+        const res: any = await api.get(`/api/hr/training/certifications${q}`);
         return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
@@ -98,7 +99,7 @@ export default function HrCertificationsPage() {
     queryKey: ["training-courses-list-mini"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/training/courses");
+        const res: any = await api.get("/api/hr/training/courses");
         return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];
@@ -151,7 +152,7 @@ export default function HrCertificationsPage() {
   // Mutations
   const createMutation = useMutation({
     mutationFn: async (payload: typeof form) => {
-      return await api.post("/api/training/certifications", payload);
+      return await api.post("/api/hr/training/certifications", payload);
     },
     onSuccess: (data: any) => {
       toast.success(data?.message || "Certification issued successfully!");
@@ -173,7 +174,7 @@ export default function HrCertificationsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return await api.delete(`/api/training/certifications/${id}`);
+      return await api.delete(`/api/hr/training/certifications/${id}`);
     },
     onSuccess: () => {
       toast.success("Certification record revoked successfully.");
@@ -563,8 +564,7 @@ export default function HrCertificationsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Certification Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.certifiedAt}
                   onChange={(e) => setForm((p) => ({ ...p, certifiedAt: e.target.value }))}
                   className="h-9 text-xs"
@@ -574,8 +574,7 @@ export default function HrCertificationsPage() {
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Expiry Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.expiryDate}
                   onChange={(e) => setForm((p) => ({ ...p, expiryDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -673,7 +672,7 @@ export default function HrCertificationsPage() {
 
       {/* ── Dialog: Revoke Confirmation ── */}
       <Dialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-        <DialogContent className="max-w-sm">
+        <DialogContent variant="modal" className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
               <i className="ph ph-warning-circle text-lg" />

@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useState, useMemo, lazy, Suspense } from "react";
 import { Link } from "@/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
@@ -548,8 +549,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
             <>
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">From:</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   className="h-8 text-xs w-36"
                   value={filters.startDate || ""}
                   onChange={(e) => setFilters((prev) => ({ ...prev, startDate: e.target.value }))}
@@ -557,8 +557,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-muted-foreground">To:</span>
-                <Input
-                  type="date"
+                <DatePickerInput
                   className="h-8 text-xs w-36"
                   value={filters.endDate || ""}
                   onChange={(e) => setFilters((prev) => ({ ...prev, endDate: e.target.value }))}

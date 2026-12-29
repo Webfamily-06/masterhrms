@@ -31,12 +31,41 @@ function requireWorkspacePkg(name) {
 const dotenv = requireWorkspacePkg("dotenv");
 dotenv.config({ path: path.join(repoRoot, "server", ".env") });
 
+const { evaluateCliDatabaseOperation, logDecision } = require(path.join(
+  repoRoot,
+  "scripts",
+  "db-safety-guard.cjs"
+));
 const { PrismaClient } = requireWorkspacePkg("@prisma/client");
 const bcrypt = requireWorkspacePkg("bcryptjs");
 
-const prisma = new PrismaClient();
 const resetOnboarding = process.argv.includes("--reset-onboarding");
 const recreateCompany = process.argv.includes("--recreate");
+const confirmDemoDelete = process.argv.includes("--confirm-demo-delete");
+
+// Batch S-0 safety gate: prevent accidental demo tenant creation/deletion in production
+const guardDecision = evaluateCliDatabaseOperation({
+  operation: "seed_demo_tenant",
+  scriptName: "video-studio/scripts/seed-tutorial-tenant.mjs",
+  cliArgs: process.argv.slice(2),
+  repoRoot,
+});
+logDecision(guardDecision);
+if (!guardDecision.allowed) {
+  console.error(`\n[DB-SAFETY:${guardDecision.code}] ${guardDecision.reason}`);
+  if (guardDecision.requiredProcedure) {
+    console.error(`Required procedure: ${guardDecision.requiredProcedure}`);
+  }
+  process.exit(1);
+}
+if (recreateCompany && !confirmDemoDelete) {
+  console.error(
+    "\n[DB-SAFETY:CONFIRM_DEMO_DELETE_REQUIRED] Refusing --recreate deletion of tutorial tenant without explicit --confirm-demo-delete flag."
+  );
+  process.exit(1);
+}
+
+const prisma = new PrismaClient();
 
 export const TUTORIAL_TENANT = {
   id: "tenant-tutorial-apexnova",

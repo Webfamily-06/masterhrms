@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -232,16 +233,14 @@ export default function ContractStaffingBillingPage() {
             </div>
             <div className="space-y-1.5">
               <Label>Invoice Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={invoiceForm.invoiceDate}
                 onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceDate: e.target.value })}
               />
             </div>
             <div className="space-y-1.5">
               <Label>Due Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={invoiceForm.dueDate}
                 onChange={(e) => setInvoiceForm({ ...invoiceForm, dueDate: e.target.value })}
               />

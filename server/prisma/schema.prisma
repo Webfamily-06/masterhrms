@@ -397,6 +397,20 @@ model Tenant {
   posApprovalOverrides         PosApprovalOverride[]
   userPosPins                  UserPosPin[]
   posAccountMappings           PosAccountMapping[]
+  costCenters                  CostCenter[]
+  statutoryBonusPolicies       StatutoryBonusPolicy[]
+  statutoryBonusRuns           StatutoryBonusRun[]
+  statutoryBonusEntries        StatutoryBonusEntry[]
+  cronExecutionLocks           CronExecutionLock[]
+  reportDefinitions            ReportDefinition[]
+  scheduledReports             ScheduledReport[]
+  scheduledReportRuns          ScheduledReportRun[]
+  employeeEducations           EmployeeEducation[]
+  employeeExperiences          EmployeeExperience[]
+  shiftRotationPatterns        ShiftRotationPattern[]
+  shiftRotationAssignments     ShiftRotationAssignment[]
+  kraDefinitions               KraDefinition[]
+  employeeKraAssignments       EmployeeKraAssignment[]
 
   @@map("tenants")
 }
@@ -435,6 +449,8 @@ model Department {
   tenantId                     String                        @map("tenant_id") @db.VarChar(36)
   branchId                     String?                       @map("branch_id") @db.VarChar(36)
   name                         String                        @db.VarChar(255)
+  parentId                     String?                       @map("parent_id") @db.VarChar(36)
+  headEmployeeId               String?                       @map("head_employee_id") @db.VarChar(36)
   description                  String?
   status                       String                        @default("active") @db.VarChar(20)
   createdAt                    DateTime                      @default(now()) @map("created_at")
@@ -458,6 +474,9 @@ model Department {
   workforcePositions           WorkforcePosition[]
   manpowerRequisitions         ManpowerRequisition[]
   successionCriticalRoles      SuccessionCriticalRole[]
+  costCenters                  CostCenter[]
+  shiftRotationPatterns        ShiftRotationPattern[]
+  kraDefinitions               KraDefinition[]
 
   @@map("departments")
 }
@@ -479,14 +498,26 @@ model Employee {
   employmentType               EmploymentType                @default(full_time) @map("employment_type")
   status                       EmployeeStatus                @default(active)
   salary                       Decimal?                      @db.Decimal(12, 2)
+  ctcAnnual                    Decimal?                      @map("ctc_annual") @db.Decimal(14, 2)
   joinedAt                     DateTime?                     @map("joined_at")
   pan                          String?                       @db.VarChar(20)
+  panEnc                       String?                       @map("pan_enc") @db.Text
+  panBidx                      String?                       @map("pan_bidx") @db.Char(64)
   aadhaar                      String?                       @db.VarChar(20)
+  aadhaarEnc                   String?                       @map("aadhaar_enc") @db.Text
+  aadhaarBidx                  String?                       @map("aadhaar_bidx") @db.Char(64)
   uan                          String?                       @db.VarChar(20)
+  uanEnc                       String?                       @map("uan_enc") @db.Text
+  uanBidx                      String?                       @map("uan_bidx") @db.Char(64)
   esiNumber                    String?                       @map("esi_number") @db.VarChar(50)
+  esiNumberEnc                 String?                       @map("esi_number_enc") @db.Text
+  esiNumberBidx                String?                       @map("esi_number_bidx") @db.Char(64)
   bankName                     String?                       @map("bank_name") @db.VarChar(100)
   bankAccount                  String?                       @map("bank_account") @db.VarChar(50)
+  bankAccountEnc               String?                       @map("bank_account_enc") @db.Text
+  bankAccountBidx              String?                       @map("bank_account_bidx") @db.Char(64)
   bankIfsc                     String?                       @map("bank_ifsc") @db.VarChar(20)
+  bankIfscEnc                  String?                       @map("bank_ifsc_enc") @db.Text
   bankBranch                   String?                       @map("bank_branch") @db.VarChar(100)
   dateOfBirth                  DateTime?                     @map("date_of_birth") @db.Date
   gender                       String?                       @db.VarChar(20)
@@ -494,10 +525,17 @@ model Employee {
   state                        String?                       @db.VarChar(100)
   workStateCode                String?                       @map("work_state_code") @db.VarChar(10)
   establishmentId              String?                       @map("establishment_id") @db.VarChar(36)
+  workforcePositionId          String?                       @map("workforce_position_id") @db.VarChar(36)
+  costCenterId                 String?                       @map("cost_center_id") @db.VarChar(36)
+  noticePeriodDays             Int?                          @map("notice_period_days")
+  rehireEligible               Boolean?                      @map("rehire_eligible")
+  rehireEligibilityNotes       String?                       @map("rehire_eligibility_notes") @db.Text
   clientId                     String?                       @map("client_id") @db.VarChar(36)
   supplierId                   String?                       @map("supplier_id") @db.VarChar(36)
   employmentCategory           String?                       @default("permanent") @map("employment_category") @db.VarChar(50)
   pfNumber                     String?                       @map("pf_number") @db.VarChar(50)
+  pfNumberEnc                  String?                       @map("pf_number_enc") @db.Text
+  pfNumberBidx                 String?                       @map("pf_number_bidx") @db.Char(64)
   pfEligible                   Boolean                       @default(true) @map("pf_eligible")
   pfCalculationMethod          String                        @default("statutory_ceiling") @map("pf_calculation_method") @db.VarChar(50)
   pfCustomCap                  Decimal?                      @map("pf_custom_cap") @db.Decimal(12, 2)
@@ -555,7 +593,8 @@ model Employee {
   changeRequests               EmployeeChangeRequest[]
   employeeContracts            EmployeeContract[]
   events                       EmployeeEvent[]
-  employeeExits                EmployeeExit[]
+  employeeExits                EmployeeExit[]                @relation("ExitEmployee")
+  managedEmployeeExits         EmployeeExit[]                @relation("ExitManager")
   employeeLoans                EmployeeLoan[]
   referralsGiven               EmployeeReferral[]            @relation("EmployeeReferralsGiven")
   salaryAssignments            EmployeeSalaryAssignment[]
@@ -641,6 +680,13 @@ model Employee {
   hostedVisitorPasses          PlantVisitorPass[]
   canteenMealLogs              CanteenMealLog[]
   ppeUniformIssues             PpeUniformIssue[]
+  workforcePosition            WorkforcePosition?            @relation(fields: [workforcePositionId], references: [id], onDelete: SetNull)
+  costCenter                   CostCenter?                   @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  statutoryBonusEntries        StatutoryBonusEntry[]
+  educations                   EmployeeEducation[]
+  experiences                  EmployeeExperience[]
+  shiftRotationAssignments     ShiftRotationAssignment[]
+  kraAssignments               EmployeeKraAssignment[]
 
   @@unique([tenantId, employeeCode], name: "uq_employees_tenant_employee_code")
   @@unique([tenantId, email], name: "uq_employees_tenant_email")
@@ -648,6 +694,9 @@ model Employee {
   @@index([tenantId, departmentId])
   @@index([tenantId, userId], map: "idx_employees_tenant_user_id")
   @@index([tenantId, managerId], map: "idx_employees_tenant_manager_id")
+  @@index([tenantId, workforcePositionId], map: "idx_employees_tenant_workforce_position")
+  @@index([tenantId, establishmentId], map: "idx_employees_tenant_establishment")
+  @@index([tenantId, costCenterId], map: "idx_employees_tenant_cost_center")
   @@map("employees")
 }
 
@@ -746,6 +795,8 @@ model AttendancePolicy {
   branchId            String?  @map("branch_id") @db.VarChar(36)
   departmentId        String?  @map("department_id") @db.VarChar(36)
   workingDays         String   @default("Mon,Tue,Wed,Thu,Fri") @map("working_days") @db.VarChar(100)
+  saturdayPolicy      String   @default("all_working") @map("saturday_policy") @db.VarChar(30)
+  workingDaysCanonicalJson Json? @map("working_days_canonical_json")
   graceMinutes        Int      @default(15) @map("grace_minutes")
   lateMarkRule        String?  @map("late_mark_rule") @db.VarChar(100)
   halfDayHours        Decimal  @default(4.0) @map("half_day_hours") @db.Decimal(4, 2)
@@ -757,6 +808,10 @@ model AttendancePolicy {
   regularizationLimit Int      @default(3) @map("regularization_limit")
   regularizationDays  Int      @default(7) @map("regularization_days")
   verificationModes   String   @default("WEB,MOBILE,GEO") @map("verification_modes") @db.VarChar(100)
+  enforcementMode     String   @default("WARN") @map("enforcement_mode") @db.VarChar(16)
+  geofenceRequired    Boolean  @default(false) @map("geofence_required")
+  ipRestrictionRequired Boolean @default(false) @map("ip_restriction_required")
+  qrRequired          Boolean  @default(false) @map("qr_required")
   isDefault           Boolean  @default(false) @map("is_default")
   version             Int      @default(1)
   effectiveFrom       DateTime @default(now()) @map("effective_from") @db.Date
@@ -942,18 +997,24 @@ model PayrollRun {
   runType                 String                  @default("regular") @map("run_type") @db.VarChar(32)
   payCalendarId           String?                 @map("pay_calendar_id") @db.VarChar(36)
   autopilotEnabled        Boolean                 @default(false) @map("autopilot_enabled")
+  establishmentId         String?                 @map("establishment_id") @db.VarChar(36)
   costCenterId            String?                 @map("cost_center_id") @db.VarChar(36)
   notes                   String?                 @db.Text
   bankDisbursementBatches BankDisbursementBatch[]
   tenant                  Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  establishment           Establishment?          @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  costCenter              CostCenter?             @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
   snapshots               PayrollSnapshot[]
   payslips                Payslip[]
   encashmentRequests      LeaveEncashmentRequest[]
   statutoryReturnFilings  StatutoryReturnFiling[]
   payrollArrearEntries    PayrollArrearEntry[]
+  statutoryBonusRuns      StatutoryBonusRun[]
 
   @@index([tenantId, status])
   @@index([tenantId, periodYear, periodMonth])
+  @@index([tenantId, establishmentId], map: "idx_payroll_runs_tenant_establishment")
+  @@index([tenantId, costCenterId], map: "idx_payroll_runs_tenant_cost_center")
   @@map("payroll_runs")
 }
 
@@ -2424,21 +2485,24 @@ model ShiftDefinition {
 }
 
 model ShiftRoster {
-  id         String          @id @default(uuid()) @db.VarChar(36)
-  tenantId   String          @map("tenant_id") @db.VarChar(36)
-  employeeId String          @map("employee_id") @db.VarChar(36)
-  shiftId    String          @map("shift_id") @db.VarChar(36)
-  rosterDate DateTime        @map("roster_date") @db.Date
-  notes      String?         @db.VarChar(255)
-  status     String          @default("assigned") @db.VarChar(50)
-  createdAt  DateTime        @default(now()) @map("created_at")
-  updatedAt  DateTime        @updatedAt @map("updated_at")
-  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  shift      ShiftDefinition @relation(fields: [shiftId], references: [id], onDelete: Cascade)
-  tenant     Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  id                String                @id @default(uuid()) @db.VarChar(36)
+  tenantId          String                @map("tenant_id") @db.VarChar(36)
+  employeeId        String                @map("employee_id") @db.VarChar(36)
+  shiftId           String                @map("shift_id") @db.VarChar(36)
+  rotationPatternId String?               @map("rotation_pattern_id") @db.VarChar(36)
+  rosterDate        DateTime              @map("roster_date") @db.Date
+  notes             String?               @db.VarChar(255)
+  status            String                @default("assigned") @db.VarChar(50)
+  createdAt         DateTime              @default(now()) @map("created_at")
+  updatedAt         DateTime              @updatedAt @map("updated_at")
+  employee          Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift             ShiftDefinition       @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  rotationPattern   ShiftRotationPattern? @relation(fields: [rotationPatternId], references: [id], onDelete: SetNull)
+  tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, employeeId, rosterDate])
   @@index([tenantId, rosterDate])
+  @@index([tenantId, rotationPatternId], map: "idx_shift_rosters_tenant_rotation_pattern")
   @@map("shift_rosters")
 }
 
@@ -2658,17 +2722,37 @@ model EmployeeExit {
   noticePeriodLabel      String?             @map("notice_period_label") @db.VarChar(100)
   documentUrl            String?             @map("document_url") @db.VarChar(500)
   documentName           String?             @map("document_name") @db.VarChar(255)
-  exitInterviewConducted Boolean             @default(false) @map("exit_interview_conducted")
-  exitInterviewDate      DateTime?           @map("exit_interview_date") @db.Date
-  exitInterviewNotes     String?             @map("exit_interview_notes")
-  createdAt           DateTime            @default(now()) @map("created_at")
-  updatedAt           DateTime            @updatedAt @map("updated_at")
-  employee            Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  checklists          ExitChecklistItem[]
+  exitInterviewConducted Boolean                  @default(false) @map("exit_interview_conducted")
+  exitInterviewDate      DateTime?                @map("exit_interview_date") @db.Date
+  exitInterviewNotes     String?                  @map("exit_interview_notes")
+  approvalStage          String                   @default("pending_manager_approval") @map("approval_stage") @db.VarChar(40)
+  managerId              String?                  @map("manager_id") @db.VarChar(36)
+  managerApprovalStatus  String                   @default("pending") @map("manager_approval_status") @db.VarChar(30)
+  managerApprovedBy      String?                  @map("manager_approved_by") @db.VarChar(36)
+  managerApprovedAt      DateTime?                @map("manager_approved_at")
+  managerRemarks         String?                  @map("manager_remarks") @db.Text
+  hrApprovalStatus       String                   @default("pending") @map("hr_approval_status") @db.VarChar(30)
+  hrApprovedBy           String?                  @map("hr_approved_by") @db.VarChar(36)
+  hrApprovedAt           DateTime?                @map("hr_approved_at")
+  hrApprovalRemarks      String?                  @map("hr_approval_remarks") @db.Text
+  rehireEligible         Boolean?                 @map("rehire_eligible")
+  rehireEligibilityStatus String                  @default("pending_review") @map("rehire_eligibility_status") @db.VarChar(30)
+  rehireEligibilityNotes String?                  @map("rehire_eligibility_notes") @db.Text
+  rehireReviewedBy       String?                  @map("rehire_reviewed_by") @db.VarChar(36)
+  rehireReviewedAt       DateTime?                @map("rehire_reviewed_at")
+  createdAt              DateTime                 @default(now()) @map("created_at")
+  updatedAt              DateTime                 @updatedAt @map("updated_at")
+  employee               Employee                 @relation("ExitEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+  manager                Employee?                @relation("ExitManager", fields: [managerId], references: [id], onDelete: SetNull)
+  tenant                 Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  checklists             ExitChecklistItem[]
+  exitIntelligenceRecords ExitIntelligenceRecord[]
 
   @@index([tenantId, status])
   @@index([tenantId, employeeId])
+  @@index([tenantId, approvalStage], map: "idx_employee_exits_tenant_approval_stage")
+  @@index([tenantId, managerId, managerApprovalStatus], map: "idx_employee_exits_tenant_mgr_approval")
+  @@index([tenantId, rehireEligible, rehireEligibilityStatus], map: "idx_employee_exits_tenant_rehire")
   @@map("employee_exits")
 }
 
@@ -2743,6 +2827,11 @@ model HelpdeskTicket {
   assignedAgent   String?           @map("assigned_agent") @db.VarChar(150)
   description     String
   slaHours        Int               @default(24) @map("sla_hours")
+  slaDueAt        DateTime?         @map("sla_due_at")
+  slaBreachedAt   DateTime?         @map("sla_breached_at")
+  firstRespondedAt DateTime?        @map("first_responded_at")
+  csatRating      Int?              @map("csat_rating")
+  csatFeedback    String?           @map("csat_feedback")
   resolutionNotes String?           @map("resolution_notes")
   resolvedAt      DateTime?         @map("resolved_at")
   createdAt       DateTime          @default(now()) @map("created_at")
@@ -5580,6 +5669,7 @@ model Branch {
   plantVisitorPasses     PlantVisitorPass[]
   canteenMealLogs        CanteenMealLog[]
   retailStores           Store[]
+  shiftRotationPatterns  ShiftRotationPattern[]
 
   @@index([tenantId])
   @@map("branches")
@@ -5589,6 +5679,8 @@ model Designation {
   id              String           @id @default(uuid()) @db.VarChar(36)
   tenantId        String           @map("tenant_id") @db.VarChar(36)
   departmentId    String?          @map("department_id") @db.VarChar(36)
+  jobGradeId      String?          @map("job_grade_id") @db.VarChar(36)
+  noticePeriodDays Int?            @map("notice_period_days")
   name            String           @db.VarChar(255)
   description     String?
   status          String           @default("active") @db.VarChar(20)
@@ -5602,6 +5694,7 @@ model Designation {
   compensationPromotions CompensationProposal[]
   workforcePositions     WorkforcePosition[]
   manpowerRequisitions   ManpowerRequisition[]
+  kraDefinitions         KraDefinition[]
 
   @@index([tenantId])
   @@map("designations")
@@ -5699,6 +5792,10 @@ model Establishment {
   statutoryCalendarTasks StatutoryCalendarTask[]
   contractorAgencies     ContractorAgency[]
   contractWorkers        ContractWorker[]
+  payrollRuns            PayrollRun[]
+  workforcePositions     WorkforcePosition[]
+  statutoryBonusPolicies StatutoryBonusPolicy[]
+  statutoryBonusRuns     StatutoryBonusRun[]
 
   @@index([tenantId, stateCode])
   @@map("establishments")
@@ -7625,6 +7722,7 @@ model AppraisalCycle {
   tenant               Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   participants         AppraisalParticipant[]
   compensationCycles   CompensationCycle[]
+  kraAssignments       EmployeeKraAssignment[]
 
   @@unique([tenantId, code])
   @@index([tenantId, status])
@@ -7668,6 +7766,7 @@ model AppraisalParticipant {
   skipManager           Employee?               @relation("AppraisalSkipManager", fields: [skipManagerId], references: [id])
   department            Department?             @relation(fields: [departmentId], references: [id])
   peerFeedbacks         AppraisalPeerFeedback[]
+  kraAssignments        EmployeeKraAssignment[]
 
   @@unique([cycleId, employeeId])
   @@index([tenantId, cycleId, stage])
@@ -7686,16 +7785,23 @@ model AppraisalPeerFeedback {
   strengths             String?
   improvements          String?
   competencyRatingsJson Json?                @map("competency_ratings_json")
-  status                String               @default("pending") @db.VarChar(30)
-  submittedAt           DateTime?            @map("submitted_at")
-  createdAt             DateTime             @default(now()) @map("created_at")
-  updatedAt             DateTime             @updatedAt @map("updated_at")
-  tenant                Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  participant           AppraisalParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
-  reviewer              Employee             @relation("PeerFeedbackReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  status                 String               @default("pending") @db.VarChar(30)
+  submittedAt            DateTime?            @map("submitted_at")
+  nominationStatus       String               @default("pending_manager_approval") @map("nomination_status") @db.VarChar(35)
+  nominatedById          String?              @map("nominated_by_id") @db.VarChar(36)
+  nominatedAt            DateTime             @default(now()) @map("nominated_at")
+  managerApprovedById    String?              @map("manager_approved_by_id") @db.VarChar(36)
+  managerApprovedAt      DateTime?            @map("manager_approved_at")
+  managerRejectionReason String?              @map("manager_rejection_reason") @db.Text
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+  tenant                 Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  participant            AppraisalParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  reviewer               Employee             @relation("PeerFeedbackReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
 
   @@unique([participantId, reviewerId])
   @@index([tenantId, reviewerId, status])
+  @@index([tenantId, participantId, nominationStatus], map: "idx_appraisal_peer_fb_tenant_nomination")
   @@map("appraisal_peer_feedback")
 }
 
@@ -9238,6 +9344,8 @@ model WorkforcePosition {
   departmentId             String?               @map("department_id") @db.VarChar(36)
   branchId                 String?               @map("branch_id") @db.VarChar(36)
   designationId            String?               @map("designation_id") @db.VarChar(36)
+  establishmentId          String?               @map("establishment_id") @db.VarChar(36)
+  costCenterId             String?               @map("cost_center_id") @db.VarChar(36)
   fiscalYear               String                @default("2026-27") @map("fiscal_year") @db.VarChar(20)
   sanctionedHeadcount      Int                   @default(1) @map("sanctioned_headcount")
   filledHeadcount          Int                   @default(0) @map("filled_headcount")
@@ -9250,10 +9358,15 @@ model WorkforcePosition {
   department               Department?           @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   branch                   Branch?               @relation(fields: [branchId], references: [id], onDelete: SetNull)
   designation              Designation?          @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  establishment            Establishment?        @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  costCenter               CostCenter?           @relation(fields: [costCenterId], references: [id], onDelete: SetNull)
+  employees                Employee[]
   requisitions             ManpowerRequisition[]
 
   @@unique([tenantId, positionCode])
   @@index([tenantId, fiscalYear])
+  @@index([tenantId, establishmentId], map: "idx_wf_pos_tenant_establishment")
+  @@index([tenantId, costCenterId], map: "idx_wf_pos_tenant_cost_center")
   @@map("workforce_positions")
 }
 
@@ -9317,13 +9430,15 @@ model ExitIntelligenceRecord {
   alumniEmail              String?  @map("alumni_email") @db.VarChar(255)
   alumniPhone              String?  @map("alumni_phone") @db.VarChar(40)
   boomerangStatus          String   @default("alumni") @map("boomerang_status") @db.VarChar(30)
-  createdAt                DateTime @default(now()) @map("created_at")
-  updatedAt                DateTime @updatedAt @map("updated_at")
-  tenant                   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  employee                 Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt                DateTime      @default(now()) @map("created_at")
+  updatedAt                DateTime      @updatedAt @map("updated_at")
+  tenant                   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee                 Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employeeExit             EmployeeExit? @relation(fields: [employeeExitId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, rehireEligibility])
   @@index([tenantId, primaryExitReason])
+  @@index([tenantId, employeeExitId], map: "idx_exit_intel_tenant_exit")
   @@map("exit_intelligence_records")
 }
 
@@ -9647,8 +9762,9 @@ model ScheduledJobRun {
   summaryJson  Json?     @map("summary_json")
   errorMessage String?   @map("error_message") @db.Text
   nextRetryAt  DateTime? @map("next_retry_at")
-  startedAt    DateTime  @default(now()) @map("started_at")
-  finishedAt   DateTime? @map("finished_at")
+  startedAt           DateTime             @default(now()) @map("started_at")
+  finishedAt          DateTime?            @map("finished_at")
+  scheduledReportRuns ScheduledReportRun[]
 
   @@index([jobKey, startedAt])
   @@index([status, nextRetryAt])
@@ -10469,20 +10585,26 @@ model FnfSettlement {
 }
 
 model CostCenter {
-  id            String                   @id @default(uuid()) @db.VarChar(36)
-  tenantId      String                   @map("tenant_id") @db.VarChar(36)
-  code          String                   @db.VarChar(40)
-  name          String                   @db.VarChar(140)
-  departmentId  String?                  @map("department_id") @db.VarChar(36)
-  glPrefix      String?                  @map("gl_prefix") @db.VarChar(24)
-  budgetMonthly Float                    @default(0) @map("budget_monthly")
-  isActive      Boolean                  @default(true) @map("is_active")
-  createdAt     DateTime                 @default(now()) @map("created_at")
-  updatedAt     DateTime                 @updatedAt @map("updated_at")
-  allocations   EmployeeCostAllocation[]
+  id                 String                   @id @default(uuid()) @db.VarChar(36)
+  tenantId           String                   @map("tenant_id") @db.VarChar(36)
+  code               String                   @db.VarChar(40)
+  name               String                   @db.VarChar(140)
+  departmentId       String?                  @map("department_id") @db.VarChar(36)
+  glPrefix           String?                  @map("gl_prefix") @db.VarChar(24)
+  budgetMonthly      Float                    @default(0) @map("budget_monthly")
+  isActive           Boolean                  @default(true) @map("is_active")
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department         Department?              @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  allocations        EmployeeCostAllocation[]
+  payrollRuns        PayrollRun[]
+  employees          Employee[]
+  workforcePositions WorkforcePosition[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
+  @@index([tenantId, departmentId], map: "idx_cost_centers_tenant_department")
   @@map("cost_centers")
 }
 
@@ -11157,4 +11279,436 @@ model TenantSequence {
   @@unique([tenantId, seqKey])
   @@index([tenantId])
   @@map("tenant_sequences")
+}
+
+// =========================================================================
+// WAVE 4 APPROVED ADDITIVE MODELS (FIX-056, FIX-061, FIX-063, FIX-065)
+// =========================================================================
+
+model JobGrade {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  tenantId    String   @map("tenant_id") @db.VarChar(36)
+  code        String   @db.VarChar(40)
+  name        String   @db.VarChar(120)
+  rank        Int      @default(1)
+  minCtc      Decimal  @default(0) @map("min_ctc") @db.Decimal(14, 2)
+  maxCtc      Decimal  @default(0) @map("max_ctc") @db.Decimal(14, 2)
+  description String?
+  status      String   @default("active") @db.VarChar(20)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([tenantId, code])
+  @@index([tenantId, rank])
+  @@map("job_grades")
+}
+
+model HelpdeskEscalationRule {
+  id                  String   @id @default(uuid()) @db.VarChar(36)
+  tenantId            String   @map("tenant_id") @db.VarChar(36)
+  name                String   @db.VarChar(150)
+  category            String?  @db.VarChar(100)
+  priority            String?  @db.VarChar(50)
+  escalateAfterHours  Int      @default(24) @map("escalate_after_hours")
+  escalateToRole      String   @default("hr_admin") @map("escalate_to_role") @db.VarChar(80)
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@index([tenantId, isActive])
+  @@map("helpdesk_escalation_rules")
+}
+
+model ReportDefinition {
+  id                 String            @id @default(uuid()) @db.VarChar(36)
+  tenantId           String            @map("tenant_id") @db.VarChar(36)
+  name               String            @db.VarChar(160)
+  description        String?
+  entitySource       String            @map("entity_source") @db.VarChar(80)
+  selectedFieldsJson Json              @default("[]") @map("selected_fields_json")
+  filtersJson        Json              @default("{}") @map("filters_json")
+  groupByField       String?           @map("group_by_field") @db.VarChar(80)
+  scheduleCron       String?           @map("schedule_cron") @db.VarChar(60)
+  recipientsJson     Json              @default("[]") @map("recipients_json")
+  createdBy          String?           @map("created_by") @db.VarChar(36)
+  isActive           Boolean           @default(true) @map("is_active")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+  tenant             Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  scheduledReports   ScheduledReport[]
+
+  @@index([tenantId, isActive])
+  @@map("report_definitions")
+}
+
+model RoleTemplate {
+  id              String   @id @default(uuid()) @db.VarChar(36)
+  code            String   @unique @db.VarChar(64)
+  name            String   @db.VarChar(120)
+  description     String?
+  permissionsJson Json     @default("[]") @map("permissions_json")
+  isSystem        Boolean  @default(true) @map("is_system")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@map("role_templates")
+}
+
+// =========================================================================
+// TARGET 1 PRODUCTION MIGRATIONS (FIX-028, FIX-031, FIX-039, FIX-053, FIX-058)
+// =========================================================================
+
+// FIX-028: Payment of Bonus Act, 1965 Statutory Bonus Persistence
+model StatutoryBonusPolicy {
+  id                               String              @id @default(uuid()) @db.VarChar(36)
+  tenantId                         String              @map("tenant_id") @db.VarChar(36)
+  establishmentId                  String?             @map("establishment_id") @db.VarChar(36)
+  name                             String              @db.VarChar(150)
+  effectiveFrom                    DateTime            @map("effective_from") @db.Date
+  effectiveTo                      DateTime?           @map("effective_to") @db.Date
+  eligibilityCeilingMonthlyInr     Decimal             @default(21000.00) @map("eligibility_ceiling_monthly_inr") @db.Decimal(12, 2)
+  calculationCeilingMonthlyInr     Decimal             @default(7000.00) @map("calculation_ceiling_monthly_inr") @db.Decimal(12, 2)
+  stateCode                        String?             @map("state_code") @db.VarChar(10)
+  stateScheduledMinMonthlyWageInr  Decimal?            @map("state_scheduled_min_monthly_wage_inr") @db.Decimal(12, 2)
+  minDaysWorked                    Int                 @default(30) @map("min_days_worked")
+  standardWorkingDays              Int                 @default(300) @map("standard_working_days")
+  minBonusPct                      Decimal             @default(8.33) @map("min_bonus_pct") @db.Decimal(5, 2)
+  maxBonusPct                      Decimal             @default(20.00) @map("max_bonus_pct") @db.Decimal(5, 2)
+  declaredBonusPct                 Decimal             @default(8.33) @map("declared_bonus_pct") @db.Decimal(5, 2)
+  isCompanyOtherThanBanking        Boolean             @default(true) @map("is_company_other_than_banking")
+  isActive                         Boolean             @default(true) @map("is_active")
+  createdBy                        String?             @map("created_by") @db.VarChar(36)
+  createdAt                        DateTime            @default(now()) @map("created_at")
+  updatedAt                        DateTime            @updatedAt @map("updated_at")
+  tenant                           Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  establishment                    Establishment?      @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  bonusRuns                        StatutoryBonusRun[]
+
+  @@index([tenantId, isActive], map: "idx_statutory_bonus_policies_tenant_active")
+  @@index([tenantId, establishmentId, effectiveFrom], map: "idx_statutory_bonus_policies_tenant_est_eff")
+  @@map("statutory_bonus_policies")
+}
+
+model StatutoryBonusRun {
+  id                       String                @id @default(uuid()) @db.VarChar(36)
+  tenantId                 String                @map("tenant_id") @db.VarChar(36)
+  policyId                 String                @map("policy_id") @db.VarChar(36)
+  establishmentId          String?               @map("establishment_id") @db.VarChar(36)
+  payrollRunId             String?               @map("payroll_run_id") @db.VarChar(36)
+  accountingYear           String                @map("accounting_year") @db.VarChar(20)
+  status                   String                @default("draft") @db.VarChar(30)
+  declaredBonusPct         Decimal               @default(8.33) @map("declared_bonus_pct") @db.Decimal(5, 2)
+  availableSurplusInr      Decimal               @default(0.00) @map("available_surplus_inr") @db.Decimal(15, 2)
+  allocableSurplusInr      Decimal               @default(0.00) @map("allocable_surplus_inr") @db.Decimal(15, 2)
+  allocableSurplusPct      Decimal               @default(60.00) @map("allocable_surplus_pct") @db.Decimal(5, 2)
+  priorSetOnInr            Decimal               @default(0.00) @map("prior_set_on_inr") @db.Decimal(15, 2)
+  priorSetOffInr           Decimal               @default(0.00) @map("prior_set_off_inr") @db.Decimal(15, 2)
+  carryForwardSetOnInr     Decimal               @default(0.00) @map("carry_forward_set_on_inr") @db.Decimal(15, 2)
+  carryForwardSetOffInr    Decimal               @default(0.00) @map("carry_forward_set_off_inr") @db.Decimal(15, 2)
+  totalEmployeesConsidered Int                   @default(0) @map("total_employees_considered")
+  eligibleEmployeeCount    Int                   @default(0) @map("eligible_employee_count")
+  ineligibleEmployeeCount  Int                   @default(0) @map("ineligible_employee_count")
+  totalBonusPayableInr     Decimal               @default(0.00) @map("total_bonus_payable_inr") @db.Decimal(15, 2)
+  totalDeductionsInr       Decimal               @default(0.00) @map("total_deductions_inr") @db.Decimal(15, 2)
+  formAJson                Json?                 @map("form_a_json")
+  formBJson                Json?                 @map("form_b_json")
+  formDJson                Json?                 @map("form_d_json")
+  approvedBy               String?               @map("approved_by") @db.VarChar(36)
+  approvedAt               DateTime?             @map("approved_at")
+  lockedAt                 DateTime?             @map("locked_at")
+  paidAt                   DateTime?             @map("paid_at")
+  notes                    String?               @db.Text
+  createdBy                String?               @map("created_by") @db.VarChar(36)
+  createdAt                DateTime              @default(now()) @map("created_at")
+  updatedAt                DateTime              @updatedAt @map("updated_at")
+  tenant                   Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  policy                   StatutoryBonusPolicy  @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  establishment            Establishment?        @relation(fields: [establishmentId], references: [id], onDelete: SetNull)
+  payrollRun               PayrollRun?           @relation(fields: [payrollRunId], references: [id], onDelete: SetNull)
+  entries                  StatutoryBonusEntry[]
+
+  @@index([tenantId, status], map: "idx_statutory_bonus_runs_tenant_status")
+  @@index([tenantId, accountingYear], map: "idx_statutory_bonus_runs_tenant_fy")
+  @@map("statutory_bonus_runs")
+}
+
+model StatutoryBonusEntry {
+  id                         String            @id @default(uuid()) @db.VarChar(36)
+  tenantId                   String            @map("tenant_id") @db.VarChar(36)
+  bonusRunId                 String            @map("bonus_run_id") @db.VarChar(36)
+  employeeId                 String            @map("employee_id") @db.VarChar(36)
+  eligible                   Boolean           @default(true)
+  disqualifiedUnderSec9      Boolean           @default(false) @map("disqualified_under_sec9")
+  ineligibilityReason        String?           @map("ineligibility_reason") @db.Text
+  monthlyWageInr             Decimal           @default(0.00) @map("monthly_wage_inr") @db.Decimal(12, 2)
+  calculationBaseMonthlyInr  Decimal           @default(0.00) @map("calculation_base_monthly_inr") @db.Decimal(12, 2)
+  workingDaysInYear          Int               @default(0) @map("working_days_in_year")
+  standardWorkingDays        Int               @default(300) @map("standard_working_days")
+  annualCalculationWageInr   Decimal           @default(0.00) @map("annual_calculation_wage_inr") @db.Decimal(14, 2)
+  bonusPctApplied            Decimal           @default(8.33) @map("bonus_pct_applied") @db.Decimal(5, 2)
+  grossBonusPayableInr       Decimal           @default(0.00) @map("gross_bonus_payable_inr") @db.Decimal(14, 2)
+  interimBonusPaidInr        Decimal           @default(0.00) @map("interim_bonus_paid_inr") @db.Decimal(12, 2)
+  pujaOrCustomaryPaidInr     Decimal           @default(0.00) @map("puja_or_customary_paid_inr") @db.Decimal(12, 2)
+  misconductLossDeductionInr Decimal           @default(0.00) @map("misconduct_loss_deduction_inr") @db.Decimal(12, 2)
+  totalDeductionsInr         Decimal           @default(0.00) @map("total_deductions_inr") @db.Decimal(14, 2)
+  netBonusPayableInr         Decimal           @default(0.00) @map("net_bonus_payable_inr") @db.Decimal(14, 2)
+  payoutStatus               String            @default("pending") @map("payout_status") @db.VarChar(30)
+  paidAt                     DateTime?         @map("paid_at")
+  paymentReference           String?           @map("payment_reference") @db.VarChar(120)
+  createdAt                  DateTime          @default(now()) @map("created_at")
+  updatedAt                  DateTime          @updatedAt @map("updated_at")
+  tenant                     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  bonusRun                   StatutoryBonusRun @relation(fields: [bonusRunId], references: [id], onDelete: Cascade)
+  employee                   Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([bonusRunId, employeeId], map: "uq_statutory_bonus_entries_run_emp")
+  @@index([tenantId, bonusRunId], map: "idx_statutory_bonus_entries_tenant_run")
+  @@index([tenantId, employeeId], map: "idx_statutory_bonus_entries_tenant_emp")
+  @@map("statutory_bonus_entries")
+}
+
+// FIX-031: Durable Cron Locks & ScheduledReport Persistence
+model CronExecutionLock {
+  id          String   @id @default(uuid()) @db.VarChar(36)
+  jobKey      String   @map("job_key") @db.VarChar(120)
+  scopeKey    String   @default("global") @map("scope_key") @db.VarChar(64)
+  tenantId    String?  @map("tenant_id") @db.VarChar(36)
+  runId       String   @map("run_id") @db.VarChar(120)
+  lockedBy    String   @map("locked_by") @db.VarChar(150)
+  lockedAt    DateTime @default(now()) @map("locked_at")
+  heartbeatAt DateTime @default(now()) @map("heartbeat_at")
+  expiresAt   DateTime @map("expires_at")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  tenant      Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([jobKey, scopeKey], map: "uq_cron_execution_locks_job_scope")
+  @@index([expiresAt], map: "idx_cron_execution_locks_expires_at")
+  @@index([tenantId, jobKey], map: "idx_cron_execution_locks_tenant_job")
+  @@map("cron_execution_locks")
+}
+
+model ScheduledReport {
+  id                  String               @id @default(uuid()) @db.VarChar(36)
+  tenantId            String               @map("tenant_id") @db.VarChar(36)
+  reportDefinitionId  String?              @map("report_definition_id") @db.VarChar(36)
+  name                String               @db.VarChar(180)
+  reportType          String               @default("custom") @map("report_type") @db.VarChar(80)
+  exportFormat        String               @default("csv") @map("export_format") @db.VarChar(16)
+  scheduleCron        String               @map("schedule_cron") @db.VarChar(60)
+  timezone            String               @default("Asia/Kolkata") @db.VarChar(64)
+  recipientsJson      Json                 @default("[]") @map("recipients_json")
+  filtersJson         Json                 @default("{}") @map("filters_json")
+  isActive            Boolean              @default(true) @map("is_active")
+  lastRunAt           DateTime?            @map("last_run_at")
+  nextRunAt           DateTime?            @map("next_run_at")
+  lastStatus          String?              @map("last_status") @db.VarChar(30)
+  lastError           String?              @map("last_error") @db.Text
+  lastRowCount        Int?                 @map("last_row_count")
+  consecutiveFailures Int                  @default(0) @map("consecutive_failures")
+  createdBy           String?              @map("created_by") @db.VarChar(36)
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  reportDefinition    ReportDefinition?    @relation(fields: [reportDefinitionId], references: [id], onDelete: Cascade)
+  runs                ScheduledReportRun[]
+
+  @@index([tenantId, isActive], map: "idx_scheduled_reports_tenant_active")
+  @@index([isActive, nextRunAt], map: "idx_scheduled_reports_due")
+  @@index([tenantId, reportDefinitionId], map: "idx_scheduled_reports_tenant_def")
+  @@map("scheduled_reports")
+}
+
+model ScheduledReportRun {
+  id                String           @id @default(uuid()) @db.VarChar(36)
+  tenantId          String           @map("tenant_id") @db.VarChar(36)
+  scheduledReportId String           @map("scheduled_report_id") @db.VarChar(36)
+  jobRunId          String?          @map("job_run_id")
+  idempotencyKey    String           @map("idempotency_key") @db.VarChar(180)
+  status            String           @default("running") @db.VarChar(30)
+  recipientCount    Int              @default(0) @map("recipient_count")
+  rowCount          Int              @default(0) @map("row_count")
+  durationMs        Int?             @map("duration_ms")
+  errorMessage      String?          @map("error_message") @db.Text
+  startedAt         DateTime         @default(now()) @map("started_at")
+  finishedAt        DateTime?        @map("finished_at")
+  tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  scheduledReport   ScheduledReport  @relation(fields: [scheduledReportId], references: [id], onDelete: Cascade)
+  jobRun            ScheduledJobRun? @relation(fields: [jobRunId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, idempotencyKey], map: "uq_scheduled_report_runs_tenant_idem")
+  @@index([tenantId, scheduledReportId, startedAt], map: "idx_scheduled_report_runs_tenant_report")
+  @@map("scheduled_report_runs")
+}
+
+// FIX-039: EmployeeEducation & EmployeeExperience Normalized Persistence
+model EmployeeEducation {
+  id                String    @id @default(uuid()) @db.VarChar(36)
+  tenantId          String    @map("tenant_id") @db.VarChar(36)
+  employeeId        String    @map("employee_id") @db.VarChar(36)
+  qualification     String    @db.VarChar(150)
+  institution       String    @db.VarChar(200)
+  university        String?   @db.VarChar(200)
+  specialization    String?   @db.VarChar(150)
+  startYear         Int?      @map("start_year")
+  yearOfCompletion  Int?      @map("year_of_completion")
+  gradeOrPercentage String?   @map("grade_or_percentage") @db.VarChar(40)
+  certificateUrl    String?   @map("certificate_url") @db.VarChar(500)
+  isHighest         Boolean   @default(false) @map("is_highest")
+  isVerified        Boolean   @default(false) @map("is_verified")
+  verifiedBy        String?   @map("verified_by") @db.VarChar(36)
+  verifiedAt        DateTime? @map("verified_at")
+  notes             String?   @db.Text
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId], map: "idx_employee_educations_tenant_emp")
+  @@index([tenantId, employeeId, yearOfCompletion], map: "idx_employee_educations_tenant_emp_year")
+  @@map("employee_educations")
+}
+
+model EmployeeExperience {
+  id                  String    @id @default(uuid()) @db.VarChar(36)
+  tenantId            String    @map("tenant_id") @db.VarChar(36)
+  employeeId          String    @map("employee_id") @db.VarChar(36)
+  previousEmployer    String    @map("previous_employer") @db.VarChar(200)
+  previousDesignation String    @map("previous_designation") @db.VarChar(150)
+  department          String?   @db.VarChar(120)
+  location            String?   @db.VarChar(150)
+  startDate           DateTime  @map("start_date") @db.Date
+  endDate             DateTime? @map("end_date") @db.Date
+  isCurrent           Boolean   @default(false) @map("is_current")
+  lastDrawnCtcInr     Decimal?  @map("last_drawn_ctc_inr") @db.Decimal(14, 2)
+  responsibilities    String?   @db.Text
+  reasonForLeaving    String?   @map("reason_for_leaving") @db.Text
+  experienceLetterUrl String?   @map("experience_letter_url") @db.VarChar(500)
+  relievingLetterUrl  String?   @map("relieving_letter_url") @db.VarChar(500)
+  isVerified          Boolean   @default(false) @map("is_verified")
+  verifiedBy          String?   @map("verified_by") @db.VarChar(36)
+  verifiedAt          DateTime? @map("verified_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  employee            Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, employeeId], map: "idx_employee_experiences_tenant_emp")
+  @@index([tenantId, employeeId, startDate], map: "idx_employee_experiences_tenant_emp_start")
+  @@map("employee_experiences")
+}
+
+// FIX-053: ShiftRotationPattern & ShiftRotationAssignment Persistence
+model ShiftRotationPattern {
+  id                    String                    @id @default(uuid()) @db.VarChar(36)
+  tenantId              String                    @map("tenant_id") @db.VarChar(36)
+  name                  String                    @db.VarChar(150)
+  code                  String                    @db.VarChar(50)
+  description           String?                   @db.Text
+  departmentId          String?                   @map("department_id") @db.VarChar(36)
+  branchId              String?                   @map("branch_id") @db.VarChar(36)
+  cadenceType           String                    @default("weekly") @map("cadence_type") @db.VarChar(30)
+  rotationIntervalDays  Int                       @default(7) @map("rotation_interval_days")
+  sequenceShiftIdsJson  Json                      @default("[]") @map("sequence_shift_ids_json")
+  saturdayPolicy        String                    @default("all_working") @map("saturday_policy") @db.VarChar(30)
+  workingDaysCanonical  String                    @default("Mon,Tue,Wed,Thu,Fri") @map("working_days_canonical") @db.VarChar(100)
+  effectiveFrom         DateTime                  @map("effective_from") @db.Date
+  effectiveTo           DateTime?                 @map("effective_to") @db.Date
+  autoGenerateDaysAhead Int                       @default(30) @map("auto_generate_days_ahead")
+  lastGeneratedUntil    DateTime?                 @map("last_generated_until") @db.Date
+  isActive              Boolean                   @default(true) @map("is_active")
+  createdBy             String?                   @map("created_by") @db.VarChar(36)
+  createdAt             DateTime                  @default(now()) @map("created_at")
+  updatedAt             DateTime                  @updatedAt @map("updated_at")
+  tenant                Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department            Department?               @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  branch                Branch?                   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  assignments           ShiftRotationAssignment[]
+  rosters               ShiftRoster[]
+
+  @@unique([tenantId, code], map: "uq_shift_rotation_patterns_tenant_code")
+  @@index([tenantId, isActive], map: "idx_shift_rotation_patterns_tenant_active")
+  @@index([tenantId, departmentId], map: "idx_shift_rotation_patterns_tenant_dept")
+  @@map("shift_rotation_patterns")
+}
+
+model ShiftRotationAssignment {
+  id               String               @id @default(uuid()) @db.VarChar(36)
+  tenantId         String               @map("tenant_id") @db.VarChar(36)
+  patternId        String               @map("pattern_id") @db.VarChar(36)
+  employeeId       String               @map("employee_id") @db.VarChar(36)
+  startOffsetIndex Int                  @default(0) @map("start_offset_index")
+  effectiveFrom    DateTime             @map("effective_from") @db.Date
+  effectiveTo      DateTime?            @map("effective_to") @db.Date
+  isActive         Boolean              @default(true) @map("is_active")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pattern          ShiftRotationPattern @relation(fields: [patternId], references: [id], onDelete: Cascade)
+  employee         Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([patternId, employeeId, effectiveFrom], map: "uq_shift_rotation_assign_pattern_emp_start")
+  @@index([tenantId, employeeId, isActive], map: "idx_shift_rotation_assign_tenant_emp_active")
+  @@index([tenantId, patternId], map: "idx_shift_rotation_assign_tenant_pattern")
+  @@map("shift_rotation_assignments")
+}
+
+// FIX-058: KRA Definitions & Employee KRA Assignments
+model KraDefinition {
+  id                  String                  @id @default(uuid()) @db.VarChar(36)
+  tenantId            String                  @map("tenant_id") @db.VarChar(36)
+  code                String                  @db.VarChar(50)
+  title               String                  @db.VarChar(200)
+  description         String?                 @db.Text
+  category            String                  @default("core") @db.VarChar(80)
+  departmentId        String?                 @map("department_id") @db.VarChar(36)
+  designationId       String?                 @map("designation_id") @db.VarChar(36)
+  defaultWeightagePct Decimal                 @default(20.00) @map("default_weightage_pct") @db.Decimal(5, 2)
+  measurementCriteria String?                 @map("measurement_criteria") @db.Text
+  targetMetric        String?                 @map("target_metric") @db.VarChar(150)
+  isActive            Boolean                 @default(true) @map("is_active")
+  createdBy           String?                 @map("created_by") @db.VarChar(36)
+  createdAt           DateTime                @default(now()) @map("created_at")
+  updatedAt           DateTime                @updatedAt @map("updated_at")
+  tenant              Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  department          Department?             @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designation         Designation?            @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  assignments         EmployeeKraAssignment[]
+
+  @@unique([tenantId, code], map: "uq_kra_definitions_tenant_code")
+  @@index([tenantId, isActive], map: "idx_kra_definitions_tenant_active")
+  @@index([tenantId, departmentId, designationId], map: "idx_kra_definitions_tenant_dept_desig")
+  @@map("kra_definitions")
+}
+
+model EmployeeKraAssignment {
+  id                   String                @id @default(uuid()) @db.VarChar(36)
+  tenantId             String                @map("tenant_id") @db.VarChar(36)
+  cycleId              String                @map("cycle_id") @db.VarChar(36)
+  participantId        String?               @map("participant_id") @db.VarChar(36)
+  employeeId           String                @map("employee_id") @db.VarChar(36)
+  kraDefinitionId      String?               @map("kra_definition_id") @db.VarChar(36)
+  title                String                @db.VarChar(200)
+  description          String?               @db.Text
+  targetMetric         String?               @map("target_metric") @db.VarChar(150)
+  weightagePct         Decimal               @map("weightage_pct") @db.Decimal(5, 2)
+  selfRating           Decimal?              @map("self_rating") @db.Decimal(4, 2)
+  managerRating        Decimal?              @map("manager_rating") @db.Decimal(4, 2)
+  weightedScore        Decimal?              @map("weighted_score") @db.Decimal(6, 2)
+  status               String                @default("draft") @db.VarChar(30)
+  weightageValidatedAt DateTime?             @map("weightage_validated_at")
+  assignedBy           String?               @map("assigned_by") @db.VarChar(36)
+  createdAt            DateTime              @default(now()) @map("created_at")
+  updatedAt            DateTime              @updatedAt @map("updated_at")
+  tenant               Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cycle                AppraisalCycle        @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  participant          AppraisalParticipant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+  employee             Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  kraDefinition        KraDefinition?        @relation(fields: [kraDefinitionId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, cycleId, employeeId], map: "idx_emp_kra_assignments_tenant_cycle_emp")
+  @@index([tenantId, participantId], map: "idx_emp_kra_assignments_tenant_participant")
+  @@index([tenantId, kraDefinitionId], map: "idx_emp_kra_assignments_tenant_kra_def")
+  @@map("employee_kra_assignments")
 }

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -254,8 +255,7 @@ export default function HrDailyReportsPage() {
             {/* Date Picker */}
             <div className="flex items-center gap-1.5 bg-background border border-border/80 rounded-md px-2 h-8.5">
               <i className="ph ph-calendar text-muted-foreground text-sm shrink-0" />
-              <input
-                type="date"
+              <DatePickerInput
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="bg-transparent border-0 text-xs focus:outline-hidden p-0 text-foreground"

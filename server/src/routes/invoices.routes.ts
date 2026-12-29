@@ -45,6 +45,7 @@ import {
 } from "../services/invoice-template.service";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const invoicesRouter = Router();
 
@@ -222,6 +223,8 @@ invoicesRouter.get("/", requireAuth, requirePermission("finance.invoices.view"),
         payments: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     if (sales.length > 0) {
@@ -583,6 +586,7 @@ invoicesRouter.get("/recurring", requireAuth, requirePermission("finance.invoice
         skip,
         take,
       }),
+      // @bounded-exception: financial-summary-aggregation — Full tenant active recurring invoice totals needed alongside paginated list
       prisma.recurringInvoice.findMany({
         where: { tenantId },
         select: { status: true, totalAmount: true, cycle: true },
@@ -1900,6 +1904,8 @@ invoicesRouter.get("/:id/payments", requireAuth, requirePermission("finance.invo
     const payments = await prisma.salePayment.findMany({
       where: { saleId: sale.id },
       orderBy: { paidAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -2114,6 +2120,8 @@ invoicesRouter.get("/pos/sales", requireAuth, requirePermission("pos.sales.view"
         payments: true,
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const formatted = sales.map((s) => ({
@@ -2340,6 +2348,8 @@ invoicesRouter.get("/pos/held", requireAuth, requirePermission("pos.terminal.vie
     const held = await prisma.heldOrder.findMany({
       where: { tenantId },
       orderBy: { heldAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(

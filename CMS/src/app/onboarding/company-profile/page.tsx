@@ -30,7 +30,9 @@ import { formatAmountWithConfig } from "@/src/context/workspace-settings-context
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { Label } from "@/components/ui/label";
+import { useFormDraft } from "@/hooks/use-form-draft";
 import {
   Select,
   SelectContent,
@@ -78,12 +80,92 @@ const DEFAULT_WORKING_DAYS: Record<string, boolean> = {
   sunday: false,
 };
 
+const FINANCIAL_YEAR_START_MONTHS = [
+  { value: 4, label: "April – March (India / UK Standard)" },
+  { value: 1, label: "January – December (Calendar Year)" },
+  { value: 7, label: "July – June (Australia Standard)" },
+  { value: 10, label: "October – September" },
+  { value: 2, label: "February – January" },
+  { value: 3, label: "March – February" },
+  { value: 5, label: "May – April" },
+  { value: 6, label: "June – May" },
+  { value: 8, label: "August – July" },
+  { value: 9, label: "September – August" },
+  { value: 11, label: "November – October" },
+  { value: 12, label: "December – November" },
+] as const;
+
+interface CompanyProfileDraftState {
+  companyName: string;
+  legalName: string;
+  website: string;
+  industry: string;
+  companyType: string;
+  currency: string;
+  symbolPosition: "prefix" | "suffix";
+  timezone: string;
+  defaultLanguage: string;
+  dateFormat: string;
+  timeFormat: "12h" | "24h";
+  workingDays: Record<string, boolean>;
+  titleText: string;
+  emailFromName: string;
+  footerText: string;
+  phone: string;
+  email: string;
+  alternatePhone: string;
+  addressLine1: string;
+  addressLine2: string;
+  country: string;
+  stateProvince: string;
+  city: string;
+  pincode: string;
+  gstin: string;
+  pan: string;
+  cin: string;
+  incorporationDate: string;
+  financialYearStartMonth: number;
+}
+
+const INITIAL_COMPANY_DRAFT: CompanyProfileDraftState = {
+  companyName: "",
+  legalName: "",
+  website: "",
+  industry: "information_technology_it",
+  companyType: "pvt_ltd",
+  currency: "INR",
+  symbolPosition: "prefix",
+  timezone: "Asia/Kolkata",
+  defaultLanguage: "en",
+  dateFormat: "DD/MM/YYYY",
+  timeFormat: "12h",
+  workingDays: DEFAULT_WORKING_DAYS,
+  titleText: "",
+  emailFromName: "",
+  footerText: "",
+  phone: "",
+  email: "",
+  alternatePhone: "",
+  addressLine1: "",
+  addressLine2: "",
+  country: "India",
+  stateProvince: "",
+  city: "",
+  pincode: "",
+  gstin: "",
+  pan: "",
+  cin: "",
+  incorporationDate: "",
+  financialYearStartMonth: 4,
+};
+
 export default function CompanyProfileOnboardingPage() {
   const router = useRouter();
   const prefersReduced = useReducedMotion();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [tenantId, setTenantId] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
   const [fallbackAvatarUrl, setFallbackAvatarUrl] = useState("");
   const [sampleDate] = useState<Date>(() => new Date());
@@ -96,48 +178,90 @@ export default function CompanyProfileOnboardingPage() {
     logoVerticalDark: "",
   });
 
-  // 2. Company Core Information
-  const [companyName, setCompanyName] = useState("");
-  const [legalName, setLegalName] = useState("");
+  // Touched flags for auto-derived fields
   const [legalNameTouched, setLegalNameTouched] = useState(false);
-  const [website, setWebsite] = useState("");
-  const [industry, setIndustry] = useState("information_technology_it");
-  const [companyType, setCompanyType] = useState("pvt_ltd");
-
-  // 3. Regional, Currency & Date/Time Format Settings (synced to /tenant/settings -> System & Currency)
-  const [currency, setCurrency] = useState("INR");
-  const [symbolPosition, setSymbolPosition] = useState<"prefix" | "suffix">("prefix");
-  const [timezone, setTimezone] = useState("Asia/Kolkata");
-  const [defaultLanguage, setDefaultLanguage] = useState("en");
-  const [dateFormat, setDateFormat] = useState("DD/MM/YYYY");
-  const [timeFormat, setTimeFormat] = useState<"12h" | "24h">("12h");
-
-  // 4. Mandatory Workspace & Settings Fields (synced to /tenant/settings -> Working Days, Brand & Company)
-  const [workingDays, setWorkingDays] = useState<Record<string, boolean>>(DEFAULT_WORKING_DAYS);
-  const [titleText, setTitleText] = useState("");
   const [titleTouched, setTitleTouched] = useState(false);
-  const [emailFromName, setEmailFromName] = useState("");
   const [emailFromTouched, setEmailFromTouched] = useState(false);
-  const [footerText, setFooterText] = useState("");
   const [footerTouched, setFooterTouched] = useState(false);
 
-  // 5. Contact Information
-  const [phone, setPhone] = useState("");
-  const [email, setEmail] = useState("");
-  const [alternatePhone, setAlternatePhone] = useState("");
+  // FIX-081: Tenant-isolated onboarding form draft autosave (restores after refresh/navigation)
+  const draftScope = tenantId && adminEmail ? `${tenantId}:${adminEmail.toLowerCase()}` : "";
+  const {
+    state: form,
+    setState: setForm,
+    hydrateBase,
+    hasRestoredDraft,
+    lastSavedAt,
+    clearDraft,
+  } = useFormDraft<CompanyProfileDraftState>("onboarding:company-profile", INITIAL_COMPANY_DRAFT, {
+    tenantScope: draftScope,
+    enabled: Boolean(draftScope),
+  });
 
-  // 6. Registered Business Address
-  const [addressLine1, setAddressLine1] = useState("");
-  const [addressLine2, setAddressLine2] = useState("");
-  const [country, setCountry] = useState("India");
-  const [stateProvince, setStateProvince] = useState("");
-  const [city, setCity] = useState("");
-  const [pincode, setPincode] = useState("");
+  const {
+    companyName,
+    legalName,
+    website,
+    industry,
+    companyType,
+    currency,
+    symbolPosition,
+    timezone,
+    defaultLanguage,
+    dateFormat,
+    timeFormat,
+    workingDays,
+    titleText,
+    emailFromName,
+    footerText,
+    phone,
+    email,
+    alternatePhone,
+    addressLine1,
+    addressLine2,
+    country,
+    stateProvince,
+    city,
+    pincode,
+    gstin,
+    pan,
+    cin,
+    incorporationDate,
+    financialYearStartMonth,
+  } = form;
 
-  // 7. Tax & Statutory IDs (Optional)
-  const [gstin, setGstin] = useState("");
-  const [pan, setPan] = useState("");
-  const [cin, setCin] = useState("");
+  const updateField = <K extends keyof CompanyProfileDraftState>(key: K, value: CompanyProfileDraftState[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+  const setCompanyName = (v: string) => updateField("companyName", v);
+  const setLegalName = (v: string) => updateField("legalName", v);
+  const setWebsite = (v: string) => updateField("website", v);
+  const setIndustry = (v: string) => updateField("industry", v);
+  const setCompanyType = (v: string) => updateField("companyType", v);
+  const setCurrency = (v: string) => updateField("currency", v);
+  const setSymbolPosition = (v: "prefix" | "suffix") => updateField("symbolPosition", v);
+  const setTimezone = (v: string) => updateField("timezone", v);
+  const setDefaultLanguage = (v: string) => updateField("defaultLanguage", v);
+  const setDateFormat = (v: string) => updateField("dateFormat", v);
+  const setTimeFormat = (v: "12h" | "24h") => updateField("timeFormat", v);
+  const setWorkingDays = (updater: (prev: Record<string, boolean>) => Record<string, boolean>) =>
+    setForm((prev) => ({ ...prev, workingDays: updater(prev.workingDays) }));
+  const setTitleText = (v: string) => updateField("titleText", v);
+  const setEmailFromName = (v: string) => updateField("emailFromName", v);
+  const setFooterText = (v: string) => updateField("footerText", v);
+  const setPhone = (v: string) => updateField("phone", v);
+  const setEmail = (v: string) => updateField("email", v);
+  const setAddressLine1 = (v: string) => updateField("addressLine1", v);
+  const setAddressLine2 = (v: string) => updateField("addressLine2", v);
+  const setCountry = (v: string) => updateField("country", v);
+  const setStateProvince = (v: string) => updateField("stateProvince", v);
+  const setCity = (v: string) => updateField("city", v);
+  const setPincode = (v: string) => updateField("pincode", v);
+  const setGstin = (v: string) => updateField("gstin", v);
+  const setPan = (v: string) => updateField("pan", v);
+  const setCin = (v: string) => updateField("cin", v);
+  const setIncorporationDate = (v: string) => updateField("incorporationDate", v);
+  const setFinancialYearStartMonth = (v: number) => updateField("financialYearStartMonth", v);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -165,52 +289,66 @@ export default function CompanyProfileOnboardingPage() {
           return;
         }
 
-        setAdminEmail(res?.personalProfile?.workEmail || "");
+        const loadedTenantId = String(res?.tenant?.id || res?.tenantId || "");
+        const loadedAdminEmail = String(res?.personalProfile?.workEmail || "");
+        setTenantId(loadedTenantId);
+        setAdminEmail(loadedAdminEmail);
         setFallbackAvatarUrl(res?.personalProfile?.avatarUrl || "");
         const cp = res?.companyProfile || {};
         const initialName = cp.companyName || res?.tenant?.name || "";
         const yearNow = new Date().getFullYear();
 
-        setCompanyName(initialName);
-        setLegalName(cp.legalName || initialName);
         setLogos({
           logoHorizontalLight: cp.logoHorizontalLight || cp.logoLight || cp.logoUrl || res?.tenant?.logoUrl || "",
           logoHorizontalDark: cp.logoHorizontalDark || cp.logoDark || "",
           logoVerticalLight: cp.logoVerticalLight || "",
           logoVerticalDark: cp.logoVerticalDark || "",
         });
-        setWebsite(cp.website || "");
-        setIndustry(cp.industry || "information_technology_it");
-        setCompanyType(cp.companyType || "pvt_ltd");
 
-        setCurrency(cp.currency || "INR");
-        setSymbolPosition(cp.symbolPosition === "suffix" ? "suffix" : "prefix");
-        setTimezone(resolveIanaTimezone(cp.timezone || "Asia/Kolkata"));
-        setDefaultLanguage(cp.defaultLanguage || "en");
-        setDateFormat(normalizeDateFormat(cp.dateFormat || "DD/MM/YYYY"));
-        setTimeFormat(normalizeTimeFormat(cp.timeFormat || "12h"));
-
-        if (cp.workingDays && typeof cp.workingDays === "object") {
-          setWorkingDays({ ...DEFAULT_WORKING_DAYS, ...cp.workingDays });
-        }
-        setTitleText(cp.titleText || initialName);
-        setEmailFromName(cp.emailFromName || (initialName ? `${initialName} HR` : ""));
-        setFooterText(
-          cp.footerText || (initialName ? `© ${yearNow} ${initialName}. All rights reserved.` : "")
+        const scope = loadedTenantId && loadedAdminEmail ? `${loadedTenantId}:${loadedAdminEmail.toLowerCase()}` : undefined;
+        hydrateBase(
+          {
+            companyName: initialName,
+            legalName: cp.legalName || initialName,
+            website: cp.website || "",
+            industry: cp.industry || "information_technology_it",
+            companyType: cp.companyType || "pvt_ltd",
+            currency: cp.currency || "INR",
+            symbolPosition: cp.symbolPosition === "suffix" ? "suffix" : "prefix",
+            timezone: resolveIanaTimezone(cp.timezone || "Asia/Kolkata"),
+            defaultLanguage: cp.defaultLanguage || "en",
+            dateFormat: normalizeDateFormat(cp.dateFormat || "DD/MM/YYYY"),
+            timeFormat: normalizeTimeFormat(cp.timeFormat || "12h"),
+            workingDays:
+              cp.workingDays && typeof cp.workingDays === "object"
+                ? { ...DEFAULT_WORKING_DAYS, ...cp.workingDays }
+                : DEFAULT_WORKING_DAYS,
+            titleText: cp.titleText || initialName,
+            emailFromName: cp.emailFromName || (initialName ? `${initialName} HR` : ""),
+            footerText:
+              cp.footerText || (initialName ? `© ${yearNow} ${initialName}. All rights reserved.` : ""),
+            phone: cp.phone || "",
+            email: cp.email || loadedAdminEmail || "",
+            alternatePhone: cp.alternatePhone || "",
+            addressLine1: cp.addressLine1 || "",
+            addressLine2: cp.addressLine2 || "",
+            country: cp.country || "India",
+            stateProvince: cp.state || "",
+            city: cp.city || "",
+            pincode: cp.pincode || "",
+            gstin: cp.gstin || "",
+            pan: cp.pan || "",
+            cin: cp.cin || "",
+            incorporationDate: cp.incorporationDate || "",
+            financialYearStartMonth:
+              typeof cp.financialYearStartMonth === "number" &&
+              cp.financialYearStartMonth >= 1 &&
+              cp.financialYearStartMonth <= 12
+                ? cp.financialYearStartMonth
+                : 4,
+          },
+          scope
         );
-
-        setPhone(cp.phone || "");
-        setEmail(cp.email || res?.personalProfile?.workEmail || "");
-        setAlternatePhone(cp.alternatePhone || "");
-        setAddressLine1(cp.addressLine1 || "");
-        setAddressLine2(cp.addressLine2 || "");
-        setCountry(cp.country || "India");
-        setStateProvince(cp.state || "");
-        setCity(cp.city || "");
-        setPincode(cp.pincode || "");
-        setGstin(cp.gstin || "");
-        setPan(cp.pan || "");
-        setCin(cp.cin || "");
       } catch (err: any) {
         if (cancelled) return;
         if (err?.status === 401) {
@@ -272,6 +410,32 @@ export default function CompanyProfileOnboardingPage() {
     if (stateProvince.trim().length < 2) next.state = "State / Province is required.";
     if (city.trim().length < 2) next.city = "City is required.";
     if (pincode.trim().length < 3) next.pincode = "Pincode / ZIP Code is required.";
+    if (incorporationDate.trim()) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(incorporationDate.trim());
+      if (!m) {
+        next.incorporationDate = "Incorporation date must be in YYYY-MM-DD format.";
+      } else {
+        const y = Number(m[1]);
+        const mo = Number(m[2]);
+        const d = Number(m[3]);
+        const dt = new Date(Date.UTC(y, mo - 1, d));
+        const now = new Date();
+        const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        if (
+          y < 1800 ||
+          dt.getUTCFullYear() !== y ||
+          dt.getUTCMonth() !== mo - 1 ||
+          dt.getUTCDate() !== d
+        ) {
+          next.incorporationDate = "Incorporation date is not a valid calendar date.";
+        } else if (dt.getTime() > todayUtc.getTime()) {
+          next.incorporationDate = "Incorporation date cannot be in the future.";
+        }
+      }
+    }
+    if (!Number.isInteger(financialYearStartMonth) || financialYearStartMonth < 1 || financialYearStartMonth > 12) {
+      next.financialYearStartMonth = "Select a valid financial year start month (January–December).";
+    }
     setErrors(next);
     if (Object.keys(next).length > 0) {
       toast.error(Object.values(next)[0]);
@@ -328,6 +492,8 @@ export default function CompanyProfileOnboardingPage() {
         gstin: gstin.trim().toUpperCase(),
         pan: pan.trim().toUpperCase(),
         cin: cin.trim().toUpperCase(),
+        incorporationDate: incorporationDate.trim() || null,
+        financialYearStartMonth,
         currency,
         currencySymbol: selectedCurrencyMeta.symbol,
         currencyName: selectedCurrencyMeta.name,
@@ -338,6 +504,7 @@ export default function CompanyProfileOnboardingPage() {
         defaultLanguage,
         workingDays,
       });
+      clearDraft();
       router.push(res?.nextRoute || "/onboarding/initializing");
     } catch (err: any) {
       toast.error(err?.message || "Failed to save company profile.");
@@ -447,6 +614,24 @@ export default function CompanyProfileOnboardingPage() {
               <p className="text-sm text-zinc-500 dark:text-zinc-400">
                 Displayed across payslips, offer letters, and employee portals. Update anytime in Settings.
               </p>
+              {(hasRestoredDraft || lastSavedAt) && (
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    {hasRestoredDraft
+                      ? "Restored your unsaved company profile draft."
+                      : `Draft autosaved at ${new Date(lastSavedAt!).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                  </span>
+                  {hasRestoredDraft && (
+                    <button
+                      type="button"
+                      onClick={() => clearDraft(true)}
+                      className="text-blue-600 dark:text-blue-400 hover:underline font-medium cursor-pointer"
+                    >
+                      Discard draft
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 1. LIGHT & DARK MODE · HORIZONTAL & VERTICAL LOGOS + AUTO-CROP */}
@@ -1010,6 +1195,58 @@ export default function CompanyProfileOnboardingPage() {
                     placeholder="U72900TN2026PTC"
                     className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 font-mono text-xs uppercase"
                   />
+                </div>
+              </div>
+
+              {/* FIX-081: Incorporation Date & Financial Year Start-Month */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="cp-incorporation-date" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Incorporation Date <span className="font-normal text-zinc-400">(Optional)</span>
+                  </Label>
+                  <DatePickerInput
+                    id="cp-incorporation-date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={incorporationDate}
+                    onChange={(e) => {
+                      setIncorporationDate(e.target.value);
+                      setErrors((p) => ({ ...p, incorporationDate: "" }));
+                    }}
+                    className="min-h-11 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-base"
+                  />
+                  {errors.incorporationDate && (
+                    <p className="text-xs text-destructive">{errors.incorporationDate}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="cp-fy-start-month" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Financial Year Start Month
+                  </Label>
+                  <Select
+                    value={String(financialYearStartMonth)}
+                    onValueChange={(val) => {
+                      setFinancialYearStartMonth(Number(val));
+                      setErrors((p) => ({ ...p, financialYearStartMonth: "" }));
+                    }}
+                  >
+                    <SelectTrigger
+                      id="cp-fy-start-month"
+                      className="min-h-11 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-base"
+                    >
+                      <SelectValue placeholder="Select FY start month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FINANCIAL_YEAR_START_MONTHS.map((m) => (
+                        <SelectItem key={m.value} value={String(m.value)}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {errors.financialYearStartMonth && (
+                    <p className="text-xs text-destructive">{errors.financialYearStartMonth}</p>
+                  )}
                 </div>
               </div>
             </div>

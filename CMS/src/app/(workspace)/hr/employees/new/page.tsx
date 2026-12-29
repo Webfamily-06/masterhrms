@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useState, useMemo } from "react";
 import { useFormDraft } from "@/src/hooks/use-form-draft";
@@ -41,7 +42,12 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { EMPLOYEE_DOCUMENT_CATEGORIES } from "@/lib/constants/employee-documents";
+import {
+  EMPLOYEE_DOCUMENT_CATEGORIES,
+  getAcceptAttributeForCategory,
+  getAllowedFormatSummaryForCategory,
+  validateClientDocumentFile,
+} from "@/lib/constants/employee-documents";
 import { CountrySelect } from "@/components/ui/country-select";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { getStatesByCountry } from "@/lib/address/india-states";
@@ -207,6 +213,7 @@ function NewEmployeeWizardPage() {
       // Step 4: Banking & Compensation
       bankName: "",
       bankAccount: "",
+      confirmBankAccount: "",
       bankIfsc: "",
       bankBranch: "",
       salary: "",
@@ -288,9 +295,12 @@ function NewEmployeeWizardPage() {
 
   // Strict cascading filters: Branch -> Department -> Designation
   const filteredDepartments = useMemo(() => {
-    if (!formData.branchId) return [];
+    if (!formData.branchId) return departments;
     return departments.filter(
-      (d: any) => d.branchId === formData.branchId || d.branch?.id === formData.branchId
+      (d: any) =>
+        (!d.branchId && !d.branch?.id) ||
+        d.branchId === formData.branchId ||
+        d.branch?.id === formData.branchId
     );
   }, [departments, formData.branchId]);
 
@@ -361,8 +371,14 @@ function NewEmployeeWizardPage() {
   };
 
   const handleDocumentFileSelect = (id: string, file: File) => {
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Document file exceeds the 5MB maximum file size.");
+    const targetDoc = documents.find((d) => d.id === id);
+    const validation = validateClientDocumentFile(
+      targetDoc?.documentType || "",
+      { name: file.name, type: file.type, size: file.size },
+      5 * 1024 * 1024
+    );
+    if (!validation.valid) {
+      toast.error(validation.error || "Selected file format or size is not allowed.");
       return;
     }
     const reader = new FileReader();
@@ -441,8 +457,11 @@ function NewEmployeeWizardPage() {
       if (formData.createLoginAccount) {
         if (!formData.password) {
           nextErrors.password = "Password is required when login account is enabled.";
-        } else if (formData.password.length < 6) {
-          nextErrors.password = "Password must be at least 6 characters.";
+        } else if (
+          !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(formData.password)
+        ) {
+          nextErrors.password =
+            "Password must be 8–128 characters with uppercase, lowercase, number, and special character.";
         }
       }
 
@@ -461,8 +480,8 @@ function NewEmployeeWizardPage() {
         const ageYears = (now.getTime() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
         if (isNaN(dob.getTime()) || dob > now) {
           nextErrors.dateOfBirth = "Date of birth cannot be in the future.";
-        } else if (ageYears < 14) {
-          nextErrors.dateOfBirth = "Employee must be at least 14 years old.";
+        } else if (ageYears < 18) {
+          nextErrors.dateOfBirth = "Employee must be at least 18 years old.";
         }
       }
 
@@ -514,6 +533,9 @@ function NewEmployeeWizardPage() {
       }
       if (formData.bankAccount && !/^\d{9,18}$/.test(formData.bankAccount)) {
         nextErrors.bankAccount = "Account number must be 9–18 digits.";
+      }
+      if (formData.bankAccount && formData.confirmBankAccount !== formData.bankAccount) {
+        nextErrors.confirmBankAccount = "Account number and confirmation must match.";
       }
       if (formData.bankIfsc && !IFSC_REGEX.test(formData.bankIfsc)) {
         nextErrors.bankIfsc = "Invalid IFSC format (e.g. HDFC0001234).";
@@ -583,10 +605,16 @@ function NewEmployeeWizardPage() {
         return;
       }
     }
-    if (formData.createLoginAccount && (!formData.password || formData.password.trim().length < 6)) {
-      setErrors((prev) => ({ ...prev, password: "Login password (min 6 characters) is required." }));
+    if (
+      formData.createLoginAccount &&
+      (!formData.password || !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(formData.password))
+    ) {
+      setErrors((prev) => ({
+        ...prev,
+        password: "Password must be 8–128 characters with uppercase, lowercase, number, and special character.",
+      }));
       setCurrentStep(1);
-      toast.error("Please enter an initial login password (minimum 6 characters) in Step 1.");
+      toast.error("Please enter a strong initial login password (8+ chars, upper/lower/digit/symbol) in Step 1.");
       return;
     }
 
@@ -631,6 +659,7 @@ function NewEmployeeWizardPage() {
       emergencyContactPhone: formData.emergencyContactPhone.trim() || undefined,
       bankName: formData.bankName.trim() || undefined,
       bankAccount: formData.bankAccount.trim() || undefined,
+      confirmBankAccount: formData.confirmBankAccount.trim() || undefined,
       bankIfsc: formData.bankIfsc.trim() || undefined,
       bankBranch: formData.bankBranch.trim() || undefined,
       salary: formData.salary ? Number(formData.salary) : undefined,
@@ -952,7 +981,7 @@ function NewEmployeeWizardPage() {
                         label="Initial Login Password *"
                         value={formData.password}
                         onChange={(val) => updateField("password", val)}
-                        placeholder="Enter password (min 6 characters)"
+                        placeholder="Min 8 chars (A-Z, a-z, 0-9, symbol)"
                         showLock
                         showSuggest
                         showChecklist
@@ -989,9 +1018,8 @@ function NewEmployeeWizardPage() {
                   <Label htmlFor="emp-dob" className="text-xs font-semibold text-foreground">
                     Date of Birth <span className="text-rose-500">*</span>
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="emp-dob"
-                    type="date"
                     max={new Date().toISOString().split("T")[0]}
                     value={formData.dateOfBirth}
                     onChange={(e) => updateField("dateOfBirth", e.target.value)}
@@ -1219,9 +1247,8 @@ function NewEmployeeWizardPage() {
                   <Label htmlFor="emp-joined-at" className="text-xs font-semibold text-foreground">
                     Date of Joining <span className="text-rose-500">*</span>
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="emp-joined-at"
-                    type="date"
                     value={formData.joinedAt}
                     onChange={(e) => updateField("joinedAt", e.target.value)}
                     className={cn("h-10 text-sm", errors.joinedAt && "border-rose-500")}
@@ -1592,9 +1619,27 @@ function NewEmployeeWizardPage() {
                       value={formData.bankAccount}
                       onChange={(e) => updateField("bankAccount", e.target.value.replace(/\D/g, "").slice(0, 18))}
                       placeholder="e.g. 5010023456789"
-                      className={cn("h-10 text-sm", errors.bankAccount && "border-rose-500")}
+                      className={cn("min-h-11 text-base", errors.bankAccount && "border-rose-500")}
                     />
                     {errors.bankAccount && <p className="text-xs text-rose-600">{errors.bankAccount}</p>}
+                  </div>
+
+                  {/* FIX-046: Confirm Bank Account Number with match validation */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="confirm-bank-account" className="text-xs font-semibold text-foreground">
+                      Confirm Account Number
+                    </Label>
+                    <Input
+                      id="confirm-bank-account"
+                      inputMode="numeric"
+                      maxLength={18}
+                      value={formData.confirmBankAccount}
+                      onPaste={(e) => e.preventDefault()}
+                      onChange={(e) => updateField("confirmBankAccount", e.target.value.replace(/\D/g, "").slice(0, 18))}
+                      placeholder="Re-enter account number"
+                      className={cn("min-h-11 text-base", errors.confirmBankAccount && "border-rose-500")}
+                    />
+                    {errors.confirmBankAccount && <p className="text-xs text-rose-600">{errors.confirmBankAccount}</p>}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1625,16 +1670,21 @@ function NewEmployeeWizardPage() {
 
                   <div className="space-y-1.5">
                     <Label htmlFor="emp-salary" className="text-xs font-semibold text-foreground">
-                      Annual Base CTC / Salary
+                      Monthly Gross Salary (₹)
                     </Label>
                     <Input
                       id="emp-salary"
                       inputMode="decimal"
                       value={formData.salary}
                       onChange={(e) => updateField("salary", e.target.value.replace(/[^\d.]/g, ""))}
-                      placeholder="e.g. 1200000"
+                      placeholder="e.g. 100000"
                       className={cn("h-10 text-sm", errors.salary && "border-rose-500")}
                     />
+                    {Number(formData.salary) > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Annualized CTC: ₹{(Number(formData.salary) * 12).toLocaleString("en-IN")} / yr (stored as monthly base for payroll)
+                      </p>
+                    )}
                     {errors.salary && <p className="text-xs text-rose-600">{errors.salary}</p>}
                   </div>
 
@@ -2009,18 +2059,18 @@ function NewEmployeeWizardPage() {
                         </Select>
                       </div>
 
-                      {/* File Upload */}
+                      {/* File Upload (FIX-078: genuinely optional in Step 5) */}
                       <div className="space-y-1.5 md:col-span-2">
                         <Label className="text-xs font-semibold text-foreground">
-                          File <span className="text-rose-500">*</span>
+                          File <span className="text-muted-foreground font-normal">(Optional)</span>
                         </Label>
                         <AnimatedFileUpload
                           variant="compact"
-                          title="Onboarding Document"
-                          subtitle="PDF, PNG, JPG, WebP, DOC, DOCX · Max 5MB"
+                          title={doc.documentType || "Onboarding Document"}
+                          subtitle={`${getAllowedFormatSummaryForCategory(doc.documentType)} · Max 5MB`}
                           hintTitle="Drag & drop employee document"
                           badgeLabel="Max 5 MB"
-                          accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+                          accept={getAcceptAttributeForCategory(doc.documentType)}
                           maxSizeBytes={5 * 1024 * 1024}
                           multiple={false}
                           currentFileName={doc.fileName || null}
@@ -2062,8 +2112,7 @@ function NewEmployeeWizardPage() {
                       {/* Expiry Date */}
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-foreground">Expiry Date</Label>
-                        <Input
-                          type="date"
+                        <DatePickerInput
                           value={doc.expiryDate}
                           onChange={(e) => updateDocumentItem(doc.id, "expiryDate", e.target.value)}
                           className="h-10 text-sm"

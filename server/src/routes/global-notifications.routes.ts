@@ -20,6 +20,7 @@ import {
   tenantWishesSettingSchema,
   updateGlobalNotificationSchema,
 } from "../services/global-notifications/types";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const superGlobalNotificationsRouter = Router();
 export const platformGlobalNotificationsRouter = Router();
@@ -621,7 +622,7 @@ platformGlobalNotificationsRouter.get("/retail-alerts", async (req: AuthRequest,
       prisma.sale.count({ where: { tenantId, paymentStatus: { in: ["unpaid", "partial"] } } }),
       prisma.purchase.count({ where: { tenantId, status: { in: ["draft", "ordered", "pending"] } } }),
       (prisma as any).productBatch
-        .findMany({ where: { tenantId, status: "live", expiresAt: { lte: soonCutoff } }, select: { expiresAt: true } })
+        .findMany({ where: { tenantId, status: "live", expiresAt: { lte: soonCutoff } }, select: { expiresAt: true }, take: 300 })
         .catch(() => []),
     ]);
 

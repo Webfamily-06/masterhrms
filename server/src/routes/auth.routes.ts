@@ -8,7 +8,33 @@ import {
   sendTrialActivatedEmail,
 } from "../lib/email";
 import { EmailOutboxService } from "../services/email-outbox.service";
-import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail } from "../lib/otp";
+import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail, OTP_EXPIRY_MINUTES } from "../lib/otp";
+import { STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE } from "../lib/password-policy";
+import { SETTING_GROUP_ALUMNI_ACCESS, buildAlumniAccessKey } from "../services/alumni-lms.service";
+
+async function hasActiveAlumniPortalAccess(tenantId: string | null | undefined, userId: string | null | undefined): Promise<boolean> {
+  if (!tenantId || !userId || !prisma?.setting?.findFirst) return false;
+  try {
+    const row = await prisma.setting.findFirst({
+      where: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: SETTING_GROUP_ALUMNI_ACCESS,
+        key: buildAlumniAccessKey(userId),
+      },
+      select: { valueJson: true },
+    });
+    const val = row?.valueJson as any;
+    return Boolean(
+      val === true ||
+        val?.alumniPortalEnabled === true ||
+        val?.alumniReadOnly === true ||
+        val?.enabled === true
+    );
+  } catch {
+    return false;
+  }
+}
 import { ERP_MODULES } from "../lib/erp-modules";
 import { CORE_MODULES, resolveCoreModuleKey } from "../lib/core-modules";
 import { matchesPermissionCode } from "../lib/permission-matcher";
@@ -52,6 +78,7 @@ import {
 import { checkAccountLockout, recordFailedLogin, clearFailedLogins } from "../lib/login-protection";
 import { authCredentialRateLimiter } from "../middleware/security-hardening.middleware";
 import { recordLoginHistory } from "../services/login-history.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { checkTenantIpAccess } from "../services/tenant-ip-restriction.service";
 import { createDeviceSession, getActiveSessions, revokeSession, revokeAllSessions, hashRefreshToken, rotateRefreshToken, rotateRefreshTokenByHash } from "../services/device-session.service";
 import { setAuthCookies, clearAuthCookies } from "../lib/auth-cookies";
@@ -83,6 +110,12 @@ import { TwoFactorService, generateRandomBackupCodes } from "../modules/two-fact
 import { requireTurnstile } from "../middleware/turnstile.middleware";
 import { PushSubscriptionStore } from "../services/push-subscription.store";
 import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
+import {
+  getPublicSignupStatus,
+  requestPublicRegistrationOtp,
+  verifyPublicRegistrationOtp,
+  submitPublicRegistration,
+} from "../services/public-registration.service";
 
 export { OAuthFactory, invalidateAuthMeCache };
 export const authRouter = Router();
@@ -281,9 +314,13 @@ const resetPasswordSchema = z.object({
   email: z.string().email(),
   code: z.string().optional(),
   token: z.string().optional(),
-  newPassword: z.string().min(8, "New password must be at least 8 characters long"),
+  newPassword: z.string().regex(STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE),
+  confirmPassword: z.string().optional(),
 }).refine((data) => Boolean(data.code || data.token), {
   message: "Either verification code or reset token is required",
+}).refine((data) => data.confirmPassword === undefined || data.newPassword === data.confirmPassword, {
+  message: "Password and confirm password do not match",
+  path: ["confirmPassword"],
 });
 
 const verifyEmailSchema = z.object({
@@ -401,12 +438,41 @@ authRouter.get("/public/tenant/credentials", sensitiveEndpointLimiter, async (re
   }
 });
 
-// POST /api/auth/register - Disabled (Super Admin provisions organizations manually)
-authRouter.post("/register", async (_req, res) => {
-  return res.status(403).json({
-    error: "Self-service signup is disabled. New organizations are created exclusively by a Platform Super Administrator.",
-    code: "SIGNUP_DISABLED",
+// FIX-041 (GAP-017 / GAP-032): Feature-flag status & verified 5-step public registration (strictly OFF by default)
+authRouter.get("/signup-status", (_req, res) => {
+  return res.json(getPublicSignupStatus());
+});
+
+// POST /api/auth/register/request-otp - Dispatch 6-digit verification OTP (anti-enumeration, 30s cooldown, default OFF)
+authRouter.post("/register/request-otp", ...authCredentialRateLimiter, async (req, res) => {
+  const result = await requestPublicRegistrationOtp(req.body);
+  return res.status(result.status).json(result.body);
+});
+
+// POST /api/auth/register/verify-otp - Verify 6-digit OTP (5-attempt cap, 5m TTL) & issue single-use verification token
+authRouter.post("/register/verify-otp", ...authCredentialRateLimiter, async (req, res) => {
+  const result = await verifyPublicRegistrationOtp(req.body);
+  return res.status(result.status).json(result.body);
+});
+
+// POST /api/auth/register - Gated strictly behind SELF_SERVICE_SIGNUP_ENABLED + OTP proof + server-side Turnstile
+authRouter.post("/register", ...authCredentialRateLimiter, async (req, res) => {
+  const clientIp =
+    (req.headers["cf-connecting-ip"] as string) ||
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.ip ||
+    req.socket?.remoteAddress;
+  const headerToken = String(
+    req.headers["cf-turnstile-response"] || req.headers["x-turnstile-token"] || ""
+  ).trim();
+  const result = await submitPublicRegistration(req.body, {
+    clientIp,
+    turnstileHeaderToken: headerToken || undefined,
   });
+  if (result.body?.code === "CONSENT_REQUIRED") {
+    return res.status(400).json(result.body);
+  }
+  return res.status(result.status).json(result.body);
 });
 
 // POST /api/auth/unlock
@@ -704,13 +770,17 @@ const loginHandler = async (req: any, res: Response) => {
         });
       }
 
-      // Check if employee's employment in this workspace is terminated
+      // Check if employee's employment in this workspace is terminated (FIX-016: allow alumni_access restricted session)
       const matchingEmployee = user.employees?.find((e: any) => e.tenantId === resolvedTenant.id);
       if (matchingEmployee && matchingEmployee.status === "terminated") {
-        return res.status(403).json({
-          error: "Your employment has been terminated. Login access is disabled.",
-          code: "EMPLOYMENT_TERMINATED",
-        });
+        const allowAlumni = await hasActiveAlumniPortalAccess(resolvedTenant.id, user.id);
+        if (!allowAlumni) {
+          return res.status(403).json({
+            error: "Your employment has been terminated. Login access is disabled.",
+            code: "EMPLOYMENT_TERMINATED",
+          });
+        }
+        (req as any)._isAlumniPortalLogin = true;
       }
 
       // Check if employee account access is deactivated in this workspace
@@ -718,7 +788,7 @@ const loginHandler = async (req: any, res: Response) => {
       const hasTenantRole =
         user.roles.some((r: any) => r.tenantId === resolvedTenant.id || r.tenantId === null) ||
         (user.workspaceRoleAssignments && user.workspaceRoleAssignments.some((a: any) => a.tenantId === resolvedTenant.id));
-      if (!isSuperUser && !hasTenantRole) {
+      if (!isSuperUser && !hasTenantRole && !(req as any)._isAlumniPortalLogin) {
         return res.status(403).json({
           error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
           code: "ACCOUNT_DEACTIVATED",
@@ -730,23 +800,25 @@ const loginHandler = async (req: any, res: Response) => {
     const activeTargetTenantId = (req as any).resolvedTenant?.id || user.profile?.tenantId || null;
     if (!isSuperUser && activeTargetTenantId) {
       const matchingEmployeeRoot = user.employees?.find((e: any) => e.tenantId === activeTargetTenantId);
-      if (
-        matchingEmployeeRoot &&
-        ["terminated", "inactive", "suspended", "exited"].includes(
-          String(matchingEmployeeRoot.status || "").toLowerCase()
-        )
-      ) {
-        return res.status(403).json({
-          error: "Your employment is not active. Login access is disabled.",
-          code: "EMPLOYMENT_TERMINATED",
-        });
+      const empStatusLower = String(matchingEmployeeRoot?.status || "").toLowerCase();
+      if (matchingEmployeeRoot && ["terminated", "inactive", "suspended", "exited"].includes(empStatusLower)) {
+        const allowAlumni =
+          empStatusLower !== "suspended" &&
+          (await hasActiveAlumniPortalAccess(activeTargetTenantId, user.id));
+        if (!allowAlumni) {
+          return res.status(403).json({
+            error: "Your employment is not active. Login access is disabled.",
+            code: "EMPLOYMENT_TERMINATED",
+          });
+        }
+        (req as any)._isAlumniPortalLogin = true;
       }
       const hasAnyTenantRole =
         user.roles.some((r: any) => r.tenantId === activeTargetTenantId || r.tenantId === null) ||
         (user.workspaceRoleAssignments &&
           user.workspaceRoleAssignments.some((a: any) => a.tenantId === activeTargetTenantId));
       const isDisabledByWorkspace = await isWorkspaceUserDisabled(activeTargetTenantId, user.id);
-      if (!hasAnyTenantRole || isDisabledByWorkspace) {
+      if ((!hasAnyTenantRole || isDisabledByWorkspace) && !(req as any)._isAlumniPortalLogin) {
         return res.status(403).json({
           error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
           code: "ACCOUNT_DEACTIVATED",
@@ -786,9 +858,12 @@ const loginHandler = async (req: any, res: Response) => {
     }
 
     // ── 2FA Authentication Flow ──────────────────────────────────
+    // FIX-082: Honor rememberMe boolean across direct login & 2FA verification (default true for backward compatibility)
+    const rememberMe = req.body?.rememberMe !== false;
+
     // 1. If user has explicitly enrolled in TOTP 2FA (Authenticator App):
     if (user.twoFactorEnabled && user.twoFactorSecret) {
-      const mfaToken = generateMfaToken({ userId: user.id, email: user.email, method: "totp" });
+      const mfaToken = generateMfaToken({ userId: user.id, email: user.email, method: "totp", rememberMe });
       return res.json({
         requires2FA: true,
         isSetup: false,
@@ -815,7 +890,7 @@ const loginHandler = async (req: any, res: Response) => {
         if (process.env.NODE_ENV !== "production") console.log(`[DEV ONLY][2FA LOGIN CODE] ${maskEmail(user.email)}: [${otp}]`);
       }
 
-      const mfaToken = generateMfaToken({ userId: user.id, email: user.email });
+      const mfaToken = generateMfaToken({ userId: user.id, email: user.email, rememberMe });
       return res.json({
         requires2FA: true,
         isSetup: false,
@@ -832,7 +907,8 @@ const loginHandler = async (req: any, res: Response) => {
     const is2faDisabled = process.env.ENABLE_2FA === "false" || process.env.MANDATORY_2FA === "false";
     if (is2faDisabled) {
       const userTenantId = user.profile?.tenantId || user.roles.find((r: any) => r.tenantId)?.tenantId;
-      const roles = await resolveEffectiveUserRoles(user, userTenantId);
+      const isAlumniOnlyLogin = Boolean((req as any)._isAlumniPortalLogin);
+      const roles = isAlumniOnlyLogin ? ["alumni"] : await resolveEffectiveUserRoles(user, userTenantId);
 
       // Generate device session and refresh token
       let sessionResult: { sessionId: string; refreshToken: string } | null = null;
@@ -844,6 +920,7 @@ const loginHandler = async (req: any, res: Response) => {
           tenantId: userTenantId || null,
           ipAddress: clientIp,
           userAgent: req.headers["user-agent"] as string,
+          rememberMe,
         });
       } catch (err: any) {
         console.warn("[DeviceSession] Non-fatal session create failure:", err.message);
@@ -855,10 +932,11 @@ const loginHandler = async (req: any, res: Response) => {
         tenantId: user.profile?.tenantId,
         roles,
         sessionId: sessionResult?.sessionId,
+        ...(isAlumniOnlyLogin ? { alumniOnly: true } : {}),
       });
       await recordLoginHistory(req, user.id, user.id);
 
-      setAuthCookies(res, token, sessionResult?.refreshToken, req);
+      setAuthCookies(res, token, sessionResult?.refreshToken, req, { rememberMe });
 
       // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
       // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
@@ -1013,8 +1091,9 @@ const loginHandler = async (req: any, res: Response) => {
         },
         roles,
         workspaceRole: loginRoleNav.workspaceRole ?? matchingAssignment?.role ?? null,
-        defaultDashboardRoute: loginRoleNav.defaultDashboardRoute,
-        workspaceModes: loginRoleNav.workspaceModes,
+        defaultDashboardRoute: isAlumniOnlyLogin ? "/me/alumni" : loginRoleNav.defaultDashboardRoute,
+        workspaceModes: isAlumniOnlyLogin ? [] : loginRoleNav.workspaceModes,
+        alumniOnly: isAlumniOnlyLogin || undefined,
         tenantSlug,
         workspaceUrl,
         isOnboarded: tenantRecord?.isOnboarded ?? true,
@@ -1039,10 +1118,10 @@ const loginHandler = async (req: any, res: Response) => {
 
     if (!emailResult.success) {
       console.warn(`âš ï¸ [2FA OTP] Email dispatch to ${user.email} failed: ${emailResult.error}`);
-      console.log(`ðŸ”‘ [2FA LOGIN CODE] Use this code to sign in for ${user.email}: [${otp}]`);
+      if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") { console.log(`[DEV ONLY][2FA LOGIN CODE] ${maskEmail(user.email)}: [${otp}]`); }
     }
 
-    const mfaToken = generateMfaToken({ userId: user.id, email: user.email });
+    const mfaToken = generateMfaToken({ userId: user.id, email: user.email, rememberMe });
 
     // Return temporary 2FA state - NO full session token issued before OTP verification
     return res.json({
@@ -1098,7 +1177,7 @@ authRouter.post(
 );
 
 // POST /api/auth/forgot-password
-authRouter.post("/forgot-password", ...authCredentialRateLimiter, async (req, res) => {
+authRouter.post("/forgot-password", ...authCredentialRateLimiter, requireTurnstile("forgot_password", { allowLegacyMobileHeader: true }), async (req, res) => {
   try {
     const { email } = forgotPasswordSchema.parse(req.body);
     const normalizedEmail = email.toLowerCase().trim();
@@ -1146,8 +1225,8 @@ authRouter.post("/forgot-password", ...authCredentialRateLimiter, async (req, re
       console.error("âš ï¸ Failed to store reset token in password_reset_tokens table:", dbErr);
     }
 
-    // Also generate backup OTP for backward compatibility with 6-digit code UI
-    const { otp } = await createOrReplaceOtp(user.id);
+    // Also generate purpose-scoped backup OTP for backward compatibility with 6-digit code UI
+    const { otp } = await createOrReplaceOtp(user.id, "password_reset");
 
     // Determine reset link destination based on portal context and role
     const origin =
@@ -1161,20 +1240,22 @@ authRouter.post("/forgot-password", ...authCredentialRateLimiter, async (req, re
     const resetBasePath = isSuperPortal ? "/super06" : "/auth";
     const resetUrl = `${origin}${resetBasePath}?mode=reset&token=${rawToken}&email=${encodeURIComponent(user.email)}`;
 
-    // Dispatch email loading PASSWORD_RESET template with OTP & reset link
+    // Dispatch email loading PASSWORD_RESET template with OTP (5 min TTL) & reset link
     const emailResult = await sendPasswordResetEmail({
       toEmail: user.email,
       userName: user.profile?.fullName || user.email.split("@")[0],
       resetUrl,
       otp,
-      expiryMinutes,
+      expiryMinutes: OTP_EXPIRY_MINUTES,
       tenantId: user.profile?.tenantId ?? undefined,
       companyName: tenantName,
       scope: isSuperPortal ? "PLATFORM" : user.profile?.tenantId ? "TENANT" : "PLATFORM",
     });
 
-    console.log(`[PASSWORD RESET LINK] Generated for ${user.email}: ${resetUrl}`);
-    console.log(`[PASSWORD RESET CODE] OTP for ${user.email}: [${otp}]`);
+    if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+      console.log(`[PASSWORD RESET LINK] (DEV DEBUG) Generated for ${user.email}: ${resetUrl}`);
+      console.log(`[PASSWORD RESET CODE] (DEV DEBUG) OTP for ${user.email}: [${otp}]`);
+    }
 
     return res.json({
       success: true,
@@ -1197,7 +1278,7 @@ const verifyResetOtpSchema = z.object({
 });
 
 // POST /api/auth/verify-reset-otp
-authRouter.post("/verify-reset-otp", ...authCredentialRateLimiter, async (req, res) => {
+authRouter.post("/verify-reset-otp", ...authCredentialRateLimiter, requireTurnstile("verify_reset_otp", { allowLegacyMobileHeader: true }), async (req, res) => {
   try {
     const { email, code } = verifyResetOtpSchema.parse(req.body);
     const normalizedEmail = email.toLowerCase().trim();
@@ -1205,14 +1286,15 @@ authRouter.post("/verify-reset-otp", ...authCredentialRateLimiter, async (req, r
       where: { email: normalizedEmail },
     });
 
+    // Anti-enumeration: return identical 400 response whether account exists or OTP is invalid
     if (!user) {
-      return res.status(404).json({
-        error: "No account found with this email address.",
-        code: "USER_NOT_FOUND",
+      return res.status(400).json({
+        error: "Invalid or expired verification code. Please check and try again.",
+        code: "INVALID_OTP",
       });
     }
 
-    const verification = await verifyOtpCode(user.id, code);
+    const verification = await verifyOtpCode(user.id, code, "password_reset");
     if (!verification.valid) {
       return res.status(400).json({
         error: verification.error || "Invalid or expired verification code. Please check and try again.",
@@ -1286,7 +1368,7 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
         tokenRecords[0].id
       );
     } else if (code) {
-      const verification = await verifyOtpCode(user.id, code);
+      const verification = await verifyOtpCode(user.id, code, "password_reset");
       if (!verification.valid) {
         return res.status(400).json({ error: verification.error || "Invalid or expired reset code." });
       }
@@ -1342,7 +1424,7 @@ authRouter.post("/reset-password", ...authCredentialRateLimiter, async (req, res
 });
 
 // POST /api/auth/verify-email
-authRouter.post("/verify-email", async (req, res) => {
+authRouter.post("/verify-email", ...authCredentialRateLimiter, async (req, res) => {
   try {
     const { email, code, token, companyName, slug } = verifyEmailSchema.parse(req.body);
     const normalizedEmail = email.toLowerCase().trim();
@@ -1354,8 +1436,12 @@ authRouter.post("/verify-email", async (req, res) => {
       },
     });
 
+    // Anti-enumeration: return uniform 400 instead of 404 when email does not exist
     if (!user) {
-      return res.status(404).json({ error: "User account not found." });
+      return res.status(400).json({
+        error: "This email verification link or code is invalid, expired, or has already been used.",
+        code: "INVALID_VERIFICATION",
+      });
     }
 
     // 1. Verify token or code
@@ -1379,7 +1465,7 @@ authRouter.post("/verify-email", async (req, res) => {
     }
 
     if (!isVerified && code) {
-      const verification = await verifyOtpCode(user.id, code);
+      const verification = await verifyOtpCode(user.id, code, "email_verify");
       if (verification.valid) {
         isVerified = true;
         await prisma.$executeRawUnsafe(
@@ -1493,7 +1579,7 @@ authRouter.post("/verify-email", async (req, res) => {
 });
 
 // POST /api/auth/resend-verification
-authRouter.post("/resend-verification", async (req, res) => {
+authRouter.post("/resend-verification", ...authCredentialRateLimiter, requireTurnstile("resend_verification"), async (req, res) => {
   try {
     const { email } = forgotPasswordSchema.parse(req.body);
     const normalizedEmail = email.toLowerCase().trim();
@@ -1502,8 +1588,14 @@ authRouter.post("/resend-verification", async (req, res) => {
       include: { profile: true },
     });
 
+    // Anti-enumeration: return uniform 200 response even when user does not exist
     if (!user) {
-      return res.status(404).json({ error: "User account not found." });
+      return res.json({
+        success: true,
+        message: "If an account with that email exists, a fresh verification code and link have been dispatched.",
+        maskedEmail: maskEmail(normalizedEmail),
+        cooldownSeconds: 30,
+      });
     }
 
     // Cooldown check (30s)
@@ -1530,7 +1622,7 @@ authRouter.post("/resend-verification", async (req, res) => {
       tokenExpiresAt
     ).catch(() => { });
 
-    const { otp } = await createOrReplaceOtp(user.id);
+    const { otp } = await createOrReplaceOtp(user.id, "email_verify");
 
     const origin =
       req.headers.origin ||
@@ -1543,7 +1635,7 @@ authRouter.post("/resend-verification", async (req, res) => {
       userName: user.profile?.fullName || user.email.split("@")[0],
       verificationUrl,
       otpCode: otp,
-      expiryMinutes: 60,
+      expiryMinutes: OTP_EXPIRY_MINUTES,
     });
 
     return res.json({
@@ -1731,8 +1823,26 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
 
     // Create full authenticated session token & device session
     const userTenantId = user.profile?.tenantId || user.roles.find((r: any) => r.tenantId)?.tenantId;
-    const roles = await resolveEffectiveUserRoles(user, userTenantId);
+    const empFor2fa =
+      userTenantId && prisma?.employee?.findFirst
+        ? await prisma.employee
+            .findFirst({ where: { tenantId: userTenantId, userId: user.id }, select: { status: true } })
+            .catch(() => null)
+        : null;
+    const empStatus2fa = String(empFor2fa?.status || "").toLowerCase();
+    let isAlumniOnly2fa = false;
+    if (["terminated", "inactive", "exited"].includes(empStatus2fa)) {
+      isAlumniOnly2fa = await hasActiveAlumniPortalAccess(userTenantId, user.id);
+      if (!isAlumniOnly2fa) {
+        return res.status(403).json({
+          error: "Your employment is not active. Login access is disabled.",
+          code: "EMPLOYMENT_TERMINATED",
+        });
+      }
+    }
+    const roles = isAlumniOnly2fa ? ["alumni"] : await resolveEffectiveUserRoles(user, userTenantId);
 
+    const rememberMe2fa = payload?.rememberMe !== false;
     let sessionResult: { sessionId: string; refreshToken: string } | null = null;
     try {
       const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "127.0.0.1";
@@ -1742,6 +1852,7 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
         tenantId: userTenantId || null,
         ipAddress: clientIp,
         userAgent: req.headers["user-agent"] as string,
+        rememberMe: rememberMe2fa,
       });
     } catch (err: any) {
       console.warn("[DeviceSession] 2FA session creation fallback:", err.message);
@@ -1753,10 +1864,11 @@ authRouter.post("/2fa/verify-login", ...authCredentialRateLimiter, unwrapPqcAuth
       tenantId: user.profile?.tenantId,
       roles,
       sessionId: sessionResult?.sessionId,
+      ...(isAlumniOnly2fa ? { alumniOnly: true } : {}),
     });
     await recordLoginHistory(req, user.id, user.id);
 
-    setAuthCookies(res, token, sessionResult?.refreshToken, req);
+    setAuthCookies(res, token, sessionResult?.refreshToken, req, { rememberMe: rememberMe2fa });
 
     // Resolve user's tenant for post-login workspace redirection (Flow 1 & Flow 2)
     // Super admin users MUST stay on root platform domain and never be redirected to tenant subdomains
@@ -2711,6 +2823,7 @@ export async function resolveAuthMePayload(
   }
 
   if (isSuper) {
+    // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (permission) requires complete scoped set for transactional/business integrity
     const allPerms = await db.permission.findMany({ select: { code: true } });
     permissions = allPerms.map((p) => p.code);
     workspaceRole = {
@@ -2743,6 +2856,7 @@ export async function resolveAuthMePayload(
   } else if (tenantId) {
     const [resolvedCoreMods, tenantAddons, initialAssignment, platformAddonRows, userOverrides] = await Promise.all([
       resolveTenantCoreModules(tenantId),
+      // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (tenantAddon) requires complete scoped set for transactional/business integrity
       db.tenantAddon.findMany({
         where: {
           tenantId,
@@ -2769,11 +2883,13 @@ export async function resolveAuthMePayload(
           },
         },
       }),
+      // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (addon) requires complete scoped set for transactional/business integrity
       db.addon.findMany({
         where: { status: { not: "active" } },
         select: { slug: true },
       }),
       db.userPermissionOverride
+        // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (userPermissionOverride) requires complete scoped set for transactional/business integrity
         ? db.userPermissionOverride.findMany({
           where: { userId: user!.id, tenantId },
           include: { permission: { select: { code: true } } },
@@ -2849,6 +2965,7 @@ export async function resolveAuthMePayload(
     let permissionScopes: Record<string, string> = {};
 
     if (isImpersonating && tenantId) {
+      // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (permission) requires complete scoped set for transactional/business integrity
       const allPerms = await db.permission.findMany({ select: { code: true } });
       permissions = allPerms.map((p) => p.code);
       workspaceRole = {
@@ -2868,6 +2985,7 @@ export async function resolveAuthMePayload(
       };
 
       if (assignment.role.name === "Workspace Admin") {
+        // @bounded-exception: internal-service-helper — Internal FN resolveAuthMePayload (permission) requires complete scoped set for transactional/business integrity
         const allPerms = await db.permission.findMany({ select: { code: true } });
         permissions = allPerms.map((p) => p.code);
         if (!roles.includes("tenant_admin")) roles.push("tenant_admin");
@@ -3359,16 +3477,42 @@ authRouter.post("/refresh", async (req: Request, res: Response) => {
     }
 
     const userTenantId = session.tenantId || user.profile?.tenantId;
-    const roles = await resolveEffectiveUserRoles(user, userTenantId);
+    const refreshEmp =
+      userTenantId && prisma?.employee?.findFirst
+        ? await prisma.employee
+            .findFirst({ where: { tenantId: userTenantId, userId: user.id }, select: { status: true } })
+            .catch(() => null)
+        : null;
+    const refreshEmpStatus = String(refreshEmp?.status || "").toLowerCase();
+    let isAlumniOnlyRefresh = false;
+    if (["terminated", "inactive", "exited"].includes(refreshEmpStatus)) {
+      isAlumniOnlyRefresh = await hasActiveAlumniPortalAccess(userTenantId, user.id);
+      if (!isAlumniOnlyRefresh) {
+        clearAuthCookies(res, req);
+        return res.status(403).json({
+          error: "Your employment is not active. Session ended.",
+          code: "EMPLOYMENT_TERMINATED",
+        });
+      }
+    }
+    const roles = isAlumniOnlyRefresh ? ["alumni"] : await resolveEffectiveUserRoles(user, userTenantId);
     const newAccessToken = generateToken({
       userId: user.id,
       email: user.email,
       tenantId: userTenantId,
       roles,
       sessionId: session.id,
+      ...(isAlumniOnlyRefresh ? { alumniOnly: true } : {}),
     });
 
-    setAuthCookies(res, newAccessToken, newRefreshToken, req);
+    // FIX-082: Preserve session-scoped (rememberMe=false) cookie policy across token refreshes
+    const sessionWindowMs =
+      session?.expiresAt && session?.createdAt
+        ? new Date(session.expiresAt).getTime() - new Date(session.createdAt).getTime()
+        : 30 * 24 * 60 * 60 * 1000;
+    const isPersistentSession = sessionWindowMs > 2 * 24 * 60 * 60 * 1000;
+
+    setAuthCookies(res, newAccessToken, newRefreshToken, req, { rememberMe: isPersistentSession });
 
     return res.json({
       token: newAccessToken,
@@ -3584,6 +3728,8 @@ authRouter.get("/oauth/linked", requireAuth, async (req: AuthRequest, res: Respo
           linkedAt: true,
           lastLoginAt: true,
         },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       OAuthFactory.getPublicConfig(req),
     ]);

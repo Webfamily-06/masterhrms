@@ -626,7 +626,7 @@ export default function DesignationsPage() {
 
       {/* ── Toggle Status Dialog ── */}
       <Dialog open={Boolean(statusConfirmTarget)} onOpenChange={(o) => !o && setStatusConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>
               {statusConfirmTarget?.targetStatus === "inactive" ? "Deactivate Designation" : "Activate Designation"}
@@ -660,7 +660,7 @@ export default function DesignationsPage() {
 
       {/* ── Delete Designation Dialog ── */}
       <Dialog open={Boolean(deleteConfirmTarget)} onOpenChange={(o) => !o && setDeleteConfirmTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Designation</DialogTitle>
             <DialogDescription>

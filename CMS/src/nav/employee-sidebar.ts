@@ -93,12 +93,13 @@ export const employeeSidebar: EmployeeMenuSection[] = [
     ],
   },
 
-  // ─── 04. My Pay & Assets (2) ──────────────────────────────────────────────
+  // ─── 04. My Pay & Assets (3) ──────────────────────────────────────────────
   {
     label: "My Pay & Assets",
     icon: "ph-receipt",
     children: [
       { label: "My Pay, Tax & Benefits", path: "/me/payroll", icon: "ph-receipt" },
+      { label: "My Expenses & Claims", path: "/me/payroll?tab=reimbursements", icon: "ph-wallet" },
       { label: "My Assets", path: "/me/assets", icon: "ph-laptop" },
     ],
   },

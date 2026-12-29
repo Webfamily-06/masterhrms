@@ -349,7 +349,7 @@ export default function BlogTagsPage() {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={!!deletingTag} onOpenChange={(o) => !o && setDeletingTag(null)}>
-        <DialogContent className="sm:max-w-[380px]">
+        <DialogContent variant="modal" className="sm:max-w-[380px]">
           <DialogHeader>
             <DialogTitle className="text-destructive flex items-center gap-2">
               <AlertCircle className="size-5" /> Delete Tag

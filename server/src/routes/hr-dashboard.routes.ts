@@ -21,6 +21,55 @@ hrDashboardRouter.use(
   })
 );
 
+/**
+ * FIX-045: Authoritative date-range parser for GET /api/hr/dashboard.
+ * Honors `from` / `to` (YYYY-MM-DD) and `dateRange` presets instead of hardcoding 5 days / YTD.
+ */
+export function resolveHrDashboardDateWindow(
+  query: { dateRange?: unknown; from?: unknown; to?: unknown },
+  now: Date = new Date()
+): { startDate: Date; endDate: Date; trendDays: number } {
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const parseYmd = (raw: unknown): Date | null => {
+    const s = String(raw || "").trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return null;
+    const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  };
+
+  let endDate = parseYmd(query.to) || todayUtc;
+  let startDate = parseYmd(query.from);
+
+  if (!startDate) {
+    const preset = String(query.dateRange || "this_month").toLowerCase();
+    if (preset === "today") {
+      startDate = new Date(endDate.getTime() - 4 * 86400000);
+    } else if (preset === "7d" || preset === "last_7_days" || preset === "this_week") {
+      startDate = new Date(endDate.getTime() - 6 * 86400000);
+    } else if (preset === "30d" || preset === "last_30_days") {
+      startDate = new Date(endDate.getTime() - 29 * 86400000);
+    } else if (preset === "this_quarter" || preset === "90d") {
+      startDate = new Date(endDate.getTime() - 89 * 86400000);
+    } else if (preset === "this_year" || preset === "ytd") {
+      startDate = new Date(Date.UTC(endDate.getUTCFullYear(), 0, 1));
+    } else {
+      // Default: this_month
+      startDate = new Date(Date.UTC(endDate.getUTCFullYear(), endDate.getUTCMonth(), 1));
+    }
+  }
+
+  if (startDate.getTime() > endDate.getTime()) {
+    const swap = startDate;
+    startDate = endDate;
+    endDate = swap;
+  }
+
+  const spanDays = Math.max(1, Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1);
+  const trendDays = Math.min(14, Math.max(5, spanDays));
+  return { startDate, endDate, trendDays };
+}
+
 hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const tenantId = req.user?.tenantId;
@@ -31,8 +80,11 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
   try {
     const now = new Date();
     const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const fiveDaysAgo = new Date(today.getTime() - 4 * 86400000);
-    const startOfYear = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+    const { startDate, endDate, trendDays } = resolveHrDashboardDateWindow(req.query as any, now);
+    const trendStart = new Date(endDate.getTime() - (trendDays - 1) * 86400000);
+    const attendanceQueryStart =
+      startDate.getTime() < trendStart.getTime() ? startDate : trendStart;
+    const endOfWindow = new Date(endDate.getTime() + 86400000 - 1);
 
     const [
       employees,
@@ -45,6 +97,7 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       upcomingHolidays,
       upcomingMeetings,
     ] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (employee) totals
       db.employee.findMany({
         where: { tenantId },
         select: {
@@ -61,12 +114,14 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
           designation: { select: { id: true, name: true } },
         },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (department) totals
       db.department.findMany({
         where: { tenantId },
         select: { id: true, name: true },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (attendance) totals
       db.attendance.findMany({
-        where: { tenantId, date: { gte: fiveDaysAgo, lte: today } },
+        where: { tenantId, date: { gte: attendanceQueryStart, lte: endOfWindow } },
         include: {
           employee: {
             select: {
@@ -81,7 +136,7 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         orderBy: { date: "desc" },
       }),
       db.leaveRequest.findMany({
-        where: { tenantId, createdAt: { gte: startOfYear } },
+        where: { tenantId, createdAt: { gte: startDate, lte: endOfWindow } },
         include: {
           employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
           leaveType: { select: { id: true, name: true } },
@@ -89,16 +144,18 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         orderBy: { createdAt: "desc" },
         take: 100,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (jobPosting) totals
       db.jobPosting.findMany({
         where: { tenantId },
         select: { id: true, title: true, status: true, createdAt: true },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (trainingCourse) totals
       db.trainingCourse.findMany({
         where: { tenantId },
         select: { id: true, title: true, status: true },
       }),
       db.payrollRun.findMany({
-        where: { tenantId },
+        where: { tenantId, createdAt: { lte: endOfWindow } },
         orderBy: { createdAt: "desc" },
         take: 6,
       }),
@@ -139,14 +196,17 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       .sort((a, b) => b.count - a.count)
       .slice(0, 8);
 
-    // Attendance last 5 days trend + late arrivals today
+    // Attendance trend across requested date window (capped at 14 points for clean chart display)
     const dayLabels: string[] = [];
     const presentSeries: number[] = [];
     const absentSeries: number[] = [];
-    const dayFormatter = new Intl.DateTimeFormat("en-US", { weekday: "short" });
+    const dayFormatter =
+      trendDays > 7
+        ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+        : new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
 
-    for (let i = 4; i >= 0; i--) {
-      const d = new Date(today.getTime() - i * 86400000);
+    for (let i = trendDays - 1; i >= 0; i--) {
+      const d = new Date(endDate.getTime() - i * 86400000);
       const ymd = d.toISOString().slice(0, 10);
       dayLabels.push(dayFormatter.format(d));
       const dayRows = recentAttendance.filter(
@@ -294,12 +354,42 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
               latestNet: totalNetPayroll,
               latestDeductions: totalDeductions,
               runsCount: payrollRuns.length,
+              // FIX-045: Return structured { label, month, net, totalNet, deductions, status } matching CMS area chart
               history: payrollRuns
                 .slice()
                 .reverse()
-                .map((r: any) => Number(r.totalNet ?? r.totalAmount ?? 0)),
+                .map((r: any) => {
+                  const net = Number(r.totalNet ?? r.totalAmount ?? 0);
+                  const monthNum = Number(r.month || 0);
+                  const yearNum = Number(r.year || 0);
+                  const label =
+                    r.periodLabel ||
+                    (monthNum >= 1 && monthNum <= 12 && yearNum
+                      ? `${new Intl.DateTimeFormat("en-US", { month: "short", timeZone: "UTC" }).format(
+                          new Date(Date.UTC(yearNum, monthNum - 1, 1))
+                        )} ${yearNum}`
+                      : r.createdAt
+                        ? new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(
+                            new Date(r.createdAt)
+                          )
+                        : "Cycle");
+                  return {
+                    id: r.id,
+                    label,
+                    month: label,
+                    net,
+                    totalNet: net,
+                    deductions: Number(r.totalDeductions ?? 0),
+                    status: r.status || "draft",
+                  };
+                }),
             }
           : { latestNet: 0, latestDeductions: 0, runsCount: 0, history: [] },
+        dateWindow: {
+          from: startDate.toISOString().slice(0, 10),
+          to: endDate.toISOString().slice(0, 10),
+          dateRange: String(req.query.dateRange || "this_month"),
+        },
         upcomingHolidays,
         upcomingMeetings: upcomingMeetings.map((m: any) => ({
           id: m.id,
@@ -394,7 +484,14 @@ hrDashboardRouter.post("/masterhrms-widgets/leave/:id/decision", requireAuth, as
  * POST /api/hr/dashboard/masterhrms-widgets/payroll/:id/approve
  * Approves or reopens the latest payroll run from the hold-to-approve widget.
  */
-hrDashboardRouter.post("/masterhrms-widgets/payroll/:id/approve", requireAuth, async (req: AuthRequest, res: Response) => {
+hrDashboardRouter.post(
+  "/masterhrms-widgets/payroll/:id/approve",
+  requireAuth,
+  requireHrAdminGuard({
+    allowedPermissions: ["hrm.payroll", "hrm.payroll.approve"],
+    deniedMessage: "Forbidden: Payroll approval privileges are required.",
+  }),
+  async (req: AuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const tenantId = req.user?.tenantId;
   if (!tenantId) {
@@ -409,7 +506,28 @@ hrDashboardRouter.post("/masterhrms-widgets/payroll/:id/approve", requireAuth, a
     if (!existing) {
       return res.status(404).json({ error: "Payroll run not found." });
     }
+    const currentStatus = String(existing.status || "draft").toLowerCase();
+    // FIX-013: Prevent reopening finalized/paid payroll runs from dashboard widget
+    if (reopen && ["paid", "completed", "processing"].includes(currentStatus)) {
+      return res.status(409).json({
+        error: `Cannot reopen a payroll run in '${currentStatus}' status from the dashboard widget. Use a formal reversal workflow.`,
+        code: "PAYROLL_RUN_IMMUTABLE",
+      });
+    }
     const actor = req.user?.email || req.user?.userId || "HR Admin";
+    // FIX-013: Prevent self-approval if the run carries a recorded creator/publisher identity in varianceSummary or publishedBy
+    const runMeta = (existing.varianceSummary as any) || {};
+    const recordedCreator = runMeta?.createdBy || runMeta?.computedBy || existing.publishedBy || null;
+    if (
+      !reopen &&
+      recordedCreator &&
+      (recordedCreator === req.user?.userId || recordedCreator === req.user?.email)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Maker-checker policy prevents approving a payroll run you created or published.",
+        code: "PAYROLL_SOD_VIOLATION",
+      });
+    }
     const updated = await db.payrollRun.update({
       where: { id: existing.id },
       data: reopen

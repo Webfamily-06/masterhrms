@@ -51,6 +51,80 @@ export function parsePaginationParams(
   };
 }
 
+export const DEFAULT_UNPAGINATED_SAFE_CAP = 200;
+export const MAX_BOUNDED_LIMIT = 500;
+
+/**
+ * Backward-compatible bounded list helper built directly on parsePaginationParams:
+ * - When client passes ?page, ?limit, or ?paginate=true -> uses exact page/skip/limit (strictly capped at maxLimit, default 100 via parsePaginationParams).
+ * - When legacy callers omit pagination query params -> applies a safe bounded take cap (default 200, max 500) with skip=0 so existing dropdowns/tables are not truncated at 25 while preventing unbounded full-table OOM scans.
+ */
+export function parseBoundedListParams(
+  req: Request,
+  options: {
+    defaultSortField?: string;
+    defaultLimit?: number;
+    unpaginatedCap?: number;
+    maxLimit?: number;
+  } = {}
+): PaginationParams & { take: number } {
+  const base = parsePaginationParams(
+    req,
+    options.defaultSortField ?? "createdAt",
+    options.defaultLimit ?? 25
+  );
+  const maxCap = Math.min(Math.max(1, options.maxLimit ?? MAX_BOUNDED_LIMIT), MAX_BOUNDED_LIMIT);
+  const fallbackCap = Math.min(
+    Math.max(1, options.unpaginatedCap ?? DEFAULT_UNPAGINATED_SAFE_CAP),
+    maxCap
+  );
+  const take = base.isPaginated ? Math.min(base.limit, maxCap) : fallbackCap;
+  const skip = base.isPaginated ? base.skip : 0;
+  return {
+    ...base,
+    skip,
+    take,
+  };
+}
+
+/**
+ * Resolves a safe bounded `take` limit from an Express request reusing the canonical
+ * pagination bounds (clamps invalid/negative/NaN to defaultTake, strictly caps at maxTake <= 500).
+ */
+export function resolveSafeTake(
+  req?: Request | { query?: Record<string, any> } | null,
+  defaultTake = DEFAULT_UNPAGINATED_SAFE_CAP,
+  maxTake = MAX_BOUNDED_LIMIT
+): number {
+  const safeMax = Math.min(Math.max(1, maxTake), MAX_BOUNDED_LIMIT);
+  const safeDefault = Math.min(Math.max(1, defaultTake), safeMax);
+  const raw = req?.query?.limit ?? req?.query?.take ?? req?.query?.pageSize;
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return safeDefault;
+  }
+  const parsed = Number.parseInt(String(raw), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return safeDefault;
+  }
+  return Math.min(parsed, safeMax);
+}
+
+/**
+ * Resolves a safe non-negative `skip` offset from `?page=` using the effective bounded `take`.
+ */
+export function resolveSafeSkip(
+  req?: Request | { query?: Record<string, any> } | null,
+  effectiveTake = DEFAULT_UNPAGINATED_SAFE_CAP
+): number {
+  const rawPage = req?.query?.page;
+  if (rawPage === undefined || rawPage === null || String(rawPage).trim() === "") {
+    return 0;
+  }
+  const page = Math.max(1, Number.parseInt(String(rawPage), 10) || 1);
+  const safeTake = Math.min(Math.max(1, effectiveTake), MAX_BOUNDED_LIMIT);
+  return (page - 1) * safeTake;
+}
+
 /**
  * Universal Paginated Response Envelope
  */

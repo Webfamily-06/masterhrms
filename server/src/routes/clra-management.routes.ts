@@ -8,6 +8,7 @@ import {
   INDIA_STATE_MIN_DAILY_WAGES,
   evaluateClraWorkerCompliance,
 } from "../services/wave2-enterprise-engine.service";
+import { resolveSafeTake } from "../lib/pagination";
 
 const HR_CLRA_ROLES = [
   "super_admin",
@@ -36,6 +37,7 @@ hrClraRouter.get("/overview", async (req: AuthRequest, res: Response) => {
     const db = getTenantDb();
 
     const [agencies, workers, establishments] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (contractorAgency) totals
       db.contractorAgency.findMany({
         where: { tenantId },
         include: {
@@ -44,6 +46,7 @@ hrClraRouter.get("/overview", async (req: AuthRequest, res: Response) => {
         },
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (contractWorker) totals
       db.contractWorker.findMany({
         where: { tenantId },
         include: {
@@ -52,6 +55,7 @@ hrClraRouter.get("/overview", async (req: AuthRequest, res: Response) => {
         },
         orderBy: { createdAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (establishment) totals
       db.establishment.findMany({
         where: { tenantId },
         select: { id: true, name: true, stateCode: true, clraLicenceNo: true },
@@ -273,5 +277,250 @@ hrClraRouter.post("/workers/:id/attendance", async (req: AuthRequest, res: Respo
     return res.json({ worker: updated, audit });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update contract worker attendance/wage." });
+  }
+});
+
+// =========================================================================
+// FIX-029 (GAP-027): CLRA Statutory Registers (Forms XII, XIII, XIV, XVI, XVII, XXIV, XXV)
+// =========================================================================
+
+const CLRA_REGISTER_CATALOG = [
+  { formCode: "XII", title: "Register of Contractors", rule: "CLRA Central Rules, Rule 74" },
+  { formCode: "XIII", title: "Register of Workmen Employed by Contractor", rule: "CLRA Central Rules, Rule 75" },
+  { formCode: "XIV", title: "Employment Card", rule: "CLRA Central Rules, Rule 76" },
+  { formCode: "XVI", title: "Muster Roll", rule: "CLRA Central Rules, Rule 78(1)(a)(i)" },
+  { formCode: "XVII", title: "Register of Wages", rule: "CLRA Central Rules, Rule 78(1)(a)(i)" },
+  { formCode: "XXIV", title: "Half-Yearly Return by Contractor", rule: "CLRA Central Rules, Rule 82(1)" },
+  { formCode: "XXV", title: "Annual Return of Principal Employer", rule: "CLRA Central Rules, Rule 82(2)" },
+] as const;
+
+type ClraFormCode = (typeof CLRA_REGISTER_CATALOG)[number]["formCode"];
+
+function csvSafeCell(value: unknown): string {
+  const s = value === null || value === undefined ? "" : String(value);
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function buildCsv(headers: string[], rows: Record<string, unknown>[]): string {
+  const lines = [headers.map(csvSafeCell).join(",")];
+  for (const row of rows) {
+    lines.push(headers.map((h) => csvSafeCell(row[h])).join(","));
+  }
+  return "\uFEFF" + lines.join("\r\n") + "\r\n";
+}
+
+hrClraRouter.get("/registers", (_req: AuthRequest, res: Response) => {
+  return res.json({ forms: CLRA_REGISTER_CATALOG });
+});
+
+hrClraRouter.get("/registers/:formCode", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const formCode = String(req.params.formCode || "").trim().toUpperCase() as ClraFormCode;
+    const format = String(req.query.format || "json").trim().toLowerCase();
+    const periodLabel = String(req.query.period || `${new Date().getUTCFullYear()}-${String(new Date().getUTCMonth() + 1).padStart(2, "0")}`);
+
+    const meta = CLRA_REGISTER_CATALOG.find((f) => f.formCode === formCode);
+    if (!meta) {
+      return res.status(404).json({
+        error: `Unsupported CLRA form '${formCode}'. Valid forms: ${CLRA_REGISTER_CATALOG.map((f) => f.formCode).join(", ")}.`,
+      });
+    }
+
+    const [agencies, workers, establishments] = await Promise.all([
+      db.contractorAgency.findMany({
+        where: { tenantId },
+        include: {
+          establishment: { select: { id: true, name: true, stateCode: true, clraLicenceNo: true } },
+          _count: { select: { workers: true } },
+        },
+        orderBy: { agencyName: "asc" },
+        take: resolveSafeTake(req),
+      }),
+      db.contractWorker.findMany({
+        where: { tenantId },
+        include: {
+          contractorAgency: { select: { id: true, agencyName: true, clraLicenseNumber: true, contactPerson: true } },
+          establishment: { select: { id: true, name: true, stateCode: true } },
+        },
+        orderBy: { workerCode: "asc" },
+        take: resolveSafeTake(req),
+      }),
+      db.establishment.findMany({
+        where: { tenantId },
+        select: { id: true, name: true, code: true, stateCode: true, clraLicenceNo: true, address: true },
+        orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
+      }),
+    ]);
+
+    let headers: string[] = [];
+    let rows: Record<string, unknown>[] = [];
+    const now = new Date();
+
+    if (formCode === "XII") {
+      headers = [
+        "agencyName", "contactPerson", "phone", "gstin", "clraLicenseNumber",
+        "licenseValidUntil", "maxLicensedWorkers", "activeWorkers", "epfSubCode",
+        "esicSubCode", "establishmentName", "stateCode", "status",
+      ];
+      rows = agencies.map((a: any) => ({
+        agencyName: a.agencyName,
+        contactPerson: a.contactPerson,
+        phone: a.phone,
+        gstin: a.gstin || "",
+        clraLicenseNumber: a.clraLicenseNumber,
+        licenseValidUntil: new Date(a.licenseValidUntil).toISOString().slice(0, 10),
+        maxLicensedWorkers: a.maxLicensedWorkers,
+        activeWorkers: a._count?.workers ?? 0,
+        epfSubCode: a.epfSubCode || "",
+        esicSubCode: a.esicSubCode || "",
+        establishmentName: a.establishment?.name || "",
+        stateCode: a.establishment?.stateCode || "",
+        status: a.status,
+      }));
+    } else if (formCode === "XIII") {
+      headers = [
+        "workerCode", "fullName", "skillCategory", "phone", "aadhaarMasked",
+        "agencyName", "clraLicenseNumber", "establishmentName", "workStateCode",
+        "gatePassNumber", "gatePassValidUntil", "status",
+      ];
+      rows = workers.map((w: any) => ({
+        workerCode: w.workerCode,
+        fullName: w.fullName,
+        skillCategory: w.skillCategory,
+        phone: w.phone || "",
+        aadhaarMasked: w.aadhaarMasked || "",
+        agencyName: w.contractorAgency?.agencyName || "",
+        clraLicenseNumber: w.contractorAgency?.clraLicenseNumber || "",
+        establishmentName: w.establishment?.name || "",
+        workStateCode: w.workStateCode,
+        gatePassNumber: w.gatePassNumber,
+        gatePassValidUntil: new Date(w.gatePassValidUntil).toISOString().slice(0, 10),
+        status: w.status,
+      }));
+    } else if (formCode === "XIV") {
+      headers = [
+        "workerCode", "fullName", "agencyName", "contractorContact", "clraLicenseNumber",
+        "establishmentName", "skillCategory", "dailyWageInr", "statutoryMinDailyWageInr",
+        "wageCompliant", "gatePassNumber", "gatePassValidUntil",
+      ];
+      rows = workers.map((w: any) => ({
+        workerCode: w.workerCode,
+        fullName: w.fullName,
+        agencyName: w.contractorAgency?.agencyName || "",
+        contractorContact: w.contractorAgency?.contactPerson || "",
+        clraLicenseNumber: w.contractorAgency?.clraLicenseNumber || "",
+        establishmentName: w.establishment?.name || "",
+        skillCategory: w.skillCategory,
+        dailyWageInr: Number(w.dailyWageInr || 0),
+        statutoryMinDailyWageInr: Number(w.statutoryMinDailyWageInr || 0),
+        wageCompliant: Boolean(w.wageCompliant),
+        gatePassNumber: w.gatePassNumber,
+        gatePassValidUntil: new Date(w.gatePassValidUntil).toISOString().slice(0, 10),
+      }));
+    } else if (formCode === "XVI") {
+      headers = [
+        "period", "workerCode", "fullName", "agencyName", "establishmentName",
+        "workStateCode", "daysWorkedCurrentMonth", "gatePassValid", "status",
+      ];
+      rows = workers.map((w: any) => ({
+        period: periodLabel,
+        workerCode: w.workerCode,
+        fullName: w.fullName,
+        agencyName: w.contractorAgency?.agencyName || "",
+        establishmentName: w.establishment?.name || "",
+        workStateCode: w.workStateCode,
+        daysWorkedCurrentMonth: Number(w.daysWorkedCurrentMonth || 0),
+        gatePassValid: new Date(w.gatePassValidUntil).getTime() >= now.getTime(),
+        status: w.status,
+      }));
+    } else if (formCode === "XVII") {
+      headers = [
+        "period", "workerCode", "fullName", "agencyName", "skillCategory",
+        "daysWorkedCurrentMonth", "dailyWageInr", "statutoryMinDailyWageInr",
+        "grossWagePayableInr", "wageCompliant",
+      ];
+      rows = workers.map((w: any) => {
+        const daily = Number(w.dailyWageInr || 0);
+        const days = Number(w.daysWorkedCurrentMonth || 0);
+        return {
+          period: periodLabel,
+          workerCode: w.workerCode,
+          fullName: w.fullName,
+          agencyName: w.contractorAgency?.agencyName || "",
+          skillCategory: w.skillCategory,
+          daysWorkedCurrentMonth: days,
+          dailyWageInr: daily,
+          statutoryMinDailyWageInr: Number(w.statutoryMinDailyWageInr || 0),
+          grossWagePayableInr: Math.round(daily * days * 100) / 100,
+          wageCompliant: Boolean(w.wageCompliant),
+        };
+      });
+    } else if (formCode === "XXIV") {
+      headers = [
+        "period", "agencyName", "clraLicenseNumber", "licenseValidUntil",
+        "maxLicensedWorkers", "workersEngaged", "totalManDays",
+        "totalGrossWagesInr", "wageCompliantCount", "expiredGatePasses",
+      ];
+      rows = agencies.map((a: any) => {
+        const aw = workers.filter((w: any) => w.contractorAgencyId === a.id);
+        return {
+          period: periodLabel,
+          agencyName: a.agencyName,
+          clraLicenseNumber: a.clraLicenseNumber,
+          licenseValidUntil: new Date(a.licenseValidUntil).toISOString().slice(0, 10),
+          maxLicensedWorkers: a.maxLicensedWorkers,
+          workersEngaged: aw.length,
+          totalManDays: aw.reduce((s: number, w: any) => s + Number(w.daysWorkedCurrentMonth || 0), 0),
+          totalGrossWagesInr: Math.round(aw.reduce((s: number, w: any) => s + Number(w.dailyWageInr || 0) * Number(w.daysWorkedCurrentMonth || 0), 0) * 100) / 100,
+          wageCompliantCount: aw.filter((w: any) => w.wageCompliant).length,
+          expiredGatePasses: aw.filter((w: any) => new Date(w.gatePassValidUntil).getTime() < now.getTime()).length,
+        };
+      });
+    } else {
+      // Form XXV — Annual Return of Principal Employer
+      headers = [
+        "period", "establishmentName", "establishmentCode", "stateCode", "clraLicenceNo",
+        "contractorAgenciesCount", "contractWorkersCount", "totalManDays",
+        "totalContractWagesInr", "nonCompliantWageCount",
+      ];
+      rows = establishments.map((est: any) => {
+        const ea = agencies.filter((a: any) => a.establishmentId === est.id);
+        const ew = workers.filter((w: any) => w.establishmentId === est.id);
+        return {
+          period: periodLabel,
+          establishmentName: est.name,
+          establishmentCode: est.code || "",
+          stateCode: est.stateCode,
+          clraLicenceNo: est.clraLicenceNo || "",
+          contractorAgenciesCount: ea.length,
+          contractWorkersCount: ew.length,
+          totalManDays: ew.reduce((s: number, w: any) => s + Number(w.daysWorkedCurrentMonth || 0), 0),
+          totalContractWagesInr: Math.round(ew.reduce((s: number, w: any) => s + Number(w.dailyWageInr || 0) * Number(w.daysWorkedCurrentMonth || 0), 0) * 100) / 100,
+          nonCompliantWageCount: ew.filter((w: any) => !w.wageCompliant).length,
+        };
+      });
+    }
+
+    if (format === "csv") {
+      const csv = buildCsv(headers, rows);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="CLRA_Form_${formCode}_${periodLabel.replace(/[^a-zA-Z0-9_-]/g, "")}.csv"`);
+      return res.send(csv);
+    }
+
+    return res.json({
+      form: meta,
+      period: periodLabel,
+      generatedAt: now.toISOString(),
+      headers,
+      rowCount: rows.length,
+      rows,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to generate CLRA statutory register." });
   }
 });

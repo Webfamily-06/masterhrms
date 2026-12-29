@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -231,8 +232,7 @@ export default function MeAttendanceRegularizationsPage() {
           <div className="space-y-4 py-2">
             <div>
               <label className="text-xs font-semibold">Attendance Date</label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.attendanceDate}
                 onChange={(e) => setForm({ ...form, attendanceDate: e.target.value })}
               />

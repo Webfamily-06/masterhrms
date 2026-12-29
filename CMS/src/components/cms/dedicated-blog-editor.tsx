@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -1958,9 +1959,8 @@ export function DedicatedBlogEditor({ articleId, isNew = false }: DedicatedBlogE
                   Publish Date
                 </Label>
                 <div className="relative">
-                  <Input
+                  <DatePickerInput
                     id="published-date"
-                    type="date"
                     value={form.publishedAt}
                     onChange={(e) => setForm((p) => ({ ...p, publishedAt: e.target.value }))}
                     className="text-xs h-9"

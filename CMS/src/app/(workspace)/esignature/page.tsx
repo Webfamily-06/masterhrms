@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -6,6 +7,12 @@ import { api, ApiError } from "@/lib/api";
 import { useCurrentProfile, useSession } from "@/lib/session";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import {
+  AadhaarEsignInitiateButton,
+  AadhaarEsignStatusBar,
+  useAadhaarEsignEspStatus,
+  type HrLetterWorkflowType,
+} from "@/components/esignature/aadhaar-esign-status-bar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -220,6 +227,7 @@ export default function EsignaturePage() {
   const tenantId = profile?.tenant_id || profile?.tenantId || "default";
   const hasTenant = Boolean(tenantId && tenantId !== "default");
   const qc = useQueryClient();
+  const { data: aadhaarEspStatus } = useAadhaarEsignEspStatus(hasTenant);
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -506,6 +514,9 @@ export default function EsignaturePage() {
         }
       />
 
+      {/* FIX-049: Honest Fail-Closed India Aadhaar eSign / CCA ESP Status Banner */}
+      <AadhaarEsignStatusBar enabled={hasTenant} />
+
       {/* 4 StatCard KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -730,6 +741,19 @@ export default function EsignaturePage() {
                                 Send & Issue Links
                               </Button>
                             )}
+                            {canVoid && (
+                              <AadhaarEsignInitiateButton
+                                envelopeId={env.id}
+                                workflowType={
+                                  (["offer_letter", "appointment_letter", "salary_revision", "exit_relieving_letter"].includes(
+                                    String(env.entityType || "")
+                                  )
+                                    ? env.entityType
+                                    : "offer_letter") as HrLetterWorkflowType
+                                }
+                                espConfigured={Boolean(aadhaarEspStatus?.configured)}
+                              />
+                            )}
                             <Button
                               type="button"
                               size="xs"
@@ -876,10 +900,9 @@ export default function EsignaturePage() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="env-expires">Expiration (Optional)</Label>
-                  <Input
+                  <DatePickerInput
                     id="env-expires"
                     name="expiresAt"
-                    type="date"
                     value={expiresAt}
                     onChange={(e) => setExpiresAt(e.target.value)}
                     className="text-xs"
@@ -1399,7 +1422,7 @@ export default function EsignaturePage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-600">
               <XCircle className="size-5" />

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { Suspense, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
@@ -484,10 +485,9 @@ function TopUpContent() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="topup-date">Schedule Date *</Label>
-                    <Input
+                    <DatePickerInput
                       id="topup-date"
                       name="scheduledFor"
-                      type="date"
                       required
                       value={scheduledFor}
                       onChange={(e) => setScheduledFor(e.target.value)}

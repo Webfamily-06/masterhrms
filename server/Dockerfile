@@ -22,18 +22,24 @@ RUN npm prune --omit=dev
 FROM node:22-alpine AS runner
 WORKDIR /app/server
 
-RUN apk add --no-cache dumb-init openssl curl
+RUN apk add --no-cache dumb-init openssl curl python3 py3-pip
+
+COPY --from=builder /app/server/scripts/requirements.txt ./scripts/requirements.txt
+RUN python3 -m venv /opt/traces-venv \
+  && /opt/traces-venv/bin/pip install --no-cache-dir -r ./scripts/requirements.txt
 
 ENV NODE_ENV=production \
     PORT=4000 \
     HOST=0.0.0.0 \
-    SHUTDOWN_TIMEOUT_MS=30000
+    SHUTDOWN_TIMEOUT_MS=30000 \
+    TRACES_PYTHON_BIN=/opt/traces-venv/bin/python
 
 COPY --from=builder --chown=node:node /app/server/package.json ./package.json
 COPY --from=builder --chown=node:node /app/server/node_modules ./node_modules
 COPY --from=builder --chown=node:node /app/server/dist ./dist
 COPY --from=builder --chown=node:node /app/server/prisma ./prisma
 COPY --from=builder --chown=node:node /app/server/public ./public
+COPY --from=builder --chown=node:node /app/server/scripts/traces_part_a_merge.py ./scripts/traces_part_a_merge.py
 
 USER node
 EXPOSE 4000

@@ -1168,7 +1168,7 @@ function SubscriptionPage() {
 
       {/* DOWNGRADE MODAL */}
       <Dialog open={showDowngradeModal} onOpenChange={setShowDowngradeModal}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2 text-amber-600">
               <AlertTriangle className="size-5 text-amber-600" /> Plan Downgrade Confirmation
@@ -1225,7 +1225,7 @@ function SubscriptionPage() {
 
       {/* CANCEL SUBSCRIPTION MODAL */}
       <Dialog open={showCancelModal} onOpenChange={setShowCancelModal}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold flex items-center gap-2 text-destructive">
               <XCircle className="size-5 text-destructive" /> Cancel Subscription

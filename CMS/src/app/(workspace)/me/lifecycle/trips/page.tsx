@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -302,8 +303,7 @@ export default function MeTripsPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">From Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={tripForm.fromDate}
                   onChange={(e) => setTripForm({ ...tripForm, fromDate: e.target.value })}
                   className="h-9 text-xs"
@@ -311,8 +311,7 @@ export default function MeTripsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">To Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={tripForm.toDate}
                   onChange={(e) => setTripForm({ ...tripForm, toDate: e.target.value })}
                   className="h-9 text-xs"
@@ -431,8 +430,7 @@ export default function MeTripsPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-[11px]">Expense Date</Label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={expenseForm.expenseDate}
                       onChange={(e) => setExpenseForm({ ...expenseForm, expenseDate: e.target.value })}
                       className="h-9 text-xs"

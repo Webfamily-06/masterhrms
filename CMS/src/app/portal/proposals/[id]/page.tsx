@@ -444,7 +444,7 @@ export default function ClientProposalPortalPage() {
 
       {/* Accept Proposal Dialog */}
       <Dialog open={isAcceptOpen} onOpenChange={setIsAcceptOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base flex items-center gap-2">
               <CheckCircle2 className="size-5 text-emerald-600" /> Accept Quotation Proposal

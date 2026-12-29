@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -376,8 +377,7 @@ export default function HrPerformanceReviewsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -387,8 +387,7 @@ export default function HrPerformanceReviewsPage() {
             aria-label="Start Date"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -752,8 +751,7 @@ export default function HrPerformanceReviewsPage() {
                 <Label>
                   Review Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.reviewDate}
                   onChange={(e) =>
                     setFormData((prev) => ({ ...prev, reviewDate: e.target.value }))
@@ -856,7 +854,7 @@ export default function HrPerformanceReviewsPage() {
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Performance Review</DialogTitle>
           </DialogHeader>

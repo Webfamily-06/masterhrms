@@ -49,6 +49,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Star,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -84,6 +85,9 @@ function HelpdeskPage() {
   const [isCreateTicketOpen, setIsCreateTicketOpen] = useState(false);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [commentText, setCommentText] = useState("");
+  const [csatTicket, setCsatTicket] = useState<any | null>(null);
+  const [csatRating, setCsatRating] = useState<number>(5);
+  const [csatFeedback, setCsatFeedback] = useState<string>("");
 
   const [ticketForm, setTicketForm] = useState({
     subject: "",
@@ -199,6 +203,20 @@ function HelpdeskPage() {
       setCommentText("");
     },
     onError: (e: any) => toast.error(e?.message || "Failed to post reply"),
+  });
+
+  // FIX-061: Employee CSAT rating submission
+  const submitCsatMut = useMutation({
+    mutationFn: async ({ ticketId, rating, feedback }: { ticketId: string; rating: number; feedback: string }) =>
+      api.post(`/hr/wave4/helpdesk-tickets/${ticketId}/csat`, { rating, feedback }),
+    onSuccess: () => {
+      toast.success("Thank you! Your support satisfaction rating has been recorded.");
+      qc.invalidateQueries({ queryKey: ["me-helpdesk-tickets"] });
+      setCsatTicket(null);
+      setCsatRating(5);
+      setCsatFeedback("");
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to submit satisfaction rating"),
   });
 
   return (
@@ -379,15 +397,38 @@ function HelpdeskPage() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-right">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setSelectedTicketId(t.id)}
-                              className="h-7 text-[11px] font-semibold gap-1"
-                            >
-                              <MessageSquare className="size-3 text-primary" />
-                              Thread ({t.comments?.length || 0})
-                            </Button>
+                            <div className="flex items-center justify-end gap-1.5">
+                              {(t.status === "resolved" || t.status === "closed") && (
+                                t.csatRating ? (
+                                  <Badge variant="outline" className="text-[10px] font-bold bg-amber-500/10 text-amber-700 border-amber-500/30 gap-1">
+                                    <Star className="size-3 fill-amber-500 text-amber-500" /> {t.csatRating}/5
+                                  </Badge>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      setCsatTicket(t);
+                                      setCsatRating(5);
+                                      setCsatFeedback("");
+                                    }}
+                                    className="min-h-11 px-2.5 text-[11px] font-semibold gap-1"
+                                  >
+                                    <Star className="size-3.5 text-amber-500" />
+                                    Rate Support
+                                  </Button>
+                                )
+                              )}
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setSelectedTicketId(t.id)}
+                                className="min-h-11 text-[11px] font-semibold gap-1"
+                              >
+                                <MessageSquare className="size-3 text-primary" />
+                                Thread ({t.comments?.length || 0})
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -684,6 +725,79 @@ function HelpdeskPage() {
             <DialogFooter>
               <Button size="sm" onClick={() => setSelectedTicketId(null)}>
                 Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* FIX-061: Employee CSAT Rating Modal */}
+      <Dialog open={!!csatTicket} onOpenChange={(open) => !open && setCsatTicket(null)}>
+        {csatTicket && (
+          <DialogContent variant="modal" className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base font-bold">
+                <Star className="size-5 text-amber-500 fill-amber-500" /> Rate Support Experience
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                How satisfied are you with the resolution of <strong>{csatTicket.ticketCode}</strong> ({csatTicket.subject})?
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">Satisfaction Rating (1–5) *</Label>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      aria-label={`Rate ${star} out of 5`}
+                      onClick={() => setCsatRating(star)}
+                      className={cn(
+                        "min-h-11 min-w-11 rounded-lg border flex items-center justify-center transition-colors",
+                        csatRating >= star
+                          ? "bg-amber-500/15 border-amber-500 text-amber-600"
+                          : "bg-background border-border text-muted-foreground hover:bg-muted"
+                      )}
+                    >
+                      <Star className={cn("size-5", csatRating >= star && "fill-amber-500 text-amber-500")} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor="csat-feedback" className="text-xs font-bold">
+                  Optional Feedback
+                </Label>
+                <Textarea
+                  id="csat-feedback"
+                  rows={3}
+                  value={csatFeedback}
+                  onChange={(e) => setCsatFeedback(e.target.value)}
+                  placeholder="Share what went well or how our support team can improve..."
+                  className="text-base"
+                />
+              </div>
+            </div>
+
+            <DialogFooter>
+              <Button variant="outline" className="min-h-11" onClick={() => setCsatTicket(null)}>
+                Cancel
+              </Button>
+              <Button
+                className="min-h-11 font-bold"
+                disabled={submitCsatMut.isPending}
+                onClick={() =>
+                  submitCsatMut.mutate({
+                    ticketId: csatTicket.id,
+                    rating: csatRating,
+                    feedback: csatFeedback.trim(),
+                  })
+                }
+              >
+                {submitCsatMut.isPending ? "Submitting..." : "Submit Rating"}
               </Button>
             </DialogFooter>
           </DialogContent>

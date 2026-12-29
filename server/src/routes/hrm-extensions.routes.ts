@@ -4,7 +4,7 @@ import { requireAuth, AuthRequest, requireRole, requireSuperAdmin } from "../mid
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake } from "../lib/pagination";
 import { isValidIpOrCidr } from "../lib/ip-firewall";
 import { TenantConnectionManager } from "../services/tenant-connection-manager.service";
 import { runBiometricAutoSync } from "../cron/biometric-sync";
@@ -47,6 +47,7 @@ async function resolveOvertimeCallerScope(req: AuthRequest, tenantId: string) {
   if (!selfEmp) {
     return { isHrAdmin: false, selfEmpId: null, allowedEmployeeIds: [] as string[] };
   }
+  // @bounded-exception: internal-service-helper — Internal FN resolveOvertimeCallerScope (employee) requires complete scoped set for transactional/business integrity
   const reports = await prisma.employee.findMany({
     where: { tenantId, managerId: selfEmp.id },
     select: { id: true },
@@ -1220,6 +1221,7 @@ systemMaintenanceRouter.get("/cronjobs", requireAuth, requireSuperAdmin, async (
   try {
     let jobs = await prisma.systemCronJob.findMany({
       orderBy: { createdAt: "asc" },
+      take: resolveSafeTake(req),
     });
 
     if (jobs.length === 0) {
@@ -1336,6 +1338,7 @@ systemMaintenanceRouter.get("/cronjobs", requireAuth, requireSuperAdmin, async (
 
       jobs = await prisma.systemCronJob.findMany({
         orderBy: { createdAt: "asc" },
+        take: resolveSafeTake(req),
       });
     }
 

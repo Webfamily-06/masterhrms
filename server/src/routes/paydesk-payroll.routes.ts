@@ -443,6 +443,7 @@ paydeskPayrollRouter.post(
       ? req.body.employeeIds.map((id: unknown) => String(id || "").trim()).filter(Boolean)
       : [];
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /runs/:runId/remind-unopened (payslip) requires complete scoped set for transactional/business integrity
     const unopenedSlips = await prisma.payslip.findMany({
       where: {
         tenantId,

@@ -34,6 +34,7 @@ import {
   DEFAULT_MAX_GROUP_MEMBERS,
   cleanChatPersonName,
 } from "../services/chat.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const chatRouter = Router();
 
@@ -229,6 +230,7 @@ async function fetchThreadSummariesBatch(
       take: Math.min(2000, Math.max(100, threadIds.length * 25)),
     }),
     typeof prisma.chatReadReceipt?.findMany === "function"
+      // @bounded-exception: chat-batch-hydration — Internal FN fetchThreadSummariesBatch (chatReadReceipt) requires complete scoped set for transactional/business integrity
       ? prisma.chatReadReceipt.findMany({
           where: { tenantId, threadId: { in: threadIds }, userId: currentUserId },
           select: { threadId: true, lastReadAt: true },
@@ -288,6 +290,7 @@ async function resolveParticipantsBatch(tenantId: string, userIds: string[]) {
   }
 
   const [employees, profiles] = await Promise.all([
+    // @bounded-exception: chat-batch-hydration — Internal FN resolveParticipantsBatch (employee) requires complete scoped set for transactional/business integrity
     prisma.employee.findMany({
       where: {
         tenantId,
@@ -307,6 +310,7 @@ async function resolveParticipantsBatch(tenantId: string, userIds: string[]) {
         designation: { select: { id: true, name: true } },
       },
     }),
+    // @bounded-exception: chat-batch-hydration — Internal FN resolveParticipantsBatch (profile) requires complete scoped set for transactional/business integrity
     prisma.profile.findMany({
       where: { tenantId, userId: { in: uniqueIds } },
       select: {
@@ -780,6 +784,7 @@ chatRouter.get("/contacts", async (req: AuthRequest, res: Response) => {
           manager: { select: { id: true, userId: true, firstName: true, lastName: true } },
         },
         orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+        take: resolveSafeTake(req),
       }),
       !departmentIdFilter && !branchIdFilter
         ? prisma.profile.findMany({
@@ -799,6 +804,7 @@ chatRouter.get("/contacts", async (req: AuthRequest, res: Response) => {
                 },
               },
             },
+            take: resolveSafeTake(req),
           })
         : Promise.resolve([]),
       getOnlineUsersForTenantAsync(tenantId),
@@ -824,6 +830,7 @@ chatRouter.get("/contacts", async (req: AuthRequest, res: Response) => {
         )
       );
       if (userIds.length > 0) {
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for profile in GET /contacts is bounded by parent ID set
         const filteredProfiles = await prisma.profile.findMany({
           where: { tenantId, userId: { in: userIds } },
           select: { userId: true, avatarUrl: true, fullName: true },
@@ -1405,6 +1412,8 @@ chatRouter.get("/conversations/preferences", async (req: AuthRequest, res: Respo
     const prefs = db.chatConversationPreference
       ? await db.chatConversationPreference.findMany({
           where: { tenantId, userId: currentUserId },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         })
       : [];
     return res.json({ preferences: prefs });
@@ -1692,6 +1701,8 @@ chatRouter.get("/conversations/pinned", async (req: AuthRequest, res: Response) 
     const pins = await prisma.chatConversationPin.findMany({
       where: { tenantId, userId: currentUserId },
       orderBy: { pinnedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(pins.map((p) => p.threadId));
@@ -1716,10 +1727,12 @@ chatRouter.get("/groups", async (req: AuthRequest, res: Response) => {
     const [userPins, userPrefs, groups] = await Promise.all([
       prisma.chatConversationPin.findMany({
         where: { tenantId, userId: currentUserId },
+        take: resolveSafeTake(req),
       }),
       db.chatConversationPreference
         ? db.chatConversationPreference.findMany({
             where: { tenantId, userId: currentUserId, threadId: { startsWith: "group_" } },
+            take: resolveSafeTake(req),
           })
         : Promise.resolve([]),
       prisma.chatGroup.findMany({
@@ -1731,6 +1744,7 @@ chatRouter.get("/groups", async (req: AuthRequest, res: Response) => {
         } as any,
         include: { members: true },
         orderBy: { updatedAt: "desc" },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -1973,11 +1987,13 @@ chatRouter.get("/hrms/group-templates", async (req: AuthRequest, res: Response) 
         where: { tenantId, status: "active" },
         select: { id: true, name: true, description: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       }),
       prisma.branch.findMany({
         where: { tenantId },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       }),
       prisma.project.findMany({
         where: { tenantId, status: { not: "cancelled" } },
@@ -1997,10 +2013,12 @@ chatRouter.get("/hrms/group-templates", async (req: AuthRequest, res: Response) 
           department: { select: { name: true } },
           subordinates: { select: { id: true }, take: 1 },
         },
+        take: resolveSafeTake(req),
       }),
       prisma.chatGroup.findMany({
         where: { tenantId, category: { not: "custom" }, isArchived: false } as any,
         select: { id: true, name: true, category: true, sourceEntityId: true },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -2137,6 +2155,7 @@ chatRouter.post("/hrms/groups/from-org", async (req: AuthRequest, res: Response)
       effectiveSourceId = dept.id;
       resolvedName = resolvedName || `${dept.name} Department`;
       resolvedDesc = resolvedDesc || dept.description || `Official ${dept.name} department channel`;
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /hrms/groups/from-org (employee) requires complete scoped set for transactional/business integrity
       const emps = await prisma.employee.findMany({
         where: { tenantId, departmentId: dept.id, status: "active", userId: { not: null } },
         select: { userId: true },
@@ -2149,6 +2168,7 @@ chatRouter.post("/hrms/groups/from-org", async (req: AuthRequest, res: Response)
       effectiveSourceId = branch.id;
       resolvedName = resolvedName || `${branch.name} Branch`;
       resolvedDesc = resolvedDesc || `Branch collaboration group for ${branch.name}`;
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /hrms/groups/from-org (employee) requires complete scoped set for transactional/business integrity
       const emps = await prisma.employee.findMany({
         where: { tenantId, branchId: branch.id, status: "active", userId: { not: null } },
         select: { userId: true },
@@ -2162,6 +2182,7 @@ chatRouter.post("/hrms/groups/from-org", async (req: AuthRequest, res: Response)
       resolvedName = resolvedName || `Project: ${project.name}`;
       resolvedDesc = resolvedDesc || project.description || `Project team workspace for ${project.name}`;
       const [tasks, timesheets] = await Promise.all([
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /hrms/groups/from-org (projectTask) requires complete scoped set for transactional/business integrity
         prisma.projectTask.findMany({
           where: { tenantId, projectId: project.id, assignedTo: { not: null } },
           select: { assignedTo: true },
@@ -2176,6 +2197,7 @@ chatRouter.post("/hrms/groups/from-org", async (req: AuthRequest, res: Response)
       tasks.forEach((t) => t.assignedTo && candidateTokens.add(t.assignedTo));
       timesheets.forEach((ts) => ts.employeeId && candidateTokens.add(ts.employeeId));
       if (candidateTokens.size > 0) {
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /hrms/groups/from-org (employee) requires complete scoped set for transactional/business integrity
         const emps = await prisma.employee.findMany({
           where: {
             tenantId,
@@ -2192,6 +2214,7 @@ chatRouter.post("/hrms/groups/from-org", async (req: AuthRequest, res: Response)
         emps.forEach((e) => e.userId && memberUserIdSet.add(e.userId));
       }
     } else {
+      // @bounded-exception: mutation-batch-or-cascade — Internal POST /hrms/groups/from-org (employee) requires complete scoped set for transactional/business integrity
       const emps = await prisma.employee.findMany({
         where: { tenantId, status: "active", userId: { not: null } },
         select: {
@@ -2453,6 +2476,8 @@ chatRouter.get("/groups/:id/members", async (req: AuthRequest, res: Response) =>
     const allMembersFull = await prisma.chatGroupMember.findMany({
       where: { tenantId, groupId: id },
       orderBy: { joinedAt: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const [onlineList, { empByKey, profByUserId }] = await Promise.all([
@@ -2829,6 +2854,7 @@ chatRouter.post("/groups/:id/members", async (req: AuthRequest, res: Response) =
 
       const [{ senderName: actorName }, addedProfiles] = await Promise.all([
         ChatService.resolveSenderIdentity({ tenantId, userId: currentUserId }),
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /groups/:id/members (profile) requires complete scoped set for transactional/business integrity
         prisma.profile.findMany({
           where: { userId: { in: newMembers }, tenantId },
           select: { fullName: true },
@@ -3857,9 +3883,11 @@ async function handleGetThreadMessages(req: AuthRequest, res: Response) {
       if (readRes?.seenBy) seenBy = readRes.seenBy;
     } else if (authCheck.threadType === "group" && authCheck.participantUserIds) {
       const [receipts, profiles] = await Promise.all([
+        // @bounded-exception: chat-batch-hydration — Internal FN handleGetThreadMessages (chatReadReceipt) requires complete scoped set for transactional/business integrity
         prisma.chatReadReceipt.findMany({
           where: { tenantId, threadId, userId: { in: authCheck.participantUserIds } },
         }),
+        // @bounded-exception: chat-batch-hydration — Internal FN handleGetThreadMessages (profile) requires complete scoped set for transactional/business integrity
         prisma.profile.findMany({
           where: { tenantId, userId: { in: authCheck.participantUserIds } },
           select: { userId: true, fullName: true, avatarUrl: true },
@@ -3914,6 +3942,8 @@ chatRouter.get("/messages/:threadId/pinned", async (req: AuthRequest, res: Respo
         isDeletedForEveryone: false,
       },
       orderBy: { pinnedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const visiblePinned = rawPinned.filter(
@@ -4057,6 +4087,8 @@ chatRouter.get("/search", async (req: AuthRequest, res: Response) => {
         prisma.chatGroupMember.findMany({
           where: { tenantId, userId: currentUserId },
           select: { groupId: true },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
         prisma.employee.findFirst({
           where: { tenantId, userId: currentUserId },
@@ -5304,6 +5336,7 @@ chatRouter.post("/calls", async (req: AuthRequest, res: Response) => {
           io?.to(`user:${peerId}`).emit("call.ended", { callId: callSessionId, endedBy: currentUserId, durationSeconds: Number(durationSeconds) || 0 });
         }
         const db = rawPrisma || prisma;
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /calls (call) requires complete scoped set for transactional/business integrity
         const dbCalls = await db.call
           .findMany({
             where: { tenantId, OR: [{ id: callSessionId }, { roomKey: callSessionId }] },
@@ -5453,6 +5486,7 @@ chatRouter.post("/calls/bulk-delete", async (req: AuthRequest, res: Response) =>
       return res.status(400).json({ error: "Array of IDs required." });
     }
 
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /calls/bulk-delete (callHistoryRecord) requires complete scoped set for transactional/business integrity
     const records = await prisma.callHistoryRecord.findMany({
       where: { id: { in: ids }, tenantId },
       select: { id: true, hiddenByUserIds: true },
@@ -5526,6 +5560,7 @@ async function resolveOrRecoverGroupMeeting(callId: string, tenantId: string) {
     .catch(() => null);
 
   const participantUserIds = dbCall.participants.map((p) => p.userId);
+  // @bounded-exception: chat-batch-hydration — Internal FN resolveOrRecoverGroupMeeting (profile) requires complete scoped set for transactional/business integrity
   const profiles: Array<{ userId: string; fullName: string | null; avatarUrl: string | null }> = await db.profile
     .findMany({
       where: { tenantId, userId: { in: participantUserIds } },

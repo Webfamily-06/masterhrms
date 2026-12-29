@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 import { createFileRoute } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -385,47 +387,25 @@ export default function HrManagerChangesPage() {
           <div className="space-y-4 py-4">
             <div className="space-y-2">
               <Label>Target Employee</Label>
-              <Select
+              <EmployeeCombobox
                 value={formData.employeeId}
-                onValueChange={(val) => setFormData({ ...formData, employeeId: val })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select employee" />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.employeeCode || emp.email})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setFormData({ ...formData, employeeId: val })}
+                placeholder="Select employee"
+              />
             </div>
             <div className="space-y-2">
               <Label>Proposed New Manager</Label>
-              <Select
+              <EmployeeCombobox
                 value={formData.newManagerId}
-                onValueChange={(val) => setFormData({ ...formData, newManagerId: val })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Choose new manager (or Top Executive)" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None (Promote to Top Executive / CEO)</SelectItem>
-                  {employees
-                    .filter((emp: any) => emp.id !== formData.employeeId)
-                    .map((emp: any) => (
-                      <SelectItem key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName} ({emp.employeeCode || emp.email})
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setFormData({ ...formData, newManagerId: val || "none" })}
+                allOptionLabel="None (Promote to Top Executive / CEO)"
+                allOptionValue="none"
+                placeholder="Choose new manager (or Top Executive)"
+              />
             </div>
             <div className="space-y-2">
               <Label>Effective Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.effectiveDate}
                 onChange={(e) => setFormData({ ...formData, effectiveDate: e.target.value })}
               />
@@ -462,7 +442,7 @@ export default function HrManagerChangesPage() {
 
       {/* REVIEW ACTION DIALOG */}
       <Dialog open={isActionOpen} onOpenChange={setIsActionOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>
               {actionType === "APPROVE"

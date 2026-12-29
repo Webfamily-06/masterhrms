@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1280,9 +1281,8 @@ export default function SuperDeveloperPortalPage() {
                 <Label htmlFor="api-key-expires" className="text-xs font-semibold">
                   Expires On (Optional)
                 </Label>
-                <Input
+                <DatePickerInput
                   id="api-key-expires"
-                  type="date"
                   value={newKeyExpiresAt}
                   onChange={(e) => setNewKeyExpiresAt(e.target.value)}
                   className="h-9 text-xs"

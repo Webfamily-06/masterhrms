@@ -73,7 +73,7 @@ export default function PayrollCommandHubPage() {
   const { data: cyclesData, isLoading: isLoadingList, refetch: refetchCycles } = useQuery({
     queryKey: ["payroll-cycles-list"],
     queryFn: async () => {
-      const res = await api.get<{ success: boolean; cycles: any[] }>("/api/payroll/cycles");
+      const res = await api.get<{ success: boolean; cycles: any[] }>("/api/v1/hr/payroll/cycles");
       return res.cycles || [];
     },
   });
@@ -88,7 +88,7 @@ export default function PayrollCommandHubPage() {
     queryFn: async () => {
       if (!activeCycle?.id) return null;
       const res = await api.get<{ success: boolean; cycle: PayrollCycleData }>(
-        `/api/payroll/cycles/${activeCycle.id}`
+        `/api/v1/hr/payroll/cycles/${activeCycle.id}`
       );
       return res.cycle || null;
     },
@@ -101,7 +101,7 @@ export default function PayrollCommandHubPage() {
     queryFn: async () => {
       if (!activeCycle?.id) return null;
       const res = await api.get<{ success: boolean; report: any }>(
-        `/api/payroll/cycles/${activeCycle.id}/variance`
+        `/api/v1/hr/payroll/cycles/${activeCycle.id}/variance`
       );
       return res.report || null;
     },
@@ -117,7 +117,7 @@ export default function PayrollCommandHubPage() {
   const initMutation = useMutation({
     mutationFn: async () => {
       clearAlerts();
-      return await api.post("/api/payroll/cycles", {
+      return await api.post("/api/v1/hr/payroll/cycles", {
         periodMonth: selectedMonth,
         periodYear: selectedYear,
       });
@@ -136,7 +136,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id) return;
       clearAlerts();
-      return await api.post(`/api/payroll/cycles/${activeCycle.id}/lock-attendance`, {
+      return await api.post(`/api/v1/hr/payroll/cycles/${activeCycle.id}/lock-attendance`, {
         notes: "Authorized attendance and LOP reconciliation lock.",
       });
     },
@@ -155,7 +155,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id) return;
       clearAlerts();
-      return await api.post(`/api/payroll/cycles/${activeCycle.id}/calculate`, {});
+      return await api.post(`/api/v1/hr/payroll/cycles/${activeCycle.id}/calculate`, {});
     },
     onSuccess: (res: any) => {
       setActionSuccess(res?.message || "Batch payroll calculation executed.");
@@ -173,7 +173,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id) return;
       clearAlerts();
-      return await api.patch(`/api/payroll/cycles/${activeCycle.id}/submit-review`, {
+      return await api.patch(`/api/v1/hr/payroll/cycles/${activeCycle.id}/submit-review`, {
         comments: "HR Manager sign-off: Attendance, structures, and variance gate reconciled.",
       });
     },
@@ -192,7 +192,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id) return;
       clearAlerts();
-      return await api.patch(`/api/payroll/cycles/${activeCycle.id}/approve`, {
+      return await api.patch(`/api/v1/hr/payroll/cycles/${activeCycle.id}/approve`, {
         notes: "Finance Director sign-off: Statutory and net cash disbursements authorized.",
       });
     },
@@ -211,7 +211,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id || !rejectReason.trim()) return;
       clearAlerts();
-      return await api.patch(`/api/payroll/cycles/${activeCycle.id}/reject`, {
+      return await api.patch(`/api/v1/hr/payroll/cycles/${activeCycle.id}/reject`, {
         reason: rejectReason.trim(),
       });
     },
@@ -232,7 +232,7 @@ export default function PayrollCommandHubPage() {
     mutationFn: async () => {
       if (!activeCycle?.id) return;
       clearAlerts();
-      return await api.post(`/api/payroll/cycles/${activeCycle.id}/finalize`, {});
+      return await api.post(`/api/v1/hr/payroll/cycles/${activeCycle.id}/finalize`, {});
     },
     onSuccess: () => {
       setActionSuccess("Payroll finalized, posted to General Ledger, and statutory outputs compiled!");
@@ -734,7 +734,7 @@ export default function PayrollCommandHubPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               <a
-                href={`${API_BASE}/api/payroll/cycles/${activeCycle.id}/bank-export`}
+                href={`${API_BASE}/api/v1/hr/payroll/cycles/${activeCycle.id}/bank-export`}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium hover:bg-accent"
@@ -743,7 +743,7 @@ export default function PayrollCommandHubPage() {
                 Download Bank Advice (CSV)
               </a>
               <a
-                href={`${API_BASE}/api/payroll/cycles/${activeCycle.id}/bank-export?masked=true`}
+                href={`${API_BASE}/api/v1/hr/payroll/cycles/${activeCycle.id}/bank-export?masked=true`}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full inline-flex items-center justify-center text-xs text-muted-foreground hover:underline"

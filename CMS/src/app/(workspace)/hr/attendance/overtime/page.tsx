@@ -1,4 +1,6 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -359,28 +361,16 @@ export default function HrAttendanceOvertimePage() {
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
               <Label>Employee *</Label>
-              <Select
+              <EmployeeCombobox
                 value={logForm.employeeId}
-                onValueChange={(val) => setLogForm((prev) => ({ ...prev, employeeId: val }))}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select employee..." />
-                </SelectTrigger>
-                <SelectContent className="max-h-60">
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName}
-                      {emp.employeeCode ? ` (${emp.employeeCode})` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setLogForm((prev) => ({ ...prev, employeeId: val }))}
+                placeholder="Select employee..."
+              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Overtime Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={logForm.overtimeDate}
                   onChange={(e) => setLogForm((prev) => ({ ...prev, overtimeDate: e.target.value }))}
                 />
@@ -450,7 +440,7 @@ export default function HrAttendanceOvertimePage() {
 
       {/* M-P2-13: Reject Remarks Dialog */}
       <Dialog open={!!rejectTarget} onOpenChange={(open) => !open && setRejectTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-600">
               <XCircle className="w-4 h-4" />

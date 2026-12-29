@@ -6,6 +6,7 @@ import { AttendanceService } from "../services/attendance.service";
 import { AuditService } from "../services/audit.service";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
 import { requireNonAlumniActiveEmployee } from "./alumni-lms.routes";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meAttendanceRouter = Router();
 
@@ -30,11 +31,27 @@ async function resolveMeTenantTimeZone(tenantId: string): Promise<string> {
   return "Asia/Kolkata";
 }
 
-function parseMeWallClockTime(dateYmd: string, timeVal?: string | null, timeZone: string = "Asia/Kolkata"): Date | null {
+export function parseMeWallClockTime(
+  dateYmd: string,
+  timeVal?: string | null,
+  timeZone: string = "Asia/Kolkata"
+): Date | null {
   if (!timeVal) return null;
   const trimmed = String(timeVal).trim();
   if (!trimmed) return null;
+
+  // FIX-084: Only trust `new Date(trimmed)` directly when an explicit ISO-8601 timezone offset
+  // (`Z` or `±HH:MM`) is present. Legacy naive `YYYY-MM-DDTHH:mm:ss` strings without an offset
+  // fall through to tenant-timezone wall-clock resolution instead of assuming UTC server time.
   if (trimmed.includes("T")) {
+    if (/(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed)) {
+      const dt = new Date(trimmed);
+      return Number.isNaN(dt.getTime()) ? null : dt;
+    }
+    const naiveMatch = /^(\d{4}-\d{2}-\d{2})T(\d{1,2}:\d{2})(?::(\d{2}))?/.exec(trimmed);
+    if (naiveMatch) {
+      return parseMeWallClockTime(naiveMatch[1], naiveMatch[2], timeZone);
+    }
     const dt = new Date(trimmed);
     return Number.isNaN(dt.getTime()) ? null : dt;
   }
@@ -256,6 +273,8 @@ meAttendanceRouter.get("/regularizations", async (req: AuthRequest, res: Respons
     const items = await rawPrisma.attendanceRegularization.findMany({
       where: { tenantId, employeeId: employee.id },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(items);
   } catch (err: any) {
@@ -316,6 +335,7 @@ meAttendanceRouter.get("/shifts", async (req: AuthRequest, res: Response) => {
         },
         include: { shift: true },
         orderBy: { rosterDate: "asc" },
+        take: resolveSafeTake(req),
       }),
       rawPrisma.shiftSwapRequest.findMany({
         where: {
@@ -324,6 +344,7 @@ meAttendanceRouter.get("/shifts", async (req: AuthRequest, res: Response) => {
         },
         include: { requesterEmployee: true, targetEmployee: true },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -367,10 +388,12 @@ meAttendanceRouter.get("/requests", async (req: AuthRequest, res: Response) => {
       rawPrisma.overtimeRequest.findMany({
         where: { tenantId, employeeId: employee.id },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       }),
       rawPrisma.wfhRequest.findMany({
         where: { tenantId, employeeId: employee.id },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -429,6 +452,8 @@ meAttendanceRouter.get("/timesheets", async (req: AuthRequest, res: Response) =>
       where: { tenantId, employeeId: employee.id },
       include: { project: true },
       orderBy: { date: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(timesheets);
   } catch (err: any) {

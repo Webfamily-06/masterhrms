@@ -580,7 +580,8 @@ export class BankPayoutService {
       where: { id: batchId },
       data: {
         status: 'approved',
-        generatedBy: approvedBy,
+        // Preserve original batch creator (`generatedBy`) for Maker-Checker SoD; record approver in `reconciledBy`
+        reconciledBy: approvedBy,
       },
     });
   }

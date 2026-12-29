@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
+import { resolveSafeTake } from "../lib/pagination";
 
 export const notesRouter = Router();
 
@@ -33,6 +34,7 @@ notesRouter.get("/", async (req: AuthRequest, res: Response) => {
         .findMany({
           where: { tenantId, userId, accessLevel: { not: "no_access" } },
           select: { projectId: true },
+          take: resolveSafeTake(req),
         })
         .catch(() => []);
       const projectIds = memberships.map((m) => m.projectId).filter(Boolean);
@@ -82,6 +84,7 @@ notesRouter.get("/", async (req: AuthRequest, res: Response) => {
         { isPinned: "desc" },
         { updatedAt: "desc" },
       ],
+      take: resolveSafeTake(req),
     });
 
     res.json({ success: true, data: notes });

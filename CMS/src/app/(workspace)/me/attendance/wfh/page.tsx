@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -383,8 +384,7 @@ export default function EmployeeWorkFromHomePage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">From Date <span className="text-rose-500">*</span></Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.fromDate}
                   onChange={(e) => setForm((p) => ({ ...p, fromDate: e.target.value }))}
                   className="h-9 text-xs"
@@ -393,8 +393,7 @@ export default function EmployeeWorkFromHomePage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">To Date <span className="text-rose-500">*</span></Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={form.toDate}
                   onChange={(e) => setForm((p) => ({ ...p, toDate: e.target.value }))}
                   className="h-9 text-xs"

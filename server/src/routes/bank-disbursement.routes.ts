@@ -1,15 +1,97 @@
-import { Router, Response } from 'express';
+import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { prisma } from '../prisma';
+import { prisma, rawPrisma } from '../prisma';
 import { requireAuth, AuthRequest } from '../middleware/auth';
 import { resolveTenantContext } from '../middleware/tenant-context.middleware';
 import { requirePayrollFinanceGuard } from '../middleware/domain-rbac.middleware';
 import { BankPayoutService } from '../services/bank-payout.service';
 import { getSupportedBanks } from '../services/bank-adapters';
 import { DigitalSignatureService } from '../services/digital-signature.service';
+import {
+  dispatchRazorpayXPayout,
+  getDirectBankPayoutStatus,
+  verifyAndParseRazorpayXWebhook,
+} from '../services/banking/direct-bank-payout.service';
+import { createBoundedSecurityCache } from '../lib/security-cache';
+import { AuditService } from '../services/audit.service';
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const bankDisbursementRouter = Router();
+
+const directPayoutIdempotencyCache = createBoundedSecurityCache<any>({
+  namespace: 'payroll:direct_payout_idempotency',
+  maxKeys: 5_000,
+  defaultTtlMs: 24 * 60 * 60 * 1000,
+  serialize: (v) => JSON.stringify(v),
+  deserialize: (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  },
+});
+
+/**
+ * FIX-072: Unauthenticated HMAC-SHA256 verified RazorpayX payout UTR webhook receiver.
+ * Mounted BEFORE requireAuth and strictly fail-closed when RAZORPAYX_WEBHOOK_SECRET is unset
+ * or signature fails constant-time verification.
+ */
+bankDisbursementRouter.post('/webhooks/razorpayx', async (req: Request, res: Response) => {
+  try {
+    const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+    const rawBody =
+      typeof (req as any).rawBody === 'string'
+        ? (req as any).rawBody
+        : Buffer.isBuffer((req as any).rawBody)
+          ? (req as any).rawBody.toString('utf8')
+          : JSON.stringify(req.body || {});
+
+    const verified = verifyAndParseRazorpayXWebhook(rawBody, signature);
+    if (!verified.valid) {
+      return res.status(verified.statusCode).json({
+        ok: false,
+        error: verified.error,
+        code: verified.code,
+      });
+    }
+
+    let updatedItems = 0;
+    if (verified.payoutId) {
+      const mappedStatus =
+        verified.payoutStatus === 'processed'
+          ? 'success'
+          : verified.payoutStatus === 'reversed' || verified.payoutStatus === 'rejected' || verified.payoutStatus === 'cancelled'
+            ? 'failed'
+            : 'processing';
+      const result = await rawPrisma.bankDisbursementItem.updateMany({
+        where: { transactionReference: verified.payoutId },
+        data: {
+          status: mappedStatus,
+          ...(verified.utr ? { utrNumber: verified.utr } : {}),
+          ...(mappedStatus === 'success' ? { settledAt: new Date() } : {}),
+        },
+      });
+      updatedItems = result.count;
+    }
+
+    return res.json({
+      ok: true,
+      event: verified.event,
+      payoutId: verified.payoutId,
+      utr: verified.utr,
+      status: verified.payoutStatus,
+      reconciledItems: updatedItems,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Webhook processing failed.',
+      code: 'WEBHOOK_PROCESSING_ERROR',
+    });
+  }
+});
 
 // Enforce authentication, tenant isolation & Payroll/Finance/Admin RBAC across bank disbursement operations
 bankDisbursementRouter.use(
@@ -29,6 +111,184 @@ bankDisbursementRouter.get('/banks', (req: AuthRequest, res: Response) => {
   return res.json({
     banks: getSupportedBanks(),
   });
+});
+
+/**
+ * 1B. GET /api/payroll/disbursement/direct-payout/status (FIX-072)
+ * Reports honest fail-closed gateway readiness without exposing credentials.
+ */
+bankDisbursementRouter.get('/direct-payout/status', (_req: AuthRequest, res: Response) => {
+  return res.json(getDirectBankPayoutStatus());
+});
+
+/**
+ * 1C. POST /api/payroll/disbursement/batches/:id/direct-payout (FIX-072)
+ * Fail-closed Direct Bank API Payout dispatcher enforcing:
+ *   - Mandatory Idempotency-Key (prevent double salary transfer)
+ *   - Maker-Checker Segregation of Duties (approvedBy !== createdBy)
+ *   - Fail-closed 503 when RazorpayX credentials are unset (never simulates transfer)
+ */
+bankDisbursementRouter.post('/batches/:id/direct-payout', async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = (req as any).tenantId || req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: 'Tenant context required' });
+
+    const idempotencyKey = String(
+      req.headers['idempotency-key'] ||
+        req.headers['x-idempotency-key'] ||
+        req.headers['x-payout-idempotency'] ||
+        req.body?.idempotencyKey ||
+        ''
+    ).trim();
+    if (!idempotencyKey || idempotencyKey.length < 8) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Idempotency-Key header (minimum 8 characters) is mandatory for direct bank payouts.',
+        code: 'IDEMPOTENCY_KEY_REQUIRED',
+      });
+    }
+
+    const batch = await prisma.bankDisbursementBatch.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: { items: true },
+    });
+    if (!batch) {
+      return res.status(404).json({ ok: false, error: 'Payout batch not found.' });
+    }
+    if (!['approved', 'generated'].includes(String(batch.status || '').toLowerCase())) {
+      return res.status(409).json({
+        ok: false,
+        error: `Batch must be in 'approved' or 'generated' status before direct payout (current: '${batch.status}').`,
+        code: 'BATCH_NOT_APPROVED',
+      });
+    }
+
+    const maker = String(batch.generatedBy || '').trim();
+    const checker = String(req.body?.approvedBy || batch.reconciledBy || req.user?.email || '').trim();
+    if (!maker || !checker || maker.toLowerCase() === checker.toLowerCase()) {
+      return res.status(403).json({
+        ok: false,
+        provider: 'razorpayx',
+        status: 'rejected_sod',
+        code: 'SOD_VIOLATION',
+        error:
+          'Segregation of Duties violation: direct bank payout requires an independent approver (approvedBy !== createdBy).',
+      });
+    }
+
+    const replayKey = `${tenantId}:${batch.id}:${idempotencyKey}`;
+    const cachedReplay = await directPayoutIdempotencyCache.getAsync(replayKey);
+    if (cachedReplay) {
+      res.setHeader('X-Idempotency-Replayed', 'true');
+      return res.json(cachedReplay);
+    }
+
+    const gatewayStatus = getDirectBankPayoutStatus();
+    if (!gatewayStatus.configured) {
+      return res.status(503).json({
+        ok: false,
+        provider: 'unconfigured_fail_closed',
+        status: 'unconfigured',
+        code: 'DIRECT_PAYOUT_UNCONFIGURED',
+        error: gatewayStatus.message,
+        missingConfig: gatewayStatus.missingConfig,
+      });
+    }
+
+    const mode = (['NEFT', 'IMPS', 'RTGS'].includes(String(req.body?.mode || '').toUpperCase())
+      ? String(req.body.mode).toUpperCase()
+      : 'NEFT') as 'NEFT' | 'IMPS' | 'RTGS';
+
+    const itemResults: Array<{
+      itemId: string;
+      employeeId: string;
+      ok: boolean;
+      status: string;
+      payoutId?: string;
+      utr?: string | null;
+      error?: string;
+    }> = [];
+
+    for (const item of batch.items) {
+      if (item.status === 'success' || item.status === 'queued') continue;
+      const result = await dispatchRazorpayXPayout({
+        idempotencyKey: `${idempotencyKey}:${item.id}`,
+        payrollRunId: batch.payrollRunId,
+        employeeId: item.employeeId,
+        beneficiaryName: item.beneficiaryName,
+        accountNumber: item.accountNumber,
+        ifsc: item.ifscCode,
+        amountInr: Number(item.amount || 0),
+        mode,
+        narration: `Salary ${batch.batchReference}`,
+        createdBy: maker,
+        approvedBy: checker,
+      });
+
+      if (result.ok && result.payoutId) {
+        await prisma.bankDisbursementItem.update({
+          where: { id: item.id },
+          data: {
+            status: 'processing',
+            transactionReference: result.payoutId,
+            utrNumber: result.utr || null,
+            initiatedAt: new Date(),
+            rail: mode,
+          },
+        });
+      }
+
+      itemResults.push({
+        itemId: item.id,
+        employeeId: item.employeeId,
+        ok: result.ok,
+        status: result.status,
+        payoutId: result.payoutId,
+        utr: result.utr,
+        error: result.error,
+      });
+    }
+
+    const queuedCount = itemResults.filter((r) => r.ok).length;
+    const failedCount = itemResults.length - queuedCount;
+    const responsePayload = {
+      ok: failedCount === 0,
+      provider: 'razorpayx',
+      batchId: batch.id,
+      batchReference: batch.batchReference,
+      idempotencyKey,
+      queuedCount,
+      failedCount,
+      results: itemResults,
+    };
+
+    if (queuedCount > 0) {
+      await directPayoutIdempotencyCache.setAsync(replayKey, responsePayload);
+    }
+
+    await AuditService.log({
+      tenantId,
+      actorId: req.user?.userId || checker,
+      action: 'DIRECT_BANK_PAYOUT_DISPATCHED',
+      entityType: 'BankDisbursementBatch',
+      entityId: batch.id,
+      details: {
+        batchReference: batch.batchReference,
+        maker,
+        checker,
+        queuedCount,
+        failedCount,
+      },
+    }).catch(() => {});
+
+    return res.status(failedCount === 0 ? 200 : 207).json(responsePayload);
+  } catch (err: any) {
+    return res.status(500).json({
+      ok: false,
+      error: err?.message || 'Direct bank payout dispatch failed.',
+      code: 'DIRECT_PAYOUT_ERROR',
+    });
+  }
 });
 
 /**
@@ -64,6 +324,8 @@ bankDisbursementRouter.get('/batches', async (req: AuthRequest, res: Response) =
           select: { items: true },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ batches });

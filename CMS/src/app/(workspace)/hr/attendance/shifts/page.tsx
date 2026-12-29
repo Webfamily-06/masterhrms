@@ -50,6 +50,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
 
 interface ShiftItem {
   id: string;
@@ -68,6 +69,7 @@ interface ShiftItem {
 }
 
 export default function HrAttendanceShiftsPage() {
+  const { t } = useIndianLocale();
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
   const queryClient = useQueryClient();
@@ -254,9 +256,9 @@ export default function HrAttendanceShiftsPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* HumaniZen Module 09 Page Header */}
       <HzPageHeader
-        title="Shift Schedule & Templates"
-        description="Define shift timings, break windows, grace periods, night schedules, and manage swap requests."
-        badge={<HzStatusPill label={`${activeShifts} Active Shifts`} tone="brand" />}
+        title={t("shifts.title", "Shift & Roster Management")}
+        description={t("shifts.subtitle", "Configure shift templates, working hours, night shifts, and team rosters.")}
+        badge={<HzStatusPill label={`${activeShifts} ${t("status.active", "Active")}`} tone="brand" />}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             {!isEmployeePortal && (
@@ -274,7 +276,7 @@ export default function HrAttendanceShiftsPage() {
                 className="h-9 px-4 gap-1.5 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
               >
                 <Plus className="h-4 w-4" />
-                Add Shift
+                {t("shifts.createShift", "Create Shift")}
               </Button>
             )}
           </div>
@@ -854,7 +856,7 @@ export default function HrAttendanceShiftsPage() {
 
       {/* Delete Shift Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Shift</DialogTitle>
             <DialogDescription>

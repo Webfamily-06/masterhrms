@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { FileInvariantsService } from "./file-invariants.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface CertificatesFolderHierarchy {
   rootFolder: any;

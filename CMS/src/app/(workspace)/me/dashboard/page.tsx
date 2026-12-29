@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect, Suspense, useMemo, memo } from "react";
 import dynamic from "next/dynamic";
@@ -986,11 +987,11 @@ export default function EmployeeDashboardPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">From Date</Label>
-                <Input type="date" value={leaveFrom} onChange={(e) => setLeaveFrom(e.target.value)} required className="h-9 text-xs" />
+                <DatePickerInput value={leaveFrom} onChange={(e) => setLeaveFrom(e.target.value)} required className="h-9 text-xs" />
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">To Date</Label>
-                <Input type="date" value={leaveTo} onChange={(e) => setLeaveTo(e.target.value)} required className="h-9 text-xs" />
+                <DatePickerInput value={leaveTo} onChange={(e) => setLeaveTo(e.target.value)} required className="h-9 text-xs" />
               </div>
             </div>
             <div className="space-y-1.5">

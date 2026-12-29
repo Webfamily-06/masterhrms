@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { PayrollOrchestratorService } from "../services/payroll-orchestrator.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const payrollCyclesRouter = Router();
 
@@ -79,6 +80,8 @@ payrollCyclesRouter.get(
             select: { payslips: true, snapshots: true },
           },
         },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       return res.json({

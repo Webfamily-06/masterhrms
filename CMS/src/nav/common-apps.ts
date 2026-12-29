@@ -235,7 +235,9 @@ export const COMMON_APPS_REGISTRY: CommonAppDefinition[] = [
         id: "app-todo-team",
         label: "Team Tasks",
         routeByPortal: {
-          default: "/hr/todo",
+          tenant: "/tenant/todo?scope=team",
+          hr: "/hr/todo?scope=team",
+          default: "/hr/todo?scope=team",
         },
         icon: "ph-users-three",
         portals: ["tenant", "hr"],

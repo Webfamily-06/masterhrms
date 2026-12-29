@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2991,10 +2992,9 @@ export default function HospitalityVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="coupon-expiry">Expires On *</Label>
-                <Input
+                <DatePickerInput
                   id="coupon-expiry"
                   name="expiresAt"
-                  type="date"
                   required
                   value={couponExpiresAt}
                   onChange={(e) => setCouponExpiresAt(e.target.value)}
@@ -3115,10 +3115,9 @@ export default function HospitalityVerticalPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="book-checkin">Check-In Date *</Label>
-                <Input
+                <DatePickerInput
                   id="book-checkin"
                   name="checkInDate"
-                  type="date"
                   required
                   value={bookCheckInDate}
                   onChange={(e) => setBookCheckInDate(e.target.value)}
@@ -3126,10 +3125,9 @@ export default function HospitalityVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="book-checkout">Check-Out Date *</Label>
-                <Input
+                <DatePickerInput
                   id="book-checkout"
                   name="checkOutDate"
-                  type="date"
                   required
                   value={bookCheckOutDate}
                   onChange={(e) => setBookCheckOutDate(e.target.value)}
@@ -3417,10 +3415,9 @@ export default function HospitalityVerticalPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="lease-start">Start Date *</Label>
-                <Input
+                <DatePickerInput
                   id="lease-start"
                   name="startDate"
-                  type="date"
                   required
                   value={leaseStartDate}
                   onChange={(e) => setLeaseStartDate(e.target.value)}
@@ -3428,10 +3425,9 @@ export default function HospitalityVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="lease-end">End Date *</Label>
-                <Input
+                <DatePickerInput
                   id="lease-end"
                   name="endDate"
-                  type="date"
                   required
                   value={leaseEndDate}
                   onChange={(e) => setLeaseEndDate(e.target.value)}
@@ -3869,10 +3865,9 @@ export default function HospitalityVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="gc-expires">Expires On *</Label>
-                <Input
+                <DatePickerInput
                   id="gc-expires"
                   name="expiresAt"
-                  type="date"
                   required
                   value={gcExpiresAt}
                   onChange={(e) => setGcExpiresAt(e.target.value)}
@@ -4198,10 +4193,9 @@ export default function HospitalityVerticalPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="reserve-date">Date *</Label>
-                <Input
+                <DatePickerInput
                   id="reserve-date"
                   name="dateYmd"
-                  type="date"
                   required
                   value={reserveDateYmd}
                   onChange={(e) => setReserveDateYmd(e.target.value)}

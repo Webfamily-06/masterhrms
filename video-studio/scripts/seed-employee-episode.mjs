@@ -33,8 +33,29 @@ function requirePkg(name) {
 
 const dotenv = requirePkg("dotenv");
 dotenv.config({ path: path.join(repoRoot, "server", ".env") });
+const { evaluateCliDatabaseOperation, logDecision } = require(path.join(
+  repoRoot,
+  "scripts",
+  "db-safety-guard.cjs"
+));
 const { PrismaClient } = requirePkg("@prisma/client");
 const bcrypt = requirePkg("bcryptjs");
+
+// Batch S-0 safety gate: prevent accidental demo tenant seeding/deletion in production
+const guardDecision = evaluateCliDatabaseOperation({
+  operation: "seed_demo_tenant",
+  scriptName: "video-studio/scripts/seed-employee-episode.mjs",
+  cliArgs: process.argv.slice(2),
+  repoRoot,
+});
+logDecision(guardDecision);
+if (!guardDecision.allowed) {
+  console.error(`\n[DB-SAFETY:${guardDecision.code}] ${guardDecision.reason}`);
+  if (guardDecision.requiredProcedure) {
+    console.error(`Required procedure: ${guardDecision.requiredProcedure}`);
+  }
+  process.exit(1);
+}
 
 const prisma = new PrismaClient();
 const TENANT_ID = "tenant-tutorial-apexnova";

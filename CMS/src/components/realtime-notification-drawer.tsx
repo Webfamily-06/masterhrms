@@ -591,19 +591,30 @@ export function RealtimeNotificationDrawer() {
     );
   };
 
-  const { data: retailAlertsData } = useQuery<{ alerts?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }> }>({
+  // FIX-045: Support canonical `{ success: true, data: [...] }` payload from /platform/notifications/retail-alerts
+  const {
+    data: retailAlertsData,
+    isLoading: retailAlertsLoading,
+    isError: retailAlertsError,
+  } = useQuery<{
+    data?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }>;
+    alerts?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }>;
+  }>({
     queryKey: ["retail-operational-alerts"],
     queryFn: async () => {
-      try {
-        return await api.get("/platform/notifications/retail-alerts");
-      } catch {
-        return { alerts: [] };
-      }
+      return await api.get("/platform/notifications/retail-alerts");
     },
     enabled: open,
     staleTime: 30_000,
+    retry: 1,
   });
-  const retailAlerts = retailAlertsData?.alerts || [];
+  const retailAlerts = Array.isArray(retailAlertsData?.data)
+    ? retailAlertsData.data
+    : Array.isArray(retailAlertsData?.alerts)
+      ? retailAlertsData.alerts
+      : [];
+  void retailAlertsLoading;
+  void retailAlertsError;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

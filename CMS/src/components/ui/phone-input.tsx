@@ -109,7 +109,7 @@ export function PhoneInput({
           <button
             type="button"
             disabled={disabled}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-muted/40 hover:bg-muted/70 text-sm font-medium border-r border-border/70 transition-colors shrink-0 disabled:opacity-50 cursor-pointer select-none"
+            className="flex items-center gap-1.5 px-3 min-h-11 bg-muted/40 hover:bg-muted/70 text-sm font-medium border-r border-border/70 transition-colors shrink-0 disabled:opacity-50 cursor-pointer select-none"
             title={`Select country dial code (current: ${selectedCountry.name} ${selectedCountry.phoneCode})`}
           >
             <CountryFlag country={selectedCountry.code} size="sm" />
@@ -166,7 +166,7 @@ export function PhoneInput({
         value={phoneNumber}
         onChange={handleNumberChange}
         placeholder={placeholder}
-        className="border-0 rounded-none shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 px-3 py-1.5 text-sm h-9 flex-1"
+        className="border-0 rounded-none shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 px-3 min-h-11 text-base flex-1"
       />
     </div>
   );

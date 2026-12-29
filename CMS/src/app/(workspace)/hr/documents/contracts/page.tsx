@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -971,8 +972,7 @@ export default function HrEmployeeContractsPage() {
                 <Label>
                   Start Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formStartDate}
                   onChange={(e) => setFormStartDate(e.target.value)}
                   required
@@ -980,8 +980,7 @@ export default function HrEmployeeContractsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formEndDate}
                   onChange={(e) => setFormEndDate(e.target.value)}
                 />
@@ -1159,7 +1158,7 @@ export default function HrEmployeeContractsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Employee Contract</DialogTitle>
           </DialogHeader>

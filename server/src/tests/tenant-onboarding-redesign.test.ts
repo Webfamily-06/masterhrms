@@ -211,6 +211,7 @@ vi.mock("../middleware/auth", () => ({
 }));
 
 vi.mock("../lib/otp", () => ({
+  OTP_EXPIRY_MINUTES: 5,
   createOrReplaceOtp: vi.fn(async (userId: string) => {
     const entry = { otp: "654321", expiresAt: new Date(Date.now() + 10 * 60 * 1000) };
     mockOtpMap.set(userId, entry);

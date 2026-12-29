@@ -1452,9 +1452,25 @@ export class LifecycleService {
       receiptUrl?: string;
       receiptDate?: string | Date;
       description?: string;
+      ownerEmployeeId?: string;
+      requireApproval?: boolean;
     }
   ) {
     const db = getTenantDb();
+    const trip = await db.employeeTrip.findFirst({
+      where: { id: tripId, tenantId },
+      select: { id: true, employeeId: true },
+    });
+    if (!trip) {
+      const notFoundErr: any = new Error("Trip request not found.");
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+    if (params.ownerEmployeeId && trip.employeeId !== params.ownerEmployeeId) {
+      const forbiddenErr: any = new Error("Forbidden: Cannot attach expenses to another employee's trip.");
+      forbiddenErr.statusCode = 403;
+      throw forbiddenErr;
+    }
     return await db.tripExpenseItem.create({
       data: {
         tenantId,
@@ -1464,7 +1480,7 @@ export class LifecycleService {
         receiptUrl: params.receiptUrl || null,
         receiptDate: params.receiptDate ? new Date(params.receiptDate) : null,
         description: params.description || null,
-        isApproved: true,
+        isApproved: params.requireApproval ? false : true,
       },
     });
   }

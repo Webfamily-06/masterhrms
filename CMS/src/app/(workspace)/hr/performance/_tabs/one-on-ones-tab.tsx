@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -519,8 +520,7 @@ export default function HrOneOnOnesTab() {
                         <option value="employee">Employee</option>
                         <option value="manager">Manager</option>
                       </select>
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={newActionDueDate}
                         onChange={(e) => setNewActionDueDate(e.target.value)}
                         className="sm:col-span-2 text-xs"
@@ -729,7 +729,7 @@ export default function HrOneOnOnesTab() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Scheduled Date</Label>
-                <Input type="date" value={newSessionDate} onChange={(e) => setNewSessionDate(e.target.value)} />
+                <DatePickerInput value={newSessionDate} onChange={(e) => setNewSessionDate(e.target.value)} />
               </div>
             </div>
           </div>

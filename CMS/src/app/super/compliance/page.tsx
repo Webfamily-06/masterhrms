@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1129,16 +1130,14 @@ function SuperAdminComplianceControlCenter() {
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <Label>Effective From</Label>
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={editForm.effectiveFrom}
                         onChange={(e) => setEditForm({ ...editForm, effectiveFrom: e.target.value })}
                       />
                     </div>
                     <div className="space-y-1">
                       <Label>Effective To (Optional)</Label>
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         value={editForm.effectiveTo}
                         onChange={(e) => setEditForm({ ...editForm, effectiveTo: e.target.value })}
                       />
@@ -1503,16 +1502,14 @@ function SuperAdminComplianceControlCenter() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>Effective From (Mandatory)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={draftForm.effectiveFrom}
                   onChange={(e) => setDraftForm({ ...draftForm, effectiveFrom: e.target.value })}
                 />
               </div>
               <div className="space-y-1">
                 <Label>Effective To (Optional)</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={draftForm.effectiveTo}
                   onChange={(e) => setDraftForm({ ...draftForm, effectiveTo: e.target.value })}
                 />

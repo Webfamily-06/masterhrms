@@ -3,7 +3,7 @@ import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
 
 export const leaveRouter = Router();
@@ -37,6 +37,8 @@ leaveRouter.get("/types", requireAuth, async (req: AuthRequest, res: Response) =
         ...(status && status !== "all" ? { status } : {}),
       },
       orderBy: { name: "asc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(types);

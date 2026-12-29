@@ -1,5 +1,9 @@
 import crypto from "crypto";
 import { getJwtSecret, timingSafeEqualString } from "./crypto-config";
+import {
+  createBoundedSecurityCache,
+  getDefaultSecurityCacheStore,
+} from "./security-cache";
 
 // Dual CJS/ESM loader for ESM-packaged @noble/post-quantum subpaths.
 // Tries synchronous require() first (local Node 20/22/24/26), and falls back to
@@ -144,8 +148,53 @@ export interface PqcDecryptedEnvelope {
   alg: "ML-KEM-768-AES-256-GCM";
 }
 
-const keyRingCache = new Map<string, PqcKeyRingEntry>();
-const seenEnvelopeReplayCache = new Map<string, number>();
+const PQC_KEY_RING_CACHE_MAX = 64;
+const PQC_KEY_RING_TTL_MS = 24 * 60 * 60 * 1000;
+
+const keyRingCache = createBoundedSecurityCache<PqcKeyRingEntry>({
+  namespace: "pqc:keyring",
+  maxKeys: PQC_KEY_RING_CACHE_MAX,
+  defaultTtlMs: PQC_KEY_RING_TTL_MS,
+});
+
+const seenEnvelopeReplayCache = createBoundedSecurityCache<number>({
+  namespace: "pqc:replay",
+  maxKeys: PQC_REPLAY_CACHE_MAX,
+  defaultTtlMs: PQC_ENVELOPE_MAX_SKEW_MS,
+  serialize: (expiresAt) => String(expiresAt),
+  deserialize: (raw) => {
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  },
+});
+
+export function resetPqcReplayCacheForTest(): void {
+  seenEnvelopeReplayCache.clear();
+}
+
+export function getPqcSecurityCacheStats() {
+  const replayStats = seenEnvelopeReplayCache.getStats();
+  const keyRingStats = keyRingCache.getStats();
+  const store = getDefaultSecurityCacheStore();
+  return {
+    replayCache: {
+      size: replayStats.currentKeys,
+      maxKeys: replayStats.maxKeys,
+      backend: replayStats.backend,
+      isDistributed: Boolean(store.isDistributed && replayStats.isDistributed),
+      scope: replayStats.scope,
+      evictions: replayStats.evictions,
+    },
+    keyRingCache: {
+      size: keyRingStats.currentKeys,
+      maxKeys: keyRingStats.maxKeys,
+      backend: keyRingStats.backend,
+      isDistributed: false,
+      scope: "process_local_bounded" as const,
+      evictions: keyRingStats.evictions,
+    },
+  };
+}
 
 function deriveKeyRingEntry(seedMaterial: string): PqcKeyRingEntry {
   const cached = keyRingCache.get(seedMaterial);
@@ -237,24 +286,26 @@ export function getPqcHandshakeDescriptor(): PqcHandshakeDescriptor {
   };
 }
 
-function recordAndCheckReplay(replayDigest: string, nowMs: number): boolean {
-  if (seenEnvelopeReplayCache.has(replayDigest)) {
-    const expiresAt = seenEnvelopeReplayCache.get(replayDigest)!;
-    if (expiresAt > nowMs) {
-      return false;
-    }
+export function recordAndCheckReplay(replayDigest: string, nowMs = Date.now()): boolean {
+  const existingExp = seenEnvelopeReplayCache.get(replayDigest, nowMs);
+  if (existingExp !== undefined && existingExp > nowMs) {
+    return false;
   }
+  seenEnvelopeReplayCache.set(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS, PQC_ENVELOPE_MAX_SKEW_MS, nowMs);
+  return true;
+}
 
-  if (seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
-    for (const [k, exp] of seenEnvelopeReplayCache.entries()) {
-      if (exp <= nowMs || seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
-        seenEnvelopeReplayCache.delete(k);
-      }
-      if (seenEnvelopeReplayCache.size < PQC_REPLAY_CACHE_MAX * 0.8) break;
-    }
+export async function recordAndCheckReplayAsync(replayDigest: string, nowMs = Date.now()): Promise<boolean> {
+  const existingExp = await seenEnvelopeReplayCache.getAsync(replayDigest, nowMs);
+  if (existingExp !== undefined && existingExp > nowMs) {
+    return false;
   }
-
-  seenEnvelopeReplayCache.set(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS);
+  await seenEnvelopeReplayCache.setAsync(
+    replayDigest,
+    nowMs + PQC_ENVELOPE_MAX_SKEW_MS,
+    PQC_ENVELOPE_MAX_SKEW_MS,
+    nowMs
+  );
   return true;
 }
 

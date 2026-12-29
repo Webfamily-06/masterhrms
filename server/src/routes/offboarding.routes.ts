@@ -223,6 +223,7 @@ offboardingRouter.put("/exits/:id/clearance", requireAuth, async (req: AuthReque
 
     if (department === "IT") {
       if (isCleared) {
+        // @bounded-exception: mutation-batch-or-cascade — Internal PUT /exits/:id/clearance (asset) requires complete scoped set for transactional/business integrity
         const unreturnedAssets = await prisma.asset.findMany({
           where: {
             tenantId: existing.tenantId,
@@ -319,7 +320,7 @@ offboardingRouter.put("/exits/:id/checklist/:itemId", requireAuth, async (req: A
 const handleFnfSettlement = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { fnfSettlementAmount, exitInterviewNotes } = req.body;
+    const { fnfSettlementAmount, exitInterviewNotes, adminOverride, overrideReason } = req.body || {};
     const tenantId = req.user?.tenantId;
 
     const exit = await prisma.employeeExit.findUnique({
@@ -331,31 +332,93 @@ const handleFnfSettlement = async (req: AuthRequest, res: Response) => {
       return res.status(404).json({ error: "Exit record not found." });
     }
 
+    // FIX-015: Enforce all 4 clearances + zero unreturned assets unless explicit Admin override with reason
+    const pendingClearances: string[] = [];
+    if (!exit.itClearance) pendingClearances.push("itClearance");
+    if (!exit.financeClearance) pendingClearances.push("financeClearance");
+    if (!exit.hrClearance) pendingClearances.push("hrClearance");
+    if (!exit.adminClearance) pendingClearances.push("adminClearance");
+
+    const unreturnedAssetsCount = await prisma.assetAssignment.count({
+      where: {
+        employeeId: exit.employeeId,
+        returnedAt: null,
+        status: { in: ["active", "assigned", "issued"] },
+        asset: { tenantId: exit.tenantId },
+      },
+    });
+
+    const callerRoles = Array.isArray(req.user?.roles)
+      ? req.user!.roles.map((r: string) => String(r).toLowerCase())
+      : [];
+    const canAdminOverride = callerRoles.some((r) =>
+      ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin"].includes(r)
+    );
+    const hasValidOverride =
+      Boolean(adminOverride) &&
+      canAdminOverride &&
+      typeof overrideReason === "string" &&
+      overrideReason.trim().length >= 10;
+
+    if ((pendingClearances.length > 0 || unreturnedAssetsCount > 0) && !hasValidOverride) {
+      return res.status(409).json({
+        error: "Cannot settle Full & Final until all department clearances are complete and assigned assets are returned (or an admin override with reason ≥10 chars is provided).",
+        code: "OFFB_CLEARANCES_INCOMPLETE",
+        pendingClearances,
+        unreturnedAssetsCount,
+      });
+    }
+
     // Auto-generate Relieving Letter Code (e.g. REL-7482)
     const randomRelCode = Math.floor(1000 + Math.random() * 9000);
     const relievingLetterCode = exit.relievingLetterCode || `REL-${randomRelCode}`;
+    const settledAmount = fnfSettlementAmount !== undefined ? Number(fnfSettlementAmount) : Number(exit.fnfSettlementAmount || 0);
+    const overrideNote = hasValidOverride
+      ? `\n[ADMIN OVERRIDE by ${req.user?.email || req.user?.userId} at ${new Date().toISOString()}]: ${String(overrideReason).trim()}`
+      : "";
 
-    // Execute atomic transaction: Update exit status, mark FnF paid, and set employee status to resigned
+    // Execute atomic transaction: Update exit status, create FnfSettlement row, and mark employee terminated
     const result = await prisma.$transaction(async (tx: any) => {
       const updatedExit = await tx.employeeExit.update({
         where: { id },
         data: {
           status: "completed",
-          fnfSettlementAmount: fnfSettlementAmount ? Number(fnfSettlementAmount) : exit.fnfSettlementAmount,
+          fnfSettlementAmount: settledAmount,
           fnfSettlementStatus: "paid",
           fnfSettledAt: new Date(),
           relievingLetterCode,
-          exitInterviewNotes: exitInterviewNotes || exit.exitInterviewNotes,
-          itClearance: true,
-          financeClearance: true,
-          hrClearance: true,
-          adminClearance: true,
+          exitInterviewNotes: ((exitInterviewNotes || exit.exitInterviewNotes || "") + overrideNote).trim() || null,
+          itClearance: hasValidOverride ? true : exit.itClearance,
+          financeClearance: hasValidOverride ? true : exit.financeClearance,
+          hrClearance: hasValidOverride ? true : exit.hrClearance,
+          adminClearance: hasValidOverride ? true : exit.adminClearance,
         },
         include: {
           employee: { include: { department: true } },
           checklists: true,
         },
       });
+
+      const existingSettlement = await tx.fnfSettlement.findFirst({
+        where: { tenantId: exit.tenantId, exitId: exit.id },
+        select: { id: true },
+      });
+      if (!existingSettlement) {
+        const empName = [exit.employee?.firstName, exit.employee?.lastName].filter(Boolean).join(" ").trim() || "Employee";
+        await tx.fnfSettlement.create({
+          data: {
+            tenantId: exit.tenantId,
+            exitId: exit.id,
+            employeeId: exit.employeeId,
+            employeeName: empName,
+            lastWorkingDay: exit.lastWorkingDay || new Date(),
+            resignationReason: exit.reason || null,
+            netPayable: settledAmount,
+            status: "paid",
+            remarks: overrideNote ? overrideNote.trim() : "Settled via offboarding workflow.",
+          },
+        });
+      }
 
       // Update Employee Status to Inactive / Terminated
       await tx.employee.update({
@@ -484,6 +547,7 @@ offboardingRouter.get("/summary", requireAuth, async (req: AuthRequest, res: Res
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (employeeExit) totals
     const allExits: any[] = await prisma.employeeExit.findMany({ where: { tenantId } });
 
     const servingNoticeCount = allExits.filter((e: any) => e.status === "serving_notice").length;

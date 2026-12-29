@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -2046,9 +2047,8 @@ export default function HrMeetingsPage() {
               <Label htmlFor="hr-meeting-date">
                 Meeting Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
+              <DatePickerInput
                 id="hr-meeting-date"
-                type="date"
                 value={formDate}
                 onChange={(e) => setFormDate(e.target.value)}
                 required
@@ -2117,9 +2117,8 @@ export default function HrMeetingsPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="hr-meeting-rec-end">Recurrence End Date</Label>
-              <Input
+              <DatePickerInput
                 id="hr-meeting-rec-end"
-                type="date"
                 value={formRecurrenceEnd}
                 onChange={(e) => setFormRecurrenceEnd(e.target.value)}
               />
@@ -2238,7 +2237,7 @@ export default function HrMeetingsPage() {
 
       {/* Delete Meeting Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle>Delete Meeting</DialogTitle>
           </DialogHeader>
@@ -2540,9 +2539,8 @@ export default function HrMeetingsPage() {
             <div className="flex items-end gap-2">
               <div className="flex-1 space-y-1.5">
                 <Label htmlFor="inspect-slot-date">Select Date</Label>
-                <Input
+                <DatePickerInput
                   id="inspect-slot-date"
-                  type="date"
                   value={slotInspectDate}
                   onChange={(e) => setSlotInspectDate(e.target.value)}
                 />
@@ -2617,7 +2615,7 @@ export default function HrMeetingsPage() {
 
       {/* Delete Booking Page Confirmation */}
       <Dialog open={Boolean(deleteBtTarget)} onOpenChange={(o) => !o && setDeleteBtTarget(null)}>
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle>Delete Booking Page</DialogTitle>
             <DialogDescription>
@@ -2650,7 +2648,7 @@ export default function HrMeetingsPage() {
         open={Boolean(cancelApptTarget)}
         onOpenChange={(o) => !o && setCancelApptTarget(null)}
       >
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle>Cancel Booked Appointment</DialogTitle>
             <DialogDescription>
@@ -2940,9 +2938,8 @@ export default function HrMeetingsPage() {
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="instant-date">Date</Label>
-                <Input
+                <DatePickerInput
                   id="instant-date"
-                  type="date"
                   value={roomDate}
                   onChange={(e) => setRoomDate(e.target.value)}
                   required

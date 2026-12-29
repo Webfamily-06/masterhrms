@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -1551,9 +1552,8 @@ function AccountingAppSuite() {
                   <Label htmlFor="ledger-summary-start" className="text-xs font-semibold">
                     Start Date
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="ledger-summary-start"
-                    type="date"
                     value={ledgerSummaryStartDate}
                     onChange={(e) => setLedgerSummaryStartDate(e.target.value)}
                     className="h-9 text-xs font-mono"
@@ -1564,9 +1564,8 @@ function AccountingAppSuite() {
                   <Label htmlFor="ledger-summary-end" className="text-xs font-semibold">
                     End Date
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="ledger-summary-end"
-                    type="date"
                     value={ledgerSummaryEndDate}
                     onChange={(e) => setLedgerSummaryEndDate(e.target.value)}
                     className="h-9 text-xs font-mono"
@@ -2419,8 +2418,7 @@ function AccountingAppSuite() {
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label>Entry Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={journalForm.entryDate}
                     onChange={(e) => setJournalForm({ ...journalForm, entryDate: e.target.value })}
                     className="h-8 text-xs"
@@ -2914,9 +2912,8 @@ function AccountingAppSuite() {
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="pcv-date">Voucher Date</Label>
-                    <Input
+                    <DatePickerInput
                       id="pcv-date"
-                      type="date"
                       value={pettyCashVoucherForm.voucherDate}
                       onChange={(e) =>
                         setPettyCashVoucherForm({ ...pettyCashVoucherForm, voucherDate: e.target.value })
@@ -3086,9 +3083,8 @@ function AccountingAppSuite() {
               <div className="grid grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <Label htmlFor="ar-due">Due Date *</Label>
-                  <Input
+                  <DatePickerInput
                     id="ar-due"
-                    type="date"
                     value={checkoutAssetForm.dueDate}
                     onChange={(e) => setCheckoutAssetForm({ ...checkoutAssetForm, dueDate: e.target.value })}
                     className="h-8 text-xs font-mono"
@@ -3185,9 +3181,8 @@ function AccountingAppSuite() {
                 <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <Label htmlFor="ret-date">Return Date</Label>
-                    <Input
+                    <DatePickerInput
                       id="ret-date"
-                      type="date"
                       value={returnAssetForm.returnedAt}
                       onChange={(e) => setReturnAssetForm({ ...returnAssetForm, returnedAt: e.target.value })}
                       className="h-8 text-xs font-mono"

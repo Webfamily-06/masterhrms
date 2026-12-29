@@ -21,65 +21,24 @@ import {
 import { toast } from "sonner";
 import { ExternalLink, Loader2, Plus, Trash2, Workflow } from "lucide-react";
 
-interface ApprovalWorkflowItem {
-  id: string;
+interface WorkflowStepRecord {
+  id?: string;
+  stepOrder: number;
   name: string;
-  module: string;
-  levels: number;
-  tier1Role: string;
-  tier2Role?: string;
-  tier3Role?: string;
-  autoApproveDays: number;
-  notifySlack: boolean;
-  status: string;
+  approverType: string;
+  approverValue: string | null;
+  slaHours: number | null;
 }
 
-const DEFAULT_APPROVAL_WORKFLOWS: ApprovalWorkflowItem[] = [
-  {
-    id: "appr-1",
-    name: "Employee Leave & PTO Requests",
-    module: "Leave Management",
-    levels: 2,
-    tier1Role: "Direct Reporting Manager",
-    tier2Role: "HR Operations Lead",
-    autoApproveDays: 3,
-    notifySlack: true,
-    status: "Active",
-  },
-  {
-    id: "appr-2",
-    name: "Expense Reimbursement Claims (> ₹2,000)",
-    module: "Finance & Expenses",
-    levels: 2,
-    tier1Role: "Department Head",
-    tier2Role: "Finance Controller",
-    autoApproveDays: 5,
-    notifySlack: true,
-    status: "Active",
-  },
-  {
-    id: "appr-3",
-    name: "Employee Resignation & Exit Clearance",
-    module: "HR Offboarding",
-    levels: 3,
-    tier1Role: "Manager",
-    tier2Role: "HR Business Partner",
-    tier3Role: "Managing Director",
-    autoApproveDays: 0,
-    notifySlack: true,
-    status: "Active",
-  },
-  {
-    id: "appr-4",
-    name: "Shift Swap & Overtime Authorization",
-    module: "Attendance & Shifts",
-    levels: 1,
-    tier1Role: "Shift Supervisor",
-    autoApproveDays: 1,
-    notifySlack: false,
-    status: "Active",
-  },
-];
+interface WorkflowDefinitionRecord {
+  id: string;
+  module: string;
+  entityType: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  steps: WorkflowStepRecord[];
+}
 
 export default function HrSettingsApprovalsTab() {
   const qc = useQueryClient();
@@ -89,82 +48,92 @@ export default function HrSettingsApprovalsTab() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState("");
-  const [newModule, setNewModule] = useState("Leave Management");
-  const [newTier1, setNewTier1] = useState("Direct Reporting Manager");
-  const [newTier2, setNewTier2] = useState("HR Operations Lead");
-  const [newAutoDays, setNewAutoDays] = useState("3");
+  const [newModule, setNewModule] = useState("LEAVE");
+  const [newEntityType, setNewEntityType] = useState("LeaveRequest");
+  const [newTier1, setNewTier1] = useState("MANAGER");
+  const [newTier2, setNewTier2] = useState("hr_admin");
+  const [newSlaHours, setNewSlaHours] = useState("48");
 
-  const { data: approvalsData, isLoading } = useQuery<{
-    workflows: ApprovalWorkflowItem[];
-    existingHrPolicies: Record<string, any>;
-  }>({
-    queryKey: ["tenant-approval-workflows", tenantId],
+  // FIX-030: Backed directly by authoritative /hr/workflows (WorkflowDefinition + WorkflowStep)
+  const { data: workflows = [], isLoading } = useQuery<WorkflowDefinitionRecord[]>({
+    queryKey: ["hr-workflow-definitions", tenantId],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/workspace/system-settings");
-        const existingHrPolicies =
-          res?.data?.settings?.hr_policies && typeof res.data.settings.hr_policies === "object"
-            ? (res.data.settings.hr_policies as Record<string, any>)
-            : {};
-        const list = existingHrPolicies?.approvalWorkflows;
-        return {
-          workflows: Array.isArray(list) && list.length > 0 ? list : DEFAULT_APPROVAL_WORKFLOWS,
-          existingHrPolicies,
-        };
-      } catch {
-        return { workflows: DEFAULT_APPROVAL_WORKFLOWS, existingHrPolicies: {} };
-      }
+      const res: any = await api.get("/hr/workflows");
+      const list = res?.data?.workflows ?? res?.workflows ?? [];
+      return Array.isArray(list) ? list : [];
     },
   });
 
-  const workflows = approvalsData?.workflows ?? DEFAULT_APPROVAL_WORKFLOWS;
-
-  const saveMut = useMutation({
-    mutationFn: async (nextList: ApprovalWorkflowItem[]) => {
-      await api.put("/workspace/system-settings/hr_policies", {
-        ...(approvalsData?.existingHrPolicies || {}),
-        approvalWorkflows: nextList,
-      });
+  const createMut = useMutation({
+    mutationFn: async (payload: {
+      name: string;
+      module: string;
+      entityType: string;
+      steps: Array<{ stepOrder: number; name: string; approverType: string; approverValue: string; slaHours?: number }>;
+    }) => {
+      await api.post("/hr/workflows", payload);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["tenant-approval-workflows", tenantId] });
-      qc.invalidateQueries({ queryKey: ["workspace-system-settings"] });
-      toast.success("Approval workflow rules saved.");
+      qc.invalidateQueries({ queryKey: ["hr-workflow-definitions", tenantId] });
+      toast.success("Approval workflow created in runtime Workflow Engine.");
+      setAddOpen(false);
+      setNewName("");
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to save approval workflows"),
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to create workflow"),
   });
 
-  const handleToggleStatus = (id: string) => {
-    const next = workflows.map((wf) =>
-      wf.id === id ? { ...wf, status: wf.status === "Active" ? "Paused" : "Active" } : wf
-    );
-    saveMut.mutate(next);
-  };
+  const toggleMut = useMutation({
+    mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
+      await api.patch(`/hr/workflows/${id}`, { isActive });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hr-workflow-definitions", tenantId] });
+      toast.success("Workflow status updated.");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to update workflow"),
+  });
 
-  const handleDelete = (id: string) => {
-    const next = workflows.filter((wf) => wf.id !== id);
-    saveMut.mutate(next);
-  };
+  const deleteMut = useMutation({
+    mutationFn: async (id: string) => {
+      await api.delete(`/hr/workflows/${id}`);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hr-workflow-definitions", tenantId] });
+      toast.success("Approval workflow deleted.");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to delete workflow"),
+  });
 
   const handleAdd = () => {
-    if (!newName.trim()) {
-      toast.error("Rule name is required.");
+    if (!newName.trim() || !newEntityType.trim()) {
+      toast.error("Rule name and entity type are required.");
       return;
     }
-    const item: ApprovalWorkflowItem = {
-      id: `appr-${Date.now()}`,
+    const sla = Math.max(0, Number(newSlaHours) || 0);
+    const steps: Array<{ stepOrder: number; name: string; approverType: string; approverValue: string; slaHours?: number }> = [
+      {
+        stepOrder: 1,
+        name: "Level 1 Approval",
+        approverType: newTier1.trim().toUpperCase() === "MANAGER" ? "MANAGER" : "ROLE",
+        approverValue: newTier1.trim() || "MANAGER",
+        ...(sla > 0 ? { slaHours: sla } : {}),
+      },
+    ];
+    if (newTier2.trim()) {
+      steps.push({
+        stepOrder: 2,
+        name: "Level 2 Approval",
+        approverType: newTier2.trim().toUpperCase() === "MANAGER" ? "MANAGER" : "ROLE",
+        approverValue: newTier2.trim(),
+        ...(sla > 0 ? { slaHours: sla } : {}),
+      });
+    }
+    createMut.mutate({
       name: newName.trim(),
-      module: newModule.trim() || "HR Operations",
-      levels: newTier2.trim() ? 2 : 1,
-      tier1Role: newTier1.trim() || "Manager",
-      tier2Role: newTier2.trim() || undefined,
-      autoApproveDays: Math.max(0, Number(newAutoDays) || 0),
-      notifySlack: false,
-      status: "Active",
-    };
-    saveMut.mutate([...workflows, item]);
-    setAddOpen(false);
-    setNewName("");
+      module: newModule.trim().toUpperCase() || "HR",
+      entityType: newEntityType.trim(),
+      steps,
+    });
   };
 
   return (
@@ -178,16 +147,16 @@ export default function HrSettingsApprovalsTab() {
                 HR Approval Chains &amp; Escalation Rules
               </CardTitle>
               <CardDescription className="text-xs mt-1">
-                Configure multi-tier approvers and auto-escalation SLAs for HR requests. For visual DAG automations, launch Workflow Studio.
+                Directly connected to the runtime Workflow Engine (`WorkflowDefinition`). For visual DAG automations, launch Workflow Studio.
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="outline" size="sm" className="h-9 text-xs gap-1.5">
+              <Button asChild variant="outline" size="sm" className="min-h-11 text-xs gap-1.5">
                 <Link href="/workflows">
                   Visual Workflow Studio <ExternalLink className="size-3.5" />
                 </Link>
               </Button>
-              <Button size="sm" className="h-9 text-xs gap-1.5" onClick={() => setAddOpen(true)}>
+              <Button size="sm" className="min-h-11 text-xs gap-1.5" onClick={() => setAddOpen(true)}>
                 <Plus className="size-3.5" /> Add Approval Rule
               </Button>
             </div>
@@ -196,7 +165,14 @@ export default function HrSettingsApprovalsTab() {
         <CardContent className="pt-4">
           {isLoading ? (
             <div className="py-8 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
-              <Loader2 className="size-4 animate-spin" /> Loading approval workflows...
+              <Loader2 className="size-4 animate-spin" /> Loading runtime approval workflows...
+            </div>
+          ) : workflows.length === 0 ? (
+            <div className="py-8 text-center text-sm text-muted-foreground space-y-2">
+              <p>No active approval workflows configured yet for this workspace.</p>
+              <Button variant="outline" size="sm" className="min-h-11" onClick={() => setAddOpen(true)}>
+                <Plus className="size-4 mr-1.5" /> Create First Approval Workflow
+              </Button>
             </div>
           ) : (
             <div className="divide-y divide-border/70">
@@ -209,44 +185,34 @@ export default function HrSettingsApprovalsTab() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-foreground">{wf.name}</span>
                       <Badge variant="outline" className="text-[11px]">
-                        {wf.module}
+                        {wf.module} · {wf.entityType}
                       </Badge>
-                      <Badge variant={wf.status === "Active" ? "default" : "secondary"} className="text-[11px]">
-                        {wf.status}
+                      <Badge variant={wf.isActive ? "default" : "secondary"} className="text-[11px]">
+                        {wf.isActive ? "Active" : "Paused"}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Tier 1: <strong className="text-foreground">{wf.tier1Role}</strong>
-                      {wf.tier2Role ? (
-                        <>
-                          {" → "}Tier 2: <strong className="text-foreground">{wf.tier2Role}</strong>
-                        </>
-                      ) : null}
-                      {wf.tier3Role ? (
-                        <>
-                          {" → "}Tier 3: <strong className="text-foreground">{wf.tier3Role}</strong>
-                        </>
-                      ) : null}
-                      {" · "}
-                      {wf.autoApproveDays > 0
-                        ? `Auto-escalate after ${wf.autoApproveDays}d`
-                        : "Manual sign-off required"}
+                      {(wf.steps || []).length > 0
+                        ? wf.steps
+                            .map((s) => `L${s.stepOrder}: ${s.approverValue || s.approverType}${s.slaHours ? ` (${s.slaHours}h SLA)` : ""}`)
+                            .join(" → ")
+                        : "Single-step default routing"}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
                     <Switch
-                      checked={wf.status === "Active"}
-                      onCheckedChange={() => handleToggleStatus(wf.id)}
-                      disabled={saveMut.isPending}
+                      checked={wf.isActive}
+                      onCheckedChange={(checked) => toggleMut.mutate({ id: wf.id, isActive: checked })}
+                      disabled={toggleMut.isPending}
                       aria-label={`Toggle ${wf.name}`}
                     />
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                      onClick={() => handleDelete(wf.id)}
-                      disabled={saveMut.isPending}
+                      className="min-h-11 min-w-11 text-muted-foreground hover:text-destructive"
+                      onClick={() => deleteMut.mutate(wf.id)}
+                      disabled={deleteMut.isPending}
                       aria-label={`Delete ${wf.name}`}
                     >
                       <Trash2 className="size-4" />
@@ -262,7 +228,7 @@ export default function HrSettingsApprovalsTab() {
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add HR Approval Rule</DialogTitle>
+            <DialogTitle>Add HR Approval Workflow</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1.5">
@@ -270,43 +236,42 @@ export default function HrSettingsApprovalsTab() {
               <Input
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g., Domestic Travel Advance Approval"
+                placeholder="e.g., Leave Approval Chain"
+                className="text-base"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>HR Module</Label>
-                <Input value={newModule} onChange={(e) => setNewModule(e.target.value)} />
+                <Label>Module</Label>
+                <Input value={newModule} onChange={(e) => setNewModule(e.target.value)} placeholder="LEAVE / EXPENSE / EXIT" className="text-base" />
               </div>
               <div className="space-y-1.5">
-                <Label>Auto-Escalate (days, 0 = off)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={30}
-                  value={newAutoDays}
-                  onChange={(e) => setNewAutoDays(e.target.value)}
-                />
+                <Label>Entity Type</Label>
+                <Input value={newEntityType} onChange={(e) => setNewEntityType(e.target.value)} placeholder="LeaveRequest" className="text-base" />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1.5">
-                <Label>Tier 1 Approver Role</Label>
-                <Input value={newTier1} onChange={(e) => setNewTier1(e.target.value)} />
+                <Label>Level 1 Approver</Label>
+                <Input value={newTier1} onChange={(e) => setNewTier1(e.target.value)} placeholder="MANAGER" className="text-base" />
               </div>
               <div className="space-y-1.5">
-                <Label>Tier 2 Approver Role (optional)</Label>
-                <Input value={newTier2} onChange={(e) => setNewTier2(e.target.value)} />
+                <Label>Level 2 Role (optional)</Label>
+                <Input value={newTier2} onChange={(e) => setNewTier2(e.target.value)} placeholder="hr_admin" className="text-base" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>SLA (hours, 0 = off)</Label>
+                <Input type="number" min={0} max={720} value={newSlaHours} onChange={(e) => setNewSlaHours(e.target.value)} className="text-base" />
               </div>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAddOpen(false)}>
+            <Button variant="outline" className="min-h-11" onClick={() => setAddOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAdd} disabled={saveMut.isPending}>
-              {saveMut.isPending ? <Loader2 className="size-4 mr-1.5 animate-spin" /> : null}
-              Save Rule
+            <Button className="min-h-11" onClick={handleAdd} disabled={createMut.isPending}>
+              {createMut.isPending ? <Loader2 className="size-4 mr-1.5 animate-spin" /> : null}
+              Save Workflow
             </Button>
           </DialogFooter>
         </DialogContent>

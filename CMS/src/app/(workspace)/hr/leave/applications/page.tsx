@@ -1,4 +1,7 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -151,6 +154,7 @@ export default function HrLeaveApplicationsPage() {
 
   // Filters
   const [employeeFilter, setEmployeeFilter] = useState<string>("all");
+  const { t } = useIndianLocale();
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [leaveTypeFilter, setLeaveTypeFilter] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -667,7 +671,7 @@ export default function HrLeaveApplicationsPage() {
   return (
     <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
       {/* 1. Header */}
-      <PageHeader title="Leave Applications" description="View and manage leave applications." actions={<><div className="flex flex-wrap items-center gap-2">
+      <PageHeader title={t("leave.title", "Leave Applications")} description={t("leave.subtitle", "Review, approve, and manage employee leave requests and balances.")} actions={<><div className="flex flex-wrap items-center gap-2">
           {/* Matrix / List Queue View Switcher (DEFECT-026) */}
           <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-0.5">
             <button
@@ -771,25 +775,17 @@ export default function HrLeaveApplicationsPage() {
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-muted-foreground">Employee</span>
-            <Select
+            <EmployeeCombobox
               value={employeeFilter}
-              onValueChange={(val) => {
-                setEmployeeFilter(val);
+              onChange={(val) => {
+                setEmployeeFilter(val || "all");
                 setListPage(1);
               }}
-            >
-              <SelectTrigger className="w-full sm:w-56 min-h-11 rounded-lg border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-base text-slate-700 dark:text-slate-300 font-medium">
-                <SelectValue placeholder="All Employees" />
-              </SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Employees</SelectItem>
-                {allEmployees.map((emp: any) => (
-                  <SelectItem key={emp.id} value={emp.id}>
-                    {emp.firstName} {emp.lastName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              allOptionLabel="All Employees"
+              allOptionValue="all"
+              placeholder="All Employees"
+              className="w-full sm:w-64"
+            />
           </div>
         </div>
       </div>
@@ -1534,8 +1530,7 @@ export default function HrLeaveApplicationsPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Start Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formStartDate}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -1550,8 +1545,7 @@ export default function HrLeaveApplicationsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">End Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={effectiveEndDate}
                   min={formStartDate}
                   disabled={formHalfDay}

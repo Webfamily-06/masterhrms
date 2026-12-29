@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
@@ -1498,8 +1499,7 @@ export default function HrReimbursementsLoansPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>Expense Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={claimForm.expenseDate}
                   onChange={(e) => setClaimForm({ ...claimForm, expenseDate: e.target.value })}
                   required

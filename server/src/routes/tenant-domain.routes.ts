@@ -17,6 +17,7 @@ import {
   getWorkspaceUrl,
   getCustomDomainUrl,
 } from "../lib/workspace-host";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const tenantDomainRouter = Router();
 
@@ -41,6 +42,8 @@ tenantDomainRouter.get(
       const domains = await prisma.tenantDomain.findMany({
         where: { tenantId },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       const tenant = await prisma.tenant.findUnique({

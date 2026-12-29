@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -575,7 +576,7 @@ export default function RetailPromotionsPage() {
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1"><Label className="text-xs font-bold">Value *</Label><Input type="number" value={discountForm.discountValue} onChange={(e) => setDiscountForm({ ...discountForm, discountValue: e.target.value })} className="h-10 font-mono" /></div>
               <div className="space-y-1"><Label className="text-xs font-bold">Min Qty</Label><Input type="number" min="1" value={discountForm.minQuantity} onChange={(e) => setDiscountForm({ ...discountForm, minQuantity: e.target.value })} className="h-10 font-mono" /></div>
-              <div className="space-y-1"><Label className="text-xs font-bold">End Date</Label><Input type="date" value={discountForm.endsAt} onChange={(e) => setDiscountForm({ ...discountForm, endsAt: e.target.value })} className="h-10" /></div>
+              <div className="space-y-1"><Label className="text-xs font-bold">End Date</Label><DatePickerInput value={discountForm.endsAt} onChange={(e) => setDiscountForm({ ...discountForm, endsAt: e.target.value })} className="h-10" /></div>
             </div>
           </div>
           <DialogFooter>
@@ -610,7 +611,7 @@ export default function RetailPromotionsPage() {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1"><Label className="text-xs font-bold">Min Purchase</Label><Input type="number" value={couponForm.minPurchaseAmt} onChange={(e) => setCouponForm({ ...couponForm, minPurchaseAmt: e.target.value })} className="h-10 font-mono" /></div>
-              <div className="space-y-1"><Label className="text-xs font-bold">Expiry Date</Label><Input type="date" value={couponForm.endsAt} onChange={(e) => setCouponForm({ ...couponForm, endsAt: e.target.value })} className="h-10" /></div>
+              <div className="space-y-1"><Label className="text-xs font-bold">Expiry Date</Label><DatePickerInput value={couponForm.endsAt} onChange={(e) => setCouponForm({ ...couponForm, endsAt: e.target.value })} className="h-10" /></div>
             </div>
           </div>
           <DialogFooter>
@@ -643,7 +644,7 @@ export default function RetailPromotionsPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1"><Label className="text-xs font-bold">Expiry Date</Label><Input type="date" value={gcForm.expiresAt} onChange={(e) => setGcForm({ ...gcForm, expiresAt: e.target.value })} className="h-10" /></div>
+              <div className="space-y-1"><Label className="text-xs font-bold">Expiry Date</Label><DatePickerInput value={gcForm.expiresAt} onChange={(e) => setGcForm({ ...gcForm, expiresAt: e.target.value })} className="h-10" /></div>
             </div>
           </div>
           <DialogFooter>

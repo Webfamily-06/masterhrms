@@ -13,6 +13,7 @@ import {
   type CopilotChannel,
   type OneOnOneViewerContext,
 } from "../services/hr-copilot-agent.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 // ============================================================================
 // SHARED HELPERS
@@ -467,6 +468,8 @@ function createOneOnOneRouter(options: { allowHrAdminScope: boolean }): Router {
           where: { tenantId, managerId: viewer.employeeId, status: "active" },
           select: { id: true, firstName: true, lastName: true, employeeCode: true, position: true },
           orderBy: { firstName: "asc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       ]);
 

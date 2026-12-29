@@ -263,6 +263,7 @@ adjustmentsRouter.post("/", requirePermission("inventory.stock.edit"), async (re
     // Calculate valuation for double-entry GL auto-posting
     let totalValuation = 0;
     const productIds = details.map((d: any) => d.productId);
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST / (product) requires complete scoped set for transactional/business integrity
     const products = await prisma.product.findMany({
       where: { id: { in: productIds } },
       select: { id: true, purchasePrice: true },

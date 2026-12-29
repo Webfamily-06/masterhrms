@@ -2,7 +2,7 @@ import { prisma as proxiedPrisma, rawPrisma } from "../../prisma";
 import { EcosystemDispatchService } from "./ecosystem-dispatch.service";
 import { CalendarSyncService } from "./calendar-sync.service";
 
-const db = (rawPrisma || proxiedPrisma) as any;
+const db = proxiedPrisma as any;
 
 export interface AutomationTriggerContext {
   tenantId: string;

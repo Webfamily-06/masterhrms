@@ -4,7 +4,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const campaignsRouter = Router();
 
@@ -50,6 +50,8 @@ campaignsRouter.get("/", async (req: AuthRequest, res: Response) => {
       prisma.marketingCampaign.findMany({
         where: { tenantId },
         select: { status: true, budget: true, spent: true },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
     ]);
 

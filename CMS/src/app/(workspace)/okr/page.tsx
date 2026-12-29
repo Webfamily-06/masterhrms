@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 'use client';
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useState } from "react";
@@ -1539,8 +1540,7 @@ function OkrPerformancePage() {
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Start Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={cycleForm.startDate}
                   onChange={(e) => setCycleForm({ ...cycleForm, startDate: e.target.value })}
                   className="h-8 text-xs"
@@ -1548,8 +1548,7 @@ function OkrPerformancePage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">End Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={cycleForm.endDate}
                   onChange={(e) => setCycleForm({ ...cycleForm, endDate: e.target.value })}
                   className="h-8 text-xs"

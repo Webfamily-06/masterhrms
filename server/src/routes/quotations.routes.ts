@@ -16,6 +16,7 @@ import { resolveStoreScope, applyWarehouseScopeToWhere, StoreScopedRequest } fro
 import { safeRetailQuery } from "../lib/retail-schema-guard";
 import { InventoryMovementService } from "../services/inventory-movement.service";
 import { STOCK_MOVEMENT_TYPES } from "../services/inventory-movement.types";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const quotationsRouter = Router();
 
@@ -42,6 +43,8 @@ quotationsRouter.get("/", requirePermission("crm.quotations.view"), async (req: 
             details: true,
           },
           orderBy: { createdAt: "desc" },
+          take: resolveSafeTake(req),
+          skip: resolveSafeSkip(req, resolveSafeTake(req)),
         }),
       [] as any[]
     );

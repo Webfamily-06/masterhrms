@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import FAQ from '@/src/components/home/faq';
 import Pricing from '@/src/components/home/pricing';
 import Testimonial from '@/src/components/home/testimonial';
@@ -81,7 +82,7 @@ const PricingPage = () => {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(pricingJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(pricingJsonLd) }}
       />
       <div className="pt-20 md:pt-8">
         <Pricing asPageHeading />

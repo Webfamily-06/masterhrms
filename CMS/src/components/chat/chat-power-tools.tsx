@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -274,8 +275,7 @@ export function UpcomingMeetingsSyncBar({
             </div>
             <div className="space-y-1">
               <Label>Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={effectiveMeetingDate}
                 onChange={(e) => setMeetingDate(e.target.value)}
                 required
@@ -644,9 +644,8 @@ export function ScheduleMessageDialog({
               </Button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <Input
+              <DatePickerInput
                 data-testid="input-schedule-message-time"
-                type="date"
                 value={effectiveSchedDate}
                 onChange={(e) => setSchedDate(e.target.value)}
                 className="h-8 text-xs font-sans"

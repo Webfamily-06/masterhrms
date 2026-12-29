@@ -3,7 +3,7 @@ import { OutboxService } from "../outbox.service";
 import { NotificationService } from "../notification.service";
 import { broadcastToTenant, broadcastToUser } from "../../socket";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export type TeamMemberRole = "MANAGER" | "CONTRIBUTOR" | "VIEWER";
 

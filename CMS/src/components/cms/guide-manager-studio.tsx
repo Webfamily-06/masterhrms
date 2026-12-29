@@ -543,7 +543,7 @@ export function GuideManagerStudio() {
 
       {/* ── Delete Confirmation Dialog ─── */}
       <Dialog open={!!deletingGuide} onOpenChange={(open) => !open && setDeletingGuide(null)}>
-        <DialogContent className="sm:max-w-[400px]">
+        <DialogContent variant="modal" className="sm:max-w-[400px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-rose-600 flex items-center gap-2">
               <Trash2 className="size-4" /> Delete Resource Guide

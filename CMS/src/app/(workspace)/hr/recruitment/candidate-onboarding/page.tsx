@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -915,8 +916,7 @@ export default function HrCandidateOnboardingPage() {
                 <label className="text-xs font-semibold text-foreground">
                   Start Date <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
+                <DatePickerInput
                   value={form.startDate}
                   onChange={(e) => setForm((p) => ({ ...p, startDate: e.target.value }))}
                   className="w-full h-10 px-3 rounded-lg border border-border bg-background text-xs text-foreground outline-none focus:border-emerald-500"

@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -444,15 +446,13 @@ export default function HrAttendanceRegularizationsPage() {
               </SelectContent>
             </Select>
 
-            <Input
-              type="date"
+            <DatePickerInput
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               className="w-[150px] h-9 text-xs bg-background"
               aria-label="From date"
             />
-            <Input
-              type="date"
+            <DatePickerInput
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               className="w-[150px] h-9 text-xs bg-background"
@@ -712,22 +712,12 @@ export default function HrAttendanceRegularizationsPage() {
               <Label className="text-xs font-semibold">
                 Employee <span className="text-rose-500">*</span>
               </Label>
-              <Select
+              <EmployeeCombobox
                 value={form.employeeId}
                 disabled={Boolean(editingItem)}
-                onValueChange={(val) => setForm((p) => ({ ...p, employeeId: val }))}
-              >
-                <SelectTrigger className="h-10 text-sm">
-                  <SelectValue placeholder="Select employee" />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(val) => setForm((p) => ({ ...p, employeeId: val }))}
+                placeholder="Select employee"
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -754,8 +744,7 @@ export default function HrAttendanceRegularizationsPage() {
                   </SelectContent>
                 </Select>
               ) : null}
-              <Input
-                type="date"
+              <DatePickerInput
                 value={form.attendanceDate}
                 onChange={(e) => setForm((p) => ({ ...p, attendanceDate: e.target.value }))}
                 className="h-10 text-sm"
@@ -866,7 +855,7 @@ export default function HrAttendanceRegularizationsPage() {
 
       {/* ── Delete Confirmation Dialog ── */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent variant="modal" className="sm:max-w-md p-6">
           <DialogHeader>
             <DialogTitle>Delete Regularization Request</DialogTitle>
             <DialogDescription>

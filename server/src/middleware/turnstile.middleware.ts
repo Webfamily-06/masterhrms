@@ -3,7 +3,7 @@ import { Request, Response, NextFunction } from "express";
 import { TurnstileService } from "../services/security/turnstile.service";
 import { timingSafeEqualHex } from "../lib/crypto-config";
 
-function hasVerifiedMobileAttestation(req: Request): boolean {
+function hasVerifiedMobileAttestation(req: Request, allowLegacyMobileHeader = false): boolean {
   const attestationSecret = String(process.env.MOBILE_APP_ATTESTATION_SECRET || "").trim();
   const attestHeader = String(req.headers["x-mobile-attestation"] || "").trim();
   const attestTs = String(req.headers["x-mobile-attestation-ts"] || "").trim();
@@ -21,8 +21,9 @@ function hasVerifiedMobileAttestation(req: Request): boolean {
     }
   }
 
-  // Only allow unattested mobile header bypass outside production when explicitly not overridden
-  if (process.env.NODE_ENV !== "production") {
+  // Allow unattested mobile headers outside production, or ONLY on explicitly exempted
+  // routes (forgot-password / verify-reset-otp) until native mobile attestation ships.
+  if (process.env.NODE_ENV !== "production" || allowLegacyMobileHeader) {
     const userAgent = (req.headers["user-agent"] as string) || "";
     return (
       req.headers["x-client-platform"] === "mobile" ||
@@ -34,16 +35,27 @@ function hasVerifiedMobileAttestation(req: Request): boolean {
   return false;
 }
 
+export interface RequireTurnstileOptions {
+  /**
+   * Temporary compatibility flag allowing unattested native mobile headers on specific
+   * rate-limited recovery endpoints until mobile app attestation ships.
+   */
+  allowLegacyMobileHeader?: boolean;
+}
+
 /**
  * Express middleware that enforces Cloudflare Turnstile bot verification
  * on public submission endpoints (login, registration, super-login, career apply).
  */
-export function requireTurnstile(actionOrResolver: string | ((req: Request) => string)) {
+export function requireTurnstile(
+  actionOrResolver: string | ((req: Request) => string),
+  options?: RequireTurnstileOptions
+) {
   return async (req: Request, res: Response, next: NextFunction) => {
     const expectedAction =
       typeof actionOrResolver === "function" ? actionOrResolver(req) : actionOrResolver;
 
-    if (hasVerifiedMobileAttestation(req)) {
+    if (hasVerifiedMobileAttestation(req, Boolean(options?.allowLegacyMobileHeader))) {
       (req as any).turnstile = {
         success: true,
         status: "bypassed",

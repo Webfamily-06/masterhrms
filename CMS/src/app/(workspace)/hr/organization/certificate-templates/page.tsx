@@ -713,7 +713,7 @@ export default function CertificateTemplatesPage() {
 
       {/* Delete Custom Template Confirmation Dialog (M-P2-13) */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />

@@ -10,7 +10,7 @@ import { SmsFactory } from "../services/factories/sms.factory";
 import { OAuthFactory } from "../services/factories/oauth.factory";
 import { extractSecretString, sendMetaWhatsAppTemplate } from "../services/whatsapp-platform.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export const settingsRouter = Router();
 

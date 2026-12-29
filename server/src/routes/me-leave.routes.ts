@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
 import { LeaveEncashmentCompOffService } from "../services/leave-encashment-compoff.service";
 import { requireNonAlumniActiveEmployee } from "./alumni-lms.routes";
+import { parsePaginationParams } from "../lib/pagination";
 
 export const meLeaveRouter = Router();
 
@@ -99,11 +100,20 @@ meLeaveRouter.get("/applications", async (req: AuthRequest, res: Response) => {
       }
     }
 
-    const applications = await rawPrisma.leaveRequest.findMany({
-      where,
-      include: { leaveType: true },
-      orderBy: [{ createdAt: "desc" }],
-    });
+    const { skip, limit, page } = parsePaginationParams(req, "createdAt", 100);
+    const [totalCount, applications] = await Promise.all([
+      rawPrisma.leaveRequest.count({ where }),
+      rawPrisma.leaveRequest.findMany({
+        where,
+        include: { leaveType: true },
+        orderBy: [{ createdAt: "desc" }],
+        skip,
+        take: limit,
+      }),
+    ]);
+    res.setHeader("X-Total-Count", String(totalCount));
+    res.setHeader("X-Page", String(page));
+    res.setHeader("X-Page-Size", String(limit));
 
     const approverIds = Array.from(
       new Set(applications.map((a) => a.approverId).filter((x): x is string => Boolean(x)))
@@ -113,6 +123,7 @@ meLeaveRouter.get("/applications", async (req: AuthRequest, res: Response) => {
         ? await rawPrisma.user.findMany({
             where: { id: { in: approverIds } },
             select: { id: true, email: true, profile: { select: { fullName: true } } },
+            take: 500,
           })
         : [];
     const approverMap = new Map(
@@ -163,6 +174,7 @@ meLeaveRouter.get("/applications/:id", async (req: AuthRequest, res: Response) =
       rawPrisma.leaveLedgerEntry.findMany({
         where: { tenantId, referenceId: id },
         orderBy: { createdAt: "asc" },
+        take: 500,
       }),
     ]);
 
@@ -361,6 +373,7 @@ meLeaveRouter.get("/policies", async (req: AuthRequest, res: Response) => {
         where: { tenantId, status: "active" },
         include: { leaveType: true },
         orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+        take: 500,
       }),
     ]);
 
@@ -450,6 +463,7 @@ meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
           },
         },
         orderBy: { startDate: "asc" },
+        take: 500,
       }),
       rawPrisma.holiday.findMany({
         where: {
@@ -459,6 +473,7 @@ meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
         },
         select: { id: true, name: true, date: true, type: true },
         orderBy: { date: "asc" },
+        take: 500,
       }),
     ]);
 
@@ -514,10 +529,12 @@ meLeaveRouter.get("/encashment-compoff/overview", async (req: AuthRequest, res: 
         rawPrisma.leaveEncashmentConfig.findMany({
           where: { tenantId, status: "active", enabled: true },
           select: { allowEssSubmission: true },
+          take: 500,
         }),
         rawPrisma.compOffConfig.findMany({
           where: { tenantId, status: "active", enabled: true },
           select: { allowEssSubmission: true },
+          take: 500,
         }),
       ]);
 

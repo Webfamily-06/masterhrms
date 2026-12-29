@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import React, { useState, useEffect } from "react";
 import {   createFileRoute, Link, useNavigate  , Route } from "@/src/lib/router-compat";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -49,7 +50,13 @@ import {
   RefreshCw,
   Plus,
 } from "lucide-react";
-import { EMPLOYEE_DOCUMENT_CATEGORIES, getDocumentCategorySlug } from "@/lib/constants/employee-documents";
+import {
+  EMPLOYEE_DOCUMENT_CATEGORIES,
+  getDocumentCategorySlug,
+  getAcceptAttributeForCategory,
+  getAllowedFormatSummaryForCategory,
+  validateClientDocumentFile,
+} from "@/lib/constants/employee-documents";
 import { CountrySelect } from "@/components/ui/country-select";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { getStatesByCountry } from "@/lib/address/india-states";
@@ -57,6 +64,8 @@ import { getDistrictsByState } from "@/lib/address/india-districts";
 import { lookupPincode } from "@/lib/address/address-lookup";
 import { UniversalFilePicker } from "@/components/files/file-picker";
 import { AnimatedFileUpload } from "@/components/file-upload";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
+import { FormField } from "@/components/ui/form-field";
 import { PasswordStrengthField } from "@/components/password-strength";
 import { cn } from "@/lib/utils";
 
@@ -163,6 +172,7 @@ function EmployeeEditWizardPage() {
     bankName: "",
     accountHolderName: "",
     bankAccount: "",
+    confirmBankAccount: "",
     bicSwift: "",
     bankBranch: "",
     taxPayerId: "",
@@ -291,6 +301,7 @@ function EmployeeEditWizardPage() {
         accountHolderName:
           emp.accountHolderName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim(),
         bankAccount: emp.bankAccount || "",
+        confirmBankAccount: emp.bankAccount || "",
         bicSwift: emp.bicSwift || emp.bankIfsc || "",
         bankBranch: emp.bankBranch || "",
         taxPayerId: emp.taxPayerId || emp.pan || "",
@@ -370,6 +381,75 @@ function EmployeeEditWizardPage() {
       return res.data || res || [];
     },
   });
+
+  // FIX-078: Branch -> Department -> Designation cascading filter options
+  const filteredDepartments = React.useMemo(() => {
+    const list = Array.isArray(departments) ? departments : [];
+    if (!formData.branchId) return list;
+    const scoped = list.filter(
+      (d: any) => !d.branchId || d.branchId === formData.branchId || d.id === formData.departmentId
+    );
+    return scoped.length > 0 ? scoped : list;
+  }, [departments, formData.branchId, formData.departmentId]);
+
+  const filteredDesignations = React.useMemo(() => {
+    const list = Array.isArray(designations) ? designations : [];
+    if (!formData.departmentId) return list;
+    const scoped = list.filter(
+      (dg: any) => !dg.departmentId || dg.departmentId === formData.departmentId || dg.id === formData.designationId
+    );
+    return scoped.length > 0 ? scoped : list;
+  }, [designations, formData.departmentId, formData.designationId]);
+
+  const handleBranchChange = (nextBranchId: string) => {
+    setFormData((prev) => {
+      const nextDeptList = (Array.isArray(departments) ? departments : []).filter(
+        (d: any) => !d.branchId || d.branchId === nextBranchId
+      );
+      const deptStillValid =
+        !prev.departmentId ||
+        nextDeptList.length === 0 ||
+        nextDeptList.some((d: any) => d.id === prev.departmentId);
+      const nextDeptId = deptStillValid ? prev.departmentId : "";
+      return {
+        ...prev,
+        branchId: nextBranchId,
+        departmentId: nextDeptId,
+        designationId: deptStillValid ? prev.designationId : "",
+      };
+    });
+    if (errors.branchId) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.branchId;
+        return next;
+      });
+    }
+  };
+
+  const handleDepartmentChange = (nextDepartmentId: string) => {
+    setFormData((prev) => {
+      const nextDesigList = (Array.isArray(designations) ? designations : []).filter(
+        (dg: any) => !dg.departmentId || dg.departmentId === nextDepartmentId
+      );
+      const desigStillValid =
+        !prev.designationId ||
+        nextDesigList.length === 0 ||
+        nextDesigList.some((dg: any) => dg.id === prev.designationId);
+      return {
+        ...prev,
+        departmentId: nextDepartmentId,
+        designationId: desigStillValid ? prev.designationId : "",
+      };
+    });
+    if (errors.departmentId) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next.departmentId;
+        return next;
+      });
+    }
+  };
 
   // Update Field Handler
   const updateField = (key: string, value: any) => {
@@ -513,6 +593,12 @@ function EmployeeEditWizardPage() {
         if (formData.bankAccount.trim() && !/^\d{9,18}$/.test(formData.bankAccount.trim())) {
           newErrors.bankAccount = "Account number must be 9–18 digits.";
         }
+        if (
+          formData.bankAccount.trim() &&
+          formData.confirmBankAccount.trim() !== formData.bankAccount.trim()
+        ) {
+          newErrors.confirmBankAccount = "Account number and confirmation must match.";
+        }
         if (formData.bicSwift.trim() && !IFSC_REGEX.test(formData.bicSwift.trim().toUpperCase())) {
           newErrors.bicSwift = "Invalid IFSC format (e.g. HDFC0001234).";
         }
@@ -634,6 +720,7 @@ function EmployeeEditWizardPage() {
       payload.bankName = formData.bankName.trim() || null;
       payload.accountHolderName = formData.accountHolderName.trim() || null;
       payload.bankAccount = formData.bankAccount.trim() || null;
+      payload.confirmBankAccount = formData.confirmBankAccount.trim() || null;
       payload.bicSwift = formData.bicSwift.trim().toUpperCase() || null;
       payload.bankIfsc = formData.bicSwift.trim().toUpperCase() || null;
       payload.bankBranch = formData.bankBranch.trim() || null;
@@ -1031,9 +1118,8 @@ function EmployeeEditWizardPage() {
                   <Label htmlFor="dateOfBirth" className="text-xs font-medium">
                     Date of Birth
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="dateOfBirth"
-                    type="date"
                     max={new Date().toISOString().split("T")[0]}
                     value={formData.dateOfBirth}
                     onChange={(e) => updateField("dateOfBirth", e.target.value)}
@@ -1103,7 +1189,7 @@ function EmployeeEditWizardPage() {
                   </Label>
                   <Select
                     value={formData.branchId}
-                    onValueChange={(val) => updateField("branchId", val)}
+                    onValueChange={handleBranchChange}
                   >
                     <SelectTrigger id="branchId" className={errors.branchId ? "border-destructive" : ""}>
                       <SelectValue placeholder="Select branch" />
@@ -1119,20 +1205,20 @@ function EmployeeEditWizardPage() {
                   {errors.branchId && <p className="text-[11px] text-destructive">{errors.branchId}</p>}
                 </div>
 
-                {/* Department */}
+                {/* Department (FIX-078: Cascaded from Branch) */}
                 <div className="space-y-1.5">
                   <Label htmlFor="departmentId" className="text-xs font-medium">
                     Department <span className="text-destructive">*</span>
                   </Label>
                   <Select
                     value={formData.departmentId}
-                    onValueChange={(val) => updateField("departmentId", val)}
+                    onValueChange={handleDepartmentChange}
                   >
                     <SelectTrigger id="departmentId" className={errors.departmentId ? "border-destructive" : ""}>
                       <SelectValue placeholder="Select department" />
                     </SelectTrigger>
                     <SelectContent>
-                      {departments.map((d: any) => (
+                      {filteredDepartments.map((d: any) => (
                         <SelectItem key={d.id} value={d.id}>
                           {d.name}
                         </SelectItem>
@@ -1144,7 +1230,7 @@ function EmployeeEditWizardPage() {
                   )}
                 </div>
 
-                {/* Designation */}
+                {/* Designation (FIX-078: Cascaded from Department) */}
                 <div className="space-y-1.5">
                   <Label htmlFor="designationId" className="text-xs font-medium">
                     Designation <span className="text-destructive">*</span>
@@ -1157,7 +1243,7 @@ function EmployeeEditWizardPage() {
                       <SelectValue placeholder="Select designation" />
                     </SelectTrigger>
                     <SelectContent>
-                      {designations.map((dg: any) => (
+                      {filteredDesignations.map((dg: any) => (
                         <SelectItem key={dg.id} value={dg.id}>
                           {dg.name}
                         </SelectItem>
@@ -1169,42 +1255,27 @@ function EmployeeEditWizardPage() {
                   )}
                 </div>
 
-                {/* Reporting Manager */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="managerId" className="text-xs font-medium">
-                    Reporting Manager
-                  </Label>
-                  <Select
-                    value={formData.managerId || "none"}
-                    onValueChange={(val) => updateField("managerId", val === "none" ? "" : val)}
-                  >
-                    <SelectTrigger id="managerId">
-                      <SelectValue placeholder="Select manager (Optional)" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None (Top-Level Executive / Root)</SelectItem>
-                      {potentialManagers
-                        .filter((m: any) => m.id !== id)
-                        .map((m: any) => (
-                          <SelectItem key={m.id} value={m.id}>
-                            {m.firstName} {m.lastName} ({m.employeeCode}) {m.position ? `— ${m.position}` : ""}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-[11px] text-muted-foreground">
-                    Connects this employee to the corporate reporting tree.
-                  </p>
-                </div>
+                {/* Reporting Manager (FIX-042: Async searchable EmployeeCombobox inside FormField) */}
+                <FormField
+                  id="managerId"
+                  label="Reporting Manager"
+                  helperText="Connects this employee to the corporate reporting tree."
+                  error={errors.managerId}
+                >
+                  <EmployeeCombobox
+                    value={formData.managerId || ""}
+                    onChange={(empId) => updateField("managerId", empId === id ? "" : empId)}
+                    placeholder="Search reporting manager by name, code, or email..."
+                  />
+                </FormField>
 
                 {/* Date of Joining */}
                 <div className="space-y-1.5">
                   <Label htmlFor="joinedAt" className="text-xs font-medium">
                     Date of Joining <span className="text-destructive">*</span>
                   </Label>
-                  <Input
+                  <DatePickerInput
                     id="joinedAt"
-                    type="date"
                     value={formData.joinedAt}
                     onChange={(e) => updateField("joinedAt", e.target.value)}
                     className={errors.joinedAt ? "border-destructive focus-visible:ring-destructive" : ""}
@@ -1675,22 +1746,39 @@ function EmployeeEditWizardPage() {
                 </div>
 
                 {/* Account Number */}
-                <div className="space-y-1.5">
-                  <Label htmlFor="bankAccount" className="text-xs font-medium">
-                    Account Number
-                  </Label>
+                <FormField
+                  id="bankAccount"
+                  label="Account Number"
+                  error={errors.bankAccount}
+                >
                   <Input
-                    id="bankAccount"
                     inputMode="numeric"
                     maxLength={18}
                     value={formData.bankAccount}
                     onChange={(e) => updateField("bankAccount", e.target.value.replace(/\D/g, "").slice(0, 18))}
                     placeholder="e.g. 50100234567890"
                     disabled={!canEditSensitive}
-                    className={errors.bankAccount ? "border-destructive focus-visible:ring-destructive" : ""}
+                    className={errors.bankAccount ? "min-h-11 text-base border-destructive focus-visible:ring-destructive" : "min-h-11 text-base"}
                   />
-                  {errors.bankAccount && <p className="text-[11px] text-destructive">{errors.bankAccount}</p>}
-                </div>
+                </FormField>
+
+                {/* Confirm Account Number (FIX-046) */}
+                <FormField
+                  id="confirmBankAccount"
+                  label="Confirm Account Number"
+                  error={errors.confirmBankAccount}
+                >
+                  <Input
+                    inputMode="numeric"
+                    maxLength={18}
+                    value={formData.confirmBankAccount}
+                    onPaste={(e) => e.preventDefault()}
+                    onChange={(e) => updateField("confirmBankAccount", e.target.value.replace(/\D/g, "").slice(0, 18))}
+                    placeholder="Re-enter bank account number"
+                    disabled={!canEditSensitive}
+                    className={errors.confirmBankAccount ? "min-h-11 text-base border-destructive focus-visible:ring-destructive" : "min-h-11 text-base"}
+                  />
+                </FormField>
 
                 {/* Bank Identifier Code (IFSC / BIC / SWIFT) */}
                 <div className="space-y-1.5">
@@ -1835,7 +1923,7 @@ function EmployeeEditWizardPage() {
                 {/* Base Salary */}
                 <div className="space-y-1.5">
                   <Label htmlFor="salary" className="text-xs font-medium">
-                    Base Salary (Annual CTC in INR)
+                    Monthly Gross Salary (INR)
                   </Label>
                   <div className="relative">
                     <span className="absolute left-3 top-2.5 text-xs text-muted-foreground font-semibold">
@@ -1848,11 +1936,16 @@ function EmployeeEditWizardPage() {
                       min="0"
                       value={formData.salary}
                       onChange={(e) => updateField("salary", e.target.value)}
-                      placeholder="e.g. 1200000"
+                      placeholder="e.g. 100000"
                       disabled={!canEditSensitive}
                       className={`pl-8 ${errors.salary ? "border-destructive focus-visible:ring-destructive" : ""}`}
                     />
                   </div>
+                  {Number(formData.salary) > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                      Annualized CTC: ₹{(Number(formData.salary) * 12).toLocaleString("en-IN")} / yr (stored as monthly base for payroll)
+                    </p>
+                  )}
                   {errors.salary && <p className="text-[11px] text-destructive">{errors.salary}</p>}
                 </div>
 
@@ -2121,7 +2214,8 @@ function EmployeeEditWizardPage() {
 
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">
-                Upload File (PDF, DOC, Images up to 15 MB) <span className="text-destructive">*</span>
+                Upload File ({getAllowedFormatSummaryForCategory(newDocData.category)} up to 10 MB){" "}
+                <span className="text-destructive">*</span>
               </Label>
               <UniversalFilePicker
                 moduleKey="employees"
@@ -2129,8 +2223,8 @@ function EmployeeEditWizardPage() {
                 entityType="employee_document"
                 entityId={id || "draft"}
                 fieldKey="file"
-                allowedTypes=".pdf,image/*,.doc,.docx"
-                title="Attach Employee Document"
+                allowedTypes={getAcceptAttributeForCategory(newDocData.category)}
+                title={`Attach ${newDocData.category || "Employee Document"}`}
                 selectedFile={
                   newDocData.fileUrl
                     ? {
@@ -2141,6 +2235,15 @@ function EmployeeEditWizardPage() {
                     : null
                 }
                 onSelect={(file) => {
+                  const validation = validateClientDocumentFile(newDocData.category, {
+                    name: file.fileName || "",
+                    type: (file as any).mimeType || (file as any).fileType || undefined,
+                    size: typeof (file as any).size === "number" ? (file as any).size : undefined,
+                  });
+                  if (!validation.valid) {
+                    toast.error(validation.error || "Selected file format is not supported for this category.");
+                    return;
+                  }
                   setNewDocData((prev) => ({
                     ...prev,
                     fileName: file.fileName,
@@ -2163,9 +2266,8 @@ function EmployeeEditWizardPage() {
               <Label htmlFor="doc-expiry" className="text-xs font-medium">
                 Expiry Date <span className="text-xs text-muted-foreground font-normal">(Optional)</span>
               </Label>
-              <Input
+              <DatePickerInput
                 id="doc-expiry"
-                type="date"
                 value={newDocData.expiryDate}
                 onChange={(e) =>
                   setNewDocData((prev) => ({ ...prev, expiryDate: e.target.value }))

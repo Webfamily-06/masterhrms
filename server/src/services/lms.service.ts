@@ -6,7 +6,7 @@ import {
   timingSafeEqualHex,
 } from "../lib/crypto-config";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export const LMS_ASSESSMENT_SETTING_GROUP = "lms_assessments";
 const CERTIFICATE_CODE_REGEX = /^MH-CERT-(\d{4})-([0-9A-F]{8})-([0-9A-F]{8})$/;

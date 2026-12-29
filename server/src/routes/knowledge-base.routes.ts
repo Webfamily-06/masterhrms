@@ -21,7 +21,7 @@ knowledgeBaseRouter.use(requireAuth, resolveTenantContext, requireCoreModule("su
 async function loadTenantArticles(
   tenantId: string
 ): Promise<{ settingId: string | null; items: KnowledgeArticle[] }> {
-  const db = rawPrisma || proxiedPrisma;
+  const db = proxiedPrisma;
   const setting = await db.setting.findFirst({
     where: { scope: "TENANT", scopeId: tenantId, group: "knowledge_base", key: "articles" },
   });
@@ -36,7 +36,7 @@ async function saveTenantArticles(
   settingId: string | null,
   items: KnowledgeArticle[]
 ): Promise<void> {
-  const db = rawPrisma || proxiedPrisma;
+  const db = proxiedPrisma;
   if (settingId) {
     await db.setting.update({
       where: { id: settingId },

@@ -240,28 +240,6 @@ smartReportsRouter.get("/export", requireReportEntitlement(), async (req: StoreS
   }
 });
 
-// GET /api/smart-reports/:reportId - Direct dynamic endpoint for all 14 Retail Reports
-smartReportsRouter.get("/:reportId", requireReportEntitlement(), async (req: StoreScopedRequest, res: Response) => {
-  const { reportId } = req.params;
-  const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-  try {
-    if (!REPORT_ROLES[reportId]) {
-      return res.status(404).json({ error: `Report '${reportId}' not found.` });
-    }
-    const userRoles = getUserRoles(req);
-    if (!checkReportAuthorization(reportId, userRoles)) {
-      return res.status(403).json({
-        error: `Forbidden: Insufficient permissions for '${reportId}'. Required roles: ${REPORT_ROLES[reportId]?.join(", ")}`,
-      });
-    }
-    const data = await fetchReportData(reportId, tenantId, req.query, req);
-    if (!data) return res.status(404).json({ error: `Report '${reportId}' not found.` });
-    return res.json({ success: true, data });
-  } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch report" });
-  }
-});
-
 // GET /api/smart-reports/report/:reportId (alias compatibility)
 smartReportsRouter.get("/report/:reportId", requireReportEntitlement(), async (req: StoreScopedRequest, res: Response) => {
   const { reportId } = req.params;
@@ -323,7 +301,7 @@ smartReportsRouter.get("/export/:reportId", requireReportEntitlement(), async (r
   }
 });
 
-// GET /api/smart-reports/:reportId - Direct dynamic endpoint for all 14 Retail Reports
+// FIX-063: Single canonical dynamic endpoint placed AFTER static routes
 smartReportsRouter.get("/:reportId", requireReportEntitlement(), async (req: StoreScopedRequest, res: Response) => {
   const { reportId } = req.params;
   const tenantId = req.user?.tenantId || (req as any).tenantId || "default";

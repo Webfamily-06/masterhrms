@@ -1,7 +1,14 @@
 import { rawPrisma as prismaClient } from "../src/prisma";
+import { assertDatabaseOperationAllowed, emitDatabaseSafetyAuditLog } from "../src/lib/db-safety-guard";
 const prisma: any = prismaClient;
 
 export async function seedDynamicDatabase() {
+  const decision = assertDatabaseOperationAllowed({
+    operation: "seed_reference_data",
+    scriptName: "server/prisma/seed-dynamic-data.ts",
+    cliArgs: process.argv.slice(2),
+  });
+  emitDatabaseSafetyAuditLog(decision);
   console.log("🌱 Starting dynamic database seeding...");
 
   const defaultTenantId = "tenant-default-001";

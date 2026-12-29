@@ -9,7 +9,7 @@ const Chart = lazy(() => import("react-apexcharts"));
 
 
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, API_URL } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
@@ -20,11 +20,40 @@ export default function LearningAnalyticsPage() {
   const [courseYear, setCourseYear] = useState("2026");
   const [statusFilter, setStatusFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
+  const [exportingFormat, setExportingFormat] = useState<"pdf" | "csv" | null>(null);
+
+  const handleExportAnalytics = async (format: "pdf" | "csv") => {
+    setExportingFormat(format);
+    try {
+      const resp = await fetch(`${API_URL}/hr/training/analytics/export?format=${format}`, {
+        method: "GET",
+        credentials: "include",
+      });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        throw new Error(errBody?.error || `Export failed (HTTP ${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `learning-analytics-${new Date().toISOString().slice(0, 10)}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success(`Learning analytics ${format.toUpperCase()} downloaded.`);
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to export ${format.toUpperCase()}.`);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   const { data: summaryData } = useQuery({
     queryKey: ["training-summary"],
     queryFn: async () => {
-      const res = await api.get<any>("/training/summary");
+      const res = await api.get<any>("/api/hr/training/summary");
       return res;
     },
   });
@@ -32,8 +61,8 @@ export default function LearningAnalyticsPage() {
   const { data: enrollments = [] } = useQuery({
     queryKey: ["training-enrollments"],
     queryFn: async () => {
-      const res = await api.get<any[]>("/training/enrollments");
-      return res;
+      const res = await api.get<any>("/api/hr/training/enrollments");
+      return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
     },
   });
 
@@ -76,11 +105,48 @@ export default function LearningAnalyticsPage() {
     []
   );
 
-  const learnEmployeeSeries = [
-    { name: "In Progress", type: "column", data: [50, 70, 60, 180, 120, 90, 140, 80, 130, 100, 90, 75] },
-    { name: "Completed", type: "column", data: [90, 130, 170, 260, 150, 130, 180, 220, 200, 280, 240, 300] },
-    { name: "Total Enrolled", type: "line", data: [140, 200, 260, 460, 310, 260, 370, 340, 370, 420, 350, 430] },
-  ];
+  // FIX-059: Compute monthly enrollment series from live DB enrollments instead of hardcoded mock arrays
+  const learnEmployeeSeries = useMemo(() => {
+    const inProg = Array(12).fill(0);
+    const completed = Array(12).fill(0);
+    const total = Array(12).fill(0);
+    const list = Array.isArray(enrollments) ? enrollments : [];
+    for (const en of list as any[]) {
+      const dt = en?.assignedDate || en?.createdAt;
+      const m = dt ? new Date(dt).getMonth() : -1;
+      if (m < 0 || m > 11) continue;
+      total[m]++;
+      const st = String(en?.status || "").toLowerCase();
+      if (st === "completed" || st === "passed") completed[m]++;
+      else inProg[m]++;
+    }
+    return [
+      { name: "In Progress", type: "column", data: inProg },
+      { name: "Completed", type: "column", data: completed },
+      { name: "Total Enrolled", type: "line", data: total },
+    ];
+  }, [enrollments]);
+
+  // FIX-059: Derive top enrolled courses strictly from live DB enrollments
+  const topCourseTracks = useMemo(() => {
+    const counts = new Map<string, number>();
+    const list = Array.isArray(enrollments) ? enrollments : [];
+    for (const en of list as any[]) {
+      const label = String(en?.course?.title || en?.course?.category || "Untitled Course").trim();
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    const sorted = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+    const total = list.length;
+    const top2Count = sorted.slice(0, 2).reduce((sum, [, n]) => sum + n, 0);
+    return {
+      categories: sorted.map(([name]) => (name.length > 24 ? `${name.slice(0, 22)}…` : name)),
+      counts: sorted.map(([, n]) => n),
+      topSharePct: total > 0 ? Math.round((top2Count / total) * 100) : 0,
+      topLabels: sorted.slice(0, 2).map(([name]) => name),
+    };
+  }, [enrollments]);
 
   // Course Enrollment Bar Chart
   const enrollCourseOptions: ApexCharts.ApexOptions = useMemo(
@@ -90,7 +156,7 @@ export default function LearningAnalyticsPage() {
       plotOptions: { bar: { horizontal: true, barHeight: "50%", borderRadius: 4 } },
       dataLabels: { enabled: false },
       xaxis: {
-        categories: ["Web Dev", "UI/UX", "Data Analytics", "Cloud Arch", "Cybersecurity"],
+        categories: topCourseTracks.categories.length > 0 ? topCourseTracks.categories : ["No Enrollments"],
         labels: { style: { colors: "#6B7280", fontSize: "11px" } },
       },
       yaxis: {
@@ -98,7 +164,7 @@ export default function LearningAnalyticsPage() {
       },
       grid: { borderColor: "#f1f5f9" },
     }),
-    []
+    [topCourseTracks]
   );
 
   return (
@@ -107,10 +173,20 @@ export default function LearningAnalyticsPage() {
       <PageHeader title="Learning Analytics" actions={<><div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => toast.success("Exporting report as PDF...")}
-            className="px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs"
+            disabled={exportingFormat !== null}
+            onClick={() => handleExportAnalytics("csv")}
+            className="min-h-11 px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-60"
           >
-            <PdfIcon className="size-3.5" />
+            {exportingFormat === "csv" ? <Loader2 className="size-3.5 animate-spin" /> : null}
+            <span>Export CSV</span>
+          </button>
+          <button
+            type="button"
+            disabled={exportingFormat !== null}
+            onClick={() => handleExportAnalytics("pdf")}
+            className="min-h-11 px-3 py-1.5 text-xs font-semibold rounded-md border border-border-color bg-white dark:bg-slate-800 text-gray-900 dark:text-gray-100 hover:bg-light dark:hover:bg-slate-700 cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-60"
+          >
+            {exportingFormat === "pdf" ? <Loader2 className="size-3.5 animate-spin" /> : <PdfIcon className="size-3.5" />}
             <span>Export PDF</span>
           </button>
         </div></>} />
@@ -185,11 +261,23 @@ export default function LearningAnalyticsPage() {
           </div>
           {isMounted && (
             <Suspense fallback={<div className="p-8 text-center"><Loader2 className="animate-spin size-6 mx-auto text-primary" /></div>}>
-              <Chart options={enrollCourseOptions} series={[{ name: "Enrollees", data: [95, 78, 62, 54, 41] }]} type="bar" height={260} />
+              <Chart
+                options={enrollCourseOptions}
+                series={[{ name: "Enrollees", data: topCourseTracks.counts.length > 0 ? topCourseTracks.counts : [0] }]}
+                type="bar"
+                height={260}
+              />
             </Suspense>
           )}
           <p className="text-[11px] text-muted-foreground pt-2 border-t border-border-color">
-            Web Development and UI/UX design tracks constitute <strong>48%</strong> of total course engagement.
+            {topCourseTracks.topLabels.length > 0 ? (
+              <>
+                Top courses ({topCourseTracks.topLabels.join(" & ")}) account for{" "}
+                <strong>{topCourseTracks.topSharePct}%</strong> of live enrollments.
+              </>
+            ) : (
+              "Enroll employees in courses to populate live course engagement analytics."
+            )}
           </p>
         </div>
       </div>

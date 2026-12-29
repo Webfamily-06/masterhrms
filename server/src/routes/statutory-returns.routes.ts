@@ -35,6 +35,7 @@ statutoryReturnsRouter.get('/filings', async (req: AuthRequest, res: Response) =
     if (wageMonth) where.wageMonth = Number(wageMonth);
     if (status) where.status = String(status);
 
+    // @bounded-exception: export-report-statutory — Complete dataset required for GET /filings (statutoryReturnFiling) export/statutory accuracy
     const filings = await prisma.statutoryReturnFiling.findMany({
       where,
       orderBy: [{ wageYear: 'desc' }, { wageMonth: 'desc' }, { createdAt: 'desc' }],

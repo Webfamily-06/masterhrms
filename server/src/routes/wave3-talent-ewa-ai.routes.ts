@@ -12,6 +12,7 @@ import {
   scoreEmployeeFlightRisk,
 } from "../services/wave3-enterprise-engine.service";
 import { computeEnpsMetrics } from "../services/engagement-engine.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 const HR_ADMIN_ROLES = [
   "super_admin",
@@ -358,10 +359,12 @@ meSuccessionSkillsRouter.get("/my-profile", async (req: AuthRequest, res: Respon
         where: { tenantId, employeeId: emp.id },
         include: { skill: true },
         orderBy: { assessedAt: "desc" },
+        take: resolveSafeTake(req),
       }),
       db.successionNomination.findMany({
         where: { tenantId, candidateEmployeeId: emp.id, status: "active" },
         include: { criticalRole: { include: { department: { select: { name: true } } } } },
+        take: resolveSafeTake(req),
       }),
     ]);
 
@@ -568,6 +571,7 @@ meEwaRouter.get("/my-ewa", async (req: AuthRequest, res: Response) => {
     const [policy, attCount, monthReqs, allReqs, monthlyNetBaseInr] = await Promise.all([
       db.ewaPolicyConfig.findUnique({ where: { tenantId } }),
       db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+      // @bounded-exception: payroll-financial-aggregation — Full single-employee monthly EWA drawdowns required for accurate wage cap
       db.ewaDrawdownRequest.findMany({
         where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
       }),
@@ -652,6 +656,7 @@ meEwaRouter.post("/drawdown", async (req: AuthRequest, res: Response) => {
       const [policy, attCount, monthReqs, monthlyNetBaseInr] = await Promise.all([
         tx.ewaPolicyConfig.findUnique({ where: { tenantId } }),
         tx.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /drawdown (ewaDrawdownRequest) requires complete scoped set for transactional/business integrity
         tx.ewaDrawdownRequest.findMany({
           where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
         }),
@@ -731,6 +736,7 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
 
   const [employees, exits, enpsResponses, appraisals, presentToday, recentAbsences, salaryAssignments] =
     await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (employee) totals
       db.employee.findMany({
         where: { tenantId, status: { not: "terminated" } },
         select: {
@@ -746,7 +752,9 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
         },
       }),
       db.employeeExit.count({ where: { tenantId } }).catch(() => 0),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (engagementSurveyResponse) totals
       db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true } }).catch(() => []),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (appraisalParticipant) totals
       db.appraisalParticipant.findMany({
         where: { tenantId },
         select: { employeeId: true, calibratedRating: true, computedWeightedScore: true },
@@ -764,6 +772,7 @@ async function buildLivePeopleAnalytics(db: any, tenantId: string) {
         where: { tenantId, date: { gte: sixtyDaysAgo }, status: "absent" },
         _count: { id: true },
       }).catch(() => []),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (employeeSalaryAssignment) totals
       db.employeeSalaryAssignment.findMany({
         where: { tenantId, isCurrent: true },
         select: { employeeId: true, ctcMonthly: true, effectiveFrom: true },

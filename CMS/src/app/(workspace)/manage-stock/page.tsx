@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
@@ -817,7 +818,7 @@ export default function ManageStockPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-bold">Expiry Date</Label>
-                <Input type="date" value={batchForm.expiresAt} onChange={(e) => setBatchForm({ ...batchForm, expiresAt: e.target.value })} className="h-10" />
+                <DatePickerInput value={batchForm.expiresAt} onChange={(e) => setBatchForm({ ...batchForm, expiresAt: e.target.value })} className="h-10" />
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2">

@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -823,8 +824,7 @@ export default function ContractorPaymentsPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Pay Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={batchPayDate}
                   onChange={(e) => setBatchPayDate(e.target.value)}
                   className="h-9 text-xs"
@@ -832,8 +832,7 @@ export default function ContractorPaymentsPage() {
               </div>
               <div className="space-y-1">
                 <Label className="text-xs font-semibold">Tax Deposit Due Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={batchDepositDue}
                   onChange={(e) => setBatchDepositDue(e.target.value)}
                   className="h-9 text-xs"

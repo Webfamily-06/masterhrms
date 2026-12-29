@@ -1,0 +1,101 @@
+# FIX-035 — Private Internal-Only Docker Compose Blueprint (NOT for direct public exposure)
+#
+# Usage (staging / approved private VPC host only):
+#   docker compose -f services/face-recognition/docker-compose.private.yml up -d
+#
+# Security controls enforced:
+#   - Internal-only Docker network (`internal: true`) — zero egress, zero public host ports.
+#   - Non-root UID 10001 (`appuser`), read-only root filesystem, dropped Linux capabilities.
+#   - Read-only ONNX model mount (`:ro`) verified against pinned SHA-256 manifest.
+#   - Secrets loaded via mounted Docker secrets / external env file (never hardcoded).
+#   - Resource caps (CPU/memory/PIDs) and bounded JSON log rotation.
+#   - Fails closed by default (`LIVENESS_MODE=fail_closed`, `REQUIRE_AUTH=true`).
+
+services:
+  face-recognition:
+    image: masterhrms-face-recognition:1.0.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: masterhrms-face-recognition-private
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    networks:
+      - biometric_internal
+    # No `ports:` published to host or public internet! Only peer services on `biometric_internal`
+    # (e.g., internal mTLS nginx proxy or private Node.js backend container) can reach port 8081.
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8081"
+      REQUIRE_AUTH: "true"
+      FACE_SERVICE_API_KEY: "${FACE_SERVICE_API_KEY:?Inject via secret manager — never commit}"
+      MAX_REQUEST_BYTES: "6291456"
+      MAX_IMAGE_BYTES: "4194304"
+      MIN_IMAGE_DIM: "64"
+      MAX_IMAGE_DIM: "4096"
+      REQUEST_TIMEOUT_SEC: "8.0"
+      YUNET_MODEL_PATH: "/models/face_detection_yunet_2023mar.onnx"
+      SFACE_MODEL_PATH: "/models/face_recognition_sface_2021dec.onnx"
+      YUNET_MODEL_SHA256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+      SFACE_MODEL_SHA256: "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
+      SIMILARITY_THRESHOLD_PCT: "78.0"
+      LIVENESS_MODE: "fail_closed"
+    volumes:
+      - ./models:/models:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+          pids: 128
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional internal mTLS TLS termination sidecar/gateway template.
+  # Uncomment ONLY after provisioning private CA certs in ./certs/ (never commit private keys).
+  # internal-mtls-proxy:
+  #   image: nginx:1.27-alpine
+  #   restart: unless-stopped
+  #   read_only: true
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   cap_drop:
+  #     - ALL
+  #   cap_add:
+  #     - NET_BIND_SERVICE
+  #   tmpfs:
+  #     - /var/cache/nginx:rw,noexec,nosuid,size=16m
+  #     - /var/run:rw,noexec,nosuid,size=4m
+  #     - /tmp:rw,noexec,nosuid,size=4m
+  #   networks:
+  #     - biometric_internal
+  #   volumes:
+  #     - ./nginx/internal-mtls.conf.example:/etc/nginx/conf.d/default.conf:ro
+  #     - ./certs:/etc/nginx/certs:ro
+  #   depends_on:
+  #     face-recognition:
+  #       condition: service_healthy
+
+networks:
+  biometric_internal:
+    driver: bridge
+    internal: true

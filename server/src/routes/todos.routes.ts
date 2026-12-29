@@ -4,6 +4,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { TodoNotificationService } from "../services/todo-notification.service";
 import { AuditService } from "../services/audit.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const todosRouter = Router();
 
@@ -516,6 +517,7 @@ todosRouter.get("/assignees", async (req: AuthRequest, res: Response) => {
         },
       },
       orderBy: { firstName: "asc" },
+      take: resolveSafeTake(req),
     });
 
     // 2. Fetch users strictly belonging to this tenant, excluding super_admin
@@ -533,6 +535,7 @@ todosRouter.get("/assignees", async (req: AuthRequest, res: Response) => {
         profile: { select: { fullName: true, avatarUrl: true } },
         roles: { select: { role: true } },
       },
+      take: resolveSafeTake(req),
     });
 
     // 3. Deduplicate by email and userId, build clean sanitized assignee records
@@ -749,6 +752,8 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
     const todos = await prisma.workspaceTodo.findMany({
       where: whereClause,
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     // Format response and extract metadata

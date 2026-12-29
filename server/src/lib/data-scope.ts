@@ -256,3 +256,88 @@ export function canAccessRecord(
 }
 
 export const buildDataScopePrismaFilter = buildDataScopeFilter;
+
+const ALL_EMPLOYEE_SCOPE_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "admin",
+  "owner",
+  "company_admin",
+  "hr_admin",
+  "hr_manager",
+  "hr",
+  "payroll_admin",
+  "payroll_manager",
+  "recruiter",
+  "talent_acquisition",
+  "recruitment_manager",
+]);
+
+const NORMALIZED_SCOPE_MAP: Record<string, DataScope> = {
+  all: "ALL",
+  tenant: "ALL",
+  branch: "BRANCH",
+  department: "DEPARTMENT",
+  team: "TEAM_ALL",
+  team_all: "TEAM_ALL",
+  team_direct: "TEAM_DIRECT",
+  assigned: "TEAM_DIRECT",
+  own: "SELF",
+  self: "SELF",
+};
+
+/**
+ * Resolves the authoritative server-side DataScope for employee directory/profile reads.
+ * NEVER accepts client-supplied req.query.dataScope.
+ */
+export function resolveEffectiveEmployeeDataScope(
+  context: UserSecurityContext,
+  userPermissions: string[] = [],
+  permissionScopes: Record<string, string> = {}
+): DataScope {
+  if (context.isTenantAdmin || context.isSuperAdmin) {
+    return "ALL";
+  }
+
+  const normalizedRoles = (context.roles || []).map((r) => String(r || "").toLowerCase().trim().replace(/\s+/g, "_"));
+  if (normalizedRoles.some((r) => ALL_EMPLOYEE_SCOPE_ROLES.has(r))) {
+    return "ALL";
+  }
+
+  // Check explicit per-permission scope overrides if assigned by WorkspaceRole/UserPermissionOverride
+  const explicitScope =
+    permissionScopes["hrm.employees.view"] ||
+    permissionScopes["hrm.employees.manage"] ||
+    permissionScopes["hrm.employees.manage_all"];
+  if (explicitScope) {
+    const mapped = NORMALIZED_SCOPE_MAP[String(explicitScope).toLowerCase().trim()];
+    if (mapped) return mapped;
+  }
+
+  // Check wildcard/all employee permissions
+  if (
+    userPermissions.some((p) =>
+      ["*", "hrm.*", "hrm.employees.*", "hrm.employees.manage", "hrm.employees.manage_all"].includes(
+        String(p || "").toLowerCase().trim()
+      )
+    )
+  ) {
+    return "ALL";
+  }
+
+  // Managers with direct reports see their full reporting subtree
+  if (
+    normalizedRoles.includes("manager") ||
+    normalizedRoles.includes("department_head") ||
+    normalizedRoles.includes("department_manager") ||
+    context.directReportEmployeeIds.length > 0
+  ) {
+    return normalizedRoles.includes("department_head") || normalizedRoles.includes("department_manager")
+      ? "DEPARTMENT"
+      : "TEAM_ALL";
+  }
+
+  // Fail closed to SELF for standard employees and unprivileged custom roles
+  return "SELF";
+}

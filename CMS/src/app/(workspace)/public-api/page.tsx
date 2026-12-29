@@ -3132,7 +3132,7 @@ function PublicApiPage() {
           MODAL 3: DESTRUCTIVE REVOKE API KEY CONFIRMATION (autoFocus Cancel)
       ══════════════════════════════════════════════════════════════════ */}
       <Dialog open={!!revokeTarget} onOpenChange={(open) => !open && setRevokeTarget(null)}>
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-amber-700 dark:text-amber-400">
               <Ban className="size-5" />
@@ -3176,7 +3176,7 @@ function PublicApiPage() {
           MODAL 4: DESTRUCTIVE DELETE API KEY CONFIRMATION (autoFocus Cancel)
       ══════════════════════════════════════════════════════════════════ */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-rose-600 dark:text-rose-400">
               <Trash2 className="size-5" />

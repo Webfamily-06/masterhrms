@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2847,7 +2848,7 @@ export default function EducationVerticalPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="adm-dob">Date of Birth</Label>
-                <Input id="adm-dob" type="date" value={admDob} onChange={(e) => setAdmDob(e.target.value)} />
+                <DatePickerInput id="adm-dob" value={admDob} onChange={(e) => setAdmDob(e.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="adm-bg">Blood Group</Label>
@@ -3725,9 +3726,8 @@ export default function EducationVerticalPage() {
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="co-due">Due Date *</Label>
-              <Input
+              <DatePickerInput
                 id="co-due"
-                type="date"
                 required
                 value={coDueDate}
                 onChange={(e) => setCoDueDate(e.target.value)}
@@ -3765,9 +3765,8 @@ export default function EducationVerticalPage() {
           <div className="space-y-3">
             <div className="space-y-1.5">
               <Label htmlFor="ret-date">Return Date</Label>
-              <Input
+              <DatePickerInput
                 id="ret-date"
-                type="date"
                 value={returnDateInput}
                 onChange={(e) => setReturnDateInput(e.target.value)}
               />

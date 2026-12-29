@@ -12,6 +12,11 @@ import {
   evaluateSmartPunchRisk,
   hashKioskPin,
 } from "../services/smart-attendance-engine.service";
+import {
+  getEmployeeBiometricConsent,
+  hasActiveBiometricConsent,
+  listTenantBiometricConsentStatuses,
+} from "../services/privacy/biometric-consent.service";
 
 const HR_ATTENDANCE_ROLES = [
   "super_admin",
@@ -131,7 +136,7 @@ async function executeSmartPunch(params: {
         deviceId: params.kiosk?.kioskCode,
         notes: `[Smart:${params.captureMode}] Face:${faceEval.faceMatchStatus}(${faceEval.faceMatchScore}%) Geo:${geo.geofenceStatus}`,
       });
-      attendanceId = attRes?.id || attRes?.attendance?.id || null;
+      attendanceId = attRes?.record?.id || attRes?.id || attRes?.attendance?.id || null;
     } catch (syncErr: any) {
       // Do not fail smart punch audit log if employee already checked in/out today
       coreSyncNote = syncErr?.message || "Core attendance already recorded for this period.";
@@ -213,6 +218,7 @@ hrSmartAttendanceRouter.get("/overview", async (req: AuthRequest, res: Response)
         orderBy: { punchTime: "desc" },
         take: 100,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (attendanceKioskDevice) totals
       db.attendanceKioskDevice.findMany({
         where: { tenantId },
         include: { branch: { select: { id: true, name: true, latitude: true, longitude: true, geofenceRadius: true } } },
@@ -226,6 +232,7 @@ hrSmartAttendanceRouter.get("/overview", async (req: AuthRequest, res: Response)
         orderBy: { checkInAt: "desc" },
         take: 60,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (employeeFaceProfile) totals
       db.employeeFaceProfile.findMany({
         where: { tenantId },
         include: {
@@ -233,6 +240,7 @@ hrSmartAttendanceRouter.get("/overview", async (req: AuthRequest, res: Response)
         },
         orderBy: { enrolledAt: "desc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (branch) totals
       db.branch.findMany({
         where: { tenantId },
         select: { id: true, name: true, latitude: true, longitude: true, geofenceRadius: true },
@@ -309,7 +317,7 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
           source: "SMART_APPROVED",
           notes: `[HR Approved Flagged Smart Punch by ${actor}] ${remarks || ""}`.trim(),
         });
-        attendanceId = attRes?.id || attRes?.attendance?.id || null;
+        attendanceId = attRes?.record?.id || attRes?.id || attRes?.attendance?.id || null;
       } catch (syncErr: any) {
         syncWarning = syncErr?.message || "Core attendance could not be updated automatically.";
       }
@@ -467,6 +475,18 @@ hrSmartAttendanceRouter.post("/kiosks/:id/punch", async (req: AuthRequest, res: 
   }
 });
 
+hrSmartAttendanceRouter.get("/biometric-consents", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const limit = Number(req.query?.limit || 250);
+    const statuses = await listTenantBiometricConsentStatuses(db, tenantId, limit);
+    return res.json({ data: statuses });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load tenant biometric consent statuses." });
+  }
+});
+
 hrSmartAttendanceRouter.post("/employees/:employeeId/enroll-face", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
@@ -520,7 +540,7 @@ meSmartAttendanceRouter.get("/my-status", async (req: AuthRequest, res: Response
       return res.json({ employee: null, faceProfile: null, recentPunches: [], fieldVisits: [] });
     }
 
-    const [recentPunches, fieldVisits] = await Promise.all([
+    const [recentPunches, fieldVisits, consentState] = await Promise.all([
       db.smartAttendancePunch.findMany({
         where: { tenantId, employeeId: emp.id },
         include: { branch: { select: { name: true } } },
@@ -532,6 +552,11 @@ meSmartAttendanceRouter.get("/my-status", async (req: AuthRequest, res: Response
         orderBy: { checkInAt: "desc" },
         take: 25,
       }),
+      getEmployeeBiometricConsent(db, {
+        tenantId,
+        employeeId: emp.id,
+        enforceSelf: false,
+      }),
     ]);
 
     return res.json({
@@ -542,7 +567,9 @@ meSmartAttendanceRouter.get("/my-status", async (req: AuthRequest, res: Response
         lastName: emp.lastName,
         branch: emp.branch,
       },
-      faceProfile: emp.faceProfile || null,
+      faceProfile: emp.faceProfile ? { id: emp.faceProfile.id, status: emp.faceProfile.status, enrolledAt: emp.faceProfile.enrolledAt } : null,
+      biometricConsent: consentState.consent,
+      biometricConsentNotice: consentState.notice,
       recentPunches,
       fieldVisits,
     });
@@ -560,6 +587,15 @@ meSmartAttendanceRouter.post("/enroll-face", async (req: AuthRequest, res: Respo
 
     const { selfiePhotoUrl } = req.body;
     if (!selfiePhotoUrl) return res.status(400).json({ error: "Selfie image payload is required." });
+
+    // FIX-035: Enforce explicit DPDP biometric consent before any biometric enrollment
+    const consentGranted = await hasActiveBiometricConsent(db, tenantId, emp.id);
+    if (!consentGranted) {
+      return res.status(403).json({
+        error: "Explicit DPDP biometric consent is required before enrolling a facial profile. You may decline and use standard non-biometric attendance instead.",
+        code: "BIOMETRIC_CONSENT_REQUIRED",
+      });
+    }
 
     // M-P0-11: Reject synthetic face-baseline:* tokens
     AttendanceService.assertValidBiometricToken(selfiePhotoUrl);

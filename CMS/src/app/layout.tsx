@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import SmoothScrollProvider from "@/src/components/animation/smooth-scroll";
 import { MobileMenuProvider } from "@/src/context/MobileMenuContext";
 import { fontVariables } from "@/src/utils/font";
@@ -180,7 +181,7 @@ export default function RootLayout({
         <script
           type="application/ld+json"
           suppressHydrationWarning
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }}
+          dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData).replace(/</g, "\\u003c") }}
         />
       </head>
       <body className="antialiased font-sans" suppressHydrationWarning>

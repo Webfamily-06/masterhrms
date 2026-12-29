@@ -346,7 +346,7 @@ export default function HrLeaveTypesPage() {
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <Label className="text-xs font-semibold text-slate-800 dark:text-slate-200 block">
@@ -359,6 +359,39 @@ export default function HrLeaveTypesPage() {
                   <Switch
                     checked={form.isPaid}
                     onCheckedChange={(checked) => setForm({ ...form, isPaid: checked })}
+                    className="data-[state=checked]:bg-[#00a76f]"
+                  />
+                </div>
+
+                {/* FIX-081: Expose halfDayAllowed & sandwichRule policy toggles */}
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-800 dark:text-slate-200 block">
+                      Half-Day Allowed
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Allow employees to request 0.5-day leave units
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.halfDayAllowed}
+                    onCheckedChange={(checked) => setForm({ ...form, halfDayAllowed: checked })}
+                    className="data-[state=checked]:bg-[#00a76f]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-800 dark:text-slate-200 block">
+                      Sandwich Rule
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Count intervening weekly-offs/holidays between consecutive leave days
+                    </p>
+                  </div>
+                  <Switch
+                    checked={form.sandwichRule}
+                    onCheckedChange={(checked) => setForm({ ...form, sandwichRule: checked })}
                     className="data-[state=checked]:bg-[#00a76f]"
                   />
                 </div>
@@ -835,7 +868,7 @@ export default function HrLeaveTypesPage() {
 
       {/* Smart Delete / Deactivate Confirmation Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-[460px]">
+        <DialogContent variant="modal" className="sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="text-base font-semibold flex items-center gap-2">
               {hasDependencies ? (

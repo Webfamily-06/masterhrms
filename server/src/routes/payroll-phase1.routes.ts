@@ -7,6 +7,7 @@ import { resolveTenantContext } from '../middleware/tenant-context.middleware';
 import { Parser, Evaluator } from '../services/formula-engine';
 import { PayrollBatchService } from '../services/payroll-batch.service';
 import { PayrollExportService } from '../services/payroll-export.service';
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const payrollPhase1Router = Router();
 
@@ -30,6 +31,8 @@ payrollPhase1Router.get('/states', async (req: AuthRequest, res: Response) => {
   try {
     const states = await prisma.stateUTMaster.findMany({
       orderBy: { name: 'asc' },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json({ states, count: states.length });
   } catch (err: any) {
@@ -56,6 +59,8 @@ payrollPhase1Router.get('/rules', async (req: AuthRequest, res: Response) => {
     const rules = await prisma.statutoryRule.findMany({
       where,
       orderBy: [{ ruleType: 'asc' }, { effectiveFrom: 'desc' }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ rules, count: rules.length });
@@ -133,6 +138,8 @@ payrollPhase1Router.get('/formulas', async (req: AuthRequest, res: Response) => 
     const formulas = await prisma.payrollFormula.findMany({
       where,
       orderBy: [{ scope: 'asc' }, { componentCode: 'asc' }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ formulas, count: formulas.length });
@@ -316,6 +323,8 @@ payrollPhase1Router.get('/runs/:id/traces', async (req: AuthRequest, res: Respon
     const traces = await prisma.payrollExecutionTrace.findMany({
       where,
       orderBy: { createdAt: 'asc' },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ traces, count: traces.length });
@@ -388,6 +397,8 @@ payrollPhase1Router.get('/templates', async (req: AuthRequest, res: Response) =>
 
     const templates = await prisma.payrollExportTemplate.findMany({
       where: { tenantId },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ templates, count: templates.length });
@@ -464,6 +475,8 @@ payrollPhase1Router.get('/establishments', async (req: AuthRequest, res: Respons
         _count: { select: { employees: true } },
       },
       orderBy: { name: 'asc' },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ establishments, count: establishments.length });
@@ -600,6 +613,8 @@ payrollPhase1Router.get('/clients', async (req: AuthRequest, res: Response) => {
         _count: { select: { employees: true } },
       },
       orderBy: { name: 'asc' },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ clients, count: clients.length });

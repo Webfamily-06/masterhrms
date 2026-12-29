@@ -9,6 +9,7 @@ import {
   requireHrAdminGuard,
   resolveActorEmployee,
 } from "../middleware/domain-rbac.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const okrRouter = Router();
 
@@ -32,6 +33,8 @@ okrRouter.get("/cycles", async (req: AuthRequest, res: Response) => {
           select: { objectives: true, reviews: true },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ cycles });
@@ -122,6 +125,8 @@ okrRouter.get("/objectives", async (req: AuthRequest, res: Response) => {
           },
         },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     // Aggregations
@@ -160,6 +165,7 @@ okrRouter.get("/tree", async (req: AuthRequest, res: Response) => {
     const whereClause: any = { tenantId };
     if (cycleId && cycleId !== "all") whereClause.cycleId = String(cycleId);
 
+    // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped okrObjective set required for GET /tree integrity
     const allObjectives = await prisma.okrObjective.findMany({
       where: whereClause,
       include: {
@@ -458,6 +464,8 @@ okrRouter.get("/reviews", async (req: AuthRequest, res: Response) => {
         employee: { select: { firstName: true, lastName: true, position: true } },
         reviewer: { select: { firstName: true, lastName: true } },
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const totalReviews = reviews.length;

@@ -15,6 +15,8 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { WorkspaceHostRequest } from "../middleware/workspace-host.middleware";
 import { SettingsService } from "../services/settings/settings.service";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
+import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const workspaceRoutingRouter = Router();
 
@@ -300,10 +302,23 @@ workspaceRoutingRouter.post(
         return res.status(403).json({ error: "Tenant context missing" });
       }
 
-      // Only tenant admins or super admins can rename
-      const isTenantAdmin = req.user?.roles?.some((r) => ["admin", "hr_admin", "super_admin"].includes(r));
+      // Only tenant/workspace admins or super admins can rename (FIX-090: recognize tenant_admin/workspace_admin/owner roles)
+      const wsRoleNorm = String((req.user as any)?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+      const isWsAdmin = ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(wsRoleNorm);
+      const isTenantAdmin =
+        isWsAdmin ||
+        Boolean(
+          req.user?.roles?.some((r) =>
+            ["admin", "tenant_admin", "workspace_admin", "owner", "hr_admin", "super_admin"].includes(
+              String(r).toLowerCase()
+            )
+          )
+        );
       if (!isTenantAdmin) {
-        return res.status(403).json({ error: "Forbidden: Only workspace administrators can rename this workspace." });
+        return res.status(403).json({
+          error: "Forbidden: Only workspace administrators can rename this workspace.",
+          code: "FORBIDDEN_WORKSPACE_RENAME",
+        });
       }
 
       const { newSlug: rawNewSlug } = req.body;
@@ -414,9 +429,10 @@ workspaceRoutingRouter.post(
         }),
       ]);
 
-      // 6. Invalidate Routing Cache
+      // 6. Invalidate Routing & Tenant Caches so all URLs & tenant references refresh immediately
       invalidateWorkspaceCache(oldSlug);
       invalidateWorkspaceCache(newSlug);
+      invalidateTenantCaches(tenantId);
 
       return res.json({
         success: true,
@@ -452,6 +468,8 @@ workspaceRoutingRouter.get(
       const history = await (prisma as any).workspaceSlugHistory.findMany({
         where: { tenantId },
         orderBy: { changedAt: "desc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       return res.json({

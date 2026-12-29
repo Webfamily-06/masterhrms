@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState, useEffect } from "react";
 import { format } from "date-fns";
@@ -222,8 +223,7 @@ export function ReminderSectionEditor({
                   <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border/50">
                     <div>
                       <Label className="text-[10px] text-muted-foreground font-semibold">Custom Date</Label>
-                      <Input
-                        type="date"
+                      <DatePickerInput
                         min={format(new Date(), "yyyy-MM-dd")}
                         max={eventDate}
                         value={customDateVal}

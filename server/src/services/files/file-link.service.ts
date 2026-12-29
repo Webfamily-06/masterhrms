@@ -8,7 +8,7 @@
 
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface CreateFileLinkInput {
   fileId: string;

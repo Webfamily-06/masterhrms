@@ -42,6 +42,7 @@ hrExitIntelligenceRouter.get("/overview", async (req: AuthRequest, res: Response
     const db = getTenantDb();
 
     const [records, exits, employees] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (exitIntelligenceRecord) totals
       db.exitIntelligenceRecord.findMany({
         where: { tenantId },
         orderBy: { createdAt: "desc" },

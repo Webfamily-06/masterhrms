@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -270,8 +271,7 @@ export default function FieldMonitoringAndSosPage() {
                   </option>
                 ))}
               </select>
-              <input
-                type="date"
+              <DatePickerInput
                 value={timelineDate}
                 onChange={(e) => setTimelineDate(e.target.value)}
                 className="h-9 rounded-lg border border-border bg-background px-3 text-sm"

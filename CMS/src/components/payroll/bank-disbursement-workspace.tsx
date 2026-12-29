@@ -89,12 +89,61 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
     queryKey: ["bank-disbursement-batches"],
     queryFn: async () => {
       try {
-        const res = await api.get("/payroll/disbursement/batches");
-        return Array.isArray(res) ? res : [];
+        const res: any = await api.get("/payroll/disbursement/batches");
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.batches)) return res.batches;
+        if (Array.isArray(res?.data?.batches)) return res.data.batches;
+        return [];
       } catch (err: any) {
         toast.error("Failed to load disbursement batches: " + (err.message || "Unknown error"));
         return [];
       }
+    },
+  });
+
+  // FIX-072: Query Honest Fail-Closed Direct Bank Payout Gateway Status
+  const { data: directPayoutStatus } = useQuery<{
+    configured: boolean;
+    provider: string;
+    mode: string;
+    webhookConfigured: boolean;
+    requiresMakerChecker: boolean;
+    requiresIdempotencyKey: boolean;
+    missingConfig: string[];
+    message: string;
+  } | null>({
+    queryKey: ["direct-bank-payout-status"],
+    staleTime: 60_000,
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/payroll/disbursement/direct-payout/status");
+        return res?.data ?? res ?? null;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const directPayoutMutation = useMutation({
+    mutationFn: async (batchId: string) => {
+      const idempotencyKey = `direct-payout-${batchId}-${Date.now()}`;
+      return await api.post(
+        `/payroll/disbursement/batches/${batchId}/direct-payout`,
+        { mode: "NEFT", idempotencyKey },
+        { "Idempotency-Key": idempotencyKey }
+      );
+    },
+    onSuccess: (res: any) => {
+      toast.success(
+        `Direct bank payout dispatched (${res?.queuedCount ?? 0} queued via ${res?.provider || "RazorpayX"}).`
+      );
+      qc.invalidateQueries({ queryKey: ["bank-disbursement-batches"] });
+    },
+    onError: (err: any) => {
+      toast.error(
+        err?.message ||
+          "Direct Bank API Payout is fail-closed until RazorpayX credentials and independent Maker-Checker approval are active."
+      );
     },
   });
 
@@ -289,6 +338,58 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
         </Card>
       </div>
 
+      {/* FIX-072: Direct Bank API Payout Fail-Closed Status Panel */}
+      <div
+        role="region"
+        aria-label="Direct Bank API Payout Status"
+        data-testid="direct-bank-payout-status-panel"
+        className={`rounded-xl border p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
+          directPayoutStatus?.configured
+            ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100"
+            : "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+        }`}
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          {directPayoutStatus?.configured ? (
+            <ShieldCheck className="size-5 text-emerald-700 dark:text-emerald-300 shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <ShieldAlert className="size-5 text-amber-800 dark:text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold leading-snug">
+                Direct Bank API Payout (RazorpayX / H2H)
+              </h3>
+              <Badge
+                variant="outline"
+                data-testid="direct-payout-badge"
+                className={
+                  directPayoutStatus?.configured
+                    ? "border-emerald-600/40 bg-emerald-100 text-emerald-900 font-semibold"
+                    : "border-amber-700/40 bg-amber-100 text-amber-950 font-semibold"
+                }
+              >
+                {directPayoutStatus?.configured
+                  ? "Live API Gateway Configured"
+                  : "Fail-Closed — Not Configured"}
+              </Badge>
+            </div>
+            <p className="text-sm leading-relaxed opacity-90">
+              {directPayoutStatus?.message ||
+                "Direct Bank API Payout is fail-closed until live RazorpayX treasury credentials are configured. Bank file export (ICICI, HDFC, SBI) remains fully operational."}
+            </p>
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-medium">
+              <span>Maker-Checker SoD: Enforced</span>
+              <span>Idempotency-Key: Mandatory</span>
+              <span>
+                UTR Webhook HMAC:{" "}
+                {directPayoutStatus?.webhookConfigured ? "Configured" : "Fail-Closed (Unset)"}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Main Table Card */}
       <Card className="border shadow-2xs">
         <CardHeader className="py-3 px-4 border-b bg-muted/20">
@@ -406,17 +507,35 @@ export function BankDisbursementWorkspace({ runs }: BankDisbursementWorkspacePro
                         )}
 
                         {["approved", "generated"].includes(b.status) && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs px-2 gap-1 text-purple-600 hover:text-purple-700 border-purple-200"
-                            onClick={() => {
-                              setSigningBatch(b);
-                              setIsSignModalOpen(true);
-                            }}
-                          >
-                            <Key className="size-3" /> Generate / Sign
-                          </Button>
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="min-h-11 text-xs px-3 gap-1 text-purple-700 hover:text-purple-800 border-purple-300"
+                              onClick={() => {
+                                setSigningBatch(b);
+                                setIsSignModalOpen(true);
+                              }}
+                            >
+                              <Key className="size-3.5" /> Generate / Sign
+                            </Button>
+
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="min-h-11 text-xs px-3 gap-1 border-amber-300 text-amber-950 dark:text-amber-100"
+                              disabled={!directPayoutStatus?.configured || directPayoutMutation.isPending}
+                              title={
+                                directPayoutStatus?.configured
+                                  ? "Dispatch direct salary payout via RazorpayX with Maker-Checker SoD"
+                                  : "Direct Bank API Payout is fail-closed until treasury credentials are configured"
+                              }
+                              onClick={() => directPayoutMutation.mutate(b.id)}
+                            >
+                              <Landmark className="size-3.5" />
+                              {directPayoutStatus?.configured ? "Direct API Payout" : "Direct Payout (Unconfigured)"}
+                            </Button>
+                          </>
                         )}
 
                         {b.status === "generated" && (

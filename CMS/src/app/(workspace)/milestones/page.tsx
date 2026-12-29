@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -655,8 +656,7 @@ export default function MilestonesPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Target Due Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formDueDate}
                   onChange={(e) => setFormDueDate(e.target.value)}
                   className="text-xs font-mono"
@@ -704,7 +704,7 @@ export default function MilestonesPage() {
 
       {/* DELETE CONFIRMATION MODAL */}
       <Dialog open={Boolean(deleting)} onOpenChange={(o) => !o && setDeleting(null)}>
-        <DialogContent className="max-w-sm text-center">
+        <DialogContent variant="modal" className="max-w-sm text-center">
           <div className="size-12 rounded-full bg-rose-500/10 text-rose-600 mx-auto grid place-items-center mb-2">
             <AlertTriangle className="size-6" />
           </div>

@@ -1169,7 +1169,7 @@ export default function TenantUsersPage() {
 
       {/* ── CHANGE PASSWORD MODAL (Matches Screenshot 4) ── */}
       <Dialog open={Boolean(passwordTarget)} onOpenChange={(o) => !o && setPasswordTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold">
               Change Password - {passwordTarget?.fullName}

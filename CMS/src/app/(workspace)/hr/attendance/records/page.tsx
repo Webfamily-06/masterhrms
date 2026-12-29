@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import Link from "next/link";
@@ -1418,8 +1419,7 @@ export default function HrAttendanceRecordsPage() {
                 <label className="block text-[11px] font-semibold text-foreground mb-1">
                   Date <span className="text-rose-500">*</span>
                 </label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={adjustForm.date}
                   onChange={(e) => setAdjustForm({ ...adjustForm, date: e.target.value })}
                   required
@@ -1538,8 +1538,7 @@ export default function HrAttendanceRecordsPage() {
                 <label className="block text-[11px] font-semibold text-foreground mb-1">
                   Attendance Date <span className="text-rose-500">*</span>
                 </label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={bulkForm.date}
                   onChange={(e) => setBulkForm({ ...bulkForm, date: e.target.value })}
                   required

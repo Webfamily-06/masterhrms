@@ -37,6 +37,10 @@ const ORG_ALIASES: Record<string, OrgTab> = {
   structure: "branches",
   chart: "branches",
   tree: "branches",
+  entities: "branches",
+  "legal-entities": "branches",
+  positions: "branches",
+  "cost-centers": "branches",
   "manager-changes": "grades",
   suggestions: "announcements",
   "certificate-templates": "certificates",
@@ -50,6 +54,10 @@ const BranchesPage = dynamic(() => import("./branches/page"), {
 const OrgStructurePage = dynamic(() => import("./structure/page"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Org Chart & Structure..." />,
+});
+const OrgEntitiesTab = dynamic(() => import("./_tabs/org-entities-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading Entities, Positions & Cost Centers..." />,
 });
 const DepartmentsPage = dynamic(() => import("./departments/page"), {
   ssr: false,
@@ -99,9 +107,13 @@ function HrOrganizationHubContent() {
   const rawTab = (searchParams?.get("tab") || "").toLowerCase().trim();
   const [activeTab, setActiveTab] = useHrHubTab(ORG_TABS, "branches", ORG_ALIASES);
 
-  const [branchesSub, setBranchesSub] = useState<"branches" | "structure">(() =>
-    ["structure", "chart", "tree"].includes(rawTab) ? "structure" : "branches"
-  );
+  const [branchesSub, setBranchesSub] = useState<"branches" | "structure" | "entities" | "positions" | "cost-centers">(() => {
+    if (["structure", "chart", "tree"].includes(rawTab)) return "structure";
+    if (rawTab === "entities" || rawTab === "legal-entities") return "entities";
+    if (rawTab === "positions") return "positions";
+    if (rawTab === "cost-centers") return "cost-centers";
+    return "branches";
+  });
   const [announcementsSub, setAnnouncementsSub] = useState<"announcements" | "suggestions">(() =>
     rawTab === "suggestions" ? "suggestions" : "announcements"
   );
@@ -111,6 +123,9 @@ function HrOrganizationHubContent() {
 
   useEffect(() => {
     if (["structure", "chart", "tree"].includes(rawTab)) setBranchesSub("structure");
+    if (rawTab === "entities" || rawTab === "legal-entities") setBranchesSub("entities");
+    if (rawTab === "positions") setBranchesSub("positions");
+    if (rawTab === "cost-centers") setBranchesSub("cost-centers");
     if (rawTab === "suggestions") setAnnouncementsSub("suggestions");
     if (rawTab === "certificate-branding") setCertificatesSub("branding");
   }, [rawTab]);
@@ -131,11 +146,18 @@ function HrOrganizationHubContent() {
               items={[
                 { id: "branches" as const, label: "Branches" },
                 { id: "structure" as const, label: "Org Chart / Structure" },
+                { id: "entities" as const, label: "Legal Entities" },
+                { id: "positions" as const, label: "Positions & Headcount" },
+                { id: "cost-centers" as const, label: "Cost Centers" },
               ]}
               active={branchesSub}
               onChange={setBranchesSub}
             />
-            {branchesSub === "branches" ? <BranchesPage /> : <OrgStructurePage />}
+            {branchesSub === "branches" && <BranchesPage />}
+            {branchesSub === "structure" && <OrgStructurePage />}
+            {branchesSub === "entities" && <OrgEntitiesTab mode="entities" />}
+            {branchesSub === "positions" && <OrgEntitiesTab mode="positions" />}
+            {branchesSub === "cost-centers" && <OrgEntitiesTab mode="cost-centers" />}
           </>
         )}
 

@@ -32,22 +32,22 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
-  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
+    /** FIX-070: Allow callers to opt into centered modal layout vs right-side drawer */
+    variant?: "drawer" | "modal";
+  }
+>(({ className, children, variant = "drawer", ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
-      data-slot="dialog-drawer"
+      data-slot={variant === "modal" ? "dialog-modal" : "dialog-drawer"}
       className={cn(
-        // Master HRMS popup standard: every dialog is a right-side drawer that slides in right -> left.
-        "fixed z-[10000] grid content-start gap-4 bg-background p-4 sm:p-6 shadow-2xl font-sans overflow-y-auto overscroll-contain w-full max-w-lg sm:min-w-[26rem]",
+        "fixed z-[10000] grid content-start gap-4 bg-background p-4 sm:p-6 shadow-2xl font-sans overflow-y-auto overscroll-contain w-full max-w-lg",
+        variant === "modal"
+          ? "left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 max-h-[90dvh] rounded-2xl border border-border/80 duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
+          : "sm:min-w-[26rem] inset-y-0 right-0 left-auto top-0 bottom-0 h-dvh max-h-dvh translate-x-0 translate-y-0 border-0 border-l border-border/80 rounded-none sm:rounded-l-2xl duration-200 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 max-sm:min-w-0 max-sm:max-w-full",
         className,
-        // Drawer geometry is applied AFTER caller classes so legacy centered-modal classes
-        // (max-h-[90vh], rounded-2xl, ...) cannot break it. Callers still control width via max-w-*.
-        "inset-y-0 right-0 left-auto top-0 bottom-0 h-dvh max-h-dvh translate-x-0 translate-y-0 border-0 border-l border-border/80 rounded-none sm:rounded-l-2xl",
-        "duration-300 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
-        "max-sm:min-w-0 max-sm:max-w-full",
       )}
       {...props}
     >

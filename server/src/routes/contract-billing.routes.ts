@@ -5,8 +5,9 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { ContractBillingService, MarkupBasis } from "../services/contract-billing.service";
 import { ContractInvoiceService, InvoiceWorkflowStatus } from "../services/contract-invoice.service";
 import { ContractBillingReconciliationService } from "../services/contract-billing-reconciliation.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
-const db = rawPrisma || prisma;
+const db = prisma;
 
 export const contractBillingRouter = Router();
 
@@ -35,6 +36,8 @@ contractBillingRouter.get(
           },
         },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       });
 
       return res.json({

@@ -1,12 +1,13 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { api } from "@/lib/api";
 import { OnboardingShell } from "@/components/onboarding/OnboardingShell";
 import { CompassOtterErrorShell } from "@/components/error-pages/compass-otter-error-shell";
 import { AnimatedOtpVerification } from "@/components/otp-verification";
+import { TurnstileWidget, TurnstileWidgetRef } from "@/src/components/security/turnstile-widget";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import {
@@ -51,6 +52,34 @@ function TenantActivateContent() {
   const [verifying, setVerifying] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [otpError, setOtpError] = useState("");
+  const isTurnstileDisabledInLocalDev =
+    process.env.NODE_ENV === "development" &&
+    process.env.NEXT_PUBLIC_TURNSTILE_ENFORCEMENT_MODE === "off";
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileReady, setTurnstileReady] = useState(isTurnstileDisabledInLocalDev);
+  const [turnstileError, setTurnstileError] = useState(false);
+  const turnstileRef = useRef<TurnstileWidgetRef>(null);
+
+  const handleTurnstileSuccess = useCallback((t: string) => {
+    setTurnstileToken(t);
+    setTurnstileReady(true);
+    setTurnstileError(false);
+  }, []);
+  const handleTurnstileExpire = useCallback(() => {
+    setTurnstileToken("");
+    setTurnstileReady(false);
+  }, []);
+  const handleTurnstileError = useCallback(() => {
+    setTurnstileReady(false);
+    setTurnstileError(true);
+  }, []);
+  const resetTurnstile = useCallback(() => {
+    turnstileRef.current?.reset();
+    setTurnstileToken("");
+    setTurnstileReady(isTurnstileDisabledInLocalDev);
+    setTurnstileError(false);
+  }, [isTurnstileDisabledInLocalDev]);
+
   const [devNote, setDevNote] = useState("");
 
   useEffect(() => {
@@ -109,10 +138,16 @@ function TenantActivateContent() {
 
   async function handleSendOtp() {
     if (!token || sendingOtp || cooldown > 0) return;
+    if (!isTurnstileDisabledInLocalDev && !turnstileToken && !turnstileError) {
+      setOtpError("Please complete the security verification challenge first.");
+      return;
+    }
     setSendingOtp(true);
     setOtpError("");
     try {
-      const res = await api.post(`/onboarding/invitation/${encodeURIComponent(token)}/send-otp`, {});
+      const res = await api.post(`/onboarding/invitation/${encodeURIComponent(token)}/send-otp`, {
+        turnstileToken: turnstileToken || undefined,
+      });
       setOtpSent(true);
       setCooldown(30);
       if (res?.devDeliveryNote) setDevNote(res.devDeliveryNote);
@@ -123,6 +158,7 @@ function TenantActivateContent() {
       setOtpError(msg);
       toast.error(msg);
     } finally {
+      resetTurnstile();
       setSendingOtp(false);
     }
   }
@@ -293,10 +329,24 @@ function TenantActivateContent() {
                   <p className="text-xs text-destructive text-center font-medium">{otpError}</p>
                 )}
 
+                {!isTurnstileDisabledInLocalDev && (
+                  <div className="flex flex-col items-center gap-1.5">
+                    <TurnstileWidget
+                      ref={turnstileRef}
+                      action="onboarding_send_otp"
+                      onSuccess={handleTurnstileSuccess}
+                      onExpire={handleTurnstileExpire}
+                      onError={handleTurnstileError}
+                      size="flexible"
+                      className="w-full"
+                    />
+                  </div>
+                )}
+
                 <Button
                   type="button"
                   onClick={handleSendOtp}
-                  disabled={sendingOtp}
+                  disabled={sendingOtp || (!isTurnstileDisabledInLocalDev && !turnstileReady && !turnstileError)}
                   className="w-full min-h-11 rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950 dark:hover:bg-zinc-100 text-sm font-semibold gap-2 shadow-xs"
                   data-testid="send-activation-otp-btn"
                 >
@@ -334,12 +384,26 @@ function TenantActivateContent() {
                   </p>
                 )}
 
+                {!isTurnstileDisabledInLocalDev && (
+                  <div className="flex flex-col items-center gap-1.5 pt-1">
+                    <TurnstileWidget
+                      ref={turnstileRef}
+                      action="onboarding_send_otp"
+                      onSuccess={handleTurnstileSuccess}
+                      onExpire={handleTurnstileExpire}
+                      onError={handleTurnstileError}
+                      size="flexible"
+                      className="w-full"
+                    />
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-2 text-xs text-zinc-500 dark:text-zinc-400">
                   <span>Didn&apos;t receive the code?</span>
                   <button
                     type="button"
                     onClick={handleSendOtp}
-                    disabled={sendingOtp || cooldown > 0}
+                    disabled={sendingOtp || cooldown > 0 || (!isTurnstileDisabledInLocalDev && !turnstileReady && !turnstileError)}
                     className="inline-flex items-center gap-1.5 font-semibold text-zinc-900 dark:text-white hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw className="size-3.5" />

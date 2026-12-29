@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -323,7 +324,7 @@ export default function HrMeritSyncTab() {
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end rounded-lg border border-border/70 bg-muted/20 p-3">
             <div className="md:col-span-3 space-y-1">
               <Label className="text-xs">Effective Date</Label>
-              <Input type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} />
+              <DatePickerInput value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} />
             </div>
             <div className="md:col-span-5 space-y-1">
               <Label className="text-xs">Revision Batch Remarks</Label>

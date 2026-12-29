@@ -1,3 +1,4 @@
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -76,6 +77,8 @@ export function CompanyProfileSettings() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [website, setWebsite] = useState("");
+  const [incorporationDate, setIncorporationDate] = useState("");
+  const [financialYearStartMonth, setFinancialYearStartMonth] = useState<number>(4);
 
   // Section 2: Registered Office
   const [regAddressLine1, setRegAddressLine1] = useState("");
@@ -117,6 +120,14 @@ export function CompanyProfileSettings() {
       setEmail(profile.email || user?.email || "");
       setPhone(profile.phone || "");
       setWebsite(profile.website || "");
+      setIncorporationDate(profile.incorporationDate || "");
+      setFinancialYearStartMonth(
+        typeof profile.financialYearStartMonth === "number" &&
+          profile.financialYearStartMonth >= 1 &&
+          profile.financialYearStartMonth <= 12
+          ? profile.financialYearStartMonth
+          : 4
+      );
 
       // Registered Address
       const regLines = (profile.registeredAddress || "").split("\n");
@@ -207,6 +218,27 @@ export function CompanyProfileSettings() {
       if (!email.trim()) {
         throw new Error("Official corporate email is required.");
       }
+      if (incorporationDate.trim()) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(incorporationDate.trim());
+        if (!m) {
+          throw new Error("Incorporation date must be in YYYY-MM-DD format.");
+        }
+        const y = Number(m[1]);
+        const mo = Number(m[2]);
+        const d = Number(m[3]);
+        const dt = new Date(Date.UTC(y, mo - 1, d));
+        const now = new Date();
+        const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        if (y < 1800 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) {
+          throw new Error("Incorporation date is not a valid calendar date.");
+        }
+        if (dt.getTime() > todayUtc.getTime()) {
+          throw new Error("Incorporation date cannot be in the future.");
+        }
+      }
+      if (!Number.isInteger(financialYearStartMonth) || financialYearStartMonth < 1 || financialYearStartMonth > 12) {
+        throw new Error("Financial year start month must be between January and December.");
+      }
 
       // 1. Compose address lines
       const regFull = [regAddressLine1.trim(), regAddressLine2.trim()].filter(Boolean).join("\n");
@@ -224,6 +256,8 @@ export function CompanyProfileSettings() {
         email: email.trim(),
         phone: phone.trim() || null,
         website: website.trim() || null,
+        incorporationDate: incorporationDate.trim() || null,
+        financialYearStartMonth,
         registeredAddress: regFull || null,
         registeredAddressLine1: regAddressLine1.trim() || null,
         registeredAddressLine2: regAddressLine2.trim() || null,
@@ -514,6 +548,48 @@ export function CompanyProfileSettings() {
                 onChange={(e) => setPhone(e.target.value)}
                 className="text-xs h-8"
               />
+            </div>
+
+            {/* FIX-081: Incorporation Date & Financial Year Start Month */}
+            <div className="space-y-1.5">
+              <Label htmlFor="incorporationDate" className="text-xs font-medium">
+                Incorporation Date
+              </Label>
+              <DatePickerInput
+                id="incorporationDate"
+                max={new Date().toISOString().slice(0, 10)}
+                value={incorporationDate}
+                onChange={(e) => setIncorporationDate(e.target.value)}
+                className="min-h-11 text-base"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="financialYearStartMonth" className="text-xs font-medium">
+                Financial Year Start Month
+              </Label>
+              <Select
+                value={String(financialYearStartMonth)}
+                onValueChange={(val) => setFinancialYearStartMonth(Number(val))}
+              >
+                <SelectTrigger id="financialYearStartMonth" className="min-h-11 text-base">
+                  <SelectValue placeholder="Select FY Start Month" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="4">April – March (India / UK Standard)</SelectItem>
+                  <SelectItem value="1">January – December (Calendar Year)</SelectItem>
+                  <SelectItem value="7">July – June (Australia Standard)</SelectItem>
+                  <SelectItem value="10">October – September</SelectItem>
+                  <SelectItem value="2">February – January</SelectItem>
+                  <SelectItem value="3">March – February</SelectItem>
+                  <SelectItem value="5">May – April</SelectItem>
+                  <SelectItem value="6">June – May</SelectItem>
+                  <SelectItem value="8">August – July</SelectItem>
+                  <SelectItem value="9">September – August</SelectItem>
+                  <SelectItem value="11">November – October</SelectItem>
+                  <SelectItem value="12">December – November</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5 md:col-span-2">

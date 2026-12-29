@@ -705,7 +705,7 @@ export default function CustomerProjectsPortalPage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2">
               {signOffTarget?.mode === "approve" ? (

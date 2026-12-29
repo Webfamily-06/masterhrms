@@ -315,14 +315,15 @@ export class RecruitmentService {
   }
 
   // =========================================================================
-  // 7. OFFER LIFECYCLE & AUTOMATIC ONBOARDING CREATION
+  // 7. OFFER LIFECYCLE & AUTOMATIC ONBOARDING CREATION (FIX-077 Hardened)
   // =========================================================================
   static async acceptOfferAndInitOnboarding(
     tenantId: string,
     actorId: string,
-    offerId: string
+    offerId: string,
+    dbOverride?: any
   ) {
-    const db = getTenantDb();
+    const db = dbOverride || getTenantDb();
     const offer = await db.candidateOffer.findFirst({
       where: { id: offerId, tenantId },
       include: {
@@ -331,20 +332,73 @@ export class RecruitmentService {
       },
     });
 
-    if (!offer) throw new Error("Offer not found.");
-    if (offer.status === "accepted") {
-      throw new Error("Offer has already been accepted.");
+    if (!offer) {
+      const err: any = new Error("Offer not found in this organization.");
+      err.statusCode = 404;
+      err.code = "OFFER_NOT_FOUND";
+      throw err;
+    }
+
+    const currentStatus = String(offer.status || "").toLowerCase().trim();
+    if (currentStatus === "accepted") {
+      const err: any = new Error("Offer has already been accepted.");
+      err.statusCode = 409;
+      err.code = "OFFER_ALREADY_ACCEPTED";
+      throw err;
+    }
+    if (currentStatus !== "sent") {
+      const err: any = new Error(
+        `Offer cannot be accepted while in '${currentStatus || "unknown"}' status. Offer must be sent first.`
+      );
+      err.statusCode = 409;
+      err.code = "OFFER_NOT_SENT";
+      throw err;
+    }
+
+    if (offer.expiresAt && new Date(offer.expiresAt).getTime() < Date.now()) {
+      const err: any = new Error("This offer has expired and can no longer be accepted.");
+      err.statusCode = 410;
+      err.code = "OFFER_EXPIRED";
+      throw err;
     }
 
     return await db.$transaction(async (tx: any) => {
-      // 1. Update Offer status
-      const updatedOffer = await tx.candidateOffer.update({
-        where: { id: offerId },
+      // 1. Atomic concurrency guard: conditional updateMany ensures only one concurrent request can accept
+      const claim = await tx.candidateOffer.updateMany({
+        where: {
+          id: offerId,
+          tenantId,
+          status: "sent",
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
         data: {
           status: "accepted",
           respondedAt: new Date(),
         },
       });
+      if (!claim || claim.count === 0) {
+        const err: any = new Error("Offer could not be accepted because it was already accepted, withdrawn, or expired.");
+        err.statusCode = 409;
+        err.code = "OFFER_CONCURRENT_ACCEPTANCE";
+        throw err;
+      }
+
+      const updatedOffer = await tx.candidateOffer.findFirst({
+        where: { id: offerId, tenantId },
+      });
+
+      await AuditService.logMutation(
+        {
+          tenantId,
+          actorId,
+          action: "CANDIDATE_OFFER_ACCEPTED",
+          entityType: "CandidateOffer",
+          entityId: offerId,
+          oldState: { status: "sent" },
+          newState: { status: "accepted", candidateId: offer.candidateId },
+        },
+        tx
+      );
 
       // 2. Update Candidate stage
       await tx.jobCandidate.update({
@@ -490,8 +544,11 @@ export class RecruitmentService {
       departmentId?: string;
       designationId?: string;
       branchId?: string;
+      managerId?: string;
+      reportingToId?: string;
       joinedAt?: Date | string;
       salary?: number | string;
+      annualCtc?: number | string;
       taxRegime?: "old" | "new";
       createLoginAccount?: boolean;
       pan?: string;
@@ -572,10 +629,28 @@ export class RecruitmentService {
       employeeCode = `EMP-${String(empCount + 1).padStart(4, "0")}`;
     }
 
-    const targetDepartmentId = overrides?.departmentId || candidate.jobPosting?.departmentId || null;
-    const targetDesignationId = overrides?.designationId || candidate.jobPosting?.designationId || null;
-    const targetBranchId = overrides?.branchId || candidate.jobPosting?.branchId || null;
-    const targetSalary = overrides?.salary ?? (latestOffer?.annualCtc ? Number(latestOffer.annualCtc) : (candidate.expectedSalary ? Number(candidate.expectedSalary) : 500000));
+    // FIX-012 & FIX-037: Prefer offer org fields, map reporting manager, and normalize Annual CTC -> MONTHLY gross (never 12x!)
+    const targetDepartmentId = overrides?.departmentId || (latestOffer as any)?.departmentId || candidate.jobPosting?.departmentId || null;
+    const targetDesignationId = overrides?.designationId || (latestOffer as any)?.designationId || candidate.jobPosting?.designationId || null;
+    const targetBranchId = overrides?.branchId || (latestOffer as any)?.branchId || candidate.jobPosting?.branchId || null;
+    const targetManagerId =
+      overrides?.reportingToId ||
+      overrides?.managerId ||
+      (latestOffer as any)?.reportingManagerId ||
+      (candidate.jobPosting as any)?.hiringManagerId ||
+      null;
+    const monthlyFromAnnual = (annual: number) =>
+      Math.round((annual / 12) * 100) / 100;
+    const targetSalary =
+      overrides?.salary !== undefined
+        ? Number(overrides.salary)
+        : overrides?.annualCtc !== undefined
+        ? monthlyFromAnnual(Number(overrides.annualCtc))
+        : latestOffer?.annualCtc
+        ? monthlyFromAnnual(Number(latestOffer.annualCtc))
+        : candidate.expectedSalary
+        ? monthlyFromAnnual(Number(candidate.expectedSalary))
+        : 0;
     const targetJoinedAt = overrides?.joinedAt || latestOnboarding?.joiningDate || latestOffer?.joiningDate || new Date();
 
     // GAP-VAL-012: Extract and map statutory identifiers from candidate onboarding tasks/documents
@@ -645,7 +720,8 @@ export class RecruitmentService {
       departmentId: targetDepartmentId,
       designationId: targetDesignationId,
       branchId: targetBranchId,
-      position: candidate.jobPosting?.title || "Team Member",
+      ...(targetManagerId ? { reportingToId: targetManagerId } : {}),
+      position: (latestOffer as any)?.designation || candidate.jobPosting?.title || "Team Member",
       salary: targetSalary,
       joinedAt: targetJoinedAt,
       taxRegime: overrides?.taxRegime || "new",
@@ -710,7 +786,54 @@ export class RecruitmentService {
       createdEmployee.id
     );
 
-    // 4. Log Audit & Outbox Events
+    // FIX-037: Auto-provision EmployeeSalaryAssignment (when salary > 0) & ProbationRecord (90d default)
+    if (Number(targetSalary) > 0 && (db as any).employeeSalaryAssignment?.findFirst) {
+      const existingAssignment = await (db as any).employeeSalaryAssignment
+        .findFirst({ where: { tenantId, employeeId: createdEmployee.id, isCurrent: true } })
+        .catch(() => null);
+      if (!existingAssignment && (db as any).employeeSalaryAssignment?.create) {
+        const monthlyCtcVal = Number(targetSalary);
+        const annualCtcVal = Math.round(monthlyCtcVal * 12 * 100) / 100;
+        await (db as any).employeeSalaryAssignment
+          .create({
+            data: {
+              tenantId,
+              employeeId: createdEmployee.id,
+              ctcMonthly: monthlyCtcVal,
+              ctcAnnual: annualCtcVal,
+              effectiveFrom: joinedDateObj,
+              taxRegime: overrides?.taxRegime || "new",
+              isCurrent: true,
+              remarks: "Auto-created during candidate-to-employee conversion",
+            },
+          })
+          .catch(() => {});
+      }
+    }
+
+    if ((db as any).probationRecord?.findFirst) {
+      const existingProb = await (db as any).probationRecord
+        .findFirst({ where: { tenantId, employeeId: createdEmployee.id } })
+        .catch(() => null);
+      if (!existingProb && (db as any).probationRecord?.create) {
+        const probDays = Number((latestOffer as any)?.probationDays || 90);
+        const endDate = new Date(joinedDateObj.getTime() + probDays * 86400_000);
+        await (db as any).probationRecord
+          .create({
+            data: {
+              tenantId,
+              employeeId: createdEmployee.id,
+              startDate: joinedDateObj,
+              endDate,
+              durationDays: probDays,
+              status: "active",
+            },
+          })
+          .catch(() => {});
+      }
+    }
+
+    // 4. Log Audit & Outbox Events (incl. welcome onboarding email event)
     await AuditService.logMutation({
       tenantId,
       actorId,
@@ -736,6 +859,8 @@ export class RecruitmentService {
         candidateName: candidate.fullName,
         employeeId: createdEmployee.id,
         employeeCode: createdEmployee.employeeCode,
+        employeeEmail: createdEmployee.email,
+        sendWelcomeEmail: true,
       },
     });
 

@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 function getDb() {
-  return rawPrisma || proxiedPrisma;
+  return proxiedPrisma;
 }
 
 const TRACKING_ID_REGEX = /^TRK-(\d{4})-([A-Z0-9]{6})$/;

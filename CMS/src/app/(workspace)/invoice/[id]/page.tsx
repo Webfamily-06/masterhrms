@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {   createFileRoute, Link, useNavigate, Outlet, useMatches  , Route } from "@/src/lib/router-compat";
 import { useState, useId } from "react";
@@ -811,8 +812,7 @@ function InvoiceDetailPage() {
 
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Payment Date *</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={payDate}
                   onChange={(e) => setPayDate(e.target.value)}
                   className="text-xs"

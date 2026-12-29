@@ -191,7 +191,16 @@ export function compareFaceSignatures(input: {
   }
 
   if (isRealImageDataUrl && live.length > 200) {
-    // Deterministic score between 88.0 and 96.5 derived from digest for realistic sandbox telemetry
+    // FIX-035: Never auto-approve arbitrary selfies as "matched" in production without a real ML face SDK.
+    if (provider === "sandbox_face_v1" && process.env.NODE_ENV === "production") {
+      return {
+        provider,
+        faceMatchScore: 0,
+        faceMatchStatus: "mismatch",
+        livenessPassed: false,
+      };
+    }
+    // Non-production sandbox telemetry only (requires FACE_MATCH_PROVIDER swap for real biometrics)
     const hexByte = parseInt(liveSig.slice(0, 2), 16);
     const score = Math.round((88 + (hexByte / 255) * 8.5) * 10) / 10;
     return {

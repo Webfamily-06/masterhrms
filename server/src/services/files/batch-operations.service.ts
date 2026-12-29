@@ -9,7 +9,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { FileAclService, type FileAction } from "./file-acl.service";
 import { MalwareScannerService } from "../security/malware-scanner.service";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 export interface BatchActionActor {
   isSuper?: boolean;

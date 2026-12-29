@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -511,8 +512,7 @@ export function ProposalForm({ mode, proposalId }: ProposalFormProps) {
                     <label className="text-xs font-semibold text-foreground">
                       Proposal Date <span className="text-rose-600">*</span>
                     </label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={proposalDate}
                       onChange={(e) => setProposalDate(e.target.value)}
                       required
@@ -522,8 +522,7 @@ export function ProposalForm({ mode, proposalId }: ProposalFormProps) {
                     <label className="text-xs font-semibold text-foreground">
                       Due Date <span className="text-rose-600">*</span>
                     </label>
-                    <Input
-                      type="date"
+                    <DatePickerInput
                       value={dueDate}
                       onChange={(e) => setDueDate(e.target.value)}
                       required

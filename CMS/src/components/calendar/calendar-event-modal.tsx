@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -306,8 +307,7 @@ export function CalendarEventFormFields({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
             <Label className="text-[11px] text-muted-foreground font-semibold">Start Date *</Label>
-            <Input
-              type="date"
+            <DatePickerInput
               min={minDateYmd}
               value={form.date}
               onChange={(e) => {
@@ -324,8 +324,7 @@ export function CalendarEventFormFields({
           </div>
           <div>
             <Label className="text-[11px] text-muted-foreground font-semibold">End Date *</Label>
-            <Input
-              type="date"
+            <DatePickerInput
               min={form.date || minDateYmd}
               value={form.endDate || form.date}
               onChange={(e) => onChange({ ...form, endDate: e.target.value })}
@@ -567,8 +566,7 @@ export function CalendarEventFormFields({
         {form.recurrenceFreq !== "none" && form.recurrenceEndType === "until" && (
           <div>
             <Label className="text-[10px] text-muted-foreground uppercase font-semibold">Repeat Until Date</Label>
-            <Input
-              type="date"
+            <DatePickerInput
               min={form.date || todayDateStr}
               value={form.recurrenceUntil}
               onChange={(e) => onChange({ ...form, recurrenceUntil: e.target.value })}

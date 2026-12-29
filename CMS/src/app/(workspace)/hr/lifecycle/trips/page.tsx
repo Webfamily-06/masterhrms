@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
@@ -592,8 +593,7 @@ export default function HrTripsPage() {
             </Select>
           )}
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -603,8 +603,7 @@ export default function HrTripsPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -1047,8 +1046,7 @@ export default function HrTripsPage() {
               <Label>
                 Start Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.fromDate}
                 onChange={(e) => setFormData({ ...formData, fromDate: e.target.value })}
               />
@@ -1058,8 +1056,7 @@ export default function HrTripsPage() {
               <Label>
                 End Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.toDate}
                 onChange={(e) => setFormData({ ...formData, toDate: e.target.value })}
               />

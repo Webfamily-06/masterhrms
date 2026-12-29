@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation';
+import { PublicRegistrationWizard } from "@/components/auth/PublicRegistrationWizard";
 
 export default function RegisterPage() {
-  redirect('/login');
+  return <PublicRegistrationWizard />;
 }

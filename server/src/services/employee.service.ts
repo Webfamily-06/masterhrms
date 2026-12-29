@@ -9,7 +9,13 @@ import { OutboxService } from "./outbox.service";
 import { NotificationService } from "./notification.service";
 import { sanitizeSensitiveFields } from "../lib/field-security";
 import { attachAllowedActions } from "../lib/allowed-actions";
-import { buildDataScopeFilter, UserSecurityContext, DataScope } from "../lib/data-scope";
+import {
+  buildDataScopeFilter,
+  canAccessRecord,
+  resolveEffectiveEmployeeDataScope,
+  UserSecurityContext,
+  DataScope,
+} from "../lib/data-scope";
 import { EmployeeSystemIdService } from "./employee-system-id.service";
 import { normalizePhoneE164 } from "../schemas/employee.schema";
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
@@ -17,6 +23,9 @@ import { invalidateAuthCache } from "../middleware/auth";
 import { getUploadsRoot } from "./media/media.service";
 import { dispatchLifecycleProvisioningEvent } from "./supergroups.service";
 import { autoEnrollEmployeeInMatchingLearningPlans } from "./alumni-lms.service";
+import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
+import { lockWorkspaceCapacity } from "./workspace-policy.service";
+import { validateDocumentUploadPayload } from "../lib/document-upload-validation";
 
 const DATA_URL_MIME_EXT: Record<string, string> = {
   "image/png": "png",
@@ -83,6 +92,8 @@ export const EMPLOYEE_PHYSICAL_COLUMNS_SELECT = {
   phone: true,
   position: true,
   employmentType: true,
+  employmentCategory: true,
+  contractEndDate: true,
   status: true,
   salary: true,
   joinedAt: true,
@@ -142,7 +153,10 @@ export interface UpdateEmployeeInput {
   managerId?: string | null;
   reportingToId?: string | null;
   joinedAt?: string | Date | null;
+  position?: string | null;
   employmentType?: "full_time" | "part_time" | "contract" | "intern";
+  employmentCategory?: string | null;
+  contractEndDate?: string | Date | null;
   status?: "active" | "on_leave" | "terminated";
   shiftId?: string | null;
   attendancePolicyId?: string | null;
@@ -221,6 +235,8 @@ export interface CreateEmployeeInput {
   shiftId?: string | null;
   attendancePolicyId?: string | null;
   employmentType?: "full_time" | "part_time" | "contract" | "intern" | "fixed_term" | "probation";
+  employmentCategory?: string | null;
+  contractEndDate?: string | Date | null;
   status?: "active" | "on_leave" | "terminated";
   joinedAt?: string | Date | null;
 
@@ -326,15 +342,27 @@ export class EmployeeService {
     const safeAvatarUrl =
       persistedAvatar.url || (input.avatarUrl && !input.avatarUrl.startsWith("data:") ? input.avatarUrl : null);
 
-    const rawPassword = input.password?.trim() || "Employee@123";
+    const generatedSecurePassword = `${crypto.randomBytes(18).toString("base64url")}A1!`;
+    const rawPassword = input.password?.trim() || generatedSecurePassword;
     const preHashedPassword =
       input.createLoginAccount !== false ? await hashPasswordQueued(rawPassword) : null;
 
     const preparedDocs = (input.documents || []).map((doc) => {
       const docTitle = String(doc.title || doc.documentType || doc.category || "Employee Document").trim();
       const docCategory = String(doc.category || doc.documentType || "Other").trim();
+      const rawUrl = doc.fileUrl || doc.mediaUrl;
+      if (doc.fileName || (typeof rawUrl === "string" && rawUrl.startsWith("data:"))) {
+        const check = validateDocumentUploadPayload({
+          category: docCategory,
+          fileName: doc.fileName || undefined,
+          fileUrl: typeof rawUrl === "string" ? rawUrl : undefined,
+        });
+        if (!check.valid) {
+          throw new Error(check.error || "Invalid employee document upload.");
+        }
+      }
       const persistedDoc = persistOptionalDataUrl(
-        doc.fileUrl || doc.mediaUrl,
+        rawUrl,
         "employee-docs",
         `${input.employeeCode || input.email || "emp"}-${docCategory}`
       );
@@ -406,7 +434,10 @@ export class EmployeeService {
             designationId: input.designationId || null,
             managerId: targetManagerId,
             employmentType: input.employmentType || "full_time",
+            employmentCategory: input.employmentCategory || "permanent",
+            contractEndDate: input.contractEndDate ? new Date(input.contractEndDate) : null,
             status: input.status || "active",
+            state: input.state || null,
             salary: input.salary !== undefined && input.salary !== null ? String(input.salary) : null,
             joinedAt: input.joinedAt ? new Date(input.joinedAt) : new Date(),
             dateOfBirth: input.dateOfBirth ? new Date(input.dateOfBirth) : null,
@@ -425,6 +456,16 @@ export class EmployeeService {
             bankAccount: input.bankAccount || null,
             bankIfsc: input.bankIfsc || null,
             bankBranch: input.bankBranch || null,
+            // FIX-017 Phase 4: Dual-write encrypted PII envelopes & blind indexes
+            ...buildEmployeePiiDualWriteData(tenantId, {
+              pan: input.pan ?? null,
+              aadhaar: input.aadhaar ?? null,
+              uan: input.uan ?? null,
+              esiNumber: input.esiNumber ?? null,
+              pfNumber: input.pfNumber ?? null,
+              bankAccount: input.bankAccount ?? null,
+              bankIfsc: input.bankIfsc ?? null,
+            }),
             maritalStatus: input.maritalStatus || null,
             bloodGroup: input.bloodGroup || null,
             addressLine1: input.addressLine1 || input.address || null,
@@ -918,15 +959,20 @@ export class EmployeeService {
     tenantId: string,
     userContext: UserSecurityContext,
     userPermissions: string[],
-    query: ListEmployeesQuery
+    query: ListEmployeesQuery,
+    permissionScopes: Record<string, string> = {}
   ) {
     const db = getTenantDb();
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const skip = (page - 1) * limit;
 
-    // Build data-scope Prisma filter
-    const effectiveScope: DataScope = (query as any)?.dataScope || (userContext.isTenantAdmin ? "ALL" : "ALL");
+    // FIX-002: NEVER trust client-supplied query.dataScope; derive strictly server-side (default non-admin -> SELF)
+    const effectiveScope: DataScope = resolveEffectiveEmployeeDataScope(
+      userContext,
+      userPermissions,
+      permissionScopes
+    );
     const scopeFilter = buildDataScopeFilter(effectiveScope, userContext, "employee");
 
     const where: any = {
@@ -1002,12 +1048,22 @@ export class EmployeeService {
       db.employee.count({ where: { ...baseWhere, status: "terminated" } }),
     ]);
 
-    // Apply Field-Level Security mask
-    const canViewSensitive = userContext.roles.some((r) =>
-      ["admin", "hr_admin", "super_admin", "Workspace Admin"].includes(r)
-    );
+    // Apply Field-Level Security mask (explicitly passing canViewCompensation)
+    const canViewSensitive =
+      userContext.isTenantAdmin ||
+      userContext.isSuperAdmin ||
+      userContext.roles.some((r) =>
+        ["admin", "hr_admin", "HR Manager", "tenant_admin", "owner", "super_admin", "Workspace Admin"].includes(r)
+      ) ||
+      userPermissions.includes("hr:employee:sensitive:read") ||
+      userPermissions.includes("hrm.employees.salary.view") ||
+      userPermissions.includes("hrm.payroll.view");
     const maskedEmployees = rawEmployees.map((emp: any) =>
-      sanitizeSensitiveFields(emp, { canViewSensitive, isSelf: emp.id === userContext.employeeId })
+      sanitizeSensitiveFields(emp, {
+        canViewSensitive,
+        canViewCompensation: canViewSensitive || emp.id === userContext.employeeId,
+        isSelf: emp.id === userContext.employeeId,
+      })
     );
 
     // Attach allowed actions
@@ -1191,11 +1247,38 @@ export class EmployeeService {
     });
 
     if (!employee) {
-      throw new Error("Employee not found in current workspace");
+      const notFoundErr: any = new Error("Employee not found in current workspace");
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    // FIX-003: Enforce server-side DataScope & canAccessRecord() to block intra-tenant IDOR
+    const isSelf = employee.id === userContext.employeeId || employee.userId === userContext.userId;
+    if (!isSelf) {
+      const effectiveScope = resolveEffectiveEmployeeDataScope(
+        userContext,
+        userPermissions,
+        (userContext as any)?.permissionScopes || {}
+      );
+      if (
+        !canAccessRecord(
+          {
+            id: employee.id,
+            employeeId: employee.id,
+            departmentId: employee.departmentId,
+            branchId: employee.branchId,
+          },
+          effectiveScope,
+          userContext
+        )
+      ) {
+        const forbiddenErr: any = new Error("Forbidden: You do not have permission to view this employee profile.");
+        forbiddenErr.statusCode = 403;
+        throw forbiddenErr;
+      }
     }
 
     // Apply Field Security Mask
-    const isSelf = employee.id === userContext.employeeId || employee.userId === userContext.userId;
     const canViewSensitive =
       userContext.isTenantAdmin ||
       userContext.isSuperAdmin ||
@@ -1775,7 +1858,17 @@ export class EmployeeService {
     }
 
     // 7. Atomic Execution
+    const isReactivation =
+      existing.status === "terminated" &&
+      input.status !== undefined &&
+      input.status !== "terminated";
+
     const updatedEmp = await db.$transaction(async (tx: any) => {
+      // FIX-075: Enforce workspace seat-limit atomically on employee reactivation
+      if (isReactivation) {
+        await lockWorkspaceCapacity(tx, tenantId, "employees", 1);
+      }
+
       const updateData: any = {};
       if (input.firstName !== undefined) updateData.firstName = input.firstName.trim();
       if (input.lastName !== undefined) updateData.lastName = input.lastName.trim();
@@ -1784,14 +1877,19 @@ export class EmployeeService {
       if (input.phone !== undefined) updateData.phone = normalizePhoneE164(input.phone);
       if (input.dateOfBirth !== undefined) updateData.dateOfBirth = input.dateOfBirth ? new Date(input.dateOfBirth) : null;
       if (input.gender !== undefined) updateData.gender = input.gender || null;
+      if (input.position !== undefined) updateData.position = input.position ? String(input.position).trim() : null;
       if (input.branchId !== undefined) updateData.branchId = input.branchId || null;
       if (input.departmentId !== undefined) updateData.departmentId = input.departmentId || null;
       if (input.designationId !== undefined) updateData.designationId = input.designationId || null;
       if (targetManagerId !== undefined) updateData.managerId = targetManagerId === "" ? null : (targetManagerId || null);
       if (input.joinedAt !== undefined) updateData.joinedAt = input.joinedAt ? new Date(input.joinedAt) : null;
       if (input.employmentType !== undefined) updateData.employmentType = input.employmentType;
+      if (input.employmentCategory !== undefined) updateData.employmentCategory = input.employmentCategory || null;
+      if (input.contractEndDate !== undefined) {
+        updateData.contractEndDate = input.contractEndDate ? new Date(input.contractEndDate) : null;
+      }
       if (input.status !== undefined) updateData.status = input.status;
-      if (input.state !== undefined) updateData.state = input.state;
+      if (input.state !== undefined) updateData.state = input.state || null;
       if ((input as any).maritalStatus !== undefined) updateData.maritalStatus = (input as any).maritalStatus || null;
       if (input.bloodGroup !== undefined) updateData.bloodGroup = input.bloodGroup || null;
       if (input.addressLine1 !== undefined) updateData.addressLine1 = input.addressLine1 || null;
@@ -1827,6 +1925,9 @@ export class EmployeeService {
         if ((input as any).tdsEligible !== undefined) updateData.tdsEligible = Boolean((input as any).tdsEligible);
       }
 
+      // FIX-017 Phase 4: Dual-write updated PII fields into encrypted & blind-index columns
+      Object.assign(updateData, buildEmployeePiiDualWriteData(tenantId, updateData));
+
       const emp = await tx.employee.update({
         where: { id: employeeId },
         data: updateData,
@@ -1838,14 +1939,30 @@ export class EmployeeService {
         },
       });
 
-      // Update User password and avatar if user exists
+      // Update User password, email (FIX-075 sync), and avatar if user exists
       if (existing.userId) {
+        const userUpdateData: any = {};
         if (input.password && input.password.trim().length > 0) {
-          const passwordHash = await hashPasswordQueued(input.password.trim());
+          userUpdateData.passwordHash = await hashPasswordQueued(input.password.trim());
+        }
+        if (updateData.email && updateData.email !== existing.user?.email?.toLowerCase().trim()) {
+          const emailConflict = await tx.user.findUnique({
+            where: { email: updateData.email },
+            select: { id: true },
+          });
+          if (emailConflict && emailConflict.id !== existing.userId) {
+            const err: any = new Error(`Login email '${updateData.email}' is already associated with another user account.`);
+            err.statusCode = 409;
+            throw err;
+          }
+          userUpdateData.email = updateData.email;
+        }
+        if (Object.keys(userUpdateData).length > 0) {
           await tx.user.update({
             where: { id: existing.userId },
-            data: { passwordHash },
+            data: userUpdateData,
           });
+          invalidateAuthCache(existing.userId, tenantId);
         }
 
         const profileData: any = {};
@@ -1854,6 +1971,7 @@ export class EmployeeService {
           const ln = input.lastName !== undefined ? input.lastName.trim() : existing.lastName;
           profileData.fullName = `${fn} ${ln}`.trim();
         }
+        if (userUpdateData.email) profileData.email = userUpdateData.email;
         if (input.phone !== undefined) profileData.phone = input.phone || null;
         if (input.avatarUrl !== undefined) profileData.avatarUrl = input.avatarUrl || null;
 
@@ -1875,6 +1993,14 @@ export class EmployeeService {
             console.warn("Profile synchronization non-fatal warning:", profileErr.message);
           }
         }
+      }
+
+      // FIX-075: Revoke all active device sessions immediately when employee transitions to terminated
+      if (existing.userId && updateData.status === "terminated" && existing.status !== "terminated") {
+        await tx.deviceSession.updateMany({
+          where: { userId: existing.userId, revoked: false },
+          data: { revoked: true, revokedAt: new Date() },
+        });
       }
 
       // Upsert Shift Roster if shiftId provided
@@ -1904,6 +2030,18 @@ export class EmployeeService {
       // Attach any inline documents if provided
       if (input.documents && input.documents.length > 0) {
         for (const doc of input.documents) {
+          const docCategory = doc.category || doc.documentType || "Employment Contract";
+          const rawUrl = doc.mediaUrl || doc.fileUrl || null;
+          if ((doc as any).fileName || (typeof rawUrl === "string" && rawUrl.startsWith("data:"))) {
+            const check = validateDocumentUploadPayload({
+              category: docCategory,
+              fileName: (doc as any).fileName || undefined,
+              fileUrl: typeof rawUrl === "string" ? rawUrl : undefined,
+            });
+            if (!check.valid) {
+              throw new Error(check.error || "Invalid employee document upload.");
+            }
+          }
           const randomCode = Math.floor(1000 + Math.random() * 9000);
           await tx.companyDocument.create({
             data: {
@@ -1911,9 +2049,9 @@ export class EmployeeService {
               employeeId,
               documentCode: `DOC-${randomCode}`,
               title: doc.title,
-              category: doc.category || doc.documentType || "Employment Contract",
-              fileName: `${doc.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`,
-              fileUrl: doc.mediaUrl || doc.fileUrl || null,
+              category: docCategory,
+              fileName: (doc as any).fileName || `${doc.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`,
+              fileUrl: rawUrl,
               fileSize: "1.2 MB",
               fileType: "application/pdf",
               status: "verified",

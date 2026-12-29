@@ -1,3 +1,4 @@
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import DetailsInfo from '@/src/components/blog-details/details-info';
 import CTA from '@/src/components/shared/cta';
 import { BlogPost } from '@/src/interface/interface';
@@ -351,7 +352,7 @@ const Page = async ({
       {articleJsonLd && (
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(articleJsonLd) }}
+          dangerouslySetInnerHTML={{ __html: safeJsonLd(articleJsonLd) }}
         />
       )}
       {post.isDraftPreview && (

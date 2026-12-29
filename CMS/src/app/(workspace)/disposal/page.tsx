@@ -69,7 +69,7 @@ export default function AssetDisposalPage() {
     queryKey: ["asset-disposals"],
     queryFn: async () => {
       const res = await api.get<{ batches?: DisposalBatch[]; data?: { batches?: DisposalBatch[] } }>(
-        "/api/assets/disposals"
+        "/api/v1/hr/assets/disposals"
       );
       return res?.batches || res?.data?.batches || unwrapArray<DisposalBatch>(res);
     },
@@ -80,7 +80,7 @@ export default function AssetDisposalPage() {
     queryFn: async () => {
       try {
         const res = await api.get<{ assets?: AssetRecord[]; data?: { assets?: AssetRecord[] } }>(
-          "/api/assets"
+          "/api/v1/hr/assets"
         );
         return res?.assets || res?.data?.assets || unwrapArray<AssetRecord>(res);
       } catch {
@@ -93,7 +93,7 @@ export default function AssetDisposalPage() {
 
   const createBatchMutation = useMutation({
     mutationFn: async () => {
-      return api.post("/api/assets/disposals", {
+      return api.post("/api/v1/hr/assets/disposals", {
         title: form.title.trim() || "Asset Decommission Batch",
         justification: form.justification.trim(),
         items: form.assetId
@@ -127,7 +127,7 @@ export default function AssetDisposalPage() {
   });
 
   const approveBatchMutation = useMutation({
-    mutationFn: async (batchId: string) => api.post(`/api/assets/disposals/${batchId}/approve`, {}),
+    mutationFn: async (batchId: string) => api.post(`/api/v1/hr/assets/disposals/${batchId}/approve`, {}),
     onSuccess: () => {
       toast.success("Disposal batch approved and asset inventory updated.");
       qc.invalidateQueries({ queryKey: ["asset-disposals"] });

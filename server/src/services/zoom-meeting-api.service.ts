@@ -2,7 +2,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { encryptSecret, decryptSecret } from "./settings/settings.service";
 import { getConferencingFetchTransport } from "./video-conferencing/adapters/adapter-utils";
 
-const prisma = rawPrisma || proxiedPrisma;
+const prisma = proxiedPrisma;
 
 const PLATFORM_SETTING_GROUP = "platform_productivity_oauth";
 const TENANT_SETTING_GROUP = "tenant_productivity_oauth";

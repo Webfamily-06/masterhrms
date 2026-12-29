@@ -10,6 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { toast } from "sonner";
+import {
+  DpdpBiometricConsentModal,
+  NonBiometricFallbackCard,
+} from "@/components/privacy/dpdp-biometric-consent-modal";
+import type { BiometricConsentNotice, BiometricConsentRecord } from "@/lib/constants/biometric-consent";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
 
 const ME_OFFLINE_KEY = "masterhrms_me_offline_punches_v1";
 
@@ -21,6 +27,7 @@ function formatDateTime(d: string | Date | null | undefined) {
 }
 
 export default function MeSmartAttendancePage() {
+  const { t } = useIndianLocale();
   const queryClient = useQueryClient();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -30,6 +37,7 @@ export default function MeSmartAttendancePage() {
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [offlineQueue, setOfflineQueue] = useState<any[]>([]);
+  const [consentModalOpen, setConsentModalOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -76,6 +84,9 @@ export default function MeSmartAttendancePage() {
   const addonLocked = (error as any)?.status === 403 || (error as any)?.code === "ADDON_REQUIRED";
   const employee = statusRes?.employee || null;
   const faceProfile = statusRes?.faceProfile || null;
+  const biometricConsent: BiometricConsentRecord | null = statusRes?.biometricConsent || null;
+  const biometricConsentNotice: BiometricConsentNotice | null = statusRes?.biometricConsentNotice || null;
+  const hasBiometricConsent = biometricConsent?.status === "granted";
   const recentPunches: any[] = Array.isArray(statusRes?.recentPunches) ? statusRes.recentPunches : [];
   const fieldVisits: any[] = Array.isArray(statusRes?.fieldVisits) ? statusRes.fieldVisits : [];
   const activeVisit = fieldVisits.find((v) => v.status === "checked_in") || null;
@@ -307,7 +318,7 @@ export default function MeSmartAttendancePage() {
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       <PageHeader
-        title="Smart Selfie Punch & Field Force Visits"
+        title={t("attendance.smartTitle", "Smart Selfie Punch & Field Force Visits")}
         description="Verify your daily attendance with selfie face matching & branch geofence, queue offline punches, and log GPS client site visits."
         actions={
           !addonLocked && offlineQueue.length > 0 && (
@@ -335,6 +346,20 @@ export default function MeSmartAttendancePage() {
           </CardContent>
         </Card>
       ) : (
+        <div className="space-y-6">
+          <NonBiometricFallbackCard
+            consent={biometricConsent}
+            notice={biometricConsentNotice}
+            onOpenConsentModal={() => setConsentModalOpen(true)}
+          />
+
+          <DpdpBiometricConsentModal
+            open={consentModalOpen}
+            onOpenChange={setConsentModalOpen}
+            consent={biometricConsent}
+            notice={biometricConsentNotice}
+          />
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left: Selfie + Geofence Check-in */}
           <Card className="lg:col-span-6 border border-border/80 rounded-xl bg-card shadow-xs">
@@ -389,13 +414,20 @@ export default function MeSmartAttendancePage() {
                 </Button>
                 {!faceProfile && (
                   <Button
-                    size="xs"
+                    size="sm"
                     variant="primary"
-                    disabled={enrollMut.isPending || !selfieData}
-                    onClick={() => enrollMut.mutate()}
+                    className="min-h-11"
+                    disabled={enrollMut.isPending || (hasBiometricConsent && !selfieData)}
+                    onClick={() => {
+                      if (!hasBiometricConsent) {
+                        setConsentModalOpen(true);
+                        return;
+                      }
+                      enrollMut.mutate();
+                    }}
                   >
                     <i className="ph ph-user-focus mr-1" />
-                    Enroll Face Baseline
+                    {hasBiometricConsent ? "Enroll Face Baseline" : "Review Consent to Enroll"}
                   </Button>
                 )}
               </div>
@@ -536,6 +568,7 @@ export default function MeSmartAttendancePage() {
               </div>
             </CardContent>
           </Card>
+        </div>
         </div>
       )}
     </div>

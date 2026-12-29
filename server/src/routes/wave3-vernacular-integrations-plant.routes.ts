@@ -12,6 +12,8 @@ import {
   buildZohoBooksPayrollCsv,
   evaluatePpeRenewalStatus,
 } from "../services/wave3-enterprise-engine.service";
+import { buildSamlSpMetadataXml, validateSamlAcsResponseFailClosed } from "../services/sso/saml-sp.service";
+import { buildJobBoardXmlFeed } from "../services/integrations/job-board-feed.service";
 
 const HR_ADMIN_ROLES = [
   "super_admin",
@@ -56,6 +58,7 @@ hrEnterpriseIntegrationsRouter.get("/overview", async (req: AuthRequest, res: Re
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
     const [configs, jobs] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (enterpriseIntegrationConfig) totals
       db.enterpriseIntegrationConfig.findMany({ where: { tenantId } }),
       db.integrationExportJob.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 30 }),
     ]);
@@ -209,6 +212,70 @@ hrEnterpriseIntegrationsRouter.post("/export", async (req: AuthRequest, res: Res
   }
 });
 
+// FIX-051: SAML 2.0 SP Metadata XML & Fail-Closed ACS Verification Endpoint
+hrEnterpriseIntegrationsRouter.get("/saml/metadata.xml", async (req: AuthRequest, res: Response) => {
+  const tenantId = req.user?.tenantId!;
+  const baseUrl = String(process.env.APP_BASE_URL || process.env.FRONTEND_URL || "https://app.masterhrms.com").replace(/\/+$/, "");
+  const xml = buildSamlSpMetadataXml({
+    entityId: `${baseUrl}/saml/${tenantId}`,
+    acsUrl: `${baseUrl}/api/v1/hr/enterprise-integrations/saml/acs`,
+  });
+  res.setHeader("Content-Type", "application/samlmetadata+xml; charset=utf-8");
+  return res.send(xml);
+});
+
+hrEnterpriseIntegrationsRouter.post("/saml/acs", async (req: AuthRequest, res: Response) => {
+  const tenantId = req.user?.tenantId!;
+  const db = getTenantDb();
+  const cfg = await db.enterpriseIntegrationConfig.findFirst({
+    where: { tenantId, integrationKey: "saml_azure_ad" },
+  });
+  const certPem = (cfg?.configJson as any)?.idpCertificatePem || "";
+  const check = validateSamlAcsResponseFailClosed({
+    samlResponseBase64: req.body?.SAMLResponse,
+    idpCertificatePem: certPem,
+  });
+  return res.status(check.code === "XMLDSIG_VERIFIER_REQUIRED" ? 501 : 400).json(check);
+});
+
+// FIX-052: External Job Board XML Feed (Indeed / LinkedIn / Naukri compatible)
+hrEnterpriseIntegrationsRouter.get("/job-board-feed.xml", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const db = getTenantDb();
+    const [tenant, jobs] = await Promise.all([
+      (rawPrisma || prisma).tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
+      db.jobPosting.findMany({
+        where: { tenantId, status: { in: ["open", "published", "active"] } },
+        include: { department: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+    ]);
+    const baseUrl = String(process.env.FRONTEND_URL || "https://app.masterhrms.com").replace(/\/+$/, "");
+    const xml = buildJobBoardXmlFeed({
+      publisherName: tenant?.name || "MasterHRMS",
+      publisherUrl: `${baseUrl}/careers`,
+      jobs: (jobs as any[]).map((j) => ({
+        id: j.id,
+        title: j.title,
+        departmentName: j.department?.name || null,
+        location: j.location || "India",
+        employmentType: j.employmentType || "full_time",
+        description: j.description || "",
+        salaryMin: j.salaryMin ? Number(j.salaryMin) : null,
+        salaryMax: j.salaryMax ? Number(j.salaryMax) : null,
+        applyUrl: `${baseUrl}/careers/${j.id}`,
+        postedAt: j.createdAt,
+      })),
+    });
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    return res.send(xml);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to generate XML job feed." });
+  }
+});
+
 // =========================================================================
 // A17: PLANT OPERATIONS (VISITOR GATE, CANTEEN & UNIFORM/PPE) (/api/hr/plant-ops)
 // =========================================================================
@@ -251,6 +318,7 @@ hrPlantOpsRouter.get("/overview", async (req: AuthRequest, res: Response) => {
         orderBy: { firstName: "asc" },
         take: 250,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (branch) totals
       db.branch.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     ]);
 

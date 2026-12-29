@@ -1476,9 +1476,13 @@ export async function deltaRecalcEmployeePayslip(
       : { employeePf: 0, epfEmployer: 0, eps: 0, edli: 0, adminCharges: 0 };
   const pfAfter = round2(pfCalcAfter.employeePf);
 
+  // FIX-020: Preserve ESIC 6-month contribution cycle lock during post-cutoff delta recalculation
+  const wasEsiLocked = Number(before.esi || 0) > 0 || Boolean((bd as any)?.esiLockedForContributionPeriod);
   const esiCalcAfter =
     emp.esiEligible !== false
-      ? calculateStatutoryESI(statutoryGrossAfter, false)
+      ? calculateStatutoryESI(statutoryGrossAfter, false, undefined, {
+          wasEligibleAtCycleStart: wasEsiLocked,
+        })
       : { isEligible: false, employeeEsi: 0, employerEsi: 0 };
   const esiAfter = round2(esiCalcAfter.employeeEsi);
 

@@ -24,6 +24,7 @@ import { SubscriptionScheduleService, SubscriptionScheduleError } from "../servi
 import { RazorpaySandboxService, RazorpaySandboxError } from "../services/razorpay-sandbox.service";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 function isUserSuperAdmin(authReq: AuthRequest): boolean {
   return (
@@ -593,6 +594,8 @@ commerceRouter.get("/invoices", requireAuth, async (req: Request, res: Response)
     const invoices = await db.billingInvoice.findMany({
       where: { tenantId },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({
@@ -1040,6 +1043,8 @@ commerceRouter.get("/admin/pricing/schedules", requireAuth, async (req: Request,
     const schedules = await db.commercialPriceSchedule.findMany({
       where: productSlug ? { productSlug: productSlug.toLowerCase() } : undefined,
       orderBy: [{ productSlug: "asc" }, { version: "desc" }],
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({

@@ -67,7 +67,7 @@ export default function Step1VerifyInputs({ run, month, year, onRunCreated, onCa
     queryKey: ["wizard-step1-leave-impact", month, year],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/payroll/suite/people/leave-payroll-impact", {
+        const res: any = await api.get("/api/v1/hr/payroll/people/leave-payroll-impact", {
           params: { month, year },
         });
         return res?.data ?? res ?? {};
@@ -126,7 +126,7 @@ export default function Step1VerifyInputs({ run, month, year, onRunCreated, onCa
     queryKey: ["wizard-salary-structures"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/payroll/salary-structures");
+        const res: any = await api.get("/api/v1/hr/payroll/salary-structures");
         return Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
       } catch {
         return [];

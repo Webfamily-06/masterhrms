@@ -121,6 +121,39 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   const [turnstileError, setTurnstileError] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetRef>(null);
 
+  // Separate Turnstile state for forgot/reset-otp/resend-verification modes (FIX-011)
+  const [actionTurnstileToken, setActionTurnstileToken] = useState('');
+  const [actionTurnstileReady, setActionTurnstileReady] = useState(isTurnstileDisabledInLocalDev);
+  const [actionTurnstileError, setActionTurnstileError] = useState(false);
+  const actionTurnstileRef = useRef<TurnstileWidgetRef>(null);
+
+  const resetActionTurnstile = useCallback(() => {
+    actionTurnstileRef.current?.reset();
+    setActionTurnstileToken('');
+    setActionTurnstileReady(isTurnstileDisabledInLocalDev);
+    setActionTurnstileError(false);
+  }, [isTurnstileDisabledInLocalDev]);
+
+  const handleActionTurnstileSuccess = useCallback((t: string) => {
+    setActionTurnstileToken(t);
+    setActionTurnstileReady(true);
+    setActionTurnstileError(false);
+  }, []);
+
+  const handleActionTurnstileExpire = useCallback(() => {
+    setActionTurnstileToken('');
+    setActionTurnstileReady(false);
+  }, []);
+
+  const handleActionTurnstileError = useCallback(() => {
+    setActionTurnstileReady(false);
+    setActionTurnstileError(true);
+  }, []);
+
+  useEffect(() => {
+    resetActionTurnstile();
+  }, [mode, resetActionTurnstile]);
+
   // Sync token from URL query params
   useEffect(() => {
     if (isResetFlow && searchToken) {
@@ -135,7 +168,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
   // OTP Verification state
   const [otpCode, setOtpCode] = useState('');
   const [otpVerified, setOtpVerified] = useState(isResetFlow && Boolean(searchToken));
-  const [resendCountdown, setResendCountdown] = useState(60);
+  const [resendCountdown, setResendCountdown] = useState(30);
   const [canResend, setCanResend] = useState(false);
   const [maskedEmail, setMaskedEmail] = useState('');
 
@@ -449,13 +482,10 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     // Do NOT toast here — widget shows its own error UI; toasting creates alarm
   }, []);
 
-  // Sign in / Sign up submit
+  // Sign in / Sign up submit (FIX-082: removed hardcoded tenentadmin@ email typo rewrite)
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    let cleanEmail = email.trim();
-    if (cleanEmail.toLowerCase() === 'tenentadmin@masterhrms.com') {
-      cleanEmail = 'tenantadmin@masterhrms.com';
-    }
+    const cleanEmail = email.trim();
     const cleanPassword = password.trim();
 
     if (!cleanEmail) return toast.error('Please enter your work email address');
@@ -473,13 +503,14 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       const rawLoginPayload = {
         email: cleanEmail,
         password: cleanPassword,
+        rememberMe,
       };
       const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
 
       const res = await api.post(
         '/auth/login',
         pqcEnvelope
-          ? { pqcEnvelope, turnstileToken: turnstileToken || undefined }
+          ? { pqcEnvelope, rememberMe, turnstileToken: turnstileToken || undefined }
           : { ...rawLoginPayload, turnstileToken: turnstileToken || undefined }
       );
 
@@ -488,6 +519,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
         sessionStorage.setItem('mfa_masked_email', res.maskedEmail || res.email);
         sessionStorage.setItem('mfa_is_setup', res.isSetup ? 'true' : 'false');
         sessionStorage.setItem('mfa_method', res.twoFactorMethod || 'EMAIL_OTP');
+        sessionStorage.setItem('mfa_remember_me', rememberMe ? '1' : '0');
         toast.info(res.message || (res.twoFactorMethod === 'TOTP' ? 'Please enter the 6-digit code from your authenticator app.' : 'A 6-digit verification code has been sent to your email.'));
         router.push(`/verify-2fa${redirect ? `?redirect=${encodeURIComponent(redirect)}` : ''}`);
         return;
@@ -570,15 +602,19 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
     setLoading(true);
     try {
-      const res = await api.post('/auth/forgot-password', { email: cleanEmail });
+      const res = await api.post('/auth/forgot-password', {
+        email: cleanEmail,
+        turnstileToken: actionTurnstileToken || undefined,
+      });
       setMaskedEmail(res.maskedEmail || cleanEmail);
       toast.success(res.message || '6-digit verification code sent to your email.');
       setOtpVerified(false);
       setOtpCode('');
-      setResendCountdown(60);
+      setResendCountdown(30);
       setCanResend(false);
       setMode('reset');
     } catch (err: any) {
+      resetActionTurnstile();
       toast.error(err.message || 'No account found with this email address. Please check your email.');
     } finally {
       setLoading(false);
@@ -599,6 +635,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       const res = await api.post('/auth/verify-reset-otp', {
         email: cleanEmail,
         code: otpCode.trim(),
+        turnstileToken: actionTurnstileToken || undefined,
       });
       if (res.resetToken) {
         setResetToken(res.resetToken);
@@ -606,6 +643,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
       setOtpVerified(true);
       toast.success(res.message || 'Verification code confirmed! Please set your new password.');
     } catch (err: any) {
+      resetActionTurnstile();
       toast.error(err.message || 'Invalid or expired verification code. Please check and try again.');
     } finally {
       setLoading(false);
@@ -668,13 +706,17 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     if (!email) return toast.error('Please specify your email.');
     setLoading(true);
     try {
-      const res = await api.post('/auth/resend-verification', { email });
+      const res = await api.post('/auth/resend-verification', {
+        email,
+        turnstileToken: actionTurnstileToken || undefined,
+      });
       toast.success(res.message || 'A new 6-digit code has been sent.');
-      setResendCountdown(60);
+      setResendCountdown(30);
       setCanResend(false);
     } catch (err: any) {
       toast.error(err.message || 'Failed to resend code.');
     } finally {
+      resetActionTurnstile();
       setLoading(false);
     }
   }
@@ -938,10 +980,24 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 />
               </div>
 
+              {!isTurnstileDisabledInLocalDev && (
+                <div className="flex flex-col items-center gap-1.5">
+                  <TurnstileWidget
+                    ref={actionTurnstileRef}
+                    action="forgot_password"
+                    onSuccess={handleActionTurnstileSuccess}
+                    onExpire={handleActionTurnstileExpire}
+                    onError={handleActionTurnstileError}
+                    size="flexible"
+                    className="w-full"
+                  />
+                </div>
+              )}
+
               <button
                 type="submit"
-                disabled={loading}
-                className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 cursor-pointer transition-colors flex items-center justify-center gap-2"
+                disabled={loading || (!isTurnstileDisabledInLocalDev && !actionTurnstileReady && !actionTurnstileError)}
+                className="min-h-11 w-full bg-primary text-white py-2.5 rounded-md text-base font-semibold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors flex items-center justify-center gap-2"
               >
                 {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
                 Send Reset Instructions
@@ -981,6 +1037,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
             {!otpVerified && !resetToken ? (
               /* STEP 1: ANIMATED 3D SHIELD OTP ENTER SCREEN */
+              <>
               <AnimatedOtpVerification
                 embedded
                 asForm
@@ -1000,6 +1057,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     toast.error('Please enter your account email address.');
                     return;
                   }
+                  if (!isTurnstileDisabledInLocalDev) {
+                    toast.info('Please complete verification to request a new code.');
+                    setMode('forgot');
+                    return;
+                  }
                   const res = await api.post('/auth/forgot-password', { email: cleanEmail });
                   setMaskedEmail(res.maskedEmail || cleanEmail);
                   toast.success(res.message || 'New 6-digit verification code sent.');
@@ -1014,12 +1076,14 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     const res = await api.post('/auth/verify-reset-otp', {
                       email: cleanEmail,
                       code: code.trim(),
+                      turnstileToken: actionTurnstileToken || undefined,
                     });
                     if (res.resetToken) setResetToken(res.resetToken);
                     toast.success(res.message || 'Verification code confirmed! Please set your new password.');
                     window.setTimeout(() => setOtpVerified(true), 1200);
                     return { ok: true };
                   } catch (err: any) {
+                    resetActionTurnstile();
                     const msg = err?.message || 'Invalid or expired verification code.';
                     toast.error(msg);
                     return { ok: false, error: msg };
@@ -1027,6 +1091,20 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                 }}
                 onContinue={() => setOtpVerified(true)}
               />
+              {!isTurnstileDisabledInLocalDev && (
+                <div className="flex flex-col items-center gap-1.5 pt-2">
+                  <TurnstileWidget
+                    ref={actionTurnstileRef}
+                    action="verify_reset_otp"
+                    onSuccess={handleActionTurnstileSuccess}
+                    onExpire={handleActionTurnstileExpire}
+                    onError={handleActionTurnstileError}
+                    size="flexible"
+                    className="w-full"
+                  />
+                </div>
+              )}
+              </>
             ) : (
               /* STEP 2: STARLOOM PASSWORD STRENGTH + CONFIRM */
               <form onSubmit={handleResetPassword} className="space-y-4">
@@ -1118,8 +1196,19 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                   toast.error('Please specify your email.');
                   return;
                 }
-                const res = await api.post('/auth/resend-verification', { email });
-                toast.success(res.message || 'A new 6-digit code has been sent.');
+                if (!isTurnstileDisabledInLocalDev && !actionTurnstileToken && !actionTurnstileError) {
+                  toast.error('Please complete the security check below before resending.');
+                  return;
+                }
+                try {
+                  const res = await api.post('/auth/resend-verification', {
+                    email,
+                    turnstileToken: actionTurnstileToken || undefined,
+                  });
+                  toast.success(res.message || 'A new 6-digit code has been sent.');
+                } finally {
+                  resetActionTurnstile();
+                }
               }}
               onVerify={async (code) => {
                 if (!email) {
@@ -1139,6 +1228,19 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               }}
               onContinue={() => setMode('signin')}
             />
+            {!isTurnstileDisabledInLocalDev && (
+              <div className="flex flex-col items-center gap-1.5 pt-2">
+                <TurnstileWidget
+                  ref={actionTurnstileRef}
+                  action="resend_verification"
+                  onSuccess={handleActionTurnstileSuccess}
+                  onExpire={handleActionTurnstileExpire}
+                  onError={handleActionTurnstileError}
+                  size="flexible"
+                  className="w-full"
+                />
+              </div>
+            )}
           </div>
         ) : (
           /* Main Sign In / Sign Up Form */

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -1865,7 +1866,7 @@ function CompaniesManagementPage() {
 
       {/* ─── RESET PASSWORD MODAL ─── */}
       <Dialog open={Boolean(resetTenant)} onOpenChange={(open) => !open && setResetTenant(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <KeyRound className="size-4 text-amber-600" />
@@ -2613,7 +2614,7 @@ function CompaniesManagementPage() {
           if (!open) setDeleteConfirmSlug("");
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <Trash2 className="size-5" />
@@ -3149,8 +3150,7 @@ function TenantGovernanceDialog({
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold">Expiry / Trial End Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={expiresAtDate}
                     onChange={(e) => setExpiresAtDate(e.target.value)}
                     className="h-9 text-xs"

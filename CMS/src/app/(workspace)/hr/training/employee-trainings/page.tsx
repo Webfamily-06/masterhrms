@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -423,8 +424,7 @@ export default function HrEmployeeTrainingsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -434,8 +434,7 @@ export default function HrEmployeeTrainingsPage() {
             aria-label="Start Date"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -882,8 +881,7 @@ export default function HrEmployeeTrainingsPage() {
                 <Label>
                   Assigned Date <span className="text-rose-500">*</span>
                 </Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.assignedDate}
                   onChange={(e) => setFormData((p) => ({ ...p, assignedDate: e.target.value }))}
                   required
@@ -891,8 +889,7 @@ export default function HrEmployeeTrainingsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label>Completion Date</Label>
-                <Input
-                  type="date"
+                <DatePickerInput
                   value={formData.completionDate}
                   onChange={(e) => setFormData((p) => ({ ...p, completionDate: e.target.value }))}
                 />
@@ -1061,8 +1058,7 @@ export default function HrEmployeeTrainingsPage() {
               <Label>
                 Assigned Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={bulkData.assignedDate}
                 onChange={(e) => setBulkData((p) => ({ ...p, assignedDate: e.target.value }))}
                 required
@@ -1097,7 +1093,7 @@ export default function HrEmployeeTrainingsPage() {
 
       {/* Delete Confirm Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+        <DialogContent variant="modal" className="max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Training Assignment</DialogTitle>
           </DialogHeader>

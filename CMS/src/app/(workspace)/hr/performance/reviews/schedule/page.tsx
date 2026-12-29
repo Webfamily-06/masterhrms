@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -207,8 +208,7 @@ export default function ScheduleEmployeeReviewPage() {
               <Label>
                 Review Date <span className="text-rose-500">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.reviewDate}
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, reviewDate: e.target.value }))

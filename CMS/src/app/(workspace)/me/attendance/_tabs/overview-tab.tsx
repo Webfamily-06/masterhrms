@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect, useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
@@ -795,7 +796,7 @@ export default function MeAttendanceOverviewPage() {
 
       {/* HumaniZen 14.4 / 14.7 Check-In & Check-Out Verify Dialog */}
       <Dialog open={verifyDialog !== null} onOpenChange={(o) => !o && setVerifyDialog(null)}>
-        <DialogContent className="sm:max-w-md rounded-xl">
+        <DialogContent variant="modal" className="sm:max-w-md rounded-xl">
           <DialogHeader>
             <DialogTitle>{verifyDialog === "in" ? "Verify Check-In" : "Verify Check-Out"}</DialogTitle>
             <DialogDescription>
@@ -856,8 +857,7 @@ export default function MeAttendanceOverviewPage() {
           <div className="space-y-3 py-1">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Attendance Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={correctionForm.attendanceDate}
                 onChange={(e) => setCorrectionForm((p) => ({ ...p, attendanceDate: e.target.value }))}
                 className="h-9 text-xs"

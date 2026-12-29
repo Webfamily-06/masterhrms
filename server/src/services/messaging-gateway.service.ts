@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { dispatchViaRealSmsCarrier, type SmsCarrierProvider } from "./sms/sms-carrier-adapters";
 import { SettingsService } from "./settings/settings.service";
 import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
@@ -232,12 +233,39 @@ export class MessagingGatewayService {
     finalBody = finalBody.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
 
     const messageId = `msg_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    let status: DeliveryResult["status"] = "delivered";
+    let providerMessageId: string | undefined;
+
+    // FIX-048: Real carrier HTTP calls for MSG91 (TRAI DLT), Fast2SMS, and Twilio; block sandbox in production
+    const realSmsProviders = new Set<SmsCarrierProvider>(["msg91", "fast2sms", "twilio"]);
+    if (req.channel === "sms" && realSmsProviders.has(provider as SmsCarrierProvider)) {
+      const carrierRes = await dispatchViaRealSmsCarrier({
+        provider: provider as SmsCarrierProvider,
+        recipientE164: cleanPhone,
+        bodyText: finalBody,
+        dltTemplateId: (req.templateParams?.dltTemplateId as string) || (config as any)?.dltTemplateId,
+        senderId: (config as any)?.senderId,
+        apiKey: (config as any)?.apiKey,
+        accountSid: (config as any)?.accountSid,
+        authToken: (config as any)?.authToken,
+        fromNumber: (config as any)?.fromNumber,
+        templateVariables: req.templateParams as Record<string, string> | undefined,
+      });
+      if (!carrierRes.ok) {
+        throw new Error(`SMS carrier '${provider}' failed (${carrierRes.status}): ${carrierRes.error || "Unknown error"}`);
+      }
+      providerMessageId = carrierRes.providerMessageId;
+      status = "sent";
+    } else if (provider === "mock-sandbox" && process.env.NODE_ENV === "production") {
+      throw new Error("SMS/Messaging sandbox provider is disabled in production. Configure MSG91 (TRAI DLT), Fast2SMS, or Twilio.");
+    }
+
     const result: DeliveryResult = {
-      messageId,
+      messageId: providerMessageId || messageId,
       tenantId,
       channel: req.channel,
       provider,
-      status: "delivered", // Deterministic sandbox success
+      status,
       recipientMasked: maskedPhone,
       deliveredAt: new Date().toISOString(),
       idempotencyKey,

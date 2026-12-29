@@ -2,7 +2,7 @@ import { Router, Response, NextFunction } from "express";
 import { rawPrisma } from "../prisma";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { LeaveService, LeaveHttpError } from "../services/leave.service";
 import { AuditService } from "../services/audit.service";
 import { hrLeaveEncashmentCompOffRouter } from "./hr-leave-encashment-compoff.routes";
@@ -154,10 +154,12 @@ hrLeaveRouter.get("/applications", requirePermission("hrm.leave.view"), async (r
     const [approverUsers, approverEmps] =
       approverIds.length > 0
         ? await Promise.all([
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for user in GET /applications is bounded by parent ID set
             rawPrisma.user.findMany({
               where: { id: { in: approverIds } },
               select: { id: true, email: true, profile: { select: { fullName: true } } },
             }),
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for employee in GET /applications is bounded by parent ID set
             rawPrisma.employee.findMany({
               where: { id: { in: approverIds }, tenantId },
               select: { id: true, firstName: true, lastName: true },
@@ -241,6 +243,7 @@ hrLeaveRouter.get("/applications/matrix", requirePermission("hrm.leave.view"), a
 
     // Execute ALL 5 independent reads in parallel (was 4 sequential round-trips!)
     const [holidays, employees, allScopedEmployees, leaveTypes, leaves] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (holiday) totals
       rawPrisma.holiday.findMany({
         where: {
           tenantId,
@@ -249,6 +252,7 @@ hrLeaveRouter.get("/applications/matrix", requirePermission("hrm.leave.view"), a
         },
         select: { date: true, name: true },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (employee) totals
       rawPrisma.employee.findMany({
         where: empWhere,
         select: {
@@ -264,6 +268,7 @@ hrLeaveRouter.get("/applications/matrix", requirePermission("hrm.leave.view"), a
         },
         orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (employee) totals
       rawPrisma.employee.findMany({
         where: baseEmpWhere,
         select: {
@@ -275,10 +280,12 @@ hrLeaveRouter.get("/applications/matrix", requirePermission("hrm.leave.view"), a
         },
         orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (leaveType) totals
       rawPrisma.leaveType.findMany({
         where: { tenantId, status: "active" },
         orderBy: { name: "asc" },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (leaveRequest) totals
       rawPrisma.leaveRequest.findMany({
         where: leavesWhere,
         include: { leaveType: true },
@@ -447,6 +454,8 @@ hrLeaveRouter.get("/applications/:id", requirePermission("hrm.leave.view"), asyn
       rawPrisma.leaveLedgerEntry.findMany({
         where: { tenantId, referenceId: id },
         orderBy: { createdAt: "asc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       record.approverId
         ? rawPrisma.user.findUnique({
@@ -723,6 +732,7 @@ hrLeaveRouter.get("/balances", requirePermission("hrm.leave.view"), async (req: 
           department: { select: { id: true, name: true } },
         },
         orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+        take: 500,
       }),
     ]);
 
@@ -1365,6 +1375,8 @@ hrLeaveRouter.get("/policies", requirePermission("hrm.leave.view"), async (req: 
       where,
       include: { leaveType: true },
       orderBy,
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(policies.map((p) => LeaveService.enrichPolicy(p)));
@@ -1895,6 +1907,7 @@ hrLeaveRouter.get("/calendar", requirePermission("hrm.leave.view"), async (req: 
       where.OR = [{ employeeId: callerEmpId }, { employee: { managerId: callerEmpId } }];
     }
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /calendar (leaveRequest) totals
     const leaves = await rawPrisma.leaveRequest.findMany({
       where,
       include: {

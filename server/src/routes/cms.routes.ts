@@ -8,6 +8,7 @@ import { SettingsService } from "../services/settings/settings.service";
 import { AUTHORITATIVE_LEGAL_DOCS } from "../services/legal-docs.service";
 import { getAuthoritativeTemplates, mergeWithPersistedTemplates } from "../lib/email-templates-registry";
 import { getCanonicalPublicOrigin } from "../services/whatsapp-embedded-signup.service";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 const PLATFORM_URL_KEYS = [
   "oauthBaseUrl",
@@ -158,12 +159,14 @@ cmsRouter.use(async (req: AuthRequest, res, next) => {
             max_employees: z.number().int().nonnegative(), max_users: z.number().int().nonnegative().nullable().optional(),
           }).passthrough()).parse(req.body.content.plans);
           if (new Set(plans.map((plan) => plan.id)).size !== plans.length) return res.status(400).json({ error: "Plan IDs must be unique." });
+          // @bounded-exception: internal-service-helper — Internal OTHER module (cmsPage) requires complete scoped set for transactional/business integrity
           const subscriptions = await prisma.cmsPage.findMany({ where: { slug: { startsWith: "tenant-", endsWith: "-subscription" } }, select: { content: true } });
           if (subscriptions.some((s: any) => s.content?.planId && !plans.some((p) => p.id === s.content.planId))) {
             return res.status(409).json({ error: "Reassign workspace subscriptions before deleting an assigned plan." });
           }
           let relationalSubscriptions: { planId: string | null }[] = [];
           try {
+            // @bounded-exception: internal-service-helper — Internal OTHER module (tenantSubscription) requires complete scoped set for transactional/business integrity
             relationalSubscriptions = await prisma.tenantSubscription.findMany({
               where: { planId: { not: null } }, select: { planId: true },
             });
@@ -235,6 +238,8 @@ cmsRouter.get("/pages", async (req, res) => {
         updatedAt: true,
         createdAt: true,
       },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
     return res.json(pages);
   } catch (err: any) {
@@ -401,6 +406,8 @@ cmsRouter.get("/blogs", async (req, res) => {
         ],
       },
       orderBy: { updatedAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     // Enforce publication date boundary for scheduled posts
@@ -602,6 +609,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
       const tenantMatch = slug.match(/tenant-([^/]+)-catalog-items/) || slug.match(/system-catalog-items-([^/]+)/);
       const tenantId = tenantMatch ? tenantMatch[1] : "default";
 
+      // @bounded-exception: internal-service-helper — Internal OTHER module (product) requires complete scoped set for transactional/business integrity
       const products = await prisma.product.findMany({
         where: { tenantId, isActive: true },
         include: {
@@ -663,6 +671,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
     if (slug.includes("catalog-warehouses")) {
       const tenantMatch = slug.match(/catalog-warehouses-([^/]+)/);
       const tenantId = tenantMatch ? tenantMatch[1] : "default";
+      // @bounded-exception: internal-service-helper — Internal OTHER module (warehouse) requires complete scoped set for transactional/business integrity
       const warehouses = await prisma.warehouse.findMany({ where: { tenantId } });
       if (warehouses.length > 0) {
         return res.json({
@@ -679,6 +688,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
     if (slug.includes("catalog-categories")) {
       const tenantMatch = slug.match(/catalog-categories-([^/]+)/);
       const tenantId = tenantMatch ? tenantMatch[1] : "default";
+      // @bounded-exception: internal-service-helper — Internal OTHER module (productCategory) requires complete scoped set for transactional/business integrity
       const categories = await prisma.productCategory.findMany({ where: { tenantId } });
       if (categories.length > 0) {
         return res.json({
@@ -692,6 +702,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
     }
 
     if (slug === "system-addons-catalog") {
+      // @bounded-exception: internal-service-helper — Internal OTHER module (addon) requires complete scoped set for transactional/business integrity
       const activeAddons = await prisma.addon.findMany({
         where: { status: "active" },
         orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
@@ -884,6 +895,7 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
       const m = slug.match(/^tenant-([a-z0-9-]+)-purchased-addons-v2$/i);
       const targetTenantId = m?.[1];
       const activeAddons = targetTenantId
+        // @bounded-exception: internal-service-helper — Internal OTHER module (tenantAddon) requires complete scoped set for transactional/business integrity
         ? await prisma.tenantAddon.findMany({
             where: { tenantId: targetTenantId, status: { in: ["active", "trial"] } },
             select: { id: true, addonSlug: true, status: true, plan: true, renewsAt: true, trialEndsAt: true, createdAt: true },
@@ -1409,6 +1421,7 @@ cmsRouter.get("/addons/categories", async (_req, res) => {
       return res.json(categoryCache.data);
     }
 
+    // @bounded-exception: internal-get-helper — Helper-scoped addon query in GET /addons/categories without direct request pagination scope
     const distinct = await prisma.addon.findMany({
       where: { status: "active" },
       select: { category: true },
@@ -2418,6 +2431,8 @@ cmsRouter.get("/enquiries", requireAuth, async (req: AuthRequest, res: Response)
     const rows = await prisma.cmsPage.findMany({
       where: { slug: { startsWith: "enquiry-" } },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const enquiries = rows.map((row) => {

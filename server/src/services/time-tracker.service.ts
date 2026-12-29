@@ -2,7 +2,7 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { Prisma } from "@prisma/client";
 import crypto from "crypto";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export interface ActiveTimer {
   id: string;

@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { BreadcrumbNav } from "@/components/ui/breadcrumb-nav";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState, useMemo } from "react";
@@ -755,8 +756,7 @@ function SuperCouponsPage() {
 
             <div>
               <Label className="text-xs">Expiry Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={expiresAt}
                 onChange={(e) => setExpiresAt(e.target.value)}
                 className="text-xs mt-1"

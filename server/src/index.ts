@@ -1,5 +1,6 @@
 import "express-async-errors";
 import { ensureLocalEnvLoaded } from "./lib/db-url";
+import { resolveBackgroundWorkerConfig } from "./lib/db-safety-guard";
 ensureLocalEnvLoaded();
 
 import path from "path";
@@ -20,20 +21,8 @@ import { enforceIdempotency } from "./middleware/idempotency.middleware";
 import { IdempotencyService } from "./services/idempotency.service";
 import { TenantConnectionManager } from "./services/tenant-connection-manager.service";
 
-// Centralized environment variable initialization (Development / Local environments only)
+// Centralized environment detection (local `.env` loading is handled strictly by `ensureLocalEnvLoaded()` above so test runs never inherit production `.env` credentials)
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
-const isProduction = process.env.NODE_ENV === "production";
-
-if (!isServerless && !isProduction) {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const dotenv = require("dotenv");
-    dotenv.config({ path: path.resolve(__dirname, "../../.env") }); // project root .env
-    dotenv.config({ path: path.resolve(__dirname, "../.env"), override: true }); // server/.env (override)
-  } catch {
-    // Gracefully ignore if dotenv is omitted or unresolvable
-  }
-}
 
 // Global BigInt JSON serialization support for Express API boundaries
 if (!(BigInt.prototype as any).toJSON) {
@@ -177,6 +166,9 @@ import { hrBenefitsRouter, meBenefitsRouter } from "./routes/benefits-admin.rout
 import { hrPoshComplianceRouter, mePoshRouter } from "./routes/posh-compliance.routes";
 import { hrExitIntelligenceRouter } from "./routes/exit-intelligence.routes";
 import { hrClraRouter } from "./routes/clra-management.routes";
+import { hrOrgEntitiesRouter } from "./routes/hr-org-entities.routes";
+import { wave4ApprovedRouter } from "./routes/wave4-approved-apis.routes";
+import { markDeprecatedRoute } from "./middleware/deprecation-headers.middleware";
 import {
   hrSuccessionSkillsRouter,
   meSuccessionSkillsRouter,
@@ -308,6 +300,8 @@ import { backupRestoreRouter } from "./modules/backup-restore/backup-restore.rou
 import { activityLogsRouter } from "./modules/activity-logs/activity-logs.routes";
 import { internalRemindersRouter } from "./modules/internal-reminders/internal-reminders.routes";
 import { publicApiRouter } from "./modules/public-api/public-api.routes";
+import { PublicApiService } from "./modules/public-api/public-api.service";
+import { samlSsoRouter } from "./routes/saml-sso.routes";
 import { masterhrmsSuiteBridgesRouter } from "./routes/masterhrms-suite-bridges.routes";
 import { attendanceVerificationRouter } from "./routes/attendance-verification.routes";
 import { fieldOperationsRouter } from "./routes/field-operations.routes";
@@ -332,6 +326,14 @@ import { runProbationContractExpiryCron } from "./cron/probation-contract-expiry
 import { runReportingManagerChangeScheduler } from "./cron/reporting-manager-change.cron";
 import { runExpireTrialsCron, runRenewalsAndGraceCron } from "./cron/saas-billing.cron";
 import { runComplaintFollowUpReminderCron } from "./cron/complaint-followup-reminder.cron";
+import {
+  runAttendanceMissingPunchAlertCron,
+  runHelpdeskSlaEscalationCron,
+  runLeavePeriodicAccrualCron,
+  runLeaveYearEndRolloverCron,
+  runLmsCertExpiryCron,
+  runReportsScheduledDispatchCron,
+} from "./cron/wave2-core-automations.cron";
 import {
   startChatScheduledMessagesCron,
   stopChatScheduledMessagesCron,
@@ -862,6 +864,10 @@ app.use("/api/v1/super/notifications", superGlobalNotificationsRouter);
 app.use("/api/super/notifications", superGlobalNotificationsRouter);
 app.use("/api/v1/platform/notifications", platformGlobalNotificationsRouter);
 app.use("/api/platform/notifications", platformGlobalNotificationsRouter);
+// FIX-050: Canonical OpenAPI 3.1 JSON Spec endpoint under /api/v1/public/openapi.json
+app.get("/api/v1/public/openapi.json", (_req, res) => {
+  res.json(PublicApiService.getOpenApiSpec());
+});
 app.use("/api/v1/public", publicApiRateLimiter, commonFlowsPublicRouter);
 app.use("/api/public", publicApiRateLimiter, commonFlowsPublicRouter);
 app.use("/api/v1/common", commonFlowsAuthRouter);
@@ -935,8 +941,8 @@ app.use(["/api/v1/payroll/suite", "/api/payroll/suite"], paydeskPayrollRouter);
 app.use(["/api/v1/search", "/api/search"], paydeskSearchRouter);
 app.use("/api/payroll/cycles", payrollCyclesRouter);
 app.use("/api/payroll-cycles", payrollCyclesRouter);
-app.use("/api/payroll", payrollRouter);
-app.use("/api/payroll", payrollPhase1Router);
+app.use("/api/payroll", markDeprecatedRoute("/api/v1/hr/payroll"), payrollRouter);
+app.use("/api/payroll", markDeprecatedRoute("/api/v1/hr/payroll"), payrollPhase1Router);
 app.use("/api/payroll/disbursement", bankDisbursementRouter);
 app.use("/api/payroll/statutory", statutoryReturnsRouter);
 app.use("/api/payroll/statutory-forms", statutoryRegistersRouter);
@@ -970,6 +976,8 @@ app.use(["/api/hr/posh-compliance", "/api/v1/hr/posh-compliance"], hrPoshComplia
 app.use(["/api/me/posh", "/api/v1/me/posh"], mePoshRouter);
 app.use(["/api/hr/exit-intelligence", "/api/v1/hr/exit-intelligence"], hrExitIntelligenceRouter);
 app.use(["/api/hr/clra", "/api/v1/hr/clra"], hrClraRouter);
+app.use(["/api/hr/org-setup", "/api/v1/hr/org-setup"], hrOrgEntitiesRouter);
+app.use(["/api/hr/wave4", "/api/v1/hr/wave4"], wave4ApprovedRouter);
 app.use(["/api/hr/succession-skills", "/api/v1/hr/succession-skills"], hrSuccessionSkillsRouter);
 app.use(["/api/me/career-skills", "/api/v1/me/career-skills"], meSuccessionSkillsRouter);
 app.use(["/api/hr/ewa", "/api/v1/hr/ewa"], hrEwaRouter);
@@ -977,8 +985,8 @@ app.use(["/api/me/ewa", "/api/v1/me/ewa"], meEwaRouter);
 app.use(["/api/hr/people-analytics-ai", "/api/v1/hr/people-analytics-ai"], hrPeopleAnalyticsAiRouter);
 app.use(["/api/hr/enterprise-integrations", "/api/v1/hr/enterprise-integrations"], hrEnterpriseIntegrationsRouter);
 app.use(["/api/hr/plant-ops", "/api/v1/hr/plant-ops"], hrPlantOpsRouter);
-app.use("/api/addons/assets", assetsRouter);
-app.use("/api/assets", assetsRouter);
+app.use("/api/addons/assets", markDeprecatedRoute("/api/v1/hr/assets"), assetsRouter);
+app.use("/api/assets", markDeprecatedRoute("/api/v1/hr/assets"), assetsRouter);
 app.use("/api/v1/two-factor-auth", twoFactorRouter);
 app.use("/api/two-factor-auth", twoFactorRouter);
 app.use("/api/v1/backup-restore", backupRestoreRouter);
@@ -991,6 +999,8 @@ app.use("/api/v1/internal-reminders", internalRemindersRouter);
 app.use("/api/internal-reminders", internalRemindersRouter);
 app.use("/api/v1/public-api", publicApiRouter);
 app.use("/api/public-api", publicApiRouter);
+// FIX-051: Enterprise SAML 2.0 SP Metadata, Fail-Closed ACS & Tenant IdP Config routes
+app.use(["/api/v1/saml", "/api/saml"], samlSsoRouter);
 app.use("/api/v1/notice-board", noticeBoardRouter);
 app.use("/api/notice-board", noticeBoardRouter);
 app.use("/api/v1/addons/webhook", outboundWebhooksRouter);
@@ -1016,7 +1026,7 @@ app.use("/api/expenses", expensesRouter);
 app.use("/api/training", trainingRouter);
 app.use("/api/offboarding", offboardingRouter);
 app.use("/api/documents", documentsRouter);
-app.use("/api/fbp", fbpRouter);
+app.use("/api/fbp", markDeprecatedRoute("/api/v1/hr/benefits"), fbpRouter);
 app.use("/api/helpdesk", helpdeskRouter);
 app.use("/api/support/platform", platformSupportRouter);
 app.use("/api/announcements", announcementsRouter);
@@ -1424,6 +1434,89 @@ function registerPlatformScheduledJobs(): void {
     handler: async () => IdempotencyService.purgeExpiredAndReclaimStale(),
   });
 
+  // FIX-031 (GAP-024): 6 core Wave 2 automation jobs registered on ManagedSchedulerService
+  ManagedSchedulerService.registerJob({
+    jobKey: "leave.periodic_accrual",
+    name: "Periodic Leave Accrual Sync",
+    category: "leave",
+    description: "Synchronizes employee yearly/monthly leave accruals idempotently across active workspaces.",
+    scheduleLabel: "Daily at 02:00 UTC",
+    dailyUtcHour: 2,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: true,
+    handler: async (ctx) => runLeavePeriodicAccrualCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "leave.year_end_rollover",
+    name: "Year-End Leave Carry-Forward Rollover",
+    category: "leave",
+    description: "Idempotent carry-forward rollover check executing within the Jan 1-3 UTC window.",
+    scheduleLabel: "Daily at 03:30 UTC (acts Jan 1-3)",
+    dailyUtcHour: 3,
+    dailyUtcMinute: 30,
+    maxAttempts: 3,
+    backoffBaseMs: 30_000,
+    tenantScoped: true,
+    handler: async (ctx) => runLeaveYearEndRolloverCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "attendance.missing_punch_alert",
+    name: "Missing Check-Out Punch Alerts",
+    category: "attendance",
+    description: "Sends deduplicated alerts to employees whose previous-day attendance has check-in without check-out.",
+    scheduleLabel: "Daily at 04:00 UTC",
+    dailyUtcHour: 4,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) => runAttendanceMissingPunchAlertCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "lms.cert_expiry",
+    name: "LMS Certification Expiry Monitor",
+    category: "learning",
+    description: "Dispatches deduplicated 30d/7d/expired alerts for CourseEnrollment certifications.",
+    scheduleLabel: "Daily at 05:00 UTC",
+    dailyUtcHour: 5,
+    dailyUtcMinute: 0,
+    maxAttempts: 3,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) => runLmsCertExpiryCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "helpdesk.sla_escalation",
+    name: "Helpdesk Ticket SLA Escalation Sweep",
+    category: "helpdesk",
+    description: "Scans open helpdesk tickets exceeding slaHours and dispatches deduplicated escalation notifications.",
+    scheduleLabel: "Every 60 minutes",
+    intervalMs: 60 * 60 * 1000,
+    maxAttempts: 2,
+    backoffBaseMs: 15_000,
+    tenantScoped: true,
+    handler: async (ctx) => runHelpdeskSlaEscalationCron(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+  });
+
+  ManagedSchedulerService.registerJob({
+    jobKey: "reports.scheduled_dispatch",
+    name: "Scheduled Reports Dispatch",
+    category: "reports",
+    description: "Dispatches configured recurring report exports when ScheduledReport schedules are present.",
+    scheduleLabel: "Every 60 minutes",
+    intervalMs: 60 * 60 * 1000,
+    maxAttempts: 2,
+    backoffBaseMs: 15_000,
+    tenantScoped: false,
+    handler: async () => runReportsScheduledDispatchCron(),
+  });
+
   // Register Calendar & Todo Reminder Sweep cleanly on ManagedSchedulerService (single managed tick; zero duplicate timer)
   registerCalendarReminderSchedule(ManagedSchedulerService);
 }
@@ -1437,21 +1530,44 @@ if (!isServerless && process.env.NODE_ENV !== "test") {
   server = http.createServer(app);
   initSocket(server, allowedOrigins);
 
-  // Start Transactional Outbox Background Processor (Every 3 seconds)
-  OutboxService.startProcessor(3000);
-  EmailOutboxService.startWorker(5000);
-  MailBackgroundWorker.startWorker(3000);
+  // Batch S-0: Controlled background worker & scheduled job startup.
+  // Production preserves all workers by default; local development pauses workers
+  // unless explicitly enabled via ENABLE_BACKGROUND_WORKERS=true (and external
+  // customer email/webhook/scheduler dispatch also requires ALLOW_LOCAL_EXTERNAL_DISPATCH=true
+  // when targeting the shared production database).
+  const workerPlan = resolveBackgroundWorkerConfig(process.env);
+  const enabledWorkerSet = new Set(workerPlan.enabledWorkers);
 
-  // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
-  WebhookRetryWorker.start(5000);
-
-  // Start Chat Scheduled Messages Dispatcher (Every 30 seconds, guarded out of Vercel serverless)
-  if (process.env.VERCEL !== "1") {
+  if (enabledWorkerSet.has("outbox")) {
+    OutboxService.startProcessor(3000);
+  }
+  if (enabledWorkerSet.has("email_outbox")) {
+    EmailOutboxService.startWorker(5000);
+  }
+  if (enabledWorkerSet.has("mail_worker")) {
+    MailBackgroundWorker.startWorker(3000);
+  }
+  if (enabledWorkerSet.has("webhook_retry")) {
+    WebhookRetryWorker.start(5000);
+  }
+  if (enabledWorkerSet.has("chat_scheduled") && process.env.VERCEL !== "1") {
     startChatScheduledMessagesCron();
   }
+  if (enabledWorkerSet.has("scheduler")) {
+    ManagedSchedulerService.startAll();
+  }
 
-  // Start DB-Backed Managed Async Job Scheduler (includes calendar.reminders_tick; guarded out of serverless & NODE_ENV=test)
-  ManagedSchedulerService.startAll();
+  if (workerPlan.enabledWorkers.length === 0) {
+    console.log(`⏸️ [WORKERS] ${workerPlan.reason}`);
+    console.log(`ℹ️ [WORKERS] ${workerPlan.howToEnableLocally}`);
+  } else {
+    console.log(
+      `⚙️ [WORKERS] Active workers: [${workerPlan.enabledWorkers.join(", ")}]` +
+        (workerPlan.pausedWorkers.length > 0
+          ? ` | Paused: [${workerPlan.pausedWorkers.join(", ")}]`
+          : "")
+    );
+  }
 
   server.listen(Number(PORT), HOST, async () => {
     console.log(`🚀 Master HRMS Backend Server running on http://${HOST}:${PORT}`);

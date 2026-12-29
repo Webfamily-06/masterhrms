@@ -746,7 +746,7 @@ function CustomFieldsPage() {
 
       {/* ─── Delete Confirmation Modal ─────────────────────────────────────── */}
       <Dialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-        <DialogContent className="sm:max-w-[420px]">
+        <DialogContent variant="modal" className="sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-slate-900">Delete Custom Field?</DialogTitle>
           </DialogHeader>

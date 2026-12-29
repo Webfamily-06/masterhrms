@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -71,7 +72,7 @@ export default function MePoshReportingPage() {
             <CardContent className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div><label className="text-xs font-medium block mb-1">Respondent Name / Role</label><input value={respondentName} onChange={(e) => setRespondentName(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
-                <div><label className="text-xs font-medium block mb-1">Incident Date</label><input type="date" value={incidentDate} onChange={(e) => setIncidentDate(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
+                <div><label className="text-xs font-medium block mb-1">Incident Date</label><DatePickerInput value={incidentDate} onChange={(e) => setIncidentDate(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" /></div>
               </div>
               <div>
                 <label className="text-xs font-medium block mb-1">Incident Description</label>

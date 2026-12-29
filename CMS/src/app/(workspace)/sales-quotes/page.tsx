@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -326,7 +327,7 @@ export default function SalesQuotesPage() {
                 </Select>
               </div>
               <div className="space-y-1"><Label className="text-xs font-bold">Customer Name</Label><Input value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="h-10" /></div>
-              <div className="space-y-1"><Label className="text-xs font-bold">Valid Until</Label><Input type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} className="h-10" /></div>
+              <div className="space-y-1"><Label className="text-xs font-bold">Valid Until</Label><DatePickerInput value={validUntil} onChange={(e) => setValidUntil(e.target.value)} className="h-10" /></div>
             </div>
 
             <div className="space-y-2 border-t pt-3">

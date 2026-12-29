@@ -53,7 +53,7 @@ const SHIPMENT_STATUS_ORDER = [
 export type ShipmentStatus = (typeof SHIPMENT_STATUS_ORDER)[number];
 
 function getDb(): any {
-  return (rawPrisma || proxiedPrisma) as any;
+  return proxiedPrisma as any;
 }
 
 function deepClone<T>(value: T): T {

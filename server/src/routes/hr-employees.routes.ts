@@ -57,11 +57,15 @@ hrEmployeesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       db
     );
 
+    const safeQuery = { ...(req.query as any) };
+    delete safeQuery.dataScope;
+
     const result = await EmployeeService.listEmployees(
       tenantId,
       userContext,
       req.user?.permissions || [],
-      req.query as any
+      safeQuery,
+      ((req.user as any)?.permissionScopes as Record<string, string>) || {}
     );
 
     return res.json(result);
@@ -271,6 +275,7 @@ hrEmployeesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Respons
       req.user?.roles || [],
       db
     );
+    (userContext as any).permissionScopes = ((req.user as any)?.permissionScopes as Record<string, string>) || {};
 
     const employee360 = await EmployeeService.getEmployee360(
       tenantId,
@@ -284,7 +289,8 @@ hrEmployeesRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Respons
       data: employee360,
     });
   } catch (err: any) {
-    return res.status(404).json({ error: err.message });
+    const status = err?.statusCode === 403 ? 403 : 404;
+    return res.status(status).json({ error: err.message });
   }
 });
 
@@ -438,14 +444,13 @@ hrEmployeesRouter.post("/:id/toggle-status", requireAuth, handleToggleAccountSta
 // =========================================================================
 const requireHrEmployeeAdmin = requireRole("admin", "super_admin", "tenant_admin", "hr_admin");
 
+// FIX-021: Align strictly with Prisma enum EmployeeStatus (active, on_leave, terminated, inactive)
+// Optional DB enum expansion (probation, resigned, suspended) staged separately for production review.
 const ALLOWED_BULK_EMPLOYEE_STATUSES = new Set([
   "active",
   "inactive",
   "on_leave",
-  "probation",
   "terminated",
-  "resigned",
-  "suspended",
 ]);
 
 hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, async (req: AuthRequest, res: Response) => {
@@ -466,6 +471,7 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
 
     const uniqueIds = Array.from(new Set(ids.map(String).filter(Boolean)));
     const db = getTenantDb();
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-status (employee) requires complete scoped set for transactional/business integrity
     const matched = await db.employee.findMany({
       where: { tenantId, id: { in: uniqueIds } },
       select: { id: true, userId: true },
@@ -522,6 +528,7 @@ hrEmployeesRouter.post("/bulk-delete", requireAuth, requireHrEmployeeAdmin, asyn
     }
     const uniqueIds = Array.from(new Set(ids.map(String).filter(Boolean)));
     const db = getTenantDb();
+    // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-delete (employee) requires complete scoped set for transactional/business integrity
     const matched = await db.employee.findMany({
       where: { tenantId, id: { in: uniqueIds } },
       select: { id: true, userId: true },

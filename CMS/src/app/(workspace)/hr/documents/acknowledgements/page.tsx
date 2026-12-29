@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -909,8 +910,7 @@ export default function HrDocumentAcknowledgementsPage() {
 
             <div className="space-y-1.5">
               <Label>Due Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formDueDate}
                 onChange={(e) => setFormDueDate(e.target.value)}
               />
@@ -991,8 +991,7 @@ export default function HrDocumentAcknowledgementsPage() {
 
             <div className="space-y-1.5">
               <Label>Due Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formDueDate}
                 onChange={(e) => setFormDueDate(e.target.value)}
               />
@@ -1168,7 +1167,7 @@ export default function HrDocumentAcknowledgementsPage() {
 
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Acknowledgment</DialogTitle>
           </DialogHeader>

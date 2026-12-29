@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useEffect, lazy, Suspense, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -570,11 +571,11 @@ export default function HrAppraisalCyclesPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold block mb-1">Start Date *</label>
-                <input required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <DatePickerInput required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
               <div>
                 <label className="text-xs font-semibold block mb-1">End Date *</label>
-                <input required type="date" value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                <DatePickerInput required value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} className="w-full h-9 rounded-lg border border-input bg-background px-3 text-sm" />
               </div>
             </div>
             <DialogFooter>

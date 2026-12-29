@@ -11,6 +11,8 @@ import { LivePreviewCard } from "@/components/onboarding/LivePreviewCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PhoneInput } from "@/components/ui/phone-input";
+import { useFormDraft } from "@/hooks/use-form-draft";
 import { toast } from "sonner";
 import {
   CheckCircle2,
@@ -38,15 +40,38 @@ export default function PersonalProfileOnboardingPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
+  const [tenantId, setTenantId] = useState("");
   const [tenantName, setTenantName] = useState("");
   const [tenantLogoUrl, setTenantLogoUrl] = useState("");
   const [workEmail, setWorkEmail] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [designation, setDesignation] = useState("Workspace Administrator");
-  const [phone, setPhone] = useState("");
-  const [personalEmail, setPersonalEmail] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // FIX-081: Tenant-isolated onboarding draft autosave (restores after refresh/navigation)
+  const draftScope = tenantId && workEmail ? `${tenantId}:${workEmail.toLowerCase()}` : "";
+  const {
+    state: draftForm,
+    setState: setDraftForm,
+    hydrateBase,
+    hasRestoredDraft,
+    lastSavedAt,
+    clearDraft,
+  } = useFormDraft(
+    "onboarding:personal-profile",
+    {
+      fullName: "",
+      designation: "Workspace Administrator",
+      phone: "",
+      personalEmail: "",
+    },
+    { tenantScope: draftScope, enabled: Boolean(draftScope) }
+  );
+
+  const { fullName, designation, phone, personalEmail } = draftForm;
+  const setFullName = (val: string) => setDraftForm((prev) => ({ ...prev, fullName: val }));
+  const setDesignation = (val: string) => setDraftForm((prev) => ({ ...prev, designation: val }));
+  const setPhone = (val: string) => setDraftForm((prev) => ({ ...prev, phone: val }));
+  const setPersonalEmail = (val: string) => setDraftForm((prev) => ({ ...prev, personalEmail: val }));
 
   useEffect(() => {
     let cancelled = false;
@@ -68,15 +93,24 @@ export default function PersonalProfileOnboardingPage() {
           return;
         }
 
+        const loadedTenantId = String(res?.tenant?.id || res?.tenantId || "");
+        const pp = res?.personalProfile || {};
+        const loadedWorkEmail = String(pp.workEmail || "");
+        setTenantId(loadedTenantId);
         setTenantName(res?.tenant?.name || "");
         setTenantLogoUrl(res?.tenant?.logoUrl || res?.companyProfile?.logoUrl || "");
-        const pp = res?.personalProfile || {};
-        setWorkEmail(pp.workEmail || "");
-        setFullName(pp.fullName || "");
-        setDesignation(pp.designation || "Workspace Administrator");
-        setPhone(pp.phone || "");
-        setPersonalEmail(pp.personalEmail || "");
+        setWorkEmail(loadedWorkEmail);
         setAvatarUrl(pp.avatarUrl || "");
+        const scope = loadedTenantId && loadedWorkEmail ? `${loadedTenantId}:${loadedWorkEmail.toLowerCase()}` : undefined;
+        hydrateBase(
+          {
+            fullName: pp.fullName || "",
+            designation: pp.designation || "Workspace Administrator",
+            phone: pp.phone || "",
+            personalEmail: pp.personalEmail || "",
+          },
+          scope
+        );
       } catch (err: any) {
         if (cancelled) return;
         if (err?.status === 401) {
@@ -166,6 +200,7 @@ export default function PersonalProfileOnboardingPage() {
         personalEmail: personalEmail.trim(),
         avatarUrl: avatarUrl || "",
       });
+      clearDraft();
       qc.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
       router.push(res?.nextRoute || "/onboarding/company-profile");
     } catch (err: any) {
@@ -236,6 +271,24 @@ export default function PersonalProfileOnboardingPage() {
                 Displayed on approval workflows, offer letters, and workspace records for{" "}
                 <span className="font-medium text-zinc-800 dark:text-zinc-200">{tenantName || "your organization"}</span>.
               </p>
+              {(hasRestoredDraft || lastSavedAt) && (
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    {hasRestoredDraft
+                      ? "Restored your saved unsaved draft."
+                      : `Draft autosaved at ${new Date(lastSavedAt!).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                  </span>
+                  {hasRestoredDraft && (
+                    <button
+                      type="button"
+                      onClick={() => clearDraft(true)}
+                      className="text-blue-600 dark:text-blue-400 hover:underline font-medium cursor-pointer"
+                    >
+                      Discard draft
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-2.5">
@@ -309,17 +362,17 @@ export default function PersonalProfileOnboardingPage() {
                 <Label htmlFor="pp-phone" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
                   Contact number <span className="text-red-500">*</span>
                 </Label>
-                <Input
+                {/* FIX-082: Country dial-code picker preserving E.164-compatible phone format & validation */}
+                <PhoneInput
                   id="pp-phone"
-                  type="tel"
+                  defaultCountry="IN"
                   value={phone}
-                  onChange={(e) => {
-                    setPhone(e.target.value);
+                  onChange={(val) => {
+                    setPhone(val);
                     setErrors((prev) => ({ ...prev, phone: "" }));
                   }}
-                  placeholder="+91 98765 43210"
-                  className="h-10 rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 text-sm"
-                  required
+                  placeholder="98765 43210"
+                  className="rounded-xl border-zinc-200/90 dark:border-zinc-800 bg-white dark:bg-zinc-900/60"
                 />
                 {errors.phone && <p className="text-xs text-destructive">{errors.phone}</p>}
               </div>

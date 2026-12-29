@@ -1,4 +1,6 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -434,8 +436,7 @@ export default function HrPromotionsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -445,8 +446,7 @@ export default function HrPromotionsPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -693,18 +693,11 @@ export default function HrPromotionsPage() {
               <Label>
                 Employee <span className="text-destructive">*</span>
               </Label>
-              <Select value={formData.employeeId} onValueChange={handleEmployeeSelect}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select employee" />
-                </SelectTrigger>
-                <SelectContent>
-                  {employees.map((emp: any) => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <EmployeeCombobox
+                value={formData.employeeId}
+                onChange={(val) => handleEmployeeSelect(val)}
+                placeholder="Select employee"
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -753,8 +746,7 @@ export default function HrPromotionsPage() {
               <Label>
                 Promotion Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.promotionDate}
                 onChange={(e) => setFormData({ ...formData, promotionDate: e.target.value })}
               />
@@ -764,8 +756,7 @@ export default function HrPromotionsPage() {
               <Label>
                 Effective Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.effectiveDate}
                 onChange={(e) => setFormData({ ...formData, effectiveDate: e.target.value })}
               />

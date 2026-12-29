@@ -938,7 +938,7 @@ export default function ShiftAllowanceRulesPage() {
 
       {/* Delete Rule Confirm Dialog */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete Shift Allowance Rule</DialogTitle>
             <DialogDescription>

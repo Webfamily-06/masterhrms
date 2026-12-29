@@ -18,6 +18,7 @@ import { StatutoryFormRegistryService } from "./statutory/statutory-form-registr
 import { ContractBillingService } from "./contract-billing.service";
 import { ContractInvoiceService } from "./contract-invoice.service";
 import { LeaveEncashmentCompOffService } from "./leave-encashment-compoff.service";
+import { isTaxDeclarationVerified } from "../lib/india-tax-surcharge";
 import {
   getApprovedFbpClaimsForPeriod,
   markFbpClaimsPaidInPayroll,
@@ -736,12 +737,26 @@ export class PayrollOrchestratorService {
     let batchTotalNet = new Decimal(0);
     let batchTotalDeductions = new Decimal(0);
 
+    // FIX-026: Filter StatutoryRule by effectiveFrom/effectiveTo matching the payroll period dates
+    const runPeriodStart = new Date(Date.UTC(Number(run.periodYear), Number(run.periodMonth) - 1, 1));
+    const runPeriodEnd = new Date(Date.UTC(Number(run.periodYear), Number(run.periodMonth), 0, 23, 59, 59, 999));
     const activeStatutoryRules = await rawPrisma.statutoryRule
       .findMany({
         where: {
-          OR: [
-            { tenantId, isActive: true },
-            { isGlobal: true, isActive: true },
+          AND: [
+            {
+              OR: [
+                { tenantId, isActive: true },
+                { isGlobal: true, isActive: true },
+              ],
+            },
+            { effectiveFrom: { lte: runPeriodEnd } },
+            {
+              OR: [
+                { effectiveTo: null },
+                { effectiveTo: { gte: runPeriodStart } },
+              ],
+            },
           ],
           publicationStatus: "published",
         },
@@ -749,12 +764,43 @@ export class PayrollOrchestratorService {
       })
       .catch(() => []);
 
+    // FIX-033: Auto-load period Attendance LOP & verified EmployeeTaxDeclarations so calculatePayroll needs zero manual overrides
+    const fyStartYear = Number(run.periodMonth) >= 4 ? Number(run.periodYear) : Number(run.periodYear) - 1;
+    const fyCandidates = [`${fyStartYear}-${fyStartYear + 1}`, `${fyStartYear}-${String(fyStartYear + 1).slice(-2)}`];
+    const [periodAttendances, periodTaxDeclarations] = await Promise.all([
+      rawPrisma.attendance
+        .findMany({
+          where: {
+            tenantId,
+            date: { gte: runPeriodStart, lte: runPeriodEnd },
+          },
+          select: { employeeId: true, status: true },
+        })
+        .catch(() => []),
+      rawPrisma.employeeTaxDeclaration
+        .findMany({
+          where: { tenantId, financialYear: { in: fyCandidates } },
+        })
+        .catch(() => []),
+    ]);
+
+    const autoLopByEmp = new Map<string, number>();
+    for (const att of periodAttendances as any[]) {
+      const st = String(att.status || "").toLowerCase();
+      if (st === "absent") autoLopByEmp.set(att.employeeId, (autoLopByEmp.get(att.employeeId) || 0) + 1);
+      else if (st === "half_day") autoLopByEmp.set(att.employeeId, (autoLopByEmp.get(att.employeeId) || 0) + 0.5);
+    }
+    const taxDeclByEmp = new Map<string, any>();
+    for (const d of periodTaxDeclarations as any[]) {
+      taxDeclByEmp.set(d.employeeId, d);
+    }
+
     const calculatedEmployees: any[] = [];
 
     for (const emp of eligibleEmployees) {
-      // Stage 4: LOP & Payable Days
+      // Stage 4: LOP & Payable Days (manual override wins, otherwise auto-loaded from Attendance)
       const overrideLop = options?.lopOverrides?.[emp.id];
-      let lopDays = overrideLop !== undefined ? overrideLop : 0;
+      let lopDays = overrideLop !== undefined ? overrideLop : (autoLopByEmp.get(emp.id) || 0);
       
       // If mid-month joiner/exit, prorate payable days accordingly
       if (emp.isMidMonthJoiner || emp.isMidMonthExit) {
@@ -815,6 +861,8 @@ export class PayrollOrchestratorService {
       // Wave 1 A2 Auto-Arrears: Pull pending retroactive salary revision arrears
       const pendingArrears = await queryAndApplyPendingArrears(tenantId, emp.id);
 
+      const empTaxDecl = taxDeclByEmp.get(emp.id);
+      const declVerified = isTaxDeclarationVerified(empTaxDecl);
       const breakdown = computeEmployeePayrollBreakdown(
         {
           id: emp.id,
@@ -829,7 +877,7 @@ export class PayrollOrchestratorService {
           esiEligible: emp.esiEligible,
           ptEligible: (emp.rawEmployee as any).ptEligible ?? true,
           tdsEligible: (emp.rawEmployee as any).tdsEligible ?? true,
-          taxRegime: (emp.taxRegime as any) || "new",
+          taxRegime: (empTaxDecl?.taxRegime || emp.taxRegime || "new") as any,
         },
         {
           totalWorkingDays: monthDays,
@@ -845,6 +893,17 @@ export class PayrollOrchestratorService {
           periodYear: run.periodYear,
           statutoryRules: activeStatutoryRules as any,
           structureComponents: customComponents && customComponents.length > 0 ? customComponents : undefined,
+          declarations: empTaxDecl
+            ? {
+                taxRegime: empTaxDecl.taxRegime || emp.taxRegime || "new",
+                houseRentPaid: declVerified ? Number(empTaxDecl.houseRentPaid || 0) : 0,
+                section80C: declVerified ? Number(empTaxDecl.section80C || 0) : 0,
+                section80D: declVerified ? Number(empTaxDecl.section80D || 0) : 0,
+                section80G: declVerified ? Number(empTaxDecl.section80G || 0) : 0,
+                homeLoanInterest: declVerified ? Number(empTaxDecl.homeLoanInterest || 0) : 0,
+                otherIncome: Number(empTaxDecl.otherIncome || 0),
+              }
+            : undefined,
           overtimeAmount,
           arrears: pendingArrears.totalArrearAmount,
           reimbursements: reimbursementAmount,
@@ -1386,8 +1445,15 @@ export class PayrollOrchestratorService {
         });
       }
 
-      // Check 8: Gross Earnings Below Statutory Minimum Wage Floor (WARNING)
-      const basicEarned = Number(breakdown?.earnings?.earnedComponents?.BASIC || 0);
+      // Check 8: Gross Earnings Below Statutory Minimum Wage Floor (WARNING) — FIX-033 real breakdown fields
+      const basicFromItemized = Array.isArray(breakdown?.earnings?.itemized)
+        ? Number(breakdown.earnings.itemized.find((it: any) => String(it?.code || "").toUpperCase() === "BASIC")?.amount || 0)
+        : 0;
+      const basicEarned = Number(
+        breakdown?.earnings?.basic ??
+          breakdown?.earnings?.earnedComponents?.BASIC ??
+          basicFromItemized
+      );
       if (basicEarned > 0 && basicEarned < 5000 && payableDays > 20) {
         findings.push({
           code: "GROSS_LESS_MIN_WAGE",
@@ -1446,8 +1512,14 @@ export class PayrollOrchestratorService {
         });
       }
 
-      // Check 12: ESI Wage Ceiling Mismatch (WARNING)
-      if (emp.esiEligible && gross > 21000 && breakdown?.deductions?.statutoryDeductions?.ESI > 0) {
+      // Check 12: ESI Wage Ceiling Mismatch (WARNING) — FIX-033 real breakdown fields
+      const esiDeducted = Number(
+        breakdown?.deductions?.esi ??
+          breakdown?.deductions?.esicEmployee ??
+          breakdown?.deductions?.statutoryDeductions?.ESI ??
+          0
+      );
+      if (emp.esiEligible && gross > 21000 && esiDeducted > 0) {
         statutoryCeilingCount++;
         findings.push({
           code: "ESI_CEILING_MISMATCH",
@@ -1462,8 +1534,13 @@ export class PayrollOrchestratorService {
         });
       }
 
-      // Check 13: PF Wage Ceiling Check
-      const pfWages = Number(breakdown?.deductions?.statutoryDeductions?.EPF || 0);
+      // Check 13: PF Wage Ceiling Check — FIX-033 real breakdown fields
+      const pfWages = Number(
+        breakdown?.deductions?.pf ??
+          breakdown?.deductions?.epfEmployee ??
+          breakdown?.deductions?.statutoryDeductions?.EPF ??
+          0
+      );
       if (emp.pfEligible && pfWages > 1800) {
         statutoryCeilingCount++;
         findings.push({

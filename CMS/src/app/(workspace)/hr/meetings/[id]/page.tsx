@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -1151,8 +1152,7 @@ export default function HrMeetingDetailPage() {
 
             <div className="space-y-1.5">
               <Label>Recorded Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={minDate}
                 onChange={(e) => setMinDate(e.target.value)}
               />

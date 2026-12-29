@@ -9,6 +9,41 @@ export interface GenerateForm24QInput {
   quarter: "Q1" | "Q2" | "Q3" | "Q4";
   payrollRunId?: string;
   generatedBy?: string;
+  /** Optional raw NSDL/TIN 2.0 `.csi` Challan Status Inquiry content to verify BSR/serial/amount */
+  csiContent?: string;
+}
+
+export interface ParsedCsiChallan {
+  bsrCode: string;
+  challanDate: string; // YYYY-MM-DD
+  challanSerialNo: string;
+  amount: number;
+}
+
+/**
+ * FIX-019: Parse NSDL `.csi` (Challan Status Inquiry) caret-delimited or pipe-delimited rows.
+ */
+export function parseCsiFileContent(csiContent: string): ParsedCsiChallan[] {
+  const results: ParsedCsiChallan[] = [];
+  if (!csiContent || typeof csiContent !== "string") return results;
+  for (const rawLine of csiContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const parts = line.includes("^") ? line.split("^") : line.split("|");
+    // Expected minimal shape: BSR (7 digits), Date (DDMMYYYY or YYYY-MM-DD), Serial, Amount
+    const bsr = String(parts[0] || "").trim();
+    const dateRaw = String(parts[1] || "").trim();
+    const serial = String(parts[2] || "").trim();
+    const amount = Number(parts[3] || 0);
+    if (!/^\d{7}$/.test(bsr) || !serial || !Number.isFinite(amount) || amount <= 0) continue;
+    let isoDate = dateRaw;
+    if (/^\d{8}$/.test(dateRaw)) {
+      isoDate = `${dateRaw.slice(4, 8)}-${dateRaw.slice(2, 4)}-${dateRaw.slice(0, 2)}`;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) continue;
+    results.push({ bsrCode: bsr, challanDate: isoDate, challanSerialNo: serial, amount });
+  }
+  return results;
 }
 
 export interface Form24QResult {
@@ -59,17 +94,29 @@ export class Form24QService {
       wageYear = endYear;
     }
 
-    // 1. Fetch Tenant/Establishment info
-    const [tenant, establishment] = await Promise.all([
+    // 1. Fetch Tenant/Establishment/CompanyProfile info (FIX-019: zero fabricated TAN/PAN/address fallbacks)
+    const [tenant, establishment, companyProfile] = await Promise.all([
       prisma.tenant.findUnique({ where: { id: tenantId } }),
       prisma.establishment.findFirst({
         where: { tenantId, status: "active" },
       }),
+      (prisma as any).companyProfile?.findFirst
+        ? (prisma as any).companyProfile.findFirst({ where: { tenantId } }).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
-    const deductorName = tenant?.name || "MasterHRMS Solutions India Private Limited";
-    const deductorTan = "CHEP12345E";
-    const deductorPan = "AAACM1234F";
+    const deductorName = String(companyProfile?.legalName || establishment?.name || tenant?.name || "").trim();
+    const deductorTan = String((establishment as any)?.tan || companyProfile?.tan || "").trim().toUpperCase();
+    const deductorPan = String((establishment as any)?.pan || companyProfile?.pan || "").trim().toUpperCase();
+    const deductorCity = String((establishment as any)?.city || companyProfile?.registeredCity || "").trim().toUpperCase();
+    const deductorPin = String((establishment as any)?.pincode || companyProfile?.registeredPincode || "").trim();
+
+    if (!deductorTan || !/^[A-Z]{4}\d{5}[A-Z]$/.test(deductorTan)) {
+      throw new Error("Valid 10-character Deductor TAN is required in Establishment/Company Profile before generating Form 24Q.");
+    }
+    if (!deductorPan || !/^[A-Z]{5}\d{4}[A-Z]$/.test(deductorPan)) {
+      throw new Error("Valid 10-character Deductor PAN is required in Establishment/Company Profile before generating Form 24Q.");
+    }
 
     // 2. Fetch Payslips for this quarter
     const payslips = await prisma.payslip.findMany({
@@ -86,8 +133,13 @@ export class Form24QService {
       },
     });
 
-    // If no payslips in DB yet, query active employees to construct valid statutory data
-    let deducteeRows: Array<{
+    if (payslips.length === 0) {
+      throw new Error(
+        `No payroll payslips found for FY ${financialYear} ${quarter}. Form 24Q cannot be generated with fabricated deductee rows.`
+      );
+    }
+
+    const deducteeRows: Array<{
       lineNo: number;
       employeePan: string;
       employeeName: string;
@@ -101,70 +153,73 @@ export class Form24QService {
     let totalSalaryPaid = 0;
     let totalTdsAmount = 0;
 
-    if (payslips.length > 0) {
-      let idx = 1;
-      for (const p of payslips) {
-        const gross = Number(p.grossSalary || 0);
-        const breakdown = (p.breakdown as any) || {};
-        const tds = Number(breakdown.TDS || breakdown.tds || 0);
-        totalSalaryPaid += gross;
-        totalTdsAmount += tds;
+    // FIX-019: Compute real calendar last day of each wage month (prevents invalid YYYY-02-30 dates)
+    const getLastDayOfMonth = (yr: number, mo: number) =>
+      String(new Date(Date.UTC(yr, mo, 0)).getUTCDate()).padStart(2, "0");
 
-        deducteeRows.push({
-          lineNo: idx++,
-          employeePan: p.employee.pan || "ABCDE1234F",
-          employeeName: `${p.employee.firstName} ${p.employee.lastName}`.slice(0, 75),
-          paymentDate: `${wageYear}-${String(p.payrollRun?.periodMonth || wageMonths[0]).padStart(2, "0")}-30`,
-          amountPaid: Math.round(gross),
-          tdsDeducted: Math.round(tds),
-          tdsDeposited: Math.round(tds),
-          sectionCode: "92B", // Section 192 for Salary
-        });
+    let idx = 1;
+    const missingPanEmployees: string[] = [];
+    for (const p of payslips) {
+      const empPan = String(p.employee.pan || "").trim().toUpperCase();
+      if (!empPan) {
+        missingPanEmployees.push(`${p.employee.employeeCode || p.employee.id} (${p.employee.firstName} ${p.employee.lastName})`);
       }
-    } else {
-      // Create representative deductee rows from active employees
-      const employees = await prisma.employee.findMany({
-        where: { tenantId },
-        take: 10,
+      const gross = Number(p.grossSalary || 0);
+      const breakdown = (p.breakdown as any) || {};
+      const tds = Number(breakdown.TDS || breakdown.tds || 0);
+      totalSalaryPaid += gross;
+      totalTdsAmount += tds;
+
+      const payMonth = Number(p.payrollRun?.periodMonth || wageMonths[0]);
+      const payYear = Number(p.payrollRun?.periodYear || wageYear);
+      const lastDay = getLastDayOfMonth(payYear, payMonth);
+
+      deducteeRows.push({
+        lineNo: idx++,
+        employeePan: empPan || "PANNOTAVBL",
+        employeeName: `${p.employee.firstName} ${p.employee.lastName}`.slice(0, 75),
+        paymentDate: `${payYear}-${String(payMonth).padStart(2, "0")}-${lastDay}`,
+        amountPaid: Math.round(gross),
+        tdsDeducted: Math.round(tds),
+        tdsDeposited: Math.round(tds),
+        sectionCode: "92B", // Section 192 / ITA 2025 Section 392 for Salary
       });
-
-      let idx = 1;
-      for (const emp of employees) {
-        const monthlySalary = Number(emp.salary || 65000);
-        const quarterSalary = monthlySalary * 3;
-        const quarterTds = Math.round(Math.max(0, (monthlySalary - 50000) * 0.1 * 3));
-
-        totalSalaryPaid += quarterSalary;
-        totalTdsAmount += quarterTds;
-
-        deducteeRows.push({
-          lineNo: idx++,
-          employeePan: emp.pan || `ABCDE${1000 + idx}F`,
-          employeeName: `${emp.firstName} ${emp.lastName}`.slice(0, 75),
-          paymentDate: `${wageYear}-${String(wageMonths[2]).padStart(2, "0")}-30`,
-          amountPaid: quarterSalary,
-          tdsDeducted: quarterTds,
-          tdsDeposited: quarterTds,
-          sectionCode: "92B",
-        });
-      }
     }
 
-    // Default challan for the quarter
-    const challans = [
-      {
-        lineNo: 1,
-        bsrCode: "0210045",
-        challanDate: `${wageYear}-${String(wageMonths[2]).padStart(2, "0")}-07`,
-        challanSerialNo: `00${wageMonths[2]}12`,
-        tdsAmount: totalTdsAmount,
-        surcharge: 0,
-        cess: Math.round(totalTdsAmount * 0.04),
-        interest: 0,
-        fee: 0,
-        totalChallan: totalTdsAmount + Math.round(totalTdsAmount * 0.04),
-      },
-    ];
+    if (missingPanEmployees.length > 0) {
+      console.warn(`[Form24Q] ${missingPanEmployees.length} deductee(s) missing PAN (marked PANNOTAVBL — higher TDS u/s 206AA applies).`);
+    }
+
+    // FIX-019: Use real parsed .csi challans when provided; otherwise leave BSR/serial blank pending OLTAS/TIN 2.0 entry
+    const parsedCsi = input.csiContent ? parseCsiFileContent(input.csiContent) : [];
+    const challans =
+      parsedCsi.length > 0
+        ? parsedCsi.map((c, i) => ({
+            lineNo: i + 1,
+            bsrCode: c.bsrCode,
+            challanDate: c.challanDate,
+            challanSerialNo: c.challanSerialNo,
+            tdsAmount: Math.round(c.amount),
+            surcharge: 0,
+            cess: 0,
+            interest: 0,
+            fee: 0,
+            totalChallan: Math.round(c.amount),
+          }))
+        : [
+            {
+              lineNo: 1,
+              bsrCode: "",
+              challanDate: `${wageYear}-${String(wageMonths[2]).padStart(2, "0")}-${getLastDayOfMonth(wageYear, wageMonths[2])}`,
+              challanSerialNo: "",
+              tdsAmount: Math.round(totalTdsAmount),
+              surcharge: 0,
+              cess: 0,
+              interest: 0,
+              fee: 0,
+              totalChallan: Math.round(totalTdsAmount),
+            },
+          ];
 
     // 3. Construct NSDL e-TDS Text Record Lines
     const lines: string[] = [];
@@ -178,7 +233,7 @@ export class Form24QService {
       `2^BH^1^${challans.length}^24Q^${deductorTan}^${deductorPan}^${assessmentYear}^${financialYear}^${quarter}^${deductorName.slice(
         0,
         75
-      )}^CHENNAI^600001^${deducteeRows.length}^${totalTdsAmount}^${totalSalaryPaid}^`
+      )}^${deductorCity}^${deductorPin}^${deducteeRows.length}^${Math.round(totalTdsAmount)}^${Math.round(totalSalaryPaid)}^`
     );
 
     // Challan Details (CD)

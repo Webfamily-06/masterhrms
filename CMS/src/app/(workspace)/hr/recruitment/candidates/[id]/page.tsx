@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 import { PageHeader } from "@/components/ui/page-header";
+import { RehireWarningBanner } from "../../_components/rehire-warning-badge";
 import {
   CanonicalFileIcon,
   resolveCanonicalFileKind,
@@ -138,6 +139,9 @@ export default function ViewCandidateDetailsPage() {
             <span className="text-[8px] font-semibold tracking-widest opacity-80">VERIFIED</span>
           </div>
         </div>
+
+        {/* FIX-062: Read-Only Former Employee / Rehire Eligibility Screening Banner */}
+        <RehireWarningBanner screening={cand.rehireScreening} />
 
         {/* 2-Column Body */}
         <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border/70">

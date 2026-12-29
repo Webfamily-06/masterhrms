@@ -9,8 +9,11 @@ import {
   requireHrAdminGuard,
 } from "../middleware/domain-rbac.middleware";
 import { AuditService } from "../services/audit.service";
+import { AttendanceService, MonthLockedError } from "../services/attendance.service";
+import { isWorkingDay, type SaturdayPolicy } from "../lib/working-days";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 export const masterhrmsSuiteBridgesRouter = Router();
 
 masterhrmsSuiteBridgesRouter.use(requireAuth as any, resolveTenantContext as any);
@@ -57,7 +60,7 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
 
     const deptId = req.query.departmentId && req.query.departmentId !== "all" ? String(req.query.departmentId) : undefined;
 
-    const [employees, attendances, leaves, holidays, departments] = await Promise.all([
+    const [employees, attendances, leaves, holidays, departments, defaultPolicy] = await Promise.all([
       db.employee.findMany({
         where: { tenantId, status: "active", ...(deptId ? { departmentId: deptId } : {}) },
         select: {
@@ -71,6 +74,7 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
         orderBy: { firstName: "asc" },
         take: 250,
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (attendance) totals
       db.attendance.findMany({
         where: { tenantId, date: { gte: startDate, lte: endDate } },
         select: {
@@ -85,6 +89,7 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
           overtimeMinutes: true,
         },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (leaveRequest) totals
       db.leaveRequest.findMany({
         where: {
           tenantId,
@@ -94,16 +99,26 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
         },
         select: { employeeId: true, startDate: true, endDate: true },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (holiday) totals
       db.holiday.findMany({
         where: { tenantId, date: { gte: startDate, lte: endDate } },
         select: { date: true, name: true },
       }),
+      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (department) totals
       db.department.findMany({
         where: { tenantId },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
       }),
+      db.attendancePolicy.findFirst({
+        where: { tenantId },
+        orderBy: { createdAt: "asc" },
+      }).catch(() => null),
     ]);
+
+    // FIX-089: Use unified tenant workingDays & saturdayPolicy instead of hardcoded Sat/Sun
+    const workingDaysConfig = defaultPolicy?.workingDays || "Mon,Tue,Wed,Thu,Fri";
+    const saturdayPolicy = ((defaultPolicy as any)?.saturdayPolicy || "all_working") as SaturdayPolicy;
 
     const holidayDays = new Set<number>();
     for (const h of holidays) {
@@ -168,7 +183,7 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
           onLeave++;
         } else if (holidayDays.has(d)) {
           cells[d] = { code: "HO", status: "holiday" };
-        } else if (dow === 0 || dow === 6) {
+        } else if (!isWorkingDay(cellDate, workingDaysConfig, saturdayPolicy)) {
           cells[d] = { code: "WO", status: "weekend" };
         } else if (cellDate <= todayUtc) {
           cells[d] = { code: "A", status: "absent" };
@@ -219,6 +234,9 @@ masterhrmsSuiteBridgesRouter.post(
         return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), and status are required" });
       }
       const targetDate = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
+      // FIX-009: Enforce attendance month lock on manual matrix edits
+      await AttendanceService.assertMonthUnlocked(tenantId, targetDate);
+
       const validStatuses = ["present", "absent", "late", "half_day", "on_leave", "wfh"];
       const normStatus = validStatuses.includes(String(status)) ? String(status) : "present";
 
@@ -243,6 +261,9 @@ masterhrmsSuiteBridgesRouter.post(
 
       return res.json({ success: true, record });
     } catch (err: any) {
+      if (err instanceof MonthLockedError || err?.name === "MonthLockedError" || err?.statusCode === 423) {
+        return res.status(423).json({ error: err.message, code: "ATTENDANCE_MONTH_LOCKED" });
+      }
       return res.status(400).json({ error: err?.message || "Failed to update attendance cell" });
     }
   });
@@ -614,6 +635,8 @@ masterhrmsSuiteBridgesRouter.get("/disciplinary/appeals", async (req: AuthReques
       db.employee.findMany({
         where: empWhere,
         select: { id: true, firstName: true, lastName: true, employeeCode: true },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
     ]);
 

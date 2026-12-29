@@ -790,7 +790,7 @@ export default function RetentionTab() {
 
       {/* ── Dialog: Confirm Permanent Retention Execution ── */}
       <Dialog open={isConfirmExecuteOpen} onOpenChange={setIsConfirmExecuteOpen}>
-        <DialogContent className="sm:max-w-[450px]">
+        <DialogContent variant="modal" className="sm:max-w-[450px]">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-600">
               <ShieldAlert className="w-5 h-5 text-rose-600" />

@@ -1,7 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { Prisma } from "@prisma/client";
 
-const db = rawPrisma || proxiedPrisma;
+const db = proxiedPrisma;
 
 export interface FinancialGoalProgress {
   id: string;

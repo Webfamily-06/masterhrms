@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { resolveTenantId } from "../lib/tenant";
 import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
+import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const budgetsRouter = Router();
 
@@ -46,6 +47,8 @@ budgetsRouter.get("/", async (req: AuthRequest, res: Response) => {
         department: { select: { id: true, name: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     const formatted = budgets.map((b) => {
@@ -88,6 +91,7 @@ budgetsRouter.get("/summary", async (req: AuthRequest, res: Response) => {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (budgetPlan) totals
     const budgets = await prisma.budgetPlan.findMany({
       where: { tenantId },
       select: { budgetedAmount: true, spentAmount: true, status: true },

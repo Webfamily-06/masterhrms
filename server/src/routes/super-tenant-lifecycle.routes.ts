@@ -92,6 +92,7 @@ superTenantLifecycleRouter.get(
         companyDocuments,
         tenantAddons,
       ] = await Promise.all([
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (branch) export/statutory accuracy
         rawPrisma.branch.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "asc" },
@@ -107,6 +108,7 @@ superTenantLifecycleRouter.get(
             updatedAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (department) export/statutory accuracy
         rawPrisma.department.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "asc" },
@@ -119,6 +121,7 @@ superTenantLifecycleRouter.get(
             createdAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (designation) export/statutory accuracy
         rawPrisma.designation.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "asc" },
@@ -131,6 +134,7 @@ superTenantLifecycleRouter.get(
             createdAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (employee) export/statutory accuracy
         rawPrisma.employee.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "asc" },
@@ -170,6 +174,7 @@ superTenantLifecycleRouter.get(
           where: { tenantId: id },
           _count: { _all: true },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (leaveRequest) export/statutory accuracy
         rawPrisma.leaveRequest.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "desc" },
@@ -189,6 +194,7 @@ superTenantLifecycleRouter.get(
             updatedAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (payrollRun) export/statutory accuracy
         rawPrisma.payrollRun.findMany({
           where: { tenantId: id },
           orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
@@ -210,6 +216,7 @@ superTenantLifecycleRouter.get(
             createdAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (storedDocument) export/statutory accuracy
         rawPrisma.storedDocument.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "desc" },
@@ -224,6 +231,7 @@ superTenantLifecycleRouter.get(
             createdAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (companyDocument) export/statutory accuracy
         rawPrisma.companyDocument.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "desc" },
@@ -243,6 +251,7 @@ superTenantLifecycleRouter.get(
             createdAt: true,
           },
         }),
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /tenants/:id/export (tenantAddon) export/statutory accuracy
         rawPrisma.tenantAddon.findMany({
           where: { tenantId: id },
           orderBy: { createdAt: "asc" },
@@ -592,6 +601,7 @@ superTenantLifecycleRouter.get(
     try {
       const includeCancelled = req.query.includeCancelled === "true";
 
+      // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET /offboarding integrity
       const settings = await rawPrisma.setting.findMany({
         where: {
           scope: "PLATFORM",
@@ -614,6 +624,7 @@ superTenantLifecycleRouter.get(
 
       const tenantIds = rawRecords.map((r) => r.record.tenantId).filter(Boolean);
       const liveTenants = tenantIds.length
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for tenant in GET /offboarding is bounded by parent ID set
         ? await rawPrisma.tenant.findMany({
             where: { id: { in: tenantIds } },
             select: {

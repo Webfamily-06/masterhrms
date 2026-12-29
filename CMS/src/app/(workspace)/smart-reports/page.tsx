@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { CustomReportBuilderPanel } from "@/components/reports/CustomReportBuilderPanel";
 export default function SmartReportsParentPage() {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
   const { data: profile } = useCurrentProfile();
@@ -246,6 +247,9 @@ export default function SmartReportsParentPage() {
           </div>
         </div>
       )}
+
+      {/* FIX-063: Visual Custom Report Builder, Preview, PDF/CSV Export & Scheduled Delivery */}
+      <CustomReportBuilderPanel />
     </div>
   );
 }

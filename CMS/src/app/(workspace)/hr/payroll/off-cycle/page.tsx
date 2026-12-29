@@ -1,4 +1,5 @@
 "use client";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -613,9 +614,8 @@ export default function OffCycleBonusRunPage() {
                     <Label htmlFor="offcycle-paydate" className="text-xs font-semibold">
                       Pay Date <span className="text-rose-500">*</span>
                     </Label>
-                    <Input
+                    <DatePickerInput
                       id="offcycle-paydate"
-                      type="date"
                       value={payDate}
                       onChange={(e) => setPayDate(e.target.value)}
                     />

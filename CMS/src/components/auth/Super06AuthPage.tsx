@@ -72,6 +72,11 @@ function Super06AuthContent() {
   const [turnstileError, setTurnstileError] = useState(false);
   const turnstileRef = useRef<TurnstileWidgetRef>(null);
 
+  const [forgotTurnstileToken, setForgotTurnstileToken] = useState('');
+  const [forgotTurnstileReady, setForgotTurnstileReady] = useState(false);
+  const [forgotTurnstileError, setForgotTurnstileError] = useState(false);
+  const forgotTurnstileRef = useRef<TurnstileWidgetRef>(null);
+
   // 2FA Verification Challenge State
   const [isMfaStep, setIsMfaStep] = useState(false);
   const [mfaToken, setMfaToken] = useState('');
@@ -310,12 +315,22 @@ function Super06AuthContent() {
     e.preventDefault();
     setFormError(null);
     if (!email.trim()) return toast.error('Please enter your root email address.');
+    if (!isLocalDev && !forgotTurnstileToken && !forgotTurnstileError) {
+      return toast.error('Please complete the security verification challenge.');
+    }
     setLoading(true);
     try {
-      const res = await api.post('/auth/forgot-password', { email: email.trim(), portal: 'super' });
+      const res = await api.post('/auth/forgot-password', {
+        email: email.trim(),
+        portal: 'super',
+        turnstileToken: forgotTurnstileToken || undefined,
+      });
       toast.success(res.message || 'Recovery instructions sent to your Super Admin email.');
       setMode('reset');
     } catch (err: any) {
+      forgotTurnstileRef.current?.reset();
+      setForgotTurnstileToken('');
+      setForgotTurnstileReady(false);
       const msg = err?.response?.data?.error || err?.message || 'Failed to dispatch recovery email.';
       setFormError(msg);
       toast.error(msg);
@@ -571,7 +586,35 @@ function Super06AuthContent() {
               />
             </div>
 
-            <Button type="submit" disabled={loading} className="w-full h-10 font-semibold gap-2">
+            {!isLocalDev && (
+              <div className="flex flex-col items-center gap-1.5">
+                <TurnstileWidget
+                  ref={forgotTurnstileRef}
+                  action="forgot_password"
+                  onSuccess={(t) => {
+                    setForgotTurnstileToken(t);
+                    setForgotTurnstileReady(true);
+                    setForgotTurnstileError(false);
+                  }}
+                  onExpire={() => {
+                    setForgotTurnstileToken('');
+                    setForgotTurnstileReady(false);
+                  }}
+                  onError={() => {
+                    setForgotTurnstileReady(false);
+                    setForgotTurnstileError(true);
+                  }}
+                  size="flexible"
+                  className="w-full"
+                />
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={loading || (!isLocalDev && !forgotTurnstileReady && !forgotTurnstileError)}
+              className="w-full h-10 font-semibold gap-2"
+            >
               {loading ? <Loader2 className="size-4 animate-spin" /> : <Mail className="size-4" />}
               Send Recovery Instructions
             </Button>

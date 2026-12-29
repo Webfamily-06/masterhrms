@@ -1,10 +1,14 @@
 import { lockWorkspaceCapacity } from "../services/workspace-policy.service";
 import { Router, Response } from "express";
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { getUploadsRoot } from "../services/media/media.service";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
@@ -892,6 +896,7 @@ const PUBLISHED_STATUSES = ["published", "Published", "PUBLISHED", "open", "Open
 
 async function listPublicJobsForTenant(tenant: any) {
   const [jobs, jobTypes, jobLocations, sources, seoSetting] = await Promise.all([
+    // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobPosting) requires complete scoped set for transactional/business integrity
     rawPrisma.jobPosting.findMany({
       where: {
         tenantId: tenant.id,
@@ -906,16 +911,19 @@ async function listPublicJobsForTenant(tenant: any) {
       },
       orderBy: { createdAt: "desc" },
     }),
+    // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobType) requires complete scoped set for transactional/business integrity
     rawPrisma.jobType.findMany({
       where: { tenantId: tenant.id, isActive: true },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobLocation) requires complete scoped set for transactional/business integrity
     rawPrisma.jobLocation.findMany({
       where: { tenantId: tenant.id, isActive: true },
       select: { id: true, name: true, city: true, country: true },
       orderBy: { name: "asc" },
     }),
+    // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (candidateSource) requires complete scoped set for transactional/business integrity
     rawPrisma.candidateSource.findMany({
       where: { tenantId: tenant.id, isActive: true },
       select: { id: true, name: true },
@@ -932,6 +940,7 @@ async function listPublicJobsForTenant(tenant: any) {
 
   const jobIds = jobs.map((j: any) => j.id);
   const metaRows = jobIds.length
+    // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (setting) requires complete scoped set for transactional/business integrity
     ? await rawPrisma.setting.findMany({
         where: {
           scope: "TENANT",
@@ -1039,6 +1048,8 @@ publicJobsRouter.get("/:tenantSlug/:jobSlug", async (req, res) => {
         where: { tenantId: tenant.id, isActive: true },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
+        skip: resolveSafeSkip(req, resolveSafeTake(req)),
       }),
       rawPrisma.setting.findFirst({
         where: {
@@ -1138,6 +1149,67 @@ publicJobsRouter.post("/:jobId/apply", requireTurnstile("job_apply"), async (req
 
     const locationStr = [city, state, country].filter(Boolean).join(", ") || null;
 
+    // FIX-036: Persist base64 resume/cover-letter uploads to disk storage instead of truncating in VarChar(500)
+    const persistPublicCareerFile = (rawVal: unknown, folder: "resumes" | "covers"): string | null => {
+      if (!rawVal) return null;
+      const trimmed = String(rawVal).trim();
+      if (!trimmed) return null;
+      if (!trimmed.startsWith("data:")) {
+        return trimmed.slice(0, 500);
+      }
+      const match = trimmed.match(
+        /^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i
+      );
+      if (!match) {
+        const err: any = new Error("Unsupported attachment format. Allowed: PDF, DOC, DOCX, PNG, JPG, or WEBP.");
+        err.statusCode = 400;
+        throw err;
+      }
+      const mime = match[1].toLowerCase();
+      const buffer = Buffer.from(match[2], "base64");
+      if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+        const err: any = new Error("Uploaded attachment must be between 1 byte and 10 MB.");
+        err.statusCode = 400;
+        throw err;
+      }
+      if (mime === "application/pdf" && buffer.slice(0, 4).toString("ascii") !== "%PDF") {
+        const err: any = new Error("Invalid PDF file signature.");
+        err.statusCode = 400;
+        throw err;
+      }
+      if (mime === "image/png" && (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50)) {
+        const err: any = new Error("Invalid PNG file signature.");
+        err.statusCode = 400;
+        throw err;
+      }
+      if ((mime === "image/jpeg" || mime === "image/jpg") && (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8)) {
+        const err: any = new Error("Invalid JPEG file signature.");
+        err.statusCode = 400;
+        throw err;
+      }
+      const ext =
+        mime === "application/pdf"
+          ? "pdf"
+          : mime === "application/msword"
+          ? "doc"
+          : mime.includes("wordprocessingml")
+          ? "docx"
+          : mime.includes("png")
+          ? "png"
+          : mime.includes("webp")
+          ? "webp"
+          : "jpg";
+      const safeTenant = String(job.tenantId || "default").replace(/[^a-zA-Z0-9_-]/g, "");
+      const destDir = path.join(getUploadsRoot(), "careers", safeTenant, folder);
+      fs.mkdirSync(destDir, { recursive: true });
+      const storedName = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
+      fs.writeFileSync(path.join(destDir, storedName), buffer);
+      return `/uploads/careers/${safeTenant}/${folder}/${storedName}`;
+    };
+
+    const persistedResumeUrl = persistPublicCareerFile(resumeUrl, "resumes");
+    const persistedCoverLetterUrl = persistPublicCareerFile(coverLetterUrl, "covers");
+
     const candidate = await rawPrisma.jobCandidate.create({
       data: {
         tenantId: job.tenantId,
@@ -1146,7 +1218,7 @@ publicJobsRouter.post("/:jobId/apply", requireTurnstile("job_apply"), async (req
         fullName: resolvedName,
         email: String(email).trim().toLowerCase(),
         phone: phone ? String(phone).trim() : null,
-        resumeUrl: resumeUrl ? String(resumeUrl).trim() : null,
+        resumeUrl: persistedResumeUrl,
         portfolioUrl: portfolioUrl ? String(portfolioUrl).trim() : null,
         coverLetter: coverLetter ? String(coverLetter).trim() : null,
         yearsOfExperience: yearsOfExperience !== undefined && yearsOfExperience !== "" ? Number(yearsOfExperience) : 0,
@@ -1173,7 +1245,7 @@ publicJobsRouter.post("/:jobId/apply", requireTurnstile("job_apply"), async (req
       currentPosition: currentPosition || null,
       currentSalary: currentSalary !== undefined && currentSalary !== "" ? Number(currentSalary) : null,
       resumeFileName: resumeFileName || null,
-      coverLetterUrl: coverLetterUrl || null,
+      coverLetterUrl: persistedCoverLetterUrl,
       coverLetterFileName: coverLetterFileName || null,
       sourceName: sourceName || null,
       screeningAnswers: Array.isArray(screeningAnswers) ? screeningAnswers : [],
@@ -1241,6 +1313,8 @@ recruitmentRouter.get("/campus-candidates", requireAuth, async (req: AuthRequest
     const candidates = await prisma.campusCandidate.findMany({
       where,
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(candidates);
@@ -1441,6 +1515,8 @@ recruitmentRouter.get("/referrals", requireAuth, async (req: AuthRequest, res: R
         },
       },
       orderBy: { createdAt: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json(referrals);

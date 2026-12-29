@@ -3018,7 +3018,7 @@ export default function KnowledgeBasePage() {
           if (!open) setRevokeTarget(null);
         }}
       >
-        <DialogContent className="sm:max-w-md overscroll-contain">
+        <DialogContent variant="modal" className="sm:max-w-md overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-rose-600">
               <ShieldAlert className="size-4" /> Revoke Expiring File Share?

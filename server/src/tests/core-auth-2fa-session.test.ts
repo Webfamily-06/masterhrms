@@ -681,9 +681,13 @@ describe("Core Domain — Auth, 2FA Challenge, Brute-Force Lockout, DeviceSessio
 
       // Cannot revoke another user's session -> 404
       mockPrisma.deviceSession.findUnique.mockImplementation(async ({ where }: any) => {
-        if (where?.id === "sess-active-1") {
+        if (
+          where?.id === "sess-active-1" ||
+          where?.id === "sess-active-2" ||
+          where?.id === "sess-active-3"
+        ) {
           return {
-            id: "sess-active-1",
+            id: where.id,
             userId: "u-alice",
             tenantId: "t1",
             revoked: false,
@@ -707,24 +711,40 @@ describe("Core Domain — Auth, 2FA Challenge, Brute-Force Lockout, DeviceSessio
       });
       expect(foreignRevoke.status).toBe(404);
 
-      // Own session revocation succeeds -> 200
+      // Own session revocation succeeds -> 200, and FIX-068 security-cache immediately blocks reuse -> 401
       const ownRevoke = await sendRequest(app, "DELETE", "/api/auth/sessions/sess-active-1", {
         headers: { authorization: `Bearer ${aliceJwt}` },
       });
       expect(ownRevoke.status).toBe(200);
       expect(ownRevoke.body.success).toBe(true);
 
-      // Revoke-all revokes all active sessions for caller
-      mockPrisma.deviceSession.updateMany.mockResolvedValueOnce({ count: 3 });
-      const revokeAll = await sendRequest(app, "POST", "/api/auth/sessions/revoke-all", {
+      const postRevokeReuse = await sendRequest(app, "POST", "/api/auth/sessions/revoke-all", {
         headers: { authorization: `Bearer ${aliceJwt}` },
       });
+      expect(postRevokeReuse.status).toBe(401);
+
+      // Revoke-all from an active session revokes all active sessions for caller
+      const aliceJwt2 = makeSessionJwt({ sessionId: "sess-active-2" });
+      mockPrisma.deviceSession.findMany.mockResolvedValueOnce([
+        { id: "sess-active-2", tenantId: "t1" },
+      ]);
+      const prevUpdateManyImpl = mockPrisma.deviceSession.updateMany.getMockImplementation();
+      mockPrisma.deviceSession.updateMany.mockImplementation(async (args: any) => {
+        if (args?.where?.userId === "u-alice") return { count: 3 };
+        return { count: 1 };
+      });
+      const revokeAll = await sendRequest(app, "POST", "/api/auth/sessions/revoke-all", {
+        headers: { authorization: `Bearer ${aliceJwt2}` },
+      });
+      if (prevUpdateManyImpl) mockPrisma.deviceSession.updateMany.mockImplementation(prevUpdateManyImpl);
+      else mockPrisma.deviceSession.updateMany.mockResolvedValue({ count: 1 });
       expect(revokeAll.status).toBe(200);
       expect(revokeAll.body.revokedCount).toBe(3);
 
-      // Logout revokes active session + push subscription
+      // Logout from an active session revokes active session + push subscription
+      const aliceJwt3 = makeSessionJwt({ sessionId: "sess-active-3" });
       const logoutRes = await sendRequest(app, "POST", "/api/auth/logout", {
-        headers: { authorization: `Bearer ${aliceJwt}` },
+        headers: { authorization: `Bearer ${aliceJwt3}` },
         body: { deviceId: "dev-push-1" },
       });
       expect(logoutRes.status).toBe(200);

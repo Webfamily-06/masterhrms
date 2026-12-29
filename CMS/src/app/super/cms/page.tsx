@@ -740,7 +740,7 @@ function CmsStudio() {
 
           {/* Delete Page Confirmation Dialog */}
           <Dialog open={!!deletingPage} onOpenChange={(open) => !open && setDeletingPage(null)}>
-            <DialogContent className="sm:max-w-[420px]">
+            <DialogContent variant="modal" className="sm:max-w-[420px]">
               <DialogHeader>
                 <DialogTitle className="text-destructive flex items-center gap-2">
                   <Trash2 className="size-5" /> Delete CMS Page?
@@ -1104,7 +1104,7 @@ function FaqManagerStudio() {
 
       {/* ── Delete FAQ Dialog ─── */}
       <Dialog open={!!deletingFaq} onOpenChange={(open) => !open && setDeletingFaq(null)}>
-        <DialogContent className="max-w-sm p-6">
+        <DialogContent variant="modal" className="max-w-sm p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-rose-600 flex items-center gap-2">
               <Trash2 className="size-5" /> Delete FAQ?
@@ -1519,7 +1519,7 @@ function TestimonialsManagerStudio() {
 
       {/* ── Delete Testimonial Dialog ─── */}
       <Dialog open={!!deletingItem} onOpenChange={(open) => !open && setDeletingItem(null)}>
-        <DialogContent className="max-w-sm p-6">
+        <DialogContent variant="modal" className="max-w-sm p-6">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-rose-600 flex items-center gap-2">
               <Trash2 className="size-5" /> Delete Review?

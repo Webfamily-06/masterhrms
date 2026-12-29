@@ -751,7 +751,7 @@ function ProvidentFundPage() {
 
       {/* ─── Delete Confirmation ─────────────────────────────────────────── */}
       <Dialog open={!!deleteConfirmId} onOpenChange={(open) => !open && setDeleteConfirmId(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent variant="modal" className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
               <Trash2 className="size-5" />

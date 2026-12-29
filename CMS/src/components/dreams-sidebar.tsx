@@ -30,6 +30,49 @@ import { COMMON_APPS_REGISTRY } from "@/nav/common-apps";
 import { CommonAppsNavigation } from "@/components/navigation/common-apps-navigation";
 import { cn } from "@/lib/utils";
 import { PageTabsMenu } from "@/components/navigation/page-tabs-menu";
+import {
+  useTenantSuitePreference,
+  getAllowedSectionKeysForSuite,
+} from "@/components/layout/TenantSuiteSwitcher";
+import { useIndianLocale } from "@/lib/i18n/indian-locales";
+
+const SIDEBAR_PATH_TO_LOCALE_KEY: Record<string, string> = {
+  "/me/dashboard": "nav.dashboard",
+  "/me/attendance": "nav.attendance",
+  "/me/leave": "nav.leave",
+  "/me/payroll": "nav.payroll",
+  "/me/expenses": "nav.expenses",
+  "/me/profile": "nav.profile",
+  "/me/documents": "nav.documents",
+  "/me/assets": "nav.assets",
+  "/me/helpdesk": "nav.helpdesk",
+  "/me/learning": "nav.learning",
+  "/me/performance": "nav.performance",
+  "/hr/dashboard": "nav.hrDashboard",
+  "/hr/employees": "nav.employees",
+  "/hr/recruitment": "nav.recruitment",
+  "/hr/onboarding": "nav.onboarding",
+  "/hr/attendance": "nav.hrAttendance",
+  "/hr/attendance/shifts": "nav.shifts",
+  "/hr/leave": "nav.hrLeave",
+  "/hr/payroll": "nav.hrPayroll",
+  "/expenses": "nav.hrExpenses",
+  "/hr/assets": "nav.hrAssets",
+  "/hr/organization": "nav.organization",
+  "/hr/performance": "nav.performance",
+  "/smart-reports": "nav.reports",
+  "/tenant/settings": "nav.settings",
+};
+
+function resolveSidebarLocaleLabel(
+  path: string | undefined,
+  fallback: string,
+  t: (key: string, fallback?: string) => string
+): string {
+  if (!path) return fallback;
+  const key = SIDEBAR_PATH_TO_LOCALE_KEY[path];
+  return key ? t(key, fallback) : fallback;
+}
 
 const EMPLOYEE_SUBMENU_KEY_MAP: Record<string, string> = {
   "Todo & Tasks": "meTodo",
@@ -1195,14 +1238,20 @@ export function DreamsSidebar({
       .filter((s): s is (typeof visibleTenantSections)[number] => s !== null);
   }, [visibleTenantSections, profileMode, activeRoleOption?.allowedSectionKeys, isTenantAdmin, isSuperAdmin]);
 
+  const [activeTenantSuite] = useTenantSuitePreference();
+  const { t: tLocale } = useIndianLocale();
+
   const tenantDashboardSections = useMemo(
     () => modeScopedTenantSections.filter((s) => s.tier === "dashboard"),
     [modeScopedTenantSections],
   );
-  const tenantModuleSections = useMemo(
-    () => modeScopedTenantSections.filter((s) => s.tier !== "dashboard"),
-    [modeScopedTenantSections],
-  );
+  const tenantModuleSections = useMemo(() => {
+    const allModules = modeScopedTenantSections.filter((s) => s.tier !== "dashboard");
+    const allowedSuiteKeys = getAllowedSectionKeysForSuite(activeTenantSuite);
+    if (!allowedSuiteKeys) return allModules;
+    const filtered = allModules.filter((s) => allowedSuiteKeys.has(s.key));
+    return filtered.length > 0 ? filtered : allModules;
+  }, [modeScopedTenantSections, activeTenantSuite]);
 
   const commonAppsContext = useMemo(
     () => ({
@@ -1581,7 +1630,9 @@ export function DreamsSidebar({
                             )}
                           >
                             <i className={cn("ph-duotone", iconClass)}></i>
-                            <span>{item.label}</span>
+                            <span>
+                              {resolveSidebarLocaleLabel(item.path, item.label, tLocale)}
+                            </span>
                             <span className="menu-arrow"></span>
                           </a>
                           <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
@@ -1645,7 +1696,9 @@ export function DreamsSidebar({
                             className={cn(isActive && "active")}
                           >
                             <i className={cn("ph-duotone", iconClass)}></i>
-                            <span>{item.label}</span>
+                            <span>
+                              {resolveSidebarLocaleLabel(item.path, item.label, tLocale)}
+                            </span>
                             {item.addonSlug && (
                               <>
                                 {" "}
@@ -1702,7 +1755,9 @@ export function DreamsSidebar({
                             )}
                           >
                             <i className={cn("ph-duotone", iconClass)}></i>
-                            <span>{item.label}</span>
+                            <span>
+                              {resolveSidebarLocaleLabel(item.path, item.label, tLocale)}
+                            </span>
                             <span className="menu-arrow"></span>
                           </a>
                           <ul style={{ display: !isMini && isOpen ? "block" : "none" }}>
@@ -1766,7 +1821,9 @@ export function DreamsSidebar({
                             className={cn(isActive && "active")}
                           >
                             <i className={cn("ph-duotone", iconClass)}></i>
-                            <span>{item.label}</span>
+                            <span>
+                              {resolveSidebarLocaleLabel(item.path, item.label, tLocale)}
+                            </span>
                             {item.addonSlug && (
                               <>
                                 {" "}

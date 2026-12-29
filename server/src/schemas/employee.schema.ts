@@ -3,8 +3,47 @@ import { z } from "zod";
 // PAN Regex: 5 uppercase letters, 4 digits, 1 uppercase letter (e.g. ABCDE1234F)
 export const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 
-// Aadhaar Regex: exactly 12 digits or formatted with spaces / hyphens
-export const aadhaarRegex = /^(?:\d{12}|\d{4}[ -]\d{4}[ -]\d{4})$/;
+// Aadhaar Regex: exactly 12 digits (UIDAI numbers start with 2-9) or formatted with spaces / hyphens
+export const aadhaarRegex = /^[2-9](?:\d{11}|\d{3}[ -]\d{4}[ -]\d{4})$/;
+
+// Official UIDAI Verhoeff dihedral group D5 checksum tables (FIX-046)
+const VERHOEFF_D = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+];
+const VERHOEFF_P = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+];
+
+export function isValidAadhaarVerhoeff(value: string | null | undefined): boolean {
+  if (!value) return true;
+  const digits = String(value).replace(/[\s-]/g, "");
+  if (!/^[2-9]\d{11}$/.test(digits)) return false;
+  let c = 0;
+  for (let i = 0; i < digits.length; i++) {
+    const d = Number(digits[digits.length - 1 - i]);
+    c = VERHOEFF_D[c][VERHOEFF_P[i % 8][d]];
+  }
+  return c === 0;
+}
+
+export const bankAccountRegex = /^\d{9,18}$/;
+export const MAX_SALARY_INR = 9_999_999_999;
 
 // IFSC Regex: 4 uppercase alphabets, '0', then 6 alphanumeric characters (e.g. SBIN0001234)
 export const ifscRegex = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -118,13 +157,14 @@ export const createEmployeeSchema = z.object({
   shiftId: z.string().uuid("Invalid shift ID").nullable().optional(),
   reportingToId: z.string().uuid("Invalid reporting manager ID").nullable().optional(),
   managerId: z.string().uuid("Invalid reporting manager ID").nullable().optional(),
-  employmentType: z.enum(["full_time", "part_time", "contract", "intern", "fixed_term", "probation"]).optional().default("full_time"),
+  // FIX-021: Match Prisma enum EmploymentType strictly to prevent runtime Prisma errors
+  employmentType: z.enum(["full_time", "part_time", "contract", "intern", "fixed_term"]).optional().default("full_time"),
   contractEndDate: z.union([z.string(), z.date()]).nullable().optional(),
   appointmentLetterIssuedAt: z.union([z.string(), z.date()]).nullable().optional(),
   appointmentLetterNumber: z.string().trim().max(80).nullable().optional(),
   joinedAt: z.union([z.string(), z.date()]).optional(),
-  salary: z.union([z.number(), z.string()]).transform((val) => Number(val)).refine((num) => !isNaN(num) && num >= 0, {
-    message: "Salary must be a non-negative number",
+  salary: z.union([z.number(), z.string()]).transform((val) => Number(val)).refine((num) => !isNaN(num) && num >= 0 && num <= MAX_SALARY_INR, {
+    message: "Salary must be a non-negative number below ₹10,000,000,000",
   }).optional(),
   dateOfBirth: z.union([z.string(), z.date()]).refine((dob) => isAtLeast18YearsOld(dob), {
     message: "Employee must be at least 18 years old",
@@ -144,10 +184,32 @@ export const createEmployeeSchema = z.object({
 
   // Statutory & Bank validations
   pan: z.string().trim().toUpperCase().regex(panRegex, "Invalid PAN format (expected e.g. ABCDE1234F)").nullable().optional().or(z.literal("")),
-  aadhaar: z.string().trim().regex(aadhaarRegex, "Invalid Aadhaar format (expected 12 digits)").nullable().optional().or(z.literal("")),
+  aadhaar: z
+    .string()
+    .trim()
+    .regex(aadhaarRegex, "Invalid Aadhaar format (expected 12 digits starting with 2–9)")
+    .refine((val) => isValidAadhaarVerhoeff(val), {
+      message: "Invalid Aadhaar number (UIDAI Verhoeff checksum failed)",
+    })
+    .nullable()
+    .optional()
+    .or(z.literal("")),
   uan: z.string().trim().regex(/^\d{12}$/, "Invalid UAN format (expected 12 digits)").nullable().optional().or(z.literal("")),
   bankName: z.string().trim().max(100).nullable().optional(),
-  bankAccount: z.string().trim().max(50).nullable().optional(),
+  bankAccount: z
+    .string()
+    .trim()
+    .regex(bankAccountRegex, "Invalid bank account number (expected 9–18 numeric digits)")
+    .nullable()
+    .optional()
+    .or(z.literal("")),
+  confirmBankAccount: z
+    .string()
+    .trim()
+    .regex(bankAccountRegex, "Confirm bank account number must be 9–18 numeric digits")
+    .nullable()
+    .optional()
+    .or(z.literal("")),
   bankIfsc: z.string().trim().toUpperCase().regex(ifscRegex, "Invalid IFSC format (expected e.g. HDFC0001234)").nullable().optional().or(z.literal("")),
   bankBranch: z.string().trim().max(100).nullable().optional(),
 
@@ -173,6 +235,97 @@ export const createEmployeeSchema = z.object({
       message: "Emergency contact phone must conform to E.164 international standard (e.g. +919876543210)",
     })
     .optional(),
-}).passthrough();
+})
+  .passthrough()
+  .refine(
+    (data) => {
+      if (data.confirmBankAccount && data.confirmBankAccount.trim() !== "") {
+        return data.confirmBankAccount.trim() === String(data.bankAccount || "").trim();
+      }
+      return true;
+    },
+    {
+      message: "Bank account number and confirmation do not match.",
+      path: ["confirmBankAccount"],
+    }
+  );
 
-export const updateEmployeeSchema = createEmployeeSchema.partial();
+export const updateEmployeeSchema = z
+  .object({
+    firstName: z.string().trim().min(1).max(100).optional(),
+    lastName: z.string().trim().min(1).max(100).optional(),
+    email: z.string().trim().email().toLowerCase().optional(),
+    bankAccount: z
+      .string()
+      .trim()
+      .regex(bankAccountRegex, "Invalid bank account number (expected 9–18 numeric digits)")
+      .nullable()
+      .optional()
+      .or(z.literal("")),
+    confirmBankAccount: z
+      .string()
+      .trim()
+      .regex(bankAccountRegex, "Confirm bank account number must be 9–18 numeric digits")
+      .nullable()
+      .optional()
+      .or(z.literal("")),
+    bankIfsc: z.string().trim().toUpperCase().regex(ifscRegex, "Invalid IFSC format (expected e.g. HDFC0001234)").nullable().optional().or(z.literal("")),
+    pan: z.string().trim().toUpperCase().regex(panRegex, "Invalid PAN format (expected e.g. ABCDE1234F)").nullable().optional().or(z.literal("")),
+    aadhaar: z
+      .string()
+      .trim()
+      .regex(aadhaarRegex, "Invalid Aadhaar format (expected 12 digits starting with 2–9)")
+      .refine((val) => isValidAadhaarVerhoeff(val), {
+        message: "Invalid Aadhaar number (UIDAI Verhoeff checksum failed)",
+      })
+      .nullable()
+      .optional()
+      .or(z.literal("")),
+  })
+  .passthrough()
+  .refine(
+    (data) => {
+      if (data.confirmBankAccount && data.confirmBankAccount.trim() !== "") {
+        return data.confirmBankAccount.trim() === String(data.bankAccount || "").trim();
+      }
+      return true;
+    },
+    {
+      message: "Bank account number and confirmation do not match.",
+      path: ["confirmBankAccount"],
+    }
+  );
+
+/**
+ * FIX-046: Strict bulk CSV import schema rejecting unrecognized columns/mass-assignment keys.
+ */
+export const bulkEmployeeImportRowSchema = z
+  .object({
+    firstName: z.string().trim().min(1, "First name is required").max(100),
+    lastName: z.string().trim().min(1, "Last name is required").max(100),
+    email: z.string().trim().email("Invalid email format").toLowerCase(),
+    employeeCode: z.string().trim().min(1).max(50).optional(),
+    code: z.string().trim().min(1).max(50).optional(),
+    phone: z.string().trim().max(30).nullable().optional(),
+    position: z.string().trim().max(120).nullable().optional(),
+    branch: z.string().trim().max(120).nullable().optional(),
+    department: z.string().trim().max(120).nullable().optional(),
+    designation: z.string().trim().max(120).nullable().optional(),
+    employmentType: z.enum(["full_time", "part_time", "contract", "intern", "fixed_term"]).optional(),
+    status: z.enum(["active", "on_leave", "terminated"]).optional(),
+    salary: z.union([z.number(), z.string()]).nullable().optional(),
+    joinedAt: z.string().nullable().optional(),
+    joinDate: z.string().nullable().optional(),
+    pan: z.string().trim().toUpperCase().regex(panRegex).nullable().optional().or(z.literal("")),
+    aadhaar: z
+      .string()
+      .trim()
+      .regex(aadhaarRegex)
+      .refine((v) => isValidAadhaarVerhoeff(v), "Invalid Aadhaar checksum")
+      .nullable()
+      .optional()
+      .or(z.literal("")),
+    bankAccount: z.string().trim().regex(bankAccountRegex).nullable().optional().or(z.literal("")),
+    bankIfsc: z.string().trim().toUpperCase().regex(ifscRegex).nullable().optional().or(z.literal("")),
+  })
+  .strict();

@@ -6,7 +6,7 @@ import { ChatService } from "../services/chat.service";
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 30 * 1024 * 1024 }, // 30 MB
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB (FIX-080: aligned with validator cap)
 });
 
 export const mediaRouter = Router();

@@ -13,7 +13,7 @@ import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { NotificationService } from "../services/notification.service";
 import { AttendanceService } from "../services/attendance.service";
-import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
+import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 import { AwardNominationService } from "../services/award-nomination.service";
 import { AwardCertificateService } from "../services/award-certificate.service";
@@ -32,6 +32,16 @@ import {
 } from "../services/digital-id-wallet.service";
 import { getResolvedDigitalWalletConfig } from "../services/digital-id-wallet-config.service";
 import { resolveBranding } from "../services/branding/branding-resolver.service";
+import {
+  buildEmployeePrivacyExport,
+  createEmployeeErasureRequest,
+  listEmployeeErasureRequests,
+} from "../services/privacy/employee-dsar.service";
+import {
+  getEmployeeBiometricConsent,
+  recordEmployeeBiometricConsentDecision,
+  withdrawEmployeeBiometricConsent,
+} from "../services/privacy/biometric-consent.service";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -66,6 +76,7 @@ const ESS_DIRECT_PREFIXES = [
   "/widgets",
   "/live-activities",
   "/digital-id",
+  "/privacy",
 ];
 employeeSelfServiceRouter.use((req, res, next) => {
   const handlesPath = ESS_DIRECT_PREFIXES.some(
@@ -192,14 +203,34 @@ employeeSelfServiceRouter.put("/profile", async (req: EmployeeAuthRequest, res: 
   } = req.body;
 
   try {
+    // FIX-038: Route identity-sensitive changes (legal name / residential address) through Change Request approval queue
+    const currentEmp = await db.employee.findUnique({
+      where: { id: employeeId },
+      select: { firstName: true, lastName: true, presentAddress: true },
+    });
+    if (currentEmp) {
+      const nameChanged =
+        (typeof firstName === "string" && firstName.trim() && firstName.trim() !== String(currentEmp.firstName || "").trim()) ||
+        (typeof lastName === "string" && lastName.trim() !== String(currentEmp.lastName || "").trim());
+      const addressChanged =
+        typeof address === "string" && address.trim() !== String(currentEmp.presentAddress || "").trim();
+      if (nameChanged || addressChanged) {
+        return res.status(409).json({
+          error: "Legal name and address updates require HR verification. Please submit a Profile Change Request instead.",
+          code: "PROFILE_CHANGE_REQUEST_REQUIRED",
+          fields: [
+            ...(nameChanged ? ["name"] : []),
+            ...(addressChanged ? ["address"] : []),
+          ],
+        });
+      }
+    }
+
     const updated = await db.employee.update({
       where: { id: employeeId },
       data: {
-        ...(typeof firstName === "string" && firstName.trim() ? { firstName: firstName.trim() } : {}),
-        ...(typeof lastName === "string" ? { lastName: lastName.trim() } : {}),
         ...(typeof phone === "string" ? { phone } : {}),
         ...(typeof gender === "string" ? { gender } : {}),
-        ...(typeof address === "string" ? { presentAddress: address, addressLine1: address } : {}),
         ...(typeof emergencyContactName === "string" ? { emergencyContactName } : {}),
         ...(typeof emergencyContactPhone === "string" ? { emergencyContactPhone } : {}),
         ...(typeof emergencyContactRelation === "string" ? { emergencyContactRelationship: emergencyContactRelation } : {}),
@@ -487,6 +518,7 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
           overtimeMinutes: true,
         },
         orderBy: { date: "asc" },
+        take: 500,
       }),
     ]);
     const attendanceToday = todayStatus.attendance;
@@ -559,11 +591,13 @@ employeeSelfServiceRouter.get("/dashboard", async (req: EmployeeAuthRequest, res
         where: { tenantId },
         select: { id: true, name: true, daysPerYear: true, isPaid: true },
         orderBy: { name: "asc" },
+        take: 500,
       }),
       db.leaveRequest.findMany({
         where: { tenantId, employeeId, startDate: { gte: startOfYear } },
         include: { leaveType: { select: { id: true, name: true, isPaid: true } } },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
     ]);
 
@@ -1046,6 +1080,7 @@ employeeSelfServiceRouter.get("/regularizations", async (req: EmployeeAuthReques
     const list = await db.attendanceRegularization.findMany({
       where: { employeeId },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     return res.json({ success: true, data: list });
@@ -1073,6 +1108,9 @@ employeeSelfServiceRouter.post("/regularizations", async (req: EmployeeAuthReque
     const d = new Date(attendanceDate);
     const targetDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
+    // FIX-009: Enforce attendance month lock on ESS regularization submissions
+    await AttendanceService.assertMonthUnlocked(tenantId, targetDate);
+
     const record = await db.attendanceRegularization.create({
       data: {
         tenantId,
@@ -1091,6 +1129,9 @@ employeeSelfServiceRouter.post("/regularizations", async (req: EmployeeAuthReque
       data: record,
     });
   } catch (err: any) {
+    if (err?.name === "MonthLockedError" || err?.statusCode === 423) {
+      return res.status(423).json({ error: err.message, code: "ATTENDANCE_MONTH_LOCKED" });
+    }
     console.error("[POST /me/regularizations] Error:", err);
     return res.status(500).json({ error: "Failed to submit regularization request" });
   }
@@ -1226,6 +1267,7 @@ employeeSelfServiceRouter.get("/leaves", async (req: EmployeeAuthRequest, res: R
         },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
     return res.json({
       success: true,
@@ -1291,6 +1333,7 @@ employeeSelfServiceRouter.get("/payslips", async (req: EmployeeAuthRequest, res:
     const payslips = await db.payslip.findMany({
       where: { employeeId, isPublished: true },
       orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+      take: 500,
     });
 
     return res.json({ success: true, data: payslips });
@@ -1597,6 +1640,7 @@ employeeSelfServiceRouter.get("/okrs", async (req: EmployeeAuthRequest, res: Res
         cycle: { select: { name: true, startDate: true, endDate: true } },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     return res.json({ success: true, data: objectives });
@@ -1635,6 +1679,8 @@ employeeSelfServiceRouter.get("/awards", async (req: EmployeeAuthRequest, res: R
         },
       },
       orderBy: { awardDate: "desc" },
+      take: resolveSafeTake(req),
+      skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
     return res.json({ success: true, data: awards });
@@ -1913,6 +1959,7 @@ employeeSelfServiceRouter.get("/trainings", async (req: EmployeeAuthRequest, res
       where: { employeeId },
       include: { course: true },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     return res.json({ success: true, data: enrollments });
@@ -1934,6 +1981,7 @@ employeeSelfServiceRouter.get("/document-requests", async (req: EmployeeAuthRequ
     const requests = await db.documentRequest.findMany({
       where: { employeeId },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     return res.json({ success: true, data: requests });
@@ -1997,10 +2045,12 @@ employeeSelfServiceRouter.get("/assets-overview", async (req: EmployeeAuthReques
         where: { employeeId },
         include: { asset: true },
         orderBy: { assignedAt: "desc" },
+        take: 500,
       }),
       db.assetRequest.findMany({
         where: { employeeId },
         orderBy: { requestedAt: "desc" },
+        take: 500,
       }),
     ]);
 
@@ -2139,6 +2189,7 @@ employeeSelfServiceRouter.get("/tickets", async (req: EmployeeAuthRequest, res: 
       where: { employeeId },
       include: { comments: { orderBy: { createdAt: "asc" } } },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     return res.json({ success: true, data: tickets });
@@ -2221,6 +2272,7 @@ employeeSelfServiceRouter.get("/team", async (req: EmployeeAuthRequest, res: Res
         user: { select: { profile: { select: { avatarUrl: true } } } },
       },
       orderBy: { firstName: "asc" },
+      take: 500,
     });
 
     const formattedTeam = directReports.map((r: any) => ({
@@ -2248,6 +2300,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
     const directReports = await db.employee.findMany({
       where: { tenantId, managerId: employeeId },
       select: { id: true },
+      take: 500,
     });
 
     const reportIds = directReports.map((r) => r.id);
@@ -2276,6 +2329,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
           leaveType: { select: { id: true, name: true, color: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       db.attendanceRegularization.findMany({
         where: {
@@ -2287,6 +2341,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
           employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       db.employeeChangeRequest.findMany({
         where: {
@@ -2298,6 +2353,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
           employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       db.leaveRequest.findMany({
         where: {
@@ -2825,16 +2881,19 @@ employeeSelfServiceRouter.get("/organization/structure", async (req: EmployeeAut
         where: { tenantId, status: "active" },
         select: { id: true, name: true, code: true },
         orderBy: { name: "asc" },
+        take: 500,
       }),
       db.department.findMany({
         where: { tenantId, status: "active" },
         select: { id: true, name: true, branchId: true },
         orderBy: { name: "asc" },
+        take: 500,
       }),
       db.designation.findMany({
         where: { tenantId, status: "active" },
         select: { id: true, name: true, departmentId: true },
         orderBy: { name: "asc" },
+        take: 500,
       }),
       db.employee.findMany({
         where: { tenantId, status: "active" },
@@ -2851,6 +2910,7 @@ employeeSelfServiceRouter.get("/organization/structure", async (req: EmployeeAut
           branch: { select: { id: true, name: true } },
           designation: { select: { id: true, name: true } },
         },
+        take: 500,
       }),
     ]);
 
@@ -2904,12 +2964,14 @@ employeeSelfServiceRouter.get("/leave/encashment-compoff/policy-status", async (
         .findMany({
           where: { tenantId, status: "active", enabled: true },
           select: { id: true, name: true, allowEssSubmission: true },
+          take: 500,
         })
         .catch(() => [] as any[]),
       db.leaveEncashmentConfig
         .findMany({
           where: { tenantId, status: "active", enabled: true },
           select: { id: true, name: true, allowEssSubmission: true },
+          take: 500,
         })
         .catch(() => [] as any[]),
     ]);
@@ -2967,6 +3029,7 @@ employeeSelfServiceRouter.get("/approvals", async (req: EmployeeAuthRequest, res
         where: { tenantId, requesterId: userId },
         include: { workflow: true, actions: { orderBy: { createdAt: "desc" } } },
         orderBy: { createdAt: "desc" },
+        take: 500,
       }),
       db.approvalRequest.findMany({
         where: {
@@ -3045,6 +3108,7 @@ employeeSelfServiceRouter.get("/approvals", async (req: EmployeeAuthRequest, res
       const reports = await db.employee.findMany({
         where: { tenantId, managerId: meEmployee.id, userId: { not: null } },
         select: { userId: true },
+        take: 500,
       });
       reports.forEach((e: any) => e.userId && reportUserIds.add(e.userId));
     }
@@ -3142,6 +3206,7 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
       db.branch.findMany({
         where: { tenantId },
         select: { id: true, name: true },
+        take: 500,
       }),
     ]);
 
@@ -3264,6 +3329,7 @@ employeeSelfServiceRouter.get("/organization/announcements", async (req: Employe
         },
       },
       orderBy: [{ isPinned: "desc" }, { publishDate: "desc" }],
+      take: 500,
     });
 
     const formatted = announcements.map((a: any) => ({
@@ -3854,6 +3920,130 @@ employeeSelfServiceRouter.get("/digital-id/vcard.vcf", async (req: EmployeeAuthR
   } catch (err: any) {
     console.error("[GET /me/digital-id/vcard.vcf] Error:", err);
     return res.status(500).json({ error: "Failed to generate Employee vCard" });
+  }
+});
+
+// =========================================================================
+// FIX-067: EMPLOYEE DSAR PRIVACY EXPORT & REVIEWABLE ERASURE REQUESTS
+// Mounted at /api/v1/me/privacy/* and /api/me/privacy/*
+// =========================================================================
+
+employeeSelfServiceRouter.get("/privacy/export", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const tenantId = req.user!.tenantId!;
+    const userId = req.user!.userId!;
+    const employeeId = req.employee!.id;
+
+    const pkg = await buildEmployeePrivacyExport(db, {
+      tenantId,
+      userId,
+      employeeId,
+      actorEmail: req.user?.email,
+    });
+    res.setHeader("Cache-Control", "no-store, private");
+    return res.json(pkg);
+  } catch (err: any) {
+    return res.status(err?.statusCode || 500).json({
+      error: err?.message || "Failed to generate personal data privacy export.",
+      code: err?.code,
+    });
+  }
+});
+
+employeeSelfServiceRouter.get("/privacy/erasure-requests", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const requests = await listEmployeeErasureRequests(db, req.user!.tenantId!, req.employee!.id);
+    return res.json({ data: requests });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || "Failed to load erasure requests." });
+  }
+});
+
+employeeSelfServiceRouter.post("/privacy/erasure-request", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const record = await createEmployeeErasureRequest(db, {
+      tenantId: req.user!.tenantId!,
+      userId: req.user!.userId!,
+      employeeId: req.employee!.id,
+      actorEmail: req.user?.email,
+      reason: String(req.body?.reason || ""),
+      requestedCategories: Array.isArray(req.body?.categories) ? req.body.categories : undefined,
+    });
+    return res.status(201).json({ success: true, request: record });
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({
+      error: err?.message || "Failed to submit erasure request.",
+      code: err?.code,
+    });
+  }
+});
+
+// =========================================================================
+// FIX-035 (GAP-028 / GAP-031): DPDP Employee Biometric Consent Endpoints
+// =========================================================================
+
+employeeSelfServiceRouter.get("/privacy/biometric-consent", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const result = await getEmployeeBiometricConsent(db, {
+      tenantId: req.user!.tenantId!,
+      employeeId: req.employee!.id,
+      userId: req.user!.userId!,
+      enforceSelf: true,
+    });
+    res.setHeader("Cache-Control", "no-store, private");
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(err?.statusCode || 500).json({
+      error: err?.message || "Failed to load biometric consent status.",
+      code: err?.code,
+    });
+  }
+});
+
+employeeSelfServiceRouter.post("/privacy/biometric-consent", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const result = await recordEmployeeBiometricConsentDecision(db, {
+      tenantId: req.user!.tenantId!,
+      employeeId: req.employee!.id,
+      userId: req.user!.userId!,
+      actorEmail: req.user?.email,
+      decision: req.body?.decision,
+      explicitConfirmation: req.body?.explicitConfirmation === true,
+      policyVersion: typeof req.body?.policyVersion === "string" ? req.body.policyVersion : undefined,
+      preferredFallbackMethod: req.body?.preferredFallbackMethod,
+      reason: typeof req.body?.reason === "string" ? req.body.reason : undefined,
+    });
+    return res.status(200).json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({
+      error: err?.message || "Failed to record biometric consent decision.",
+      code: err?.code,
+    });
+  }
+});
+
+employeeSelfServiceRouter.post("/privacy/biometric-consent/withdraw", async (req: EmployeeAuthRequest, res: Response) => {
+  try {
+    const db = getTenantDb();
+    const result = await withdrawEmployeeBiometricConsent(db, {
+      tenantId: req.user!.tenantId!,
+      employeeId: req.employee!.id,
+      userId: req.user!.userId!,
+      actorEmail: req.user?.email,
+      preferredFallbackMethod: req.body?.preferredFallbackMethod,
+      reason: typeof req.body?.reason === "string" ? req.body.reason : undefined,
+    });
+    return res.status(200).json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(err?.statusCode || 400).json({
+      error: err?.message || "Failed to withdraw biometric consent.",
+      code: err?.code,
+    });
   }
 });
 

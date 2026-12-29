@@ -1,4 +1,5 @@
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -400,8 +401,7 @@ export default function HrTerminationsPage() {
             </SelectContent>
           </Select>
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateFrom}
             onChange={(e) => {
               setDateFrom(e.target.value);
@@ -411,8 +411,7 @@ export default function HrTerminationsPage() {
             aria-label="Date From"
           />
 
-          <Input
-            type="date"
+          <DatePickerInput
             value={dateTo}
             onChange={(e) => {
               setDateTo(e.target.value);
@@ -702,8 +701,7 @@ export default function HrTerminationsPage() {
               <Label>
                 Notice Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.resignationDate}
                 onChange={(e) => setFormData({ ...formData, resignationDate: e.target.value })}
               />
@@ -713,8 +711,7 @@ export default function HrTerminationsPage() {
               <Label>
                 Termination Date <span className="text-destructive">*</span>
               </Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={formData.lastWorkingDay}
                 onChange={(e) => setFormData({ ...formData, lastWorkingDay: e.target.value })}
               />
@@ -794,8 +791,7 @@ export default function HrTerminationsPage() {
 
                 <div className="space-y-1.5">
                   <Label>Exit Interview Date</Label>
-                  <Input
-                    type="date"
+                  <DatePickerInput
                     value={formData.exitInterviewDate}
                     onChange={(e) => setFormData({ ...formData, exitInterviewDate: e.target.value })}
                   />
@@ -987,8 +983,7 @@ export default function HrTerminationsPage() {
 
             <div className="space-y-1.5">
               <Label>Exit Interview Date</Label>
-              <Input
-                type="date"
+              <DatePickerInput
                 value={statusForm.exitInterviewDate}
                 onChange={(e) => setStatusForm({ ...statusForm, exitInterviewDate: e.target.value })}
               />

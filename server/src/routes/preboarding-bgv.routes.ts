@@ -1,5 +1,8 @@
 import { Router, Response } from "express";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { getUploadsRoot } from "../services/media/media.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
@@ -9,6 +12,7 @@ import { AuditService } from "../services/audit.service";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { LeaveService } from "../services/leave.service";
+import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
 import {
   DEFAULT_PREBOARDING_DOCS,
   buildAppointmentLetterHtml,
@@ -16,6 +20,7 @@ import {
   runSandboxBgvOrderAdapter,
   runSandboxKycAdapter,
 } from "../services/preboarding-verification.service";
+import { resolveSafeTake } from "../lib/pagination";
 
 const HR_PREBOARD_ROLES = [
   "super_admin",
@@ -95,16 +100,19 @@ hrPreboardingRouter.get("/cases", async (req: AuthRequest, res: Response) => {
           checks: { select: { id: true, checkType: true, status: true, provider: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
       }),
       db.department.findMany({
         where: { tenantId },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       }),
       db.branch.findMany({
         where: { tenantId },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
+        take: resolveSafeTake(req),
       }),
       db.candidateOffer.findMany({
         where: { tenantId, status: { in: ["accepted", "sent", "approved"] } },
@@ -464,6 +472,36 @@ hrPreboardingRouter.post("/cases/:id/convert-to-employee", async (req: AuthReque
       return res.status(400).json({ error: "Candidate has already been converted to an active Employee." });
     }
 
+    // FIX-077: Enforce mandatory BGV/document verification gates unless authorized admin supplies forceConversion + reason
+    const incompleteDocs = (rec.documents || []).filter(
+      (d: any) => d.isRequired !== false && !["verified", "approved"].includes(String(d.status || "").toLowerCase())
+    );
+    const failedChecks = (rec.checks || []).filter(
+      (c: any) => ["failed", "discrepancy"].includes(String(c.status || "").toLowerCase())
+    );
+    if (incompleteDocs.length > 0 || failedChecks.length > 0) {
+      const roles = req.user?.roles || [];
+      const canForce = roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "hr_admin"].includes(r));
+      const force = req.body?.forceConversion === true;
+      const forceReason = String(req.body?.forceReason || "").trim();
+      if (!force || !canForce || forceReason.length < 10) {
+        return res.status(409).json({
+          error: "Mandatory pre-boarding documents or BGV checks are incomplete/failed. Provide authorized forceConversion=true and forceReason (min 10 chars) to override.",
+          code: "PREBOARDING_GATES_INCOMPLETE",
+          incompleteDocsCount: incompleteDocs.length,
+          failedChecksCount: failedChecks.length,
+        });
+      }
+      await AuditService.logMutation({
+        tenantId,
+        actorId,
+        action: "PREBOARDING_FORCE_CONVERSION_OVERRIDE",
+        entityType: "PreboardingCase",
+        entityId: rec.id,
+        metadata: { reason: forceReason, incompleteDocsCount: incompleteDocs.length, failedChecksCount: failedChecks.length },
+      });
+    }
+
     const existingEmail = await db.employee.findFirst({
       where: { tenantId, email: rec.candidateEmail },
     });
@@ -524,6 +562,14 @@ hrPreboardingRouter.post("/cases/:id/convert-to-employee", async (req: AuthReque
         bankName: kyc.bankName || null,
         bankAccount: kyc.bankAccount || null,
         bankIfsc: kyc.bankIfsc || null,
+        // FIX-017 Phase 4: Dual-write encrypted PII envelopes & blind indexes
+        ...buildEmployeePiiDualWriteData(tenantId, {
+          pan: kyc.pan || null,
+          aadhaar: kyc.aadhaarMasked || null,
+          uan: kyc.uan || null,
+          bankAccount: kyc.bankAccount || null,
+          bankIfsc: kyc.bankIfsc || null,
+        }),
         dateOfBirth: pd.dateOfBirth ? new Date(pd.dateOfBirth) : null,
         gender: pd.gender || null,
         fatherOrSpouseName: pd.fatherOrSpouseName || null,
@@ -805,14 +851,55 @@ publicPreboardingRouter.post("/:token/documents/:docId/upload", async (req, res:
     const resolved = await resolvePublicCaseByToken(req.params.token);
     if ("error" in resolved) return res.status(resolved.status).json({ error: resolved.error });
     const { db, rec } = resolved;
-    const { fileName, fileUrl } = req.body;
+    const { fileName, fileDataUrl, fileUrl } = req.body || {};
     if (!fileName) return res.status(400).json({ error: "Document file name is required." });
+
+    // FIX-036: Persist real validated file bytes to uploads storage (reject fake uploaded:// URLs)
+    const rawData = typeof fileDataUrl === "string" && fileDataUrl.startsWith("data:")
+      ? fileDataUrl
+      : typeof fileUrl === "string" && fileUrl.startsWith("data:")
+      ? fileUrl
+      : null;
+
+    if (!rawData) {
+      return res.status(400).json({
+        error: "Real document bytes (fileDataUrl) are required. Placeholder uploaded:// links are rejected.",
+        code: "PREBOARDING_FILE_BYTES_REQUIRED",
+      });
+    }
+
+    const match = rawData.match(/^data:(application\/pdf|image\/(?:png|jpeg|jpg|webp)|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document);base64,(.+)$/i);
+    if (!match) {
+      return res.status(400).json({ error: "Unsupported format. Allowed: PDF, PNG, JPG, WEBP, or DOCX." });
+    }
+    const mime = match[1].toLowerCase();
+    const buffer = Buffer.from(match[2], "base64");
+    if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ error: "Document must be between 1 byte and 10 MB." });
+    }
+    if (mime === "application/pdf" && buffer.slice(0, 4).toString("ascii") !== "%PDF") {
+      return res.status(400).json({ error: "Invalid PDF file signature." });
+    }
+    if (mime === "image/png" && (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50)) {
+      return res.status(400).json({ error: "Invalid PNG file signature." });
+    }
+    if ((mime === "image/jpeg" || mime === "image/jpg") && (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8)) {
+      return res.status(400).json({ error: "Invalid JPEG file signature." });
+    }
+    const ext = mime === "application/pdf" ? "pdf" : mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : mime.includes("wordprocessingml") ? "docx" : "jpg";
+    const safeTenant = String(rec.tenantId || "default").replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeDoc = String(req.params.docId || "doc").replace(/[^a-zA-Z0-9_-]/g, "");
+    const destDir = path.join(getUploadsRoot(), "preboarding", safeTenant);
+    fs.mkdirSync(destDir, { recursive: true });
+    const storedName = `${safeDoc}-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
+    fs.writeFileSync(path.join(destDir, storedName), buffer);
+    const persistedUrl = `/uploads/preboarding/${safeTenant}/${storedName}`;
 
     const updated = await db.preboardingDocument.updateMany({
       where: { id: req.params.docId, preboardingCaseId: rec.id },
       data: {
         fileName: String(fileName).slice(0, 250),
-        fileUrl: fileUrl ? String(fileUrl).slice(0, 200000) : `uploaded://${fileName}`,
+        fileUrl: persistedUrl,
         status: "uploaded",
         rejectionReason: null,
         uploadedAt: new Date(),

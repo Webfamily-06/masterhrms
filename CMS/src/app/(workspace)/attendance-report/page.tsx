@@ -115,15 +115,16 @@ function AttendanceReportPage() {
     return matchSearch && matchDept;
   });
 
-  // KPIs
+  // KPIs (FIX-045: case-insensitive status match & honest "—" when zero logs, never fake "96.4%")
+  const statusOf = (r: any) => String(r?.status || "").toUpperCase();
   const totalEmployees = employees.length || 1;
-  const presentCount = filtered.filter((r) => r.status === "PRESENT").length;
-  const lateCount = filtered.filter((r) => r.status === "LATE").length;
-  const halfDayCount = filtered.filter((r) => r.status === "HALF_DAY").length;
-  const absentCount = filtered.filter((r) => r.status === "ABSENT").length;
+  const presentCount = filtered.filter((r) => statusOf(r) === "PRESENT").length;
+  const lateCount = filtered.filter((r) => statusOf(r) === "LATE").length;
+  const halfDayCount = filtered.filter((r) => statusOf(r) === "HALF_DAY").length;
+  const absentCount = filtered.filter((r) => statusOf(r) === "ABSENT").length;
 
   const totalLogs = filtered.length;
-  const attendanceRate = totalLogs > 0 ? (((presentCount + lateCount) / totalLogs) * 100).toFixed(1) : "96.4";
+  const attendanceRate = totalLogs > 0 ? (((presentCount + lateCount) / totalLogs) * 100).toFixed(1) : "—";
 
   function exportCSV() {
     if (filtered.length === 0) return toast.error("No records to export");

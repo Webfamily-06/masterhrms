@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
+import { EmployeeCombobox } from "@/components/ui/employee-combobox";
 import {
   Dialog,
   DialogContent,
@@ -643,14 +644,11 @@ export default function HrSmartAttendancePage() {
           <form onSubmit={handleEnrollSubmit} className="space-y-3 py-2">
             <div>
               <label className="text-xs font-medium block mb-1">Employee *</label>
-              <select required value={enrollEmpId} onChange={(e) => setEnrollEmpId(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
-                <option value="">Select employee...</option>
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.employeeCode} — {e.firstName} {e.lastName}
-                  </option>
-                ))}
-              </select>
+              <EmployeeCombobox
+                value={enrollEmpId}
+                onChange={(val) => setEnrollEmpId(val)}
+                placeholder="Select employee..."
+              />
             </div>
             <p className="text-xs text-muted-foreground">
               Creates a deterministic baseline descriptor via <code>sandbox_face_v1</code> so selfie punches from web/mobile or shop-floor kiosks verify instantly.
