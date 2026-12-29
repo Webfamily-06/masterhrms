@@ -1,5 +1,5 @@
-import { DatePickerInput } from "@/components/ui/date-picker-input";
 'use client';
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute, Link  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";

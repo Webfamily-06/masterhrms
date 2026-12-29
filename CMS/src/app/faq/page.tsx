@@ -1,6 +1,6 @@
-import { safeJsonLd } from "@/lib/safe-json-ld";
 'use client';
 
+import { safeJsonLd } from "@/lib/safe-json-ld";
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { TextReveal } from '@/src/components/animation/text-reveal';
 import CTA from '@/src/components/shared/cta';
