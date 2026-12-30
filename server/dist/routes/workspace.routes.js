@@ -72,6 +72,7 @@ const email_templates_registry_1 = require("../lib/email-templates-registry");
 const branding_1 = require("../lib/email-design-system/branding");
 const email_design_system_1 = require("../lib/email-design-system");
 const hr_workflow_email_service_1 = require("../services/hr-workflow-email.service");
+const pagination_1 = require("../lib/pagination");
 exports.workspaceRouter = (0, express_1.Router)();
 // Allow Super Admin (tenantId: null) to read platform-default public settings without 403 (DEFECT-003)
 exports.workspaceRouter.get("/system-settings/public", auth_1.requireAuth, async (req, res, next) => {
@@ -158,6 +159,8 @@ exports.workspaceRouter.get("/holidays", async (req, res) => {
         const holidays = await prisma_1.prisma.holiday.findMany({
             where: { tenantId },
             orderBy: { date: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(holidays);
     }
@@ -734,6 +737,8 @@ exports.workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req, re
                 },
             },
             orderBy: [{ isSystem: "desc" }, { createdAt: "asc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = roles.map((r) => ({
             id: r.id,
@@ -795,6 +800,8 @@ exports.workspaceRouter.get("/rbac/users", requireWorkspaceAdminGuard, async (re
                 },
             },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const seen = new Set();
         const users = [];
@@ -920,6 +927,7 @@ exports.workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req, r
             },
         });
         if (Array.isArray(permissionCodes) && permissionCodes.length > 0) {
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /roles (permission) requires complete scoped set for transactional/business integrity
             const perms = await prisma_1.prisma.permission.findMany({
                 where: { code: { in: permissionCodes } },
                 select: { id: true },
@@ -1003,6 +1011,7 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
             await prisma_1.prisma.rolePermission.deleteMany({
                 where: { roleId: id },
             });
+            // @bounded-exception: mutation-batch-or-cascade — Internal PUT /roles/:id (permission) requires complete scoped set for transactional/business integrity
             const perms = await prisma_1.prisma.permission.findMany({
                 where: { code: { in: permissionCodes } },
                 select: { id: true },
@@ -1017,6 +1026,7 @@ exports.workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req
             }
         }
         // Bump permissionVersion for all assigned users in this role and invalidate auth cache
+        // @bounded-exception: mutation-batch-or-cascade — Internal PUT /roles/:id (userRoleAssignment) requires complete scoped set for transactional/business integrity
         const assignedUsers = await prisma_1.prisma.userRoleAssignment.findMany({
             where: { roleId: id, tenantId },
             select: { userId: true },
@@ -1068,6 +1078,7 @@ exports.workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, asy
             return res.status(404).json({ error: "Role not found in this workspace" });
         }
         // Ensure every target user actually belongs to this tenant (prevents cross-tenant assignment)
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /roles/:id/users (userRole) requires complete scoped set for transactional/business integrity
         const tenantMemberships = await prisma_1.prisma.userRole.findMany({
             where: { tenantId, userId: { in: targetIds } },
             select: { userId: true },
@@ -1195,6 +1206,8 @@ exports.workspaceRouter.get("/users/:userId/permission-overrides", requireWorksp
                 where: { tenantId, userId },
                 include: { permission: true },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
         ]);
         const rolePerms = assignment?.role?.permissions?.map((rp) => rp.permission.code) || [];
@@ -1257,6 +1270,7 @@ exports.workspaceRouter.put("/users/:userId/permission-overrides", requireWorksp
         const isCallerWorkspaceAdmin = await checkIsWorkspaceAdmin(req, tenantId);
         const callerPerms = new Set(req.user?.permissions || []);
         const requestedCodes = Array.from(new Set(overrides.map((o) => String(o.permissionCode || "").trim()).filter(Boolean)));
+        // @bounded-exception: mutation-batch-or-cascade — Internal PUT /users/:userId/permission-overrides (permission) requires complete scoped set for transactional/business integrity
         const catalogPerms = await prisma_1.prisma.permission.findMany({
             where: { code: { in: requestedCodes } },
         });
@@ -1376,6 +1390,8 @@ exports.workspaceRouter.post("/roles/:id/duplicate", requireWorkspaceAdminGuard,
                 description: sourceRole.description ? "Copy of " + sourceRole.description : null,
                 isActive: true,
                 isSystem: false,
+                // FIX-066: Preserve templateKey when cloning role
+                templateKey: sourceRole.templateKey ?? null,
             },
         });
         if (sourceRole.permissions.length > 0) {
@@ -1383,6 +1399,7 @@ exports.workspaceRouter.post("/roles/:id/duplicate", requireWorkspaceAdminGuard,
                 data: sourceRole.permissions.map((p) => ({
                     roleId: newRole.id,
                     permissionId: p.permissionId,
+                    ...(p.scope !== undefined ? { scope: p.scope } : {}),
                 })),
             });
         }
@@ -1438,6 +1455,7 @@ exports.workspaceRouter.get("/permissions", requireWorkspaceAdminGuard, async (r
         await (0, hrm_permissions_catalog_1.ensureHrmPermissionsSeeded)();
         const tenantId = req.user?.tenantId;
         const [allPermissions, coreStates] = await Promise.all([
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped permission set required for GET /permissions integrity
             prisma_1.prisma.permission.findMany({
                 orderBy: [{ module: "asc" }, { resource: "asc" }, { code: "asc" }],
             }),
@@ -1782,7 +1800,10 @@ exports.workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req, re
                     },
                 },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET /users integrity
             prisma_1.prisma.setting
                 .findMany({
                 where: {
@@ -1959,9 +1980,28 @@ exports.workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req, r
             }
             return res.status(400).json({ error: "Email address is already in use by another account" });
         }
-        const initialPassword = password && typeof password === "string" && password.trim().length >= 6
+        // FIX-066: Block privilege escalation to super_admin by non-super-admin callers
+        const callerIsSuperAdmin = Boolean(req.user?.roles?.includes("super_admin"));
+        if (String(legacyRole || "").toLowerCase().trim() === "super_admin" && !callerIsSuperAdmin) {
+            return res.status(403).json({
+                error: "Forbidden: Only a Platform Super Administrator may assign the super_admin role.",
+                code: "ROLE_ESCALATION_FORBIDDEN",
+            });
+        }
+        // FIX-066: Enforce strong password policy (min 8 + complexity) & CSPRNG default
+        if (password && typeof password === "string" && password.trim().length > 0) {
+            const pw = password.trim();
+            const strong = pw.length >= 8 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /\d/.test(pw) && /[^A-Za-z0-9]/.test(pw);
+            if (!strong) {
+                return res.status(400).json({
+                    error: "Password must be at least 8 characters with uppercase, lowercase, number, and symbol.",
+                    code: "WEAK_PASSWORD",
+                });
+            }
+        }
+        const initialPassword = password && typeof password === "string" && password.trim().length >= 8
             ? password.trim()
-            : `User#${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+            : `${crypto_1.default.randomBytes(12).toString("base64url")}!A1`;
         const passwordHash = await (0, password_worker_pool_1.hashPasswordQueued)(initialPassword);
         // Resolve target WorkspaceRole before creating user so legacy UserRole stays in sync (prevents DEFECT-019 split-brain)
         const targetWorkspaceRole = roleId
@@ -2769,6 +2809,7 @@ exports.workspaceRouter.post("/google/sync-directory", requireWorkspaceAdminGuar
         const tenantId = req.user.tenantId;
         const slug = `system-google-workspace-${tenantId}`;
         // Query all employees for this tenant in MySQL
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /google/sync-directory (employee) requires complete scoped set for transactional/business integrity
         const employees = await prisma_1.prisma.employee.findMany({
             where: { tenantId },
             include: {
@@ -2834,6 +2875,8 @@ exports.workspaceRouter.get("/google/drive-files", requireWorkspaceAdminGuard, (
         const docs = await prisma_1.prisma.companyDocument.findMany({
             where: { tenantId },
             orderBy: { updatedAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const driveFiles = docs.map((doc) => {
             let type = "document";
@@ -3244,10 +3287,12 @@ exports.workspaceRouter.get("/dashboard-summary", requireWorkspaceAdminGuard, as
                 where: { id: tenantId },
                 select: { id: true, name: true, slug: true, logoUrl: true, timezone: true, createdAt: true },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /dashboard-summary (profile) totals
             prisma_1.prisma.profile.findMany({
                 where: { tenantId },
                 select: { userId: true, user: { select: { twoFactorEnabled: true } } },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /dashboard-summary (employee) totals
             prisma_1.prisma.employee.findMany({
                 where: { tenantId },
                 select: { id: true, status: true },
@@ -3255,7 +3300,9 @@ exports.workspaceRouter.get("/dashboard-summary", requireWorkspaceAdminGuard, as
             prisma_1.prisma.department.count({ where: { tenantId } }).catch(() => 0),
             prisma_1.prisma.branch.count({ where: { tenantId } }).catch(() => 0),
             prisma_1.prisma.workspaceRole.count({ where: { tenantId } }).catch(() => 0),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /dashboard-summary (tenantModule) totals
             prisma_1.prisma.tenantModule.findMany({ where: { tenantId }, orderBy: { moduleKey: "asc" } }).catch(() => []),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /dashboard-summary (tenantAddon) totals
             prisma_1.prisma.tenantAddon.findMany({ where: { tenantId, status: "active" } }).catch(() => []),
             prisma_1.prisma.leaveRequest.count({ where: { tenantId, status: "pending" } }).catch(() => 0),
             prisma_1.prisma.jobPosting.count({ where: { tenantId, status: "open" } }).catch(() => 0),
@@ -3417,6 +3464,7 @@ exports.workspaceRouter.get("/integrations/status", requireWorkspaceAdminGuard, 
         const [emailGroup, storageGroup, addons, biometricCount, domainCount] = await Promise.all([
             settings_service_1.SettingsService.getGroup("TENANT", tenantId, "email").catch(() => ({ values: {} })),
             settings_service_1.SettingsService.getGroup("TENANT", tenantId, "storage").catch(() => ({ values: {} })),
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /integrations/status integrity
             prisma_1.prisma.tenantAddon.findMany({ where: { tenantId, status: "active" } }).catch(() => []),
             prisma_1.prisma.biometricDevice?.count({ where: { tenantId } }).catch(() => 0) ?? 0,
             prisma_1.prisma.tenantDomain.count({ where: { tenantId } }).catch(() => 0),
@@ -3496,6 +3544,8 @@ exports.workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async 
                     },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const userMap = new Map();
         const tenantUserIds = [];
@@ -3829,6 +3879,7 @@ async function loadTenantSystemSettings(tenantId) {
             where: { id: tenantId },
             select: { id: true, name: true, slug: true, logoUrl: true, timezone: true },
         }),
+        // @bounded-exception: internal-service-helper — Internal FN loadTenantSystemSettings (setting) requires complete scoped set for transactional/business integrity
         prisma_1.prisma.setting.findMany({
             where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings" },
         }),
@@ -4050,21 +4101,39 @@ exports.workspaceRouter.put("/system-settings/:section", async (req, res) => {
             const formattedAddress = [payload.companyAddress, payload.city, payload.state, payload.countryName, cleanZip]
                 .filter(Boolean)
                 .join(", ") || null;
-            await company_profile_service_1.CompanyProfileService.upsertProfile(tenantId, {
+            // FIX-023: Preserve existing CIN/PAN/TAN/website unless explicitly supplied; map city/state/pin accurately
+            const profilePatch = {
                 legalName: cleanName,
                 tradeName: cleanName,
-                registrationNumber: payload.registrationNumber ? String(payload.registrationNumber).trim() : null,
                 email: cleanEmail || `contact@${tenantId}.masterhrms.com`,
                 phone: fullPhone,
                 registeredAddress: formattedAddress,
                 billingAddress: formattedAddress,
                 sameAsRegistered: true,
-                taxId: payload.taxNumberEnabled && payload.taxNumber ? String(payload.taxNumber).trim() : null,
-            }, {
+            };
+            if (payload.city !== undefined)
+                profilePatch.registeredCity = payload.city || null;
+            if (payload.state !== undefined)
+                profilePatch.registeredState = payload.state || null;
+            if (payload.countryName !== undefined)
+                profilePatch.registeredCountry = payload.countryName || "India";
+            if (cleanZip)
+                profilePatch.registeredPostalCode = cleanZip;
+            if (payload.cin !== undefined)
+                profilePatch.cin = payload.cin ? String(payload.cin).trim().toUpperCase() : null;
+            if (payload.pan !== undefined)
+                profilePatch.pan = payload.pan ? String(payload.pan).trim().toUpperCase() : null;
+            if (payload.tan !== undefined)
+                profilePatch.tan = payload.tan ? String(payload.tan).trim().toUpperCase() : null;
+            if (payload.website !== undefined)
+                profilePatch.website = payload.website ? String(payload.website).trim() : null;
+            await company_profile_service_1.CompanyProfileService.upsertProfile(tenantId, profilePatch, {
                 userId: req.user?.userId,
                 ipAddress: req.ip,
                 userAgent: req.get("user-agent"),
-            }).catch(() => { });
+            }).catch((err) => {
+                console.warn("[workspace/system-settings] CompanyProfile sync warning:", err?.message);
+            });
         }
         if (section === "system" && payload.defaultTimezone) {
             await prisma_1.prisma.tenant.update({
@@ -4199,8 +4268,35 @@ exports.workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAd
                     mime.includes("icon") ? "ico" :
                         mime.includes("gif") ? "gif" : "jpg";
         const buffer = Buffer.from(match[2], "base64");
-        if (buffer.length > 2 * 1024 * 1024) {
-            return res.status(400).json({ error: "Image must be 2 MB or smaller." });
+        // FIX-024: Align logo upload cap to 4 MB (matching UI) + validate magic bytes / sanitize SVG against XSS
+        if (buffer.length > 4 * 1024 * 1024) {
+            return res.status(400).json({ error: "Image must be 4 MB or smaller." });
+        }
+        if (ext === "svg") {
+            const svgText = buffer.toString("utf8");
+            if (!/<svg[\s>]/i.test(svgText) || /<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\bon[a-z]+\s*=|javascript\s*:|data\s*:\s*text\/html/i.test(svgText)) {
+                return res.status(400).json({ error: "Unsafe SVG content rejected. Please upload a clean SVG or PNG/WEBP logo.", code: "UNSAFE_SVG_UPLOAD" });
+            }
+        }
+        else if (ext === "png") {
+            if (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+                return res.status(400).json({ error: "Invalid PNG image signature." });
+            }
+        }
+        else if (ext === "jpg") {
+            if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+                return res.status(400).json({ error: "Invalid JPEG image signature." });
+            }
+        }
+        else if (ext === "webp") {
+            if (buffer.length < 12 || buffer.slice(0, 4).toString("ascii") !== "RIFF" || buffer.slice(8, 12).toString("ascii") !== "WEBP") {
+                return res.status(400).json({ error: "Invalid WEBP image signature." });
+            }
+        }
+        else if (ext === "gif") {
+            if (buffer.length < 6 || !buffer.slice(0, 6).toString("ascii").startsWith("GIF8")) {
+                return res.status(400).json({ error: "Invalid GIF image signature." });
+            }
         }
         const brandDir = path_1.default.join((0, media_service_1.getUploadsRoot)(), "branding");
         if (!fs_1.default.existsSync(brandDir)) {
@@ -4653,9 +4749,13 @@ exports.workspaceRouter.get("/data-export", requireWorkspaceAdminGuard, async (r
         const mode = String(req.query.mode || "export");
         const [tenant, branches, departments, designations, employees, leaveTypes, holidays, payrollRuns] = await Promise.all([
             prisma_1.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, name: true, slug: true, createdAt: true } }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (branch) export/statutory accuracy
             prisma_1.prisma.branch.findMany({ where: { tenantId } }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (department) export/statutory accuracy
             prisma_1.prisma.department.findMany({ where: { tenantId } }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (designation) export/statutory accuracy
             prisma_1.prisma.designation.findMany({ where: { tenantId } }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (employee) export/statutory accuracy
             prisma_1.prisma.employee.findMany({
                 where: { tenantId },
                 select: {
@@ -4674,7 +4774,9 @@ exports.workspaceRouter.get("/data-export", requireWorkspaceAdminGuard, async (r
                     designationId: true,
                 },
             }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (leaveType) export/statutory accuracy
             prisma_1.prisma.leaveType.findMany({ where: { tenantId } }).catch(() => []),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /data-export (holiday) export/statutory accuracy
             prisma_1.prisma.holiday.findMany({ where: { tenantId } }).catch(() => []),
             prisma_1.prisma.payrollRun.findMany({ where: { tenantId }, take: 24, orderBy: { createdAt: "desc" } }).catch(() => []),
         ]);

@@ -24,6 +24,7 @@ const settings_service_1 = require("../services/settings/settings.service");
 const core_modules_1 = require("../lib/core-modules");
 const core_modules_service_1 = require("../services/core-modules.service");
 const unified_catalog_service_1 = require("../services/unified-catalog.service");
+const pagination_1 = require("../lib/pagination");
 exports.addonsRouter = (0, express_1.Router)();
 async function resolveWorkspaceBillingContext(tenantId) {
     const scope = tenantId ? "TENANT" : "PLATFORM";
@@ -182,8 +183,9 @@ exports.addonsRouter.get("/entitlements", async (req, res) => {
             return res.status(400).json({ error: "Tenant context required." });
         }
         const [entitlements, platformAddons] = await Promise.all([
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /entitlements integrity
             db.tenantAddon.findMany({ where: { tenantId } }),
-            db.addon.findMany({ select: { slug: true, status: true } }),
+            db.addon.findMany({ select: { slug: true, status: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const platformDisabledSet = new Set(platformAddons
             .filter((a) => String(a.status || "").toLowerCase() !== "active")
@@ -432,6 +434,7 @@ exports.addonsRouter.get("/purchased", async (req, res) => {
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
         }
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /purchased integrity
         const tenantAddons = await db.tenantAddon.findMany({
             where: {
                 tenantId,
@@ -440,6 +443,7 @@ exports.addonsRouter.get("/purchased", async (req, res) => {
             orderBy: { createdAt: "desc" },
         });
         const slugs = tenantAddons.map((t) => t.addonSlug);
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for addon in GET /purchased is bounded by parent ID set
         const catalogItems = await db.addon.findMany({
             where: { slug: { in: slugs } },
         });

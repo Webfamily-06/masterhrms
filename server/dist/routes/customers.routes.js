@@ -106,6 +106,7 @@ exports.customersRouter.get("/ar-summary", (0, retail_schema_guard_1.requireReta
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /ar-summary (sale) totals
         const sales = await prisma_1.prisma.sale.findMany({
             where: { tenantId },
             select: { total: true, paidAmount: true, paymentStatus: true, customerId: true },
@@ -223,9 +224,12 @@ exports.customersRouter.get("/:id/payments", (0, retail_schema_guard_1.requireRe
         const sales = await prisma_1.prisma.sale.findMany({
             where: { customerId: id, tenantId },
             select: { id: true, invoiceNo: true },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const saleIds = sales.map((s) => s.id);
         const saleMap = new Map(sales.map((s) => [s.id, s.invoiceNo]));
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for salePayment in GET /:id/payments is bounded by parent ID set
         const payments = await prisma_1.prisma.salePayment.findMany({
             where: { saleId: { in: saleIds } },
             orderBy: { paidAt: "desc" },

@@ -32,7 +32,7 @@ export function AiAssistantNavHeader({ activeTab }: AiAssistantNavHeaderProps) {
       </div>
 
       {/* Segmented Control Bar (Routes, not tabs) */}
-      <div className="inline-flex p-1 bg-muted/60 rounded-lg border text-sm font-medium">
+      <div className="flex w-full sm:w-fit max-w-full overflow-x-auto gap-1 p-1 bg-muted/60 rounded-lg border text-sm font-medium">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -40,13 +40,13 @@ export function AiAssistantNavHeader({ activeTab }: AiAssistantNavHeaderProps) {
             <Link
               key={tab.id}
               to={tab.href}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-md transition-all ${
+              className={`min-h-11 flex items-center space-x-2 px-4 py-2 rounded-md transition-all whitespace-nowrap shrink-0 ${
                 isActive
                   ? "bg-background text-foreground shadow-sm font-semibold"
                   : "text-muted-foreground hover:text-foreground hover:bg-background/50"
               }`}
             >
-              <Icon className={`w-4 h-4 ${isActive ? "text-primary" : ""}`} />
+              <Icon className={`w-4 h-4 shrink-0 ${isActive ? "text-primary" : ""}`} />
               <span>{tab.label}</span>
             </Link>
           );

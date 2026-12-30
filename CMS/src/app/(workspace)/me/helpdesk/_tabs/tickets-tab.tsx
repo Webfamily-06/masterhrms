@@ -92,9 +92,34 @@ function HelpdeskPage() {
   const [ticketForm, setTicketForm] = useState({
     subject: "",
     category: "IT & Hardware",
+    subCategory: "Laptop / Desktop",
     priority: "medium",
     description: "",
   });
+
+  // Wave FS-3: Shared cascading Category -> Sub-Category taxonomy
+  const { data: helpdeskTaxonomy } = useQuery<any>({
+    queryKey: ["me-helpdesk-taxonomy", tenantId],
+    queryFn: async () => {
+      try {
+        return await api.get("/helpdesk/taxonomy");
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 10 * 60_000,
+  });
+
+  const subCategoriesForSelected: string[] = useMemo(() => {
+    const map: Record<string, string[]> = helpdeskTaxonomy?.subCategoriesByCategory || {
+      "IT & Hardware": ["Laptop / Desktop", "VPN & Remote Access", "Email & Account Access", "Software License", "Other IT"],
+      "Payroll & Salary": ["Payslip Discrepancy", "TDS / Tax Deduction", "EPF / UAN / ESIC", "Reimbursement Payout", "Bank Account Update"],
+      "Leave & Attendance": ["Leave Balance Correction", "Biometric / Punch Issue", "Shift / Roster Change", "Regularization Query"],
+      "HR Policies": ["HR Letter / NOC", "Benefits & Insurance", "Onboarding / Probation", "Policy Clarification"],
+      "Workplace & Facilities": ["ID Card / Access Badge", "Seating & Desk", "Transport & Parking", "Office Maintenance"],
+    };
+    return map[ticketForm.category] || [];
+  }, [helpdeskTaxonomy, ticketForm.category]);
 
   // Personal tickets query (server-scoped to authenticated employee on ESS)
   const { data: tickets = [], isLoading: isTicketsLoading } = useQuery<any[]>({
@@ -182,6 +207,7 @@ function HelpdeskPage() {
       api.post("/api/v1/me/tickets", {
         subject: payload.subject.trim(),
         category: payload.category,
+        subCategory: payload.subCategory || undefined,
         priority: payload.priority,
         description: payload.description.trim(),
       }),
@@ -189,7 +215,13 @@ function HelpdeskPage() {
       toast.success("Support ticket submitted successfully!");
       qc.invalidateQueries({ queryKey: ["me-helpdesk-tickets"] });
       setIsCreateTicketOpen(false);
-      setTicketForm({ subject: "", category: "IT & Hardware", priority: "medium", description: "" });
+      setTicketForm({
+        subject: "",
+        category: "IT & Hardware",
+        subCategory: "Laptop / Desktop",
+        priority: "medium",
+        description: "",
+      });
     },
     onError: (e: any) => toast.error(e?.message || "Failed to create ticket"),
   });
@@ -583,7 +615,18 @@ function HelpdeskPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs font-bold">Category</Label>
-                <Select value={ticketForm.category} onValueChange={(val) => setTicketForm({ ...ticketForm, category: val })}>
+                <Select
+                  value={ticketForm.category}
+                  onValueChange={(val) => {
+                    const nextSubs =
+                      helpdeskTaxonomy?.subCategoriesByCategory?.[val] || [];
+                    setTicketForm({
+                      ...ticketForm,
+                      category: val,
+                      subCategory: nextSubs[0] || "",
+                    });
+                  }}
+                >
                   <SelectTrigger className="mt-1 text-xs">
                     <SelectValue />
                   </SelectTrigger>
@@ -614,10 +657,37 @@ function HelpdeskPage() {
               </div>
             </div>
 
+            {subCategoriesForSelected.length > 0 && (
+              <div>
+                <Label className="text-xs font-bold">Sub-Category</Label>
+                <Select
+                  value={ticketForm.subCategory}
+                  onValueChange={(val) => setTicketForm({ ...ticketForm, subCategory: val })}
+                >
+                  <SelectTrigger className="mt-1 text-xs">
+                    <SelectValue placeholder="Select sub-category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {subCategoriesForSelected.map((sub) => (
+                      <SelectItem key={sub} value={sub}>
+                        {sub}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <div>
-              <Label className="text-xs font-bold">Description *</Label>
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold">Description *</Label>
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  {ticketForm.description.length}/500
+                </span>
+              </div>
               <Textarea
                 rows={4}
+                maxLength={500}
                 placeholder="Describe your question, error details, or request..."
                 value={ticketForm.description}
                 onChange={(e) => setTicketForm({ ...ticketForm, description: e.target.value })}
@@ -633,8 +703,12 @@ function HelpdeskPage() {
             <Button
               size="sm"
               onClick={() => {
-                if (!ticketForm.subject.trim() || !ticketForm.description.trim()) {
-                  toast.error("Subject and description are required.");
+                if (ticketForm.subject.trim().length < 3) {
+                  toast.error("Ticket subject must be at least 3 characters.");
+                  return;
+                }
+                if (ticketForm.description.trim().length < 5) {
+                  toast.error("Ticket description must be at least 5 characters.");
                   return;
                 }
                 createTicketMut.mutate(ticketForm);

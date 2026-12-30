@@ -8,7 +8,8 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const contract_billing_service_1 = require("../services/contract-billing.service");
 const contract_invoice_service_1 = require("../services/contract-invoice.service");
 const contract_billing_reconciliation_service_1 = require("../services/contract-billing-reconciliation.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const pagination_1 = require("../lib/pagination");
+const db = prisma_1.prisma;
 exports.contractBillingRouter = (0, express_1.Router)();
 // Apply auth and tenant resolution to all routes
 exports.contractBillingRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -29,6 +30,8 @@ exports.contractBillingRouter.get("/clients", (0, auth_1.requireRole)(...BILLING
                 },
             },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,

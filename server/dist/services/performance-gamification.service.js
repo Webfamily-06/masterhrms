@@ -7,7 +7,7 @@ exports.PerformanceGamificationService = exports.PrismaGamificationStore = expor
 exports.computeGamificationLevel = computeGamificationLevel;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 /**
  * MASTERHRMS — Performance Gamification Service (Plan 2.2)
  *

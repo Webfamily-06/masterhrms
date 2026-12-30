@@ -1,19 +1,21 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { todayIsoDate } from '@/components/ess/helpers';
 import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { DatePickerField } from '@/components/ui/picker-fields';
+import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
-import { FontFamily, Radius } from '@/theme/tokens';
+import { Radius } from '@/theme/tokens';
 import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
@@ -31,8 +33,9 @@ export default function SubmitClaimSheet() {
   const [expenseDate, setExpenseDate] = useState(todayIsoDate());
   const [description, setDescription] = useState('');
   const [receipt, setReceipt] = useState<PickedProofAttachment | null>(null);
+  const [titleErr, setTitleErr] = useState<string | null>(null);
+  const [amountErr, setAmountErr] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
 
   const submitMutation = useMutation({
@@ -61,7 +64,7 @@ export default function SubmitClaimSheet() {
         title: title.trim(),
         category,
         merchant: merchant.trim() || undefined,
-        amount: Number(amount),
+        amount: Number(amount.replace(/,/g, '')),
         expenseDate: expenseDate.trim() || todayIsoDate(),
         description: [category, description.trim(), receipt ? `Receipt: ${receipt.name}` : null]
           .filter(Boolean)
@@ -71,6 +74,7 @@ export default function SubmitClaimSheet() {
     },
     onSuccess: async () => {
       void notifySuccess();
+      showSuccessToast('Expense claim submitted', 'Routed to your manager for approval.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['ess-reimbursements'] }),
         queryClient.invalidateQueries({ queryKey: ['ess-reimbursements-loans'] }),
@@ -79,20 +83,29 @@ export default function SubmitClaimSheet() {
     },
     onError: (err: unknown) => {
       void notifyError();
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to submit expense claim.');
+      const msg = err instanceof Error ? err.message : 'Unable to submit expense claim.';
+      setErrorMsg(msg);
+      showErrorToast('Submission failed', msg);
     },
   });
 
   const handleSubmit = () => {
-    const parsedAmt = Number(amount);
+    const parsedAmt = Number(amount.replace(/,/g, ''));
+    let valid = true;
     if (!title.trim()) {
-      void notifyError();
-      setErrorMsg('Enter an expense title (e.g., Client Travel).');
-      return;
+      setTitleErr('Enter an expense title (e.g., Client Travel).');
+      valid = false;
+    } else {
+      setTitleErr(null);
     }
     if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+      setAmountErr('Enter a valid amount greater than ₹0.');
+      valid = false;
+    } else {
+      setAmountErr(null);
+    }
+    if (!valid) {
       void notifyError();
-      setErrorMsg('Enter a valid amount greater than 0.');
       return;
     }
     setErrorMsg(null);
@@ -107,7 +120,7 @@ export default function SubmitClaimSheet() {
       rightAction={{
         icon: 'checkmark',
         accessibilityLabel: 'Submit Claim',
-        disabled: submitMutation.isPending,
+        disabled: submitMutation.isPending || uploadingReceipt,
         onPress: handleSubmit,
       }}
     >
@@ -123,6 +136,8 @@ export default function SubmitClaimSheet() {
                 return (
                   <Pressable
                     key={cat}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
                     onPress={() => {
                       impactLight();
                       setCategory(cat);
@@ -147,46 +162,46 @@ export default function SubmitClaimSheet() {
 
         <GroupedSection header="Claim Details" disableViewToggle>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Expense Title</AppText>
-            <TextInput
+            <AppInput
+              label="Expense Title"
+              required
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(v) => {
+                setTitle(v);
+                if (titleErr) setTitleErr(null);
+              }}
               placeholder="e.g., Airport Cab / Client Lunch"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
               autoCapitalize="sentences"
+              maxLength={120}
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+              error={titleErr}
             />
           </GroupedRow>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Amount (INR)</AppText>
-            <TextInput
+            <AppInput
+              variant="currency"
+              label="Amount (INR)"
+              required
               value={amount}
-              onChangeText={setAmount}
-              placeholder="1250"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="decimal-pad"
-              autoCapitalize="none"
+              onChangeText={(v) => {
+                setAmount(v);
+                if (amountErr) setAmountErr(null);
+              }}
+              placeholder="1,250"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+              error={amountErr}
             />
           </GroupedRow>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Merchant / Vendor (Optional)</AppText>
-            <TextInput
+            <AppInput
+              label="Merchant / Vendor (Optional)"
               value={merchant}
               onChangeText={setMerchant}
               placeholder="Uber / IndiGo / Hotel"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
               textContentType="organizationName"
               autoCapitalize="words"
+              maxLength={100}
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
             />
           </GroupedRow>
           <GroupedRow>
@@ -201,7 +216,7 @@ export default function SubmitClaimSheet() {
             <AnimatedMobileFileUpload
               compact
               title="Receipt proof"
-              subtitle="Invoice photo or PDF"
+              subtitle="Invoice photo or PDF (max 10 MB)"
               attachment={receipt}
               onAttach={(file) => {
                 setReceipt(file);
@@ -212,18 +227,15 @@ export default function SubmitClaimSheet() {
             />
           </GroupedRow>
           <GroupedRow isLast>
-            <AppText variant="captionSemiBold">Notes</AppText>
-            <TextInput
+            <AppInput
+              variant="multiline"
+              label="Business Justification / Notes"
               value={description}
               onChangeText={setDescription}
               placeholder="Add bill reference or business justification"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
               autoCapitalize="sentences"
-              returnKeyType="done"
-              multiline
-              style={[styles.textarea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+              maxLength={200}
+              showCounter
             />
           </GroupedRow>
         </GroupedSection>
@@ -231,9 +243,9 @@ export default function SubmitClaimSheet() {
         {errorMsg ? <AppBadge label={errorMsg} tone="danger" /> : null}
 
         <AppButton
-          label="Submit Reimbursement Claim"
+          label={uploadingReceipt ? 'Uploading Receipt...' : 'Submit Reimbursement Claim'}
           variant="primary"
-          loading={submitMutation.isPending}
+          loading={submitMutation.isPending || uploadingReceipt}
           onPress={handleSubmit}
         />
       </KeyboardAwareScrollView>
@@ -242,7 +254,7 @@ export default function SubmitClaimSheet() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+  scroll: { padding: 16, paddingBottom: 32, gap: 16 },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     minHeight: 44,
@@ -251,27 +263,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
-  },
-  input: {
-    height: 44,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    fontFamily: FontFamily.regular,
-    fontSize: 16,
-    marginTop: 4,
-  },
-  textarea: {
-    minHeight: 84,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontFamily: FontFamily.regular,
-    fontSize: 16,
-    textAlignVertical: 'top',
-    marginTop: 4,
   },
 });

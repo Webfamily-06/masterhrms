@@ -622,13 +622,13 @@ export function RealtimeNotificationDrawer() {
         <Button
           variant="ghost"
           size="icon"
-          className="relative size-9 rounded-xl hover:bg-secondary/80 transition-colors"
+          className="relative size-11 rounded-xl hover:bg-secondary/80 transition-colors"
           title="Notifications"
           aria-label="Open notifications center"
         >
           <Bell className="size-4 text-foreground/80" />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white shadow-xs animate-pulse tabular-nums">
+            <span className="absolute top-1 right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-black text-white shadow-xs tabular-nums">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
@@ -638,7 +638,7 @@ export function RealtimeNotificationDrawer() {
       <PopoverContent
         align="end"
         sideOffset={8}
-        className="w-[calc(100vw-2rem)] sm:w-[430px] max-w-md p-0 rounded-2xl shadow-2xl border overflow-hidden bg-background flex flex-col"
+        className="w-[calc(100vw-1rem)] sm:w-[430px] max-w-md p-0 rounded-2xl shadow-2xl border overflow-hidden bg-background flex flex-col"
       >
         {/* Top Bar + Segmented Pill + Canonical Paydesk Filter Tabs */}
         <div className="p-3.5 border-b border-border/70 space-y-2.5 bg-background">

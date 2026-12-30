@@ -239,9 +239,12 @@ export class PaydeskPayrollService {
     const q = String(queryRaw || "").trim();
     const qLower = q.toLowerCase();
     const category = String(categoryRaw || "all").toLowerCase();
-    const wants = (c: string) => category === "all" || category === c;
+    const wants = (c: string) =>
+      category === "all" ||
+      category === c ||
+      (c === "employees" && category === "people");
 
-    const [employees, runs, payslips, loans, expenses, contractors] = await Promise.all([
+    const [employees, runs, payslips, loans, expenses, contractors, tasks] = await Promise.all([
       wants("employees")
         ? db.employee.findMany({
             where: {
@@ -371,6 +374,25 @@ export class PaydeskPayrollService {
             take: 6,
           })
         : [],
+      wants("tasks") && typeof db.workspaceTodo?.findMany === "function"
+        ? db.workspaceTodo
+            .findMany({
+              where: {
+                tenantId,
+                ...(q
+                  ? {
+                      OR: [
+                        { title: { contains: q, mode: "insensitive" } },
+                        { tag: { contains: q, mode: "insensitive" } },
+                      ],
+                    }
+                  : {}),
+              },
+              orderBy: { updatedAt: "desc" },
+              take: 8,
+            })
+            .catch(() => [])
+        : [],
     ]);
 
     const filteredRuns = (runs as any[])
@@ -437,6 +459,17 @@ export class PaydeskPayrollService {
         status: c.status,
         href: `/hr/payroll/contractors`,
       })),
+      tasks: (tasks as any[]).map((t: any) => ({
+        id: t.id,
+        title: t.title,
+        subtitle: `${String(t.tag || "internal").toUpperCase()} · ${String(t.priority || "medium").toUpperCase()}${
+          t.dueDate ? ` · Due ${new Date(t.dueDate).toISOString().slice(0, 10)}` : ""
+        }`,
+        status: t.completed ? "completed" : "open",
+        tag: t.tag || "internal",
+        dueDate: t.dueDate ? new Date(t.dueDate).toISOString().slice(0, 10) : null,
+        href: `/me/todo?taskId=${t.id}`,
+      })),
       actions,
       totalCount:
         employees.length +
@@ -445,6 +478,7 @@ export class PaydeskPayrollService {
         loans.length +
         expenses.length +
         contractors.length +
+        (tasks as any[]).length +
         actions.length,
     };
   }

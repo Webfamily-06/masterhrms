@@ -6,6 +6,7 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_1 = require("../context/tenant-context");
 const performance_service_1 = require("../services/performance.service");
 const hr_copilot_1on1_routes_1 = require("./hr-copilot-1on1.routes");
+const pagination_1 = require("../lib/pagination");
 exports.mePerformanceRouter = (0, express_1.Router)();
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
@@ -42,6 +43,8 @@ exports.mePerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
                 reviewer: { select: { id: true, firstName: true, lastName: true, position: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         // Mask manager ratings if not yet released/approved
         const sanitized = reviews.map((r) => {
@@ -138,6 +141,8 @@ exports.mePerformanceRouter.get("/goals", auth_1.requireAuth, async (req, res) =
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(goals);
     }

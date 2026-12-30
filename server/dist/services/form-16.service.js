@@ -9,6 +9,7 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const pdfkit_1 = __importDefault(require("pdfkit"));
 const prisma_1 = require("../prisma");
+const tds_calculator_service_1 = require("./tds-calculator.service");
 class Form16Service {
     /**
      * Generates annual Form 16 Part A & Part B PDF and calculation model
@@ -60,114 +61,73 @@ class Form16Service {
             totalPtDeducted += Number(breakdown.PROFESSIONAL_TAX || breakdown.PT || 0);
             totalPfDeducted += Number(breakdown.EPF || breakdown.PF || 0);
         }
-        // Fallback if payslips are sparse in development/test
-        if (totalGrossSalary === 0 && employee.salary) {
-            totalGrossSalary = Number(employee.salary) * 12;
-            totalPfDeducted = Math.min(totalGrossSalary * 0.12, 180000);
-            totalPtDeducted = 2500;
-            totalTdsDeducted = Math.round(Math.max(0, (totalGrossSalary - 500000) * 0.1));
+        // FIX-019: Require actual payslips & delegate tax math to canonical TdsCalculatorService (FY 25-26/26-27 + surcharge + cess)
+        if (payslips.length === 0) {
+            throw new Error(`No payroll payslips found for employee in FY ${financialYear}. Form 16 cannot be generated from fabricated estimates.`);
         }
-        // 3. Tax computation logic (Income Tax Act)
-        const standardDeduction = regime === "new" ? 75000 : 50000;
         const professionalTax = Math.min(totalPtDeducted, 2500);
-        const exemptAllowances = 0; // HRA/LTA exemptions under old regime
+        const exemptAllowances = 0; // Populated only from verified payroll exemptions
+        const taxInput = {
+            annualGrossSalary: Math.max(0, totalGrossSalary - professionalTax),
+            basicSalaryAnnual: totalGrossSalary * 0.5,
+            hraReceivedAnnual: 0,
+            regime,
+            financialYear,
+            section80C: regime === "new" ? 0 : Math.min(totalPfDeducted, 150000),
+            section80D: 0, // Never fabricate ₹25,000 health insurance deduction without verified proof
+        };
+        const computed = regime === "old"
+            ? tds_calculator_service_1.TdsCalculatorService.computeOldRegime(taxInput)
+            : tds_calculator_service_1.TdsCalculatorService.computeNewRegime(taxInput, undefined, financialYear);
+        const standardDeduction = computed.standardDeduction;
         const netSalary = Math.max(0, totalGrossSalary - standardDeduction - professionalTax);
-        // Chapter VI-A deductions
-        const sec80C = regime === "new" ? 0 : Math.min(totalPfDeducted, 150000);
-        const sec80D = regime === "new" ? 0 : 25000; // Health insurance standard deduction
+        const sec80C = taxInput.section80C;
+        const sec80D = 0;
         const sec80CCD = 0;
-        const totalChapterVIA = sec80C + sec80D + sec80CCD;
-        const totalTaxableIncome = Math.max(0, netSalary - totalChapterVIA);
-        // Compute Tax on Income
-        let taxComputed = 0;
-        if (regime === "new") {
-            // New Tax Regime Slabs (FY 2024-25 / 2025-26)
-            if (totalTaxableIncome <= 300000)
-                taxComputed = 0;
-            else if (totalTaxableIncome <= 700000)
-                taxComputed = (totalTaxableIncome - 300000) * 0.05;
-            else if (totalTaxableIncome <= 1000000)
-                taxComputed = 20000 + (totalTaxableIncome - 700000) * 0.1;
-            else if (totalTaxableIncome <= 1200000)
-                taxComputed = 50000 + (totalTaxableIncome - 1000000) * 0.15;
-            else if (totalTaxableIncome <= 1500000)
-                taxComputed = 80000 + (totalTaxableIncome - 1200000) * 0.2;
-            else
-                taxComputed = 140000 + (totalTaxableIncome - 1500000) * 0.3;
-        }
-        else {
-            // Old Tax Regime Slabs
-            if (totalTaxableIncome <= 250000)
-                taxComputed = 0;
-            else if (totalTaxableIncome <= 500000)
-                taxComputed = (totalTaxableIncome - 250000) * 0.05;
-            else if (totalTaxableIncome <= 1000000)
-                taxComputed = 12500 + (totalTaxableIncome - 500000) * 0.2;
-            else
-                taxComputed = 112500 + (totalTaxableIncome - 1000000) * 0.3;
-        }
-        // Section 87A Rebate: up to ₹25,000 if taxable income <= ₹7,00,000 under new regime
-        let rebate87A = 0;
-        if (regime === "new" && totalTaxableIncome <= 700000) {
-            rebate87A = taxComputed;
-        }
-        else if (regime === "old" && totalTaxableIncome <= 500000) {
-            rebate87A = Math.min(taxComputed, 12500);
-        }
-        const taxAfterRebate = Math.max(0, taxComputed - rebate87A);
-        const surcharge = 0;
-        const educationCess = Math.round(taxAfterRebate * 0.04);
-        const netTaxPayable = taxAfterRebate + surcharge + educationCess;
+        const totalChapterVIA = sec80C;
+        const totalTaxableIncome = computed.netTaxableIncome;
+        const taxComputed = computed.taxBeforeRebate;
+        const rebate87A = computed.rebate87A;
+        const taxAfterRebate = computed.taxAfterRebate;
+        const surcharge = computed.surcharge || 0;
+        const educationCess = Math.round(computed.cess);
+        const netTaxPayable = computed.totalAnnualTax;
         const balancePayableOrRefund = netTaxPayable - totalTdsDeducted;
-        // Part A Quarter Breakdown (Q1 to Q4)
-        const quarterShare = Math.round(totalGrossSalary / 4);
-        const quarterTds = Math.round(totalTdsDeducted / 4);
-        const quarters = [
-            {
-                quarter: "Q1 (Apr - Jun)",
-                receiptNumbers: "RR1001-2025",
-                amountPaid: quarterShare,
-                taxDeducted: quarterTds,
-                taxDeposited: quarterTds,
-                challanDate: `${startYear}-07-07`,
-                bsrCode: "0210045",
-                challanSerialNo: "00125",
-            },
-            {
-                quarter: "Q2 (Jul - Sep)",
-                receiptNumbers: "RR1002-2025",
-                amountPaid: quarterShare,
-                taxDeducted: quarterTds,
-                taxDeposited: quarterTds,
-                challanDate: `${startYear}-10-07`,
-                bsrCode: "0210045",
-                challanSerialNo: "00248",
-            },
-            {
-                quarter: "Q3 (Oct - Dec)",
-                receiptNumbers: "RR1003-2025",
-                amountPaid: quarterShare,
-                taxDeducted: quarterTds,
-                taxDeposited: quarterTds,
-                challanDate: `${startYear + 1}-01-07`,
-                bsrCode: "0210045",
-                challanSerialNo: "00392",
-            },
-            {
-                quarter: "Q4 (Jan - Mar)",
-                receiptNumbers: "RR1004-2026",
-                amountPaid: totalGrossSalary - quarterShare * 3,
-                taxDeducted: totalTdsDeducted - quarterTds * 3,
-                taxDeposited: totalTdsDeducted - quarterTds * 3,
-                challanDate: `${endYear}-04-07`,
-                bsrCode: "0210045",
-                challanSerialNo: "00511",
-            },
+        // FIX-019: Compute real quarter totals from payslips; do NOT fabricate TRACES receipt numbers, BSR codes, or challan serials
+        const quarterDefs = [
+            { quarter: "Q1 (Apr - Jun)", months: [4, 5, 6], defaultDate: `${startYear}-07-07` },
+            { quarter: "Q2 (Jul - Sep)", months: [7, 8, 9], defaultDate: `${startYear}-10-07` },
+            { quarter: "Q3 (Oct - Dec)", months: [10, 11, 12], defaultDate: `${startYear + 1}-01-07` },
+            { quarter: "Q4 (Jan - Mar)", months: [1, 2, 3], defaultDate: `${endYear}-04-07` },
         ];
-        const employerName = tenant?.name || "MasterHRMS Solutions India Private Limited";
-        const employerTan = "CHEP12345E";
-        const employerPan = "AAACM1234F";
-        const employeePan = employee.pan || "ABCDE1234F";
+        const quarters = quarterDefs.map((qd) => {
+            const qSlips = payslips.filter((p) => qd.months.includes(Number(p.payrollRun?.periodMonth || 0)));
+            const qGross = qSlips.reduce((s, p) => s + Number(p.grossSalary || 0), 0);
+            const qTds = qSlips.reduce((s, p) => {
+                const bd = p.breakdown || {};
+                return s + Number(bd.TDS || bd.tds || 0);
+            }, 0);
+            return {
+                quarter: qd.quarter,
+                receiptNumbers: "PENDING_TRACES_PART_A",
+                amountPaid: Math.round(qGross),
+                taxDeducted: Math.round(qTds),
+                taxDeposited: Math.round(qTds),
+                challanDate: qd.defaultDate,
+                bsrCode: "",
+                challanSerialNo: "",
+            };
+        });
+        const companyProfile = prisma_1.rawPrisma.companyProfile?.findFirst
+            ? await prisma_1.rawPrisma.companyProfile.findFirst({ where: { tenantId } }).catch(() => null)
+            : null;
+        const establishment = await prisma_1.rawPrisma.establishment.findFirst({
+            where: { tenantId, status: "active" },
+        }).catch(() => null);
+        const employerName = String(companyProfile?.legalName || establishment?.name || tenant?.name || "").trim() || "Employer Name Not Configured";
+        const employerTan = String(establishment?.tan || companyProfile?.tan || "").trim().toUpperCase();
+        const employerPan = String(establishment?.pan || companyProfile?.pan || "").trim().toUpperCase();
+        const employeePan = String(employee.pan || "").trim().toUpperCase() || "PAN_NOT_AVAILABLE";
         // 4. Build PDF with PDFKit
         const pdfBuffer = await this.renderForm16Pdf({
             employerName,

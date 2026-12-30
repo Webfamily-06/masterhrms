@@ -50,6 +50,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { BranchGeofenceMapPicker } from "@/components/maps/hrms-maps";
 
 interface BranchRecord {
   id?: string;
@@ -511,7 +512,7 @@ export default function BranchesPage() {
 
       {/* ── View Branch Dialog ── */}
       <Dialog open={Boolean(viewTarget)} onOpenChange={(o) => !o && setViewTarget(null)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent className="sm:max-w-lg p-6 max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{viewTarget?.name}</DialogTitle>
             <DialogDescription>Branch location and contact details</DialogDescription>
@@ -552,6 +553,18 @@ export default function BranchesPage() {
                   {viewTarget.geofenceRadius != null ? `${viewTarget.geofenceRadius} m` : "500 m (default)"}
                 </p>
               </div>
+              {viewTarget.latitude != null && viewTarget.longitude != null && (
+                <div className="col-span-2 pt-1">
+                  <BranchGeofenceMapPicker
+                    latitude={viewTarget.latitude}
+                    longitude={viewTarget.longitude}
+                    geofenceRadius={viewTarget.geofenceRadius ?? 500}
+                    branchName={viewTarget.name}
+                    readOnly
+                    heightClassName="h-52"
+                  />
+                </div>
+              )}
             </div>
           )}
           <DialogFooter className="pt-2">
@@ -564,7 +577,7 @@ export default function BranchesPage() {
 
       {/* ── Create / Edit Branch Dialog ── */}
       <Dialog open={isDialogOpen} onOpenChange={(o) => !o && setIsDialogOpen(false)}>
-        <DialogContent className="sm:max-w-lg p-6">
+        <DialogContent className="sm:max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{isEdit ? "Edit Branch" : "Add Branch"}</DialogTitle>
             <DialogDescription>
@@ -684,6 +697,16 @@ export default function BranchesPage() {
                     />
                   </div>
                 </div>
+                <BranchGeofenceMapPicker
+                  latitude={values.latitude}
+                  longitude={values.longitude}
+                  geofenceRadius={values.geofenceRadius}
+                  branchName={values.name || "Branch Location"}
+                  heightClassName="h-56"
+                  onCoordinatesChange={({ latitude, longitude }) =>
+                    setValues((prev) => ({ ...prev, latitude, longitude }))
+                  }
+                />
               </div>
             </div>
             <DialogFooter className="pt-2">

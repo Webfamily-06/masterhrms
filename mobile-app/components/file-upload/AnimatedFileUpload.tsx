@@ -1,6 +1,7 @@
+import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   FadeInDown,
   LinearTransition,
@@ -292,7 +293,13 @@ export function AnimatedMobileFileUpload({
           style={[styles.fileRow, { backgroundColor: theme.bgSurfaceAlt, borderColor: theme.borderSubtle }]}
         >
           {isImg && (attachment.uri || attachment.dataUrl) ? (
-            <Image source={{ uri: attachment.uri || attachment.dataUrl }} style={styles.thumbImg} />
+            <Image
+              source={{ uri: attachment.uri || attachment.dataUrl }}
+              style={styles.thumbImg}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={150}
+            />
           ) : (() => {
             const canonicalKind = resolveCanonicalFileKind(attachment.name || attachment.mimeType);
             if (canonicalKind) {

@@ -10,7 +10,7 @@ exports.BatchOperationsService = void 0;
 const prisma_1 = require("../../prisma");
 const file_acl_service_1 = require("./file-acl.service");
 const malware_scanner_service_1 = require("../security/malware-scanner.service");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const ACTION_ACL_MAP = {
     move: "move",
     trash: "trash",

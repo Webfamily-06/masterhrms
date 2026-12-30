@@ -32,7 +32,7 @@ const KEY_HEALTHCARE_STATE = "healthcare_vertical_state";
 const MS_PER_DAY = 86_400_000;
 const LICENSE_EXPIRING_SOON_DAYS = 30;
 function getDb() {
-    return (prisma_1.rawPrisma || prisma_1.prisma);
+    return prisma_1.prisma;
 }
 function deepClone(value) {
     return JSON.parse(JSON.stringify(value));

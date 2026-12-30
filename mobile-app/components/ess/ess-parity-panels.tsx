@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { showFloatingNotice } from '@/store/floating-dock-store';
 import * as Clipboard from 'expo-clipboard';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -73,47 +74,48 @@ export function EssDailyReportPanel() {
       <AppCard style={styles.formCard}>
         <AppText variant="bodySemiBold">Submit Today&apos;s Daily Work Report</AppText>
         <View style={styles.rowGap}>
-          <TextInput
-            value={hours}
-            onChangeText={setHours}
-            placeholder="Hours Worked"
-            placeholderTextColor={theme.textMuted}
-            keyboardType="decimal-pad"
-            returnKeyType="next"
-            style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
-          />
-          <TextInput
-            value={tasksCompleted}
-            onChangeText={setTasksCompleted}
-            placeholder="Tasks Completed"
-            placeholderTextColor={theme.textMuted}
-            keyboardType="number-pad"
-            returnKeyType="next"
-            style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
-          />
+          <View style={styles.flex1}>
+            <AppInput
+              label="Hours Worked"
+              value={hours}
+              onChangeText={setHours}
+              placeholder="8"
+              keyboardType="decimal-pad"
+              returnKeyType="next"
+              suffixText="hrs"
+            />
+          </View>
+          <View style={styles.flex1}>
+            <AppInput
+              label="Tasks Completed"
+              value={tasksCompleted}
+              onChangeText={setTasksCompleted}
+              placeholder="3"
+              keyboardType="number-pad"
+              returnKeyType="next"
+            />
+          </View>
         </View>
-        <TextInput
+        <AppInput
+          label="Work Summary"
+          required
+          variant="multiline"
           value={summary}
           onChangeText={setSummary}
-          placeholder="Summary of work completed today *"
-          placeholderTextColor={theme.textMuted}
-          multiline
-          style={[styles.textarea, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+          placeholder="Summary of work completed today"
         />
-        <TextInput
+        <AppInput
+          label="Blockers / Support Needed"
           value={blockers}
           onChangeText={setBlockers}
-          placeholder="Blockers or support needed (optional)"
-          placeholderTextColor={theme.textMuted}
-          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+          placeholder="Optional"
         />
-        <TextInput
+        <AppInput
+          label="Plan for Tomorrow"
           value={planForTomorrow}
           onChangeText={setPlanForTomorrow}
-          placeholder="Plan for tomorrow (optional)"
-          placeholderTextColor={theme.textMuted}
+          placeholder="Optional"
           returnKeyType="done"
-          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
         {feedback ? (
           <AppText variant="caption" color={theme.brandPrimary}>
@@ -380,20 +382,10 @@ export function EssMeetingsPanel() {
 
                     {!isCancelled && attendees.length > 0 ? (
                       <View style={styles.rsvpSection}>
-                        <TextInput
+                        <AppInput
                           value={rsvpNotes[id] ?? ''}
                           onChangeText={(txt) => setRsvpNotes((p) => ({ ...p, [id]: txt }))}
                           placeholder="Optional RSVP note..."
-                          placeholderTextColor={theme.textMuted}
-                          style={[
-                            styles.input,
-                            {
-                              height: 38,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                              backgroundColor: theme.bgCanvas,
-                            },
-                          ]}
                         />
                         <View style={styles.rsvpBtnRow}>
                           {(['accepted', 'tentative', 'declined'] as const).map((statusOpt) => {
@@ -599,21 +591,20 @@ export function EssNotesPanel() {
             </Pressable>
           ) : null}
         </View>
-        <TextInput
+        <AppInput
+          label="Note Title"
+          required
           value={title}
           onChangeText={setTitle}
-          placeholder="Note title *"
-          placeholderTextColor={theme.textMuted}
+          placeholder="Note title"
           returnKeyType="next"
-          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
-        <TextInput
+        <AppInput
+          label="Content"
+          variant="multiline"
           value={content}
           onChangeText={setContent}
           placeholder="Write your notes, meeting minutes, or checklist..."
-          placeholderTextColor={theme.textMuted}
-          multiline
-          style={[styles.textarea, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
         <View style={styles.filterPillsRow}>
           {(['general', 'work', 'urgent', 'idea'] as const).map((t) => {
@@ -980,23 +971,24 @@ export function EssFilesPanel() {
       </ScrollView>
 
       <AppCard style={styles.formCard}>
-        <TextInput
+        <AppInput
+          variant="search"
           value={searchText}
           onChangeText={setSearchText}
           placeholder="Search files & folders..."
-          placeholderTextColor={theme.textMuted}
-          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
+          clearable
+          onClear={() => setSearchText('')}
         />
         {driveView === 'my' ? (
           <View style={{ gap: 8 }}>
             <View style={styles.rowGap}>
-              <TextInput
-                value={newFolderName}
-                onChangeText={setNewFolderName}
-                placeholder="New folder name..."
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
-              />
+              <View style={styles.flex1}>
+                <AppInput
+                  value={newFolderName}
+                  onChangeText={setNewFolderName}
+                  placeholder="New folder name..."
+                />
+              </View>
               <AppButton
                 label={folderMutation.isPending ? '...' : 'New Folder'}
                 variant="outline"
@@ -1032,11 +1024,13 @@ export function EssFilesPanel() {
         <AppCard style={styles.formCard}>
           <AppText variant="captionSemiBold">Rename Item</AppText>
           <View style={styles.rowGap}>
-            <TextInput
-              value={renameValue}
-              onChangeText={setRenameValue}
-              style={[styles.input, styles.flex1, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
-            />
+            <View style={styles.flex1}>
+              <AppInput
+                value={renameValue}
+                onChangeText={setRenameValue}
+                placeholder="New name"
+              />
+            </View>
             <AppButton
               label="Save"
               disabled={!renameValue.trim() || renameMutation.isPending}
@@ -1196,21 +1190,21 @@ export function EssFeedbackPanel() {
     <View style={styles.stack}>
       <AppCard style={styles.formCard}>
         <AppText variant="bodySemiBold">Share a Workplace Suggestion</AppText>
-        <TextInput
+        <AppInput
+          label="Headline"
+          required
           value={title}
           onChangeText={setTitle}
-          placeholder="Suggestion headline *"
-          placeholderTextColor={theme.textMuted}
+          placeholder="Suggestion headline"
           returnKeyType="next"
-          style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
-        <TextInput
+        <AppInput
+          label="Description"
+          required
+          variant="multiline"
           value={description}
           onChangeText={setDescription}
           placeholder="Describe your idea or improvement..."
-          placeholderTextColor={theme.textMuted}
-          multiline
-          style={[styles.textarea, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgCanvas }]}
         />
         <AppButton
           label={submitMutation.isPending ? 'Submitting...' : 'Submit Suggestion'}

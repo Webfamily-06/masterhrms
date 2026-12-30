@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   Linking,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -12,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system';
 import * as MediaLibrary from 'expo-media-library';
@@ -178,7 +178,7 @@ export default function AttachmentViewerScreen() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [authHeaders, setAuthHeaders] = useState<Record<string, string> | undefined>(undefined);
-  const listRef = useRef<FlatList<ChatViewerItem> | null>(null);
+  const listRef = useRef<FlashListRef<ChatViewerItem> | null>(null);
   const thumbRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -553,7 +553,7 @@ export default function AttachmentViewerScreen() {
             </AppText>
           </View>
         ) : (
-          <FlatList
+          <FlashList
             ref={listRef}
             data={items}
             keyExtractor={(it) => it.key}
@@ -562,19 +562,6 @@ export default function AttachmentViewerScreen() {
             pagingEnabled
             showsHorizontalScrollIndicator={false}
             initialScrollIndex={safeInitialIdx}
-            getItemLayout={(_, idx) => ({
-              length: slideWidth,
-              offset: slideWidth * idx,
-              index: idx,
-            })}
-            onScrollToIndexFailed={(info) => {
-              setTimeout(() => {
-                listRef.current?.scrollToOffset({
-                  offset: info.index * slideWidth,
-                  animated: false,
-                });
-              }, 80);
-            }}
             onMomentumScrollEnd={handleMomentumEnd}
             extraData={`${activeIndex}-${zoomed}-${Boolean(authHeaders)}`}
           />

@@ -9,6 +9,7 @@ const prisma_1 = require("../prisma");
 const lifecycle_service_1 = require("../services/lifecycle.service");
 const probation_service_js_1 = require("../services/probation.service.js");
 const audit_service_1 = require("../services/audit.service");
+const pagination_1 = require("../lib/pagination");
 const complaint_followup_reminder_cron_1 = require("../cron/complaint-followup-reminder.cron");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
 const alumni_lms_routes_1 = require("./alumni-lms.routes");
@@ -47,6 +48,7 @@ exports.hrLifecycleRouter.get("/awards", requireHrAdmin, async (req, res) => {
                 awardType: true,
             },
             orderBy: { awardDate: "desc" },
+            take: 500,
         });
         return res.json(awards);
     }
@@ -176,6 +178,7 @@ exports.hrLifecycleRouter.get("/promotions", requireHrAdmin, async (req, res) =>
                 employee: { select: EMPLOYEE_PROFILE_SELECT },
             },
             orderBy: { promotionDate: "desc" },
+            take: 500,
         });
         return res.json(promotions);
     }
@@ -345,10 +348,17 @@ exports.hrLifecycleRouter.get("/transfers", requireHrAdmin, async (req, res) => 
                     employee: { select: EMPLOYEE_PROFILE_SELECT },
                 },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
-            db.branch.findMany({ where: { tenantId }, select: { id: true, name: true } }),
-            db.department.findMany({ where: { tenantId }, select: { id: true, name: true } }),
-            db.designation.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+            db.branch.findMany({ where: { tenantId }, select: { id: true, name: true },
+                take: 500,
+            }),
+            db.department.findMany({ where: { tenantId }, select: { id: true, name: true },
+                take: 500,
+            }),
+            db.designation.findMany({ where: { tenantId }, select: { id: true, name: true },
+                take: 500,
+            }),
         ]);
         const branchMap = new Map(branches.map((b) => [b.id, b.name]));
         const deptMap = new Map(departments.map((d) => [d.id, d.name]));
@@ -545,6 +555,7 @@ exports.hrLifecycleRouter.get("/warnings", requireHrAdmin, async (req, res) => {
                 warningType: true,
             },
             orderBy: { warningDate: "desc" },
+            take: 500,
         });
         return res.json(warnings);
     }
@@ -777,6 +788,7 @@ exports.hrLifecycleRouter.get("/resignations", requireHrAdmin, async (req, res) 
                 checklists: true,
             },
             orderBy: { resignationDate: "desc" },
+            take: 500,
         });
         return res.json(resignations);
     }
@@ -887,7 +899,9 @@ exports.hrLifecycleRouter.patch("/resignations/:id/status", requireHrAdmin, asyn
         const nextStatusLower = String(status).toLowerCase();
         const checklists = ["approved", "serving_notice", "in_progress"].includes(nextStatusLower)
             ? await lifecycle_service_1.LifecycleService.seedDefaultExitChecklist(db, updated.id)
-            : await db.exitChecklistItem.findMany({ where: { exitId: updated.id } });
+            : await db.exitChecklistItem.findMany({ where: { exitId: updated.id },
+                take: 500,
+            });
         return res.json({ ...updated, checklists });
     }
     catch (err) {
@@ -918,7 +932,9 @@ exports.hrLifecycleRouter.put("/resignations/:id/review", requireHrAdmin, async 
         });
         const checklists = ["approved", "serving_notice", "in_progress"].includes(nextStatus)
             ? await lifecycle_service_1.LifecycleService.seedDefaultExitChecklist(db, exit.id)
-            : await db.exitChecklistItem.findMany({ where: { exitId: exit.id } });
+            : await db.exitChecklistItem.findMany({ where: { exitId: exit.id },
+                take: 500,
+            });
         return res.json({ ...exit, checklists });
     }
     catch (err) {
@@ -949,6 +965,7 @@ exports.hrLifecycleRouter.get("/terminations", requireHrAdmin, async (req, res) 
                 employee: { select: EMPLOYEE_PROFILE_SELECT },
             },
             orderBy: { lastWorkingDay: "desc" },
+            take: 500,
         });
         return res.json(terminations);
     }
@@ -1107,6 +1124,7 @@ exports.hrLifecycleRouter.get("/trips", requireHrAdmin, async (req, res) => {
                 expenses: { orderBy: { createdAt: "desc" } },
             },
             orderBy: { fromDate: "desc" },
+            take: 500,
         });
         return res.json(trips);
     }
@@ -1438,10 +1456,12 @@ exports.hrLifecycleRouter.get("/complaints", requireComplaintAdmin, async (req, 
                     caseNotes: { orderBy: { createdAt: "desc" } },
                 },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             db.employee.findMany({
                 where: { tenantId },
                 select: EMPLOYEE_PROFILE_SELECT,
+                take: 500,
             }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, e]));
@@ -1704,6 +1724,8 @@ exports.hrLifecycleRouter.get("/exits", requireHrAdmin, async (req, res) => {
                 },
             },
             orderBy: { lastWorkingDay: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         // Batched unreturned assets lookup across all exiting employees (zero N+1)
         const employeeIds = Array.from(new Set(exits.map((e) => e.employeeId).filter(Boolean)));
@@ -1719,6 +1741,7 @@ exports.hrLifecycleRouter.get("/exits", requireHrAdmin, async (req, res) => {
                     employeeId: true,
                     asset: { select: { id: true, name: true, assetTag: true, category: true } },
                 },
+                take: 500,
             }).catch(() => [])
             : [];
         const unreturnedByEmp = new Map();
@@ -2034,6 +2057,7 @@ exports.hrLifecycleRouter.get("/probation", requireHrAdmin, async (req, res) => 
                 },
             },
             orderBy: { endDate: "asc" },
+            take: 500,
         });
         const evaluated = probations.map((p) => {
             const cls = probation_service_js_1.ProbationService.classifyProbation(p, now);
@@ -2144,6 +2168,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "awards": {
                 const records = await db.award.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2171,6 +2196,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "warnings": {
                 const records = await db.disciplinaryWarning.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2198,6 +2224,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "promotions": {
                 const records = await db.promotionRecord.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2225,6 +2252,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "transfers": {
                 const records = await db.employeeTransfer.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2259,6 +2287,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "exits": {
                 const records = await db.employeeExit.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2299,6 +2328,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "trips": {
                 const records = await db.employeeTrip.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {
@@ -2338,6 +2368,7 @@ exports.hrLifecycleRouter.post("/bulk-delete", requireHrAdmin, async (req, res) 
             case "complaints": {
                 const records = await db.employeeComplaint.findMany({
                     where: { tenantId, id: { in: validIds } },
+                    take: 500,
                 });
                 const foundMap = new Map(records.map((r) => [r.id, r]));
                 for (const id of validIds) {

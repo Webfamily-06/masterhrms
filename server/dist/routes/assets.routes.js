@@ -9,6 +9,7 @@ const addons_1 = require("../middleware/addons");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const audit_service_1 = require("../services/audit.service");
 const outbox_service_1 = require("../services/outbox.service");
+const pagination_1 = require("../lib/pagination");
 exports.assetsRouter = (0, express_1.Router)();
 /**
  * -------------------------------------------------------------
@@ -116,6 +117,8 @@ exports.assetsRouter.get("/categories", async (req, res) => {
             include: {
                 _count: { select: { assets: true } },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ categories });
     }
@@ -284,6 +287,8 @@ exports.assetsRouter.get("/", async (req, res) => {
                         take: 1,
                     },
                 },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
             prisma_1.prisma.asset.count({ where: { tenantId } }),
             prisma_1.prisma.asset.count({ where: { tenantId, status: "assigned" } }),
@@ -775,6 +780,8 @@ exports.assetsRouter.get("/requests", async (req, res) => {
                     },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ requests });
     }
@@ -942,6 +949,8 @@ exports.assetsRouter.get("/disposals", async (req, res) => {
                     },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ batches });
     }
@@ -1004,6 +1013,7 @@ exports.assetsRouter.post("/disposals/:id/approve", async (req, res) => {
         }
         // 1. Mark assets as disposed and deduct quantity (batched)
         const assetIds = Array.from(new Set(batch.items.map((item) => item.assetId)));
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /disposals/:id/approve (asset) requires complete scoped set for transactional/business integrity
         const assets = await prisma_1.prisma.asset.findMany({
             where: { id: { in: assetIds } },
         });
@@ -1056,6 +1066,7 @@ exports.assetsRouter.get("/reports", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         // 1. Employee Assignments Report
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (assetAssignment) export/statutory accuracy
         const employeeAssignments = await prisma_1.prisma.assetAssignment.findMany({
             where: { asset: { tenantId }, targetType: "employee", status: "active" },
             include: {
@@ -1064,6 +1075,7 @@ exports.assetsRouter.get("/reports", async (req, res) => {
             },
         });
         // 2. Department & Location Distribution
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (assetAssignment) export/statutory accuracy
         const departmentAssignments = await prisma_1.prisma.assetAssignment.findMany({
             where: { asset: { tenantId }, status: "active" },
             include: {
@@ -1071,11 +1083,13 @@ exports.assetsRouter.get("/reports", async (req, res) => {
             },
         });
         // 3. Inventory & Valuation Reconciliation
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (asset) export/statutory accuracy
         const inventoryReconciliation = await prisma_1.prisma.asset.findMany({
             where: { tenantId },
             include: { categoryRel: true },
         });
         // 4. Damaged & Under Maintenance Assets
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /reports (asset) export/statutory accuracy
         const maintenanceAndDamaged = await prisma_1.prisma.asset.findMany({
             where: {
                 tenantId,

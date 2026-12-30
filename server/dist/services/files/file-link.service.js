@@ -9,7 +9,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FileLinkService = void 0;
 const prisma_1 = require("../../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class FileLinkService {
     /**
      * Links a file to a business entity without duplicating bytes.

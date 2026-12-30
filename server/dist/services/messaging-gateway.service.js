@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MessagingGatewayService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
+const sms_carrier_adapters_1 = require("./sms/sms-carrier-adapters");
 const settings_service_1 = require("./settings/settings.service");
 const audit_service_1 = require("./audit.service");
 const outbox_service_1 = require("./outbox.service");
@@ -176,12 +177,38 @@ class MessagingGatewayService {
         // Prevent script injections in text
         finalBody = finalBody.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "");
         const messageId = `msg_${Date.now()}_${crypto_1.default.randomBytes(4).toString("hex")}`;
+        let status = "delivered";
+        let providerMessageId;
+        // FIX-048: Real carrier HTTP calls for MSG91 (TRAI DLT), Fast2SMS, and Twilio; block sandbox in production
+        const realSmsProviders = new Set(["msg91", "fast2sms", "twilio"]);
+        if (req.channel === "sms" && realSmsProviders.has(provider)) {
+            const carrierRes = await (0, sms_carrier_adapters_1.dispatchViaRealSmsCarrier)({
+                provider: provider,
+                recipientE164: cleanPhone,
+                bodyText: finalBody,
+                dltTemplateId: req.templateParams?.dltTemplateId || config?.dltTemplateId,
+                senderId: config?.senderId,
+                apiKey: config?.apiKey,
+                accountSid: config?.accountSid,
+                authToken: config?.authToken,
+                fromNumber: config?.fromNumber,
+                templateVariables: req.templateParams,
+            });
+            if (!carrierRes.ok) {
+                throw new Error(`SMS carrier '${provider}' failed (${carrierRes.status}): ${carrierRes.error || "Unknown error"}`);
+            }
+            providerMessageId = carrierRes.providerMessageId;
+            status = "sent";
+        }
+        else if (provider === "mock-sandbox" && process.env.NODE_ENV === "production") {
+            throw new Error("SMS/Messaging sandbox provider is disabled in production. Configure MSG91 (TRAI DLT), Fast2SMS, or Twilio.");
+        }
         const result = {
-            messageId,
+            messageId: providerMessageId || messageId,
             tenantId,
             channel: req.channel,
             provider,
-            status: "delivered", // Deterministic sandbox success
+            status,
             recipientMasked: maskedPhone,
             deliveredAt: new Date().toISOString(),
             idempotencyKey,

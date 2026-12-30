@@ -21,6 +21,7 @@ const notification_service_js_1 = require("../services/notification.service.js")
 const booking_conferencing_service_js_1 = require("../services/booking-conferencing.service.js");
 const meeting_oauth_bridge_service_js_1 = require("../services/meeting-oauth-bridge.service.js");
 const calendar_reminder_scheduler_js_1 = require("../services/calendar-reminder.scheduler.js");
+const pagination_1 = require("../lib/pagination");
 exports.chatExtensionsRouter = (0, express_1.Router)();
 exports.chatExtensionsRouter.use((req, res, next) => {
     // Signed HMAC download URLs (<img>/<audio>/<video>) validate credentials inside chatRouter
@@ -224,6 +225,8 @@ exports.chatExtensionsRouter.get("/messages/scheduled", async (req, res) => {
                 isDeletedForEveryone: false,
             },
             orderBy: { scheduledFor: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(scheduled);
     }
@@ -383,6 +386,8 @@ exports.chatExtensionsRouter.get("/messages/:id/thread", async (req, res) => {
                 isDeletedForEveryone: false,
             },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const visibleReplies = rawReplies.filter((r) => !(r.deletedForUserIds || []).includes(userId));
         const [hydratedRoot, ...hydratedReplies] = await chat_service_js_1.ChatService.sanitizeMessagesForViewer([root, ...visibleReplies], userId, tenantId);
@@ -540,6 +545,8 @@ exports.chatExtensionsRouter.get("/push/status", async (req, res) => {
         const subs = await prisma_js_1.prisma.chatPushSubscription.findMany({
             where: { tenantId, userId, isActive: true },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ enabled: subs.length > 0, configured, count: subs.length, subscriptions: subs });
     }
@@ -606,6 +613,7 @@ exports.chatExtensionsRouter.get("/conversations/:threadId/export", async (req, 
                 error: authCheck.reason || "Access denied: Cannot export unauthorized conversation.",
             });
         }
+        // @bounded-exception: export-report-statutory — Complete dataset required for GET /conversations/:threadId/export (chatMessage) export/statutory accuracy
         const messages = await prisma_js_1.prisma.chatMessage.findMany({
             where: { tenantId, threadId },
             orderBy: { createdAt: "asc" },
@@ -790,6 +798,7 @@ exports.chatExtensionsRouter.get("/upcoming-meetings", async (req, res) => {
             const tz = (0, calendar_timezone_js_1.resolveEffectiveTimezone)(ce.timezone, tenantTimezone);
             const shareRecipientIds = (ce.shares || []).map((s) => s.recipientId).filter(Boolean);
             const profiles = shareRecipientIds.length > 0
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for profile in GET /upcoming-meetings is bounded by parent ID set
                 ? await prisma_js_1.prisma.profile.findMany({
                     where: { tenantId, userId: { in: shareRecipientIds } },
                     select: { userId: true, fullName: true, avatarUrl: true },
@@ -925,6 +934,7 @@ exports.chatExtensionsRouter.post("/schedule-meeting", async (req, res) => {
                 candidateUserIds.add(rid);
         }
         if (rawEmpIds.length > 0) {
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /schedule-meeting (employee) requires complete scoped set for transactional/business integrity
             const empRows = await prisma_js_1.prisma.employee.findMany({
                 where: {
                     tenantId,
@@ -939,6 +949,7 @@ exports.chatExtensionsRouter.post("/schedule-meeting", async (req, res) => {
             }
         }
         const validProfiles = candidateUserIds.size > 0
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /schedule-meeting (profile) requires complete scoped set for transactional/business integrity
             ? await prisma_js_1.prisma.profile.findMany({
                 where: { tenantId, userId: { in: Array.from(candidateUserIds) } },
                 select: { userId: true, email: true, fullName: true },

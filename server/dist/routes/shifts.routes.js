@@ -9,6 +9,7 @@ const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const audit_service_1 = require("../services/audit.service");
 const shift_schema_1 = require("../schemas/shift.schema");
+const pagination_1 = require("../lib/pagination");
 exports.shiftsRouter = (0, express_1.Router)();
 exports.shiftsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 const SHIFT_ADMIN_PERMS = [
@@ -71,6 +72,8 @@ exports.shiftsRouter.get("/", auth_1.requireAuth, async (req, res) => {
         const shifts = await prisma_1.prisma.shiftDefinition.findMany({
             where: { tenantId },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(shifts);
     }
@@ -224,6 +227,8 @@ exports.shiftsRouter.get("/roster", auth_1.requireAuth, async (req, res) => {
                 },
             },
             orderBy: { firstName: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(employees);
     }
@@ -319,6 +324,7 @@ exports.shiftsRouter.post("/roster/bulk-assign", auth_1.requireAuth, (0, hr_rbac
             return res.status(404).json({ error: "Shift definition not found in this workspace.", code: "SHIFT_NOT_FOUND" });
         }
         // Validate employeeIds belong to this tenant (prevents cross-tenant assignment & partial FK crash)
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /roster/bulk-assign (employee) requires complete scoped set for transactional/business integrity
         const validEmployees = await prisma_1.prisma.employee.findMany({
             where: { tenantId, id: { in: uniqueEmpIds } },
             select: { id: true },
@@ -428,6 +434,8 @@ exports.shiftsRouter.get("/swaps", auth_1.requireAuth, async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(swaps);
     }
@@ -696,6 +704,7 @@ exports.shiftsRouter.post("/reconcile", auth_1.requireAuth, requireShiftAdmin, a
         else if (departmentId && departmentId !== "all") {
             empWhere.departmentId = String(departmentId);
         }
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (employee) totals
         const employees = await prisma_1.prisma.employee.findMany({
             where: empWhere,
             select: { id: true, firstName: true, lastName: true, employeeCode: true },

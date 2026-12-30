@@ -4,7 +4,6 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
@@ -19,9 +18,11 @@ import {
 } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
+import { MobilePayTrendChart } from '@/components/charts/mobile-pay-trend-chart';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
@@ -527,6 +528,13 @@ export default function PayTabScreen() {
                   ]}
                 />
 
+                {(payslipsQuery.data || []).length >= 2 ? (
+                  <MobilePayTrendChart
+                    payslips={payslipsQuery.data || []}
+                    balanceHidden={balanceHidden}
+                  />
+                ) : null}
+
                 {(payslipsQuery.data || []).length === 0 ? (
                   <EmptyState
                     illustration="receipts"
@@ -728,30 +736,25 @@ export default function PayTabScreen() {
                             Max {formatCurrency(comp.annualCap)}/yr · Left {formatCurrency(comp.remainingBalance)}
                           </AppText>
                         </View>
-                        <TextInput
-                          value={draftVal}
-                          editable={fbpDash.config.declarationWindowOpen}
-                          onChangeText={(txt) => {
-                            setFbpDraftDirty(true);
-                            setFbpFeedback(null);
-                            setFbpDraftAmounts((prev) => ({
-                              ...prev,
-                              [comp.code]: txt.replace(/[^0-9]/g, ''),
-                            }));
-                          }}
-                          keyboardType="number-pad"
-                          placeholder="0"
-                          placeholderTextColor={theme.textMuted}
-                          accessibilityLabel={`${comp.name} annual amount`}
-                          style={[
-                            styles.amountInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: overCap ? theme.danger : theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
-                        />
+                        <View style={{ width: 124 }}>
+                          <AppInput
+                            variant="currency"
+                            value={draftVal}
+                            editable={fbpDash.config.declarationWindowOpen}
+                            onChangeText={(txt) => {
+                              setFbpDraftDirty(true);
+                              setFbpFeedback(null);
+                              setFbpDraftAmounts((prev) => ({
+                                ...prev,
+                                [comp.code]: txt.replace(/[^0-9]/g, ''),
+                              }));
+                            }}
+                            keyboardType="number-pad"
+                            placeholder="0"
+                            accessibilityLabel={`${comp.name} annual amount`}
+                            error={overCap ? 'Exceeds cap' : null}
+                          />
+                        </View>
                       </View>
                     );
                   })}
@@ -801,67 +804,40 @@ export default function PayTabScreen() {
 
                   <View style={styles.twoCol}>
                     <View style={styles.flex}>
-                      <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                        Amount (INR)
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label="Amount (INR)"
+                        variant="currency"
                         value={claimAmount}
                         onChangeText={(t) => setClaimAmount(t.replace(/[^0-9.]/g, ''))}
                         keyboardType="decimal-pad"
                         placeholder="e.g. 2200"
-                        placeholderTextColor={theme.textMuted}
-                        style={[
-                          styles.textInput,
-                          { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                        ]}
                       />
                     </View>
                     <View style={styles.flex}>
-                      <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                        Bill Number
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label="Bill Number"
                         value={claimBillNumber}
                         onChangeText={setClaimBillNumber}
                         placeholder="INV-2026-01"
-                        placeholderTextColor={theme.textMuted}
-                        style={[
-                          styles.textInput,
-                          { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                        ]}
                       />
                     </View>
                   </View>
 
                   <View style={styles.twoCol}>
                     <View style={styles.flex}>
-                      <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                        Bill Date (YYYY-MM-DD)
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label="Bill Date (YYYY-MM-DD)"
                         value={claimBillDate}
                         onChangeText={setClaimBillDate}
                         placeholder="2026-04-15"
-                        placeholderTextColor={theme.textMuted}
-                        style={[
-                          styles.textInput,
-                          { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                        ]}
                       />
                     </View>
                     <View style={styles.flex}>
-                      <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                        Notes
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label="Notes"
                         value={claimNotes}
                         onChangeText={setClaimNotes}
                         placeholder="Monthly bill"
-                        placeholderTextColor={theme.textMuted}
-                        style={[
-                          styles.textInput,
-                          { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                        ]}
                       />
                     </View>
                   </View>
@@ -1039,74 +1015,44 @@ export default function PayTabScreen() {
 
                       <View style={styles.twoCol}>
                         <View style={styles.flex}>
-                          <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                            Bank Name
-                          </AppText>
-                          <TextInput
+                          <AppInput
+                            label="Bank Name"
                             value={row.bankName}
                             onChangeText={(t) => handleUpdateSplitRow(row.localId, { bankName: t })}
                             placeholder="HDFC Bank"
-                            placeholderTextColor={theme.textMuted}
-                            style={[
-                              styles.textInput,
-                              { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                            ]}
                           />
                         </View>
                         <View style={styles.flex}>
-                          <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                            Account Holder
-                          </AppText>
-                          <TextInput
+                          <AppInput
+                            label="Account Holder"
                             value={row.accountHolder}
                             onChangeText={(t) => handleUpdateSplitRow(row.localId, { accountHolder: t })}
                             placeholder="Full name"
-                            placeholderTextColor={theme.textMuted}
-                            style={[
-                              styles.textInput,
-                              { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                            ]}
                           />
                         </View>
                       </View>
 
                       <View style={styles.twoCol}>
                         <View style={styles.flex}>
-                          <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                            Account Number
-                          </AppText>
-                          <TextInput
+                          <AppInput
+                            label="Account Number"
                             value={row.accountNumber}
                             onChangeText={(t) => handleUpdateSplitRow(row.localId, { accountNumber: t.trim() })}
                             placeholder="XXXX1234 or full no."
-                            placeholderTextColor={theme.textMuted}
                             autoCapitalize="characters"
-                            style={[
-                              styles.textInput,
-                              { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                            ]}
                           />
                         </View>
                         <View style={styles.flex}>
-                          <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                            IFSC Code
-                          </AppText>
-                          <TextInput
+                          <AppInput
+                            label="IFSC Code"
                             value={row.ifsc}
                             onChangeText={(t) =>
                               handleUpdateSplitRow(row.localId, { ifsc: t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11) })
                             }
                             placeholder="HDFC0001234"
-                            placeholderTextColor={theme.textMuted}
                             autoCapitalize="characters"
-                            style={[
-                              styles.textInput,
-                              {
-                                backgroundColor: theme.bgCanvas,
-                                borderColor: ifscInvalid ? theme.danger : theme.border,
-                                color: theme.textPrimary,
-                              },
-                            ]}
+                            maxLength={11}
+                            error={ifscInvalid ? 'Invalid IFSC' : null}
                           />
                         </View>
                       </View>
@@ -1147,10 +1093,10 @@ export default function PayTabScreen() {
                         </View>
 
                         <View style={styles.flex}>
-                          <AppText variant="micro" color={theme.textSecondary} style={styles.fieldLabel}>
-                            {row.splitType === 'percentage' ? 'Percentage (%)' : 'Fixed Amount (INR)'}
-                          </AppText>
-                          <TextInput
+                          <AppInput
+                            label={row.splitType === 'percentage' ? 'Percentage (%)' : 'Fixed Amount (INR)'}
+                            variant={row.splitType === 'fixed' ? 'currency' : 'default'}
+                            suffixText={row.splitType === 'percentage' ? '%' : undefined}
                             value={String(row.value)}
                             onChangeText={(t) =>
                               handleUpdateSplitRow(row.localId, {
@@ -1159,11 +1105,6 @@ export default function PayTabScreen() {
                             }
                             keyboardType="decimal-pad"
                             placeholder={row.splitType === 'percentage' ? '70' : '15000'}
-                            placeholderTextColor={theme.textMuted}
-                            style={[
-                              styles.textInput,
-                              { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                            ]}
                           />
                         </View>
                       </View>
@@ -1182,18 +1123,15 @@ export default function PayTabScreen() {
                   </View>
 
                   <View style={styles.previewInputRow}>
-                    <TextInput
-                      value={previewNetPayInput}
-                      onChangeText={(t) => setPreviewNetPayInput(t.replace(/[^0-9.]/g, ''))}
-                      keyboardType="decimal-pad"
-                      placeholder="Net Pay (INR)"
-                      placeholderTextColor={theme.textMuted}
-                      style={[
-                        styles.textInput,
-                        styles.flex,
-                        { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-                      ]}
-                    />
+                    <View style={styles.flex}>
+                      <AppInput
+                        variant="currency"
+                        value={previewNetPayInput}
+                        onChangeText={(t) => setPreviewNetPayInput(t.replace(/[^0-9.]/g, ''))}
+                        keyboardType="decimal-pad"
+                        placeholder="Net Pay (INR)"
+                      />
+                    </View>
                     <AppButton
                       testID="bank-splits-preview-btn"
                       label={previewSplitsMutation.isPending ? 'Calculating...' : 'Preview Split'}

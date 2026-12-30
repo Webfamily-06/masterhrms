@@ -20,6 +20,7 @@ const tenant_1 = require("../lib/tenant");
 const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const promotion_pricing_service_1 = require("../services/promotion-pricing.service");
+const pagination_1 = require("../lib/pagination");
 exports.promotionsRouter = (0, express_1.Router)();
 exports.promotionsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // ═══════════════════════════════════════════════════════════════════════════
@@ -65,6 +66,8 @@ exports.promotionsRouter.get("/discount-plans", (0, auth_1.requirePermission)("p
                 promotions: { select: { id: true, name: true, discountType: true, discountValue: true, isActive: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json(plans);
     }
@@ -169,6 +172,8 @@ exports.promotionsRouter.get("/discounts", (0, auth_1.requirePermission)("promot
             where: { tenantId },
             include: { discountPlan: { select: { id: true, name: true } } },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json(discounts);
     }
@@ -263,7 +268,7 @@ exports.promotionsRouter.get("/coupons", (0, auth_1.requirePermission)("promotio
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
-        const coupons = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.retailCoupon.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }), []);
+        const coupons = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.retailCoupon.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }), []);
         return res.json(coupons);
     }
     catch (err) {
@@ -362,6 +367,8 @@ exports.promotionsRouter.get("/gift-cards", (0, auth_1.requirePermission)("promo
                 transactions: { orderBy: { createdAt: "desc" }, take: 10 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         const formatted = cards.map((c) => ({
             id: c.id,

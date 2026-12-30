@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const payroll_orchestrator_service_1 = require("../services/payroll-orchestrator.service");
+const pagination_1 = require("../lib/pagination");
 exports.payrollCyclesRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Authentication and Tenant Context
 exports.payrollCyclesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -63,6 +64,8 @@ exports.payrollCyclesRouter.get("/", (0, auth_1.requireRole)("super_admin", "ten
                     select: { payslips: true, snapshots: true },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,

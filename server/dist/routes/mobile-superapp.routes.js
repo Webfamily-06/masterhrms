@@ -43,7 +43,7 @@ function handleRouteError(res, err, fallbackMessage) {
     });
 }
 async function resolveSafeTenantBranding(tenantId) {
-    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const db = prisma_1.prisma;
     if (typeof db?.tenant?.findUnique !== "function") {
         return {};
     }

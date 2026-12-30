@@ -3,23 +3,40 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.shouldLoadLocalEnvFiles = shouldLoadLocalEnvFiles;
 exports.ensureLocalEnvLoaded = ensureLocalEnvLoaded;
 exports.buildPooledDatabaseUrl = buildPooledDatabaseUrl;
 const child_process_1 = require("child_process");
 const net_1 = __importDefault(require("net"));
 const path_1 = __importDefault(require("path"));
-const isServerless = Boolean(process.env.VERCEL ||
-    process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.LAMBDA_TASK_ROOT);
+const db_safety_guard_1 = require("./db-safety-guard");
+const isServerless = (0, db_safety_guard_1.isServerlessEnvironment)();
 const isProduction = process.env.NODE_ENV === "production";
 let envLoaded = false;
+/**
+ * Pure policy check for whether local `.env` / `server/.env` files should be
+ * auto-loaded. Explicitly blocks automated test environments from inheriting
+ * production credentials from workstation `.env` files while preserving normal
+ * local development and production behavior.
+ */
+function shouldLoadLocalEnvFiles(env = process.env) {
+    if ((0, db_safety_guard_1.isServerlessEnvironment)(env))
+        return false;
+    if (env.NODE_ENV === "production")
+        return false;
+    if ((0, db_safety_guard_1.isTestEnvironment)(env))
+        return false;
+    return true;
+}
 /**
  * Loads root `.env` and `server/.env` synchronously in local development BEFORE
  * PrismaClient or TenantConnectionManager instantiate, preventing ESM import hoisting
  * from seeing an empty `process.env.DATABASE_URL`.
+ *
+ * Batch S-0 guardrail: NEVER auto-loads `.env` files during automated test runs.
  */
 function ensureLocalEnvLoaded() {
-    if (envLoaded || isServerless || isProduction)
+    if (envLoaded || !shouldLoadLocalEnvFiles(process.env))
         return;
     envLoaded = true;
     try {
@@ -83,7 +100,17 @@ function buildPooledDatabaseUrl(rawUrl, defaults) {
     const effectiveRaw = rawUrl || process.env.DATABASE_URL;
     if (!effectiveRaw)
         return undefined;
-    const isServerlessRuntime = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
+    // Batch S-0 guardrail: tests must NEVER receive a production database URL,
+    // while normal local development connections remain fully operational.
+    if ((0, db_safety_guard_1.isTestEnvironment)(process.env) && (0, db_safety_guard_1.isProductionDatabaseUrl)(effectiveRaw, process.env)) {
+        (0, db_safety_guard_1.assertDatabaseOperationAllowed)({
+            operation: "test_database_access",
+            databaseUrl: effectiveRaw,
+            env: process.env,
+            scriptName: "server/src/lib/db-url.ts",
+        });
+    }
+    const isServerlessRuntime = (0, db_safety_guard_1.isServerlessEnvironment)(process.env);
     try {
         const u = new URL(effectiveRaw);
         const safeHost = resolveNat64SafeHostname(u.hostname);

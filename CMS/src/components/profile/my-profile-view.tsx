@@ -85,6 +85,44 @@ export function MyProfileView() {
   const [changeKey, setChangeKey] = useState("bankAccount");
   const [changeValue, setChangeValue] = useState("");
 
+  // Wave FS-3: Audited 30-second sensitive PII unmask state
+  const [revealedPii, setRevealedPii] = useState<Record<string, string | null> | null>(null);
+  const [revealSecondsLeft, setRevealSecondsLeft] = useState(0);
+
+  useEffect(() => {
+    if (revealSecondsLeft <= 0) {
+      if (revealedPii) setRevealedPii(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setRevealSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setRevealedPii(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [revealSecondsLeft, revealedPii]);
+
+  const revealSensitiveMutation = useMutation({
+    mutationFn: async () => {
+      const res: any = await api.post("/me/profile/reveal-sensitive", {
+        reason: "cms_self_service_unmask",
+      });
+      return res?.data ?? res ?? {};
+    },
+    onSuccess: (data: any) => {
+      setRevealedPii(data);
+      setRevealSecondsLeft(Number(data?.ttlSeconds || 30));
+      toast.success("Sensitive IDs unmasked for 30 seconds (access audited).");
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to unmask sensitive details.");
+    },
+  });
+
   // HumaniZen 17.3 – 17.4 Change Password State (supports backend Email OTP verification)
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -575,54 +613,100 @@ export function MyProfileView() {
 
       {activeTab === "statutory" && (
         <HzSectionCard
-          title="Statutory Identifiers & Banking Credentials (Masked)"
+          title={
+            revealedPii
+              ? `Statutory Identifiers & Banking Credentials (Unmasked · ${revealSecondsLeft}s)`
+              : "Statutory Identifiers & Banking Credentials (Masked)"
+          }
           description="Modifying statutory IDs or salary payout bank details requires HR verification and approval."
           actions={
-            <Button
-              size="xs"
-              onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
-              className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
-            >
-              <Send className="size-3 mr-1" /> Request Update
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={revealSensitiveMutation.isPending}
+                onClick={() => {
+                  if (revealedPii) {
+                    setRevealedPii(null);
+                    setRevealSecondsLeft(0);
+                  } else {
+                    revealSensitiveMutation.mutate();
+                  }
+                }}
+                className="text-xs"
+              >
+                {revealSensitiveMutation.isPending ? (
+                  <Loader2 className="size-3 mr-1 animate-spin" />
+                ) : revealedPii ? (
+                  <EyeOff className="size-3 mr-1" />
+                ) : (
+                  <Eye className="size-3 mr-1" />
+                )}
+                {revealedPii ? `Hide (${revealSecondsLeft}s)` : "Reveal Details"}
+              </Button>
+              <Button
+                size="xs"
+                onClick={() => handleOpenChangeRequest("bank", "bankAccount")}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
+              >
+                <Send className="size-3 mr-1" /> Request Update
+              </Button>
+            </div>
           }
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-2">
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">PAN</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.panMasked || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.pan || profile.statutory?.panMasked || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">Aadhaar</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.aadhaarMasked || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.aadhaar || profile.statutory?.aadhaarMasked || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">UAN</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.uanMasked || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.uan || profile.statutory?.uanMasked || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2">
                 <span className="text-muted-foreground">PF Number</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.pfNumberMasked || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.pfNumber || profile.statutory?.pfNumberMasked || "—"}
+                </span>
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">Bank Name</span>
-                <span className="font-semibold text-foreground">{profile.statutory?.bankName || "—"}</span>
+                <span className="font-semibold text-foreground">
+                  {revealedPii?.bankName || profile.statutory?.bankName || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">Account Number</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.bankAccountMasked || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.bankAccount || profile.statutory?.bankAccountMasked || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2 border-b border-border/60">
                 <span className="text-muted-foreground">IFSC Code</span>
-                <span className="font-mono font-semibold text-foreground">{profile.statutory?.bankIfsc || "—"}</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {revealedPii?.bankIfsc || profile.statutory?.bankIfsc || "—"}
+                </span>
               </div>
               <div className="flex justify-between py-2">
                 <span className="text-muted-foreground">Bank Branch</span>
-                <span className="font-semibold text-foreground">{profile.statutory?.bankBranch || "—"}</span>
+                <span className="font-semibold text-foreground">
+                  {revealedPii?.bankBranch || profile.statutory?.bankBranch || "—"}
+                </span>
               </div>
             </div>
           </div>

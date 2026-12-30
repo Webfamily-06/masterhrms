@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.GoogleLeadsService = void 0;
 const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 class GoogleLeadsService {
     static async getIngestedLeads(tenantId) {
         const setting = await db.setting.findFirst({

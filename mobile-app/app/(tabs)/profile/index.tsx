@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Platform, Pressable, Share, StyleSheet, TextInput, View } from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Animated, {
@@ -10,8 +10,15 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { WorkspaceModeSwitcher } from '@/components/navigation/workspace-mode-switcher';
+import {
+  formatSettingsDateTimePreview,
+  SettingsBottomSheetHost,
+  type SettingsSheetKind,
+  useMobileSettingsPrefs,
+} from '@/components/settings/settings-bottom-sheets';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
@@ -46,6 +53,7 @@ import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { BrandColors, CallSurfaceTokens, LayoutGrid, Radius, ThemeMode } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { MOBILE_LANGUAGE_REGISTRY } from '@/utils/i18n';
 import { extractAvatarUrl } from '@/utils/media-url';
 import { canAccessHrModule } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
@@ -137,6 +145,45 @@ export default function ProfileSettingsTabScreen() {
   const [presenceError, setPresenceError] = useState<string | null>(null);
   const [editingPresence, setEditingPresence] = useState(false);
   const [optimisticDigest, setOptimisticDigest] = useState<boolean | null>(null);
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const [activeSettingsSheet, setActiveSettingsSheet] = useState<SettingsSheetKind>(null);
+  const { prefs: settingsPrefs, updatePrefs: updateSettingsPrefs } = useMobileSettingsPrefs();
+
+  const currentLanguageLabel = useMemo(() => {
+    const found = MOBILE_LANGUAGE_REGISTRY.find((l) => l.code === settingsPrefs.locale);
+    return found ? `${found.nativeName} (${found.name})` : 'English';
+  }, [settingsPrefs.locale]);
+
+  const dateTimePreviewLabel = useMemo(
+    () => formatSettingsDateTimePreview(settingsPrefs),
+    [settingsPrefs]
+  );
+
+  const searchableSettings = useMemo(
+    () => [
+      { key: 'profile', title: 'My Profile, Contacts & Bank', keywords: 'profile bank pan aadhaar phone', onPress: () => router.push('/sheets/my-profile' as never) },
+      { key: 'language', title: 'Select Language', keywords: 'language locale tamil hindi english', onPress: () => setActiveSettingsSheet('language') },
+      { key: 'appearance', title: 'App Appearance (Light / Dark / System)', keywords: 'theme dark light appearance mode', onPress: () => setActiveSettingsSheet('appearance') },
+      { key: 'datetime', title: 'Date, Time & Timezone Format', keywords: 'date time clock timezone ist format', onPress: () => setActiveSettingsSheet('datetime') },
+      { key: 'accessibility', title: 'Accessibility & Display Controls', keywords: 'accessibility font text size contrast motion touch', onPress: () => setActiveSettingsSheet('accessibility') },
+      { key: 'cache', title: 'Clear Local Cache & Storage', keywords: 'cache storage clear memory drafts', onPress: () => setActiveSettingsSheet('cache') },
+      { key: 'password', title: 'Change Password', keywords: 'password otp security reset', onPress: () => router.push('/sheets/change-password' as never) },
+      { key: '2fa', title: 'Two-Factor Authentication (TOTP)', keywords: '2fa totp authenticator security', onPress: () => router.push('/sheets/two-factor-auth' as never) },
+      { key: 'offline', title: 'Offline Sync Dashboard', keywords: 'offline sync queue punch', onPress: () => router.push('/offline') },
+      { key: 'about', title: 'About MasterHRMS', keywords: 'about version app compliance dpdp', onPress: () => setActiveSettingsSheet('about') },
+      { key: 'deactivate', title: 'Account Deactivation Request (DPDP)', keywords: 'delete deactivate account offboarding dpdp', onPress: () => setActiveSettingsSheet('delete_account') },
+      { key: 'logout', title: 'Log Out', keywords: 'logout sign out exit', onPress: () => setActiveSettingsSheet('logout') },
+    ],
+    [router]
+  );
+
+  const filteredSettingsMatches = useMemo(() => {
+    const q = settingsSearch.trim().toLowerCase();
+    if (!q) return [];
+    return searchableSettings.filter(
+      (item) => item.title.toLowerCase().includes(q) || item.keywords.includes(q)
+    );
+  }, [searchableSettings, settingsSearch]);
 
   const chatPrefsQuery = useQuery({
     queryKey: ['chat-user-preferences', user?.id],
@@ -487,13 +534,10 @@ export default function ProfileSettingsTabScreen() {
                         );
                       })}
                     </View>
-                    <TextInput
+                    <AppInput
                       value={presenceNote}
                       onChangeText={setPresenceNote}
                       placeholder="Optional status message (e.g. Back at 3 PM)"
-                      placeholderTextColor={theme.textMuted}
-                      autoComplete="off"
-                      textContentType="none"
                       autoCapitalize="sentences"
                       returnKeyType="done"
                       onSubmitEditing={() => {
@@ -503,7 +547,6 @@ export default function ProfileSettingsTabScreen() {
                         });
                         setEditingPresence(false);
                       }}
-                      style={[styles.presenceInput, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                     />
                     <AppButton
                       label={updatePresenceMutation.isPending ? 'Saving Status...' : 'Save Status'}
@@ -543,6 +586,45 @@ export default function ProfileSettingsTabScreen() {
                     </AppText>
                   </View>
                 </View>
+              </View>
+            </StaggerReveal>
+
+            {/* Quick Settings Search */}
+            <StaggerReveal index={1}>
+              <View style={{ gap: 10 }}>
+                <AppInput
+                  testID="profile-settings-search"
+                  variant="search"
+                  value={settingsSearch}
+                  onChangeText={setSettingsSearch}
+                  placeholder="Search settings, language, security, cache..."
+                  clearable
+                />
+                {settingsSearch.trim().length > 0 ? (
+                  <GroupedSection header={`Settings Matches (${filteredSettingsMatches.length})`} disableViewToggle>
+                    {filteredSettingsMatches.length === 0 ? (
+                      <GroupedRow
+                        title="No matching settings found"
+                        subtitle="Try language, theme, password, cache, or accessibility"
+                        isLast
+                      />
+                    ) : (
+                      filteredSettingsMatches.map((item, idx) => (
+                        <GroupedRow
+                          key={item.key}
+                          title={item.title}
+                          onPress={() => {
+                            impactLight();
+                            setSettingsSearch('');
+                            item.onPress();
+                          }}
+                          showChevron
+                          isLast={idx === filteredSettingsMatches.length - 1}
+                        />
+                      ))
+                    )}
+                  </GroupedSection>
+                ) : null}
               </View>
             </StaggerReveal>
 
@@ -883,6 +965,111 @@ export default function ProfileSettingsTabScreen() {
               </GroupedSection>
             </StaggerReveal>
 
+            {/* 4b. Display, Language, Accessibility & Storage Sheets */}
+            <StaggerReveal index={4}>
+              <GroupedSection header="Language, Display & Storage" disableViewToggle>
+                <GroupedRow
+                  title="App Language"
+                  subtitle={currentLanguageLabel}
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgBrandSoft }]}>
+                      <AppSymbol name="globe" size={18} color={theme.brandPrimary} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('language');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Appearance Sheet"
+                  subtitle={`Current: ${themeMode.toUpperCase()}`}
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgVioletSoft }]}>
+                      <AppSymbol name={isDark ? 'moon' : 'sun'} size={18} color={theme.accentViolet} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('appearance');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Date, Time & Timezone"
+                  subtitle={`${dateTimePreviewLabel} · ${settingsPrefs.timeZone}`}
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="clock" size={18} color={theme.accentInfo} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('datetime');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Accessibility & Display"
+                  subtitle={`Text: ${settingsPrefs.textScale} · Contrast & touch targets`}
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgSuccessSoft }]}>
+                      <AppSymbol name="eye" size={18} color={theme.success} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('accessibility');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Clear Local Cache"
+                  subtitle="Free query cache, snapshots & local search history"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgWarningSoft }]}>
+                      <AppSymbol name="trash" size={18} color={theme.warning} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('cache');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="About MasterHRMS"
+                  subtitle="Version, DPDP compliance & encryption details"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgInfoSoft }]}>
+                      <AppSymbol name="info.circle" size={18} color={theme.accentInfo} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('about');
+                  }}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Account Deactivation Request"
+                  subtitle="Submit audited HR offboarding & DPDP erasure inquiry"
+                  leading={
+                    <View style={[styles.rowIcon, { backgroundColor: theme.bgDangerSoft }]}>
+                      <AppSymbol name="exclamationmark.triangle" size={18} color={theme.danger} weight="semibold" />
+                    </View>
+                  }
+                  onPress={() => {
+                    impactLight();
+                    setActiveSettingsSheet('delete_account');
+                  }}
+                  showChevron
+                  isLast
+                />
+              </GroupedSection>
+            </StaggerReveal>
+
             {/* 5. Support, Share & Legal */}
             <StaggerReveal index={5}>
               <GroupedSection header="Support & Legal" disableViewToggle>
@@ -930,7 +1117,10 @@ export default function ProfileSettingsTabScreen() {
                 testID="profile-logout-btn"
                 label="Log Out"
                 variant="danger"
-                onPress={handleSignOutPress}
+                onPress={() => {
+                  impactLight();
+                  setActiveSettingsSheet('logout');
+                }}
                 icon={<AppSymbol name="logout" size={18} color={theme.textOnBrand} weight="semibold" />}
               />
             </StaggerReveal>
@@ -938,6 +1128,17 @@ export default function ProfileSettingsTabScreen() {
         </SkeletonCrossfade>
       </LiquidScrollView>
       <LiquidGlassBackdrop />
+      <SettingsBottomSheetHost
+        activeSheet={activeSettingsSheet}
+        onClose={() => setActiveSettingsSheet(null)}
+        prefs={settingsPrefs}
+        onUpdatePrefs={updateSettingsPrefs}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
+        workspaceName={tenant.name || 'MasterHRMS'}
+        userEmail={user?.email || ''}
+        onConfirmLogout={performSignOut}
+      />
     </View>
   );
 }

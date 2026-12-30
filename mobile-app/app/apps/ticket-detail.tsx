@@ -1,29 +1,77 @@
-import React, { useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import * as Haptics from 'expo-haptics';
+import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
+import { ApprovalStepper, type ApprovalStepItem } from '@/components/ui/approval-stepper';
 import { AppBadge } from '@/components/ui/badge';
+import { CanonicalFileIcon, resolveCanonicalFileKind } from '@/components/ui/file-type-icon';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { ModuleEmailModal } from '@/components/email/ModuleEmailModal';
 import { KeyboardInsetSpacer } from '@/components/ui/keyboard-aware-scroll-view';
+import { MorphSegmentedControl } from '@/components/ui/motion-primitives';
 import { ChatThreadSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
+import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi, type MobileSupportTicket } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
+import { openSafeUrl } from '@/utils/external-links';
+import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessSuperAppModule } from '@/utils/permissions';
+
+type DetailTab = 'conversation' | 'details' | 'attachments';
+
+function parseTicketMeta(description?: string) {
+  const raw = String(description || '');
+  const subMatch = raw.match(/\[Sub-Category:\s*([^\]]+)\]/i);
+  const subCategory = subMatch ? subMatch[1].trim() : null;
+  const attachmentMatches = Array.from(raw.matchAll(/\[Attachment:\s*([^\]]+)\]/gi)).map((m) =>
+    m[1].trim()
+  );
+  const cleanDescription = raw
+    .replace(/\[Sub-Category:\s*[^\]]+\]\n?/gi, '')
+    .replace(/\[Attachment:\s*[^\]]+\]\n?/gi, '')
+    .trim();
+  return { subCategory, attachments: attachmentMatches, cleanDescription };
+}
+
+function buildTicketLifecycleSteps(ticket: MobileSupportTicket): ApprovalStepItem[] {
+  const st = String(ticket.status || 'open').toLowerCase();
+  const isResolved = st === 'resolved' || st === 'closed';
+  const isInProgress = st === 'in_progress' || isResolved;
+  return [
+    {
+      id: 'submitted',
+      title: 'Ticket Submitted',
+      subtitle: ticket.createdAt ? new Date(ticket.createdAt).toLocaleString() : 'Logged in helpdesk queue',
+      status: 'completed',
+    },
+    {
+      id: 'assigned',
+      title: 'Assigned to Support Desk',
+      subtitle: ticket.assignedAgent || 'Helpdesk Support Team',
+      status: 'completed',
+    },
+    {
+      id: 'progress',
+      title: 'Investigation & Resolution',
+      subtitle: isInProgress ? 'Agent actively working on ticket' : 'Queued within SLA window',
+      status: isResolved ? 'completed' : isInProgress ? 'current' : 'pending',
+    },
+    {
+      id: 'closed',
+      title: st === 'closed' ? 'Ticket Closed' : 'Resolved & Verified',
+      subtitle: isResolved ? 'Completed' : 'Awaiting resolution confirmation',
+      status: isResolved ? 'completed' : 'pending',
+    },
+  ];
+}
 
 export default function TicketDetailScreen() {
   const theme = useAppTheme();
@@ -34,6 +82,7 @@ export default function TicketDetailScreen() {
   const { id, code } = useLocalSearchParams<{ id?: string; code?: string }>();
   const ticketId = String(id || '');
 
+  const [activeTab, setActiveTab] = useState<DetailTab>('conversation');
   const [replyText, setReplyText] = useState('');
   const [replyError, setReplyError] = useState<string | null>(null);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
@@ -49,24 +98,28 @@ export default function TicketDetailScreen() {
     onSuccess: async () => {
       setReplyText('');
       setReplyError(null);
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
+      void notifySuccess();
+      showSuccessToast('Reply sent');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['mobile-ticket-detail', ticketId] }),
         queryClient.invalidateQueries({ queryKey: ['mobile-tickets'] }),
       ]);
     },
     onError: (err) => {
-      setReplyError(err instanceof Error ? err.message : 'Unable to send reply.');
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      }
+      const msg = err instanceof Error ? err.message : 'Unable to send reply.';
+      setReplyError(msg);
+      void notifyError();
+      showErrorToast('Reply failed', msg);
     },
   });
 
   const detail = detailQuery.data;
   const comments = detail?.comments || [];
+  const parsedMeta = useMemo(() => parseTicketMeta(detail?.description), [detail?.description]);
+  const lifecycleSteps = useMemo(
+    () => (detail ? buildTicketLifecycleSteps(detail) : []),
+    [detail]
+  );
 
   if (!moduleAllowed) {
     return (
@@ -99,7 +152,23 @@ export default function TicketDetailScreen() {
           ]}
         />
       ) : null}
+
       <View style={styles.flex}>
+        {detail ? (
+          <View style={styles.tabBarWrap}>
+            <MorphSegmentedControl<DetailTab>
+              testID="ticket-detail-tabs"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { value: 'conversation', label: `Chat (${comments.length})` },
+                { value: 'details', label: 'Details' },
+                { value: 'attachments', label: `Files (${parsedMeta.attachments.length})` },
+              ]}
+            />
+          </View>
+        ) : null}
+
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={styles.content}
@@ -117,18 +186,18 @@ export default function TicketDetailScreen() {
               }
               onRetry={() => void detailQuery.refetch()}
             />
-          ) : (
+          ) : activeTab === 'conversation' ? (
             <>
-              <GroupedSection title="Ticket Summary">
-                <GroupedRow>
+              <GroupedSection title="Ticket Summary" disableViewToggle>
+                <GroupedRow isLast>
                   <View style={styles.rowBetween}>
                     <AppBadge label={String(detail.status || 'OPEN').toUpperCase()} tone="info" />
                     <AppBadge label={String(detail.priority || 'MEDIUM').toUpperCase()} tone="warning" />
                   </View>
                   <AppText variant="h3">{detail.subject}</AppText>
-                  {detail.description ? (
+                  {parsedMeta.cleanDescription ? (
                     <AppText variant="body" color={theme.textSecondary}>
-                      {detail.description}
+                      {parsedMeta.cleanDescription}
                     </AppText>
                   ) : null}
                 </GroupedRow>
@@ -140,9 +209,9 @@ export default function TicketDetailScreen() {
                   message="Add a comment below to update your support team."
                 />
               ) : (
-                <GroupedSection title="Conversation Thread">
+                <GroupedSection title="Conversation Thread" disableViewToggle>
                   {comments.map((c, idx) => (
-                    <GroupedRow key={c.id || String(idx)}>
+                    <GroupedRow key={c.id || String(idx)} isLast={idx === comments.length - 1}>
                       <View style={styles.rowBetween}>
                         <AppText variant="captionSemiBold">{c.authorName || 'Support'}</AppText>
                         <AppText variant="micro" color={theme.textMuted}>
@@ -157,57 +226,107 @@ export default function TicketDetailScreen() {
                 </GroupedSection>
               )}
             </>
+          ) : activeTab === 'details' ? (
+            <>
+              <AppCard padding={16} style={styles.stepperCard}>
+                <AppText variant="cardTitle">SLA & Resolution Progress</AppText>
+                <ApprovalStepper steps={lifecycleSteps} orientation="vertical" />
+              </AppCard>
+
+              <GroupedSection title="Ticket Metadata" disableViewToggle>
+                <GroupedRow title="Ticket Code" trailing={<AppText variant="captionSemiBold" selectable>{detail.ticketCode || detail.id}</AppText>} />
+                <GroupedRow title="Category" trailing={<AppText variant="captionSemiBold">{detail.category || 'IT & Hardware'}</AppText>} />
+                {parsedMeta.subCategory ? (
+                  <GroupedRow title="Sub-Category" trailing={<AppText variant="captionSemiBold">{parsedMeta.subCategory}</AppText>} />
+                ) : null}
+                <GroupedRow title="Priority" trailing={<AppBadge label={String(detail.priority || 'MEDIUM').toUpperCase()} tone="warning" />} />
+                <GroupedRow title="Assigned Desk" trailing={<AppText variant="caption">{detail.assignedAgent || 'Helpdesk Queue'}</AppText>} />
+                <GroupedRow
+                  title="Raised On"
+                  trailing={
+                    <AppText variant="caption">
+                      {detail.createdAt ? new Date(detail.createdAt).toLocaleString() : '—'}
+                    </AppText>
+                  }
+                  isLast
+                />
+              </GroupedSection>
+            </>
+          ) : parsedMeta.attachments.length === 0 ? (
+            <EmptyState
+              title="No Attachments"
+              message="Supporting screenshots or PDF documents uploaded with this ticket will appear here."
+            />
+          ) : (
+            <GroupedSection title="Ticket Attachments" disableViewToggle>
+              {parsedMeta.attachments.map((url, idx) => {
+                const fileName = decodeURIComponent(url.split('/').pop() || `Attachment-${idx + 1}`);
+                const kind = resolveCanonicalFileKind(fileName) || 'doc';
+                return (
+                  <GroupedRow
+                    key={`${url}-${idx}`}
+                    title={fileName}
+                    subtitle="Tap to open or download securely"
+                    leading={<CanonicalFileIcon kind={kind} size={22} />}
+                    onPress={() => void openSafeUrl(url)}
+                    showChevron
+                    isLast={idx === parsedMeta.attachments.length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
           )}
         </ScrollView>
 
-        {replyError ? (
-          <AppText variant="captionSemiBold" color={theme.danger} style={styles.replyErr}>
-            {replyError}
-          </AppText>
-        ) : null}
+        {activeTab === 'conversation' ? (
+          <>
+            {replyError ? (
+              <AppText variant="captionSemiBold" color={theme.danger} style={styles.replyErr}>
+                {replyError}
+              </AppText>
+            ) : null}
 
-        <View
-          style={[
-            styles.composer,
-            { backgroundColor: theme.bgSurface, borderTopColor: theme.border },
-          ]}
-        >
-          <TextInput
-            value={replyText}
-            onChangeText={setReplyText}
-            placeholder="Write a reply..."
-            placeholderTextColor={theme.textMuted}
-            autoCapitalize="sentences"
-            returnKeyType="send"
-            onSubmitEditing={() => {
-              if (!replyText.trim() || replyMutation.isPending) return;
-              replyMutation.mutate(replyText.trim());
-            }}
-            style={[
-              styles.input,
-              { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary },
-            ]}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Send ticket reply"
-            disabled={!replyText.trim() || replyMutation.isPending}
-            onPress={() => {
-              if (!replyText.trim()) return;
-              replyMutation.mutate(replyText.trim());
-            }}
-            style={[
-              styles.sendBtn,
-              {
-                backgroundColor: theme.brandPrimary,
-                opacity: !replyText.trim() || replyMutation.isPending ? 0.5 : 1,
-              },
-            ]}
-          >
-            <AppSymbol name="paperplane" size={17} color={theme.textOnBrand} weight="semibold" filled />
-          </Pressable>
-        </View>
-        <KeyboardInsetSpacer />
+            <View
+              style={[
+                styles.composer,
+                { backgroundColor: theme.bgSurface, borderTopColor: theme.border },
+              ]}
+            >
+              <View style={styles.flex}>
+                <AppInput
+                  value={replyText}
+                  onChangeText={setReplyText}
+                  placeholder="Write a reply..."
+                  autoCapitalize="sentences"
+                  returnKeyType="send"
+                  onSubmitEditing={() => {
+                    if (!replyText.trim() || replyMutation.isPending) return;
+                    replyMutation.mutate(replyText.trim());
+                  }}
+                />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Send ticket reply"
+                disabled={!replyText.trim() || replyMutation.isPending}
+                onPress={() => {
+                  if (!replyText.trim()) return;
+                  replyMutation.mutate(replyText.trim());
+                }}
+                style={[
+                  styles.sendBtn,
+                  {
+                    backgroundColor: theme.brandPrimary,
+                    opacity: !replyText.trim() || replyMutation.isPending ? 0.5 : 1,
+                  },
+                ]}
+              >
+                <AppSymbol name="paperplane" size={17} color={theme.textOnBrand} weight="semibold" filled />
+              </Pressable>
+            </View>
+            <KeyboardInsetSpacer />
+          </>
+        ) : null}
       </View>
 
       {detail ? (
@@ -230,7 +349,13 @@ export default function TicketDetailScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
+  tabBarWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
   content: { padding: 16, gap: 16, paddingBottom: 24 },
+  stepperCard: { gap: 12 },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -246,17 +371,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  input: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: Radius.full,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    fontSize: 16,
-  },
   sendBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',

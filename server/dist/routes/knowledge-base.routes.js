@@ -12,7 +12,7 @@ const cloud_drive_vault_service_1 = require("../services/cloud-drive-vault.servi
 exports.knowledgeBaseRouter = (0, express_1.Router)();
 exports.knowledgeBaseRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("support"));
 async function loadTenantArticles(tenantId) {
-    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const db = prisma_1.prisma;
     const setting = await db.setting.findFirst({
         where: { scope: "TENANT", scopeId: tenantId, group: "knowledge_base", key: "articles" },
     });
@@ -22,7 +22,7 @@ async function loadTenantArticles(tenantId) {
     return { settingId: setting?.id || null, items };
 }
 async function saveTenantArticles(tenantId, settingId, items) {
-    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const db = prisma_1.prisma;
     if (settingId) {
         await db.setting.update({
             where: { id: settingId },

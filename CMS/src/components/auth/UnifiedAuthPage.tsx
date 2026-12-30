@@ -106,7 +106,10 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
         : defaultMode;
   const [mode, setMode] = useState<'signin' | 'forgot' | 'reset' | 'verify'>(resolvedInitialMode);
 
+  const [loginMethod, setLoginMethod] = useState<'email' | 'phone'>('email');
   const [email, setEmail] = useState(searchEmail || '');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [dialCode, setDialCode] = useState('+91');
   const [resetToken, setResetToken] = useState(isResetFlow ? (searchToken || '') : '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -482,13 +485,21 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     // Do NOT toast here — widget shows its own error UI; toasting creates alarm
   }, []);
 
-  // Sign in / Sign up submit (FIX-082: removed hardcoded tenentadmin@ email typo rewrite)
+  // Sign in / Sign up submit (FIX-082 + Wave FS-1 email/phone parity)
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const cleanEmail = email.trim();
+    const cleanPhone = phoneNumber.trim();
+    const cleanPhoneDigits = cleanPhone.replace(/\D/g, '');
     const cleanPassword = password.trim();
 
-    if (!cleanEmail) return toast.error('Please enter your work email address');
+    if (loginMethod === 'phone') {
+      if (cleanPhoneDigits.length < 7 || cleanPhoneDigits.length > 15) {
+        return toast.error('Please enter a valid mobile number (7–15 digits)');
+      }
+    } else if (!cleanEmail) {
+      return toast.error('Please enter your work email address');
+    }
     if (!cleanPassword) return toast.error('Please enter your account password');
     // If turnstile widget errored (network/CSP issue), allow submission — backend enforces
     // If token is simply not yet ready (widget still loading), warn and return
@@ -500,11 +511,19 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     setLoading(true);
 
     try {
-      const rawLoginPayload = {
-        email: cleanEmail,
-        password: cleanPassword,
-        rememberMe,
-      };
+      const rawLoginPayload =
+        loginMethod === 'phone'
+          ? {
+              phone: cleanPhone,
+              dialCode,
+              password: cleanPassword,
+              rememberMe,
+            }
+          : {
+              email: cleanEmail,
+              password: cleanPassword,
+              rememberMe,
+            };
       const { pqcEnvelope } = await sealPqcAuthPayload(rawLoginPayload);
 
       const res = await api.post(
@@ -1304,18 +1323,80 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               </div>
             )}
 
-            <div>
-              <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
-              <input
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="min-h-11 w-full px-3.5 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
-                required
-                autoFocus={mode === 'signin'}
-              />
+            {/* Wave FS-1: Email / Mobile (+91) Sign-In Switcher (Web + Mobile API parity) */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
+              <button
+                type="button"
+                onClick={() => setLoginMethod('email')}
+                className={cn(
+                  'min-h-11 rounded-md text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5',
+                  loginMethod === 'email'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Mail className="size-4" />
+                Work Email
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginMethod('phone')}
+                className={cn(
+                  'min-h-11 rounded-md text-sm font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5',
+                  loginMethod === 'phone'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                <Smartphone className="size-4" />
+                Mobile ({dialCode})
+              </button>
             </div>
+
+            {loginMethod === 'email' ? (
+              <div>
+                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
+                <input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="min-h-11 w-full px-3.5 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  required
+                  autoFocus={mode === 'signin'}
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Mobile Number</label>
+                <div className="flex items-stretch gap-2">
+                  <select
+                    aria-label="Country dial code"
+                    value={dialCode}
+                    onChange={(e) => setDialCode(e.target.value)}
+                    className="min-h-11 rounded-md border border-border-color bg-white dark:bg-slate-800 px-2.5 text-base font-medium text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                  >
+                    <option value="+91">IN +91</option>
+                    <option value="+971">AE +971</option>
+                    <option value="+65">SG +65</option>
+                    <option value="+1">US +1</option>
+                    <option value="+44">GB +44</option>
+                    <option value="+61">AU +61</option>
+                    <option value="+966">SA +966</option>
+                  </select>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    placeholder="98765 43210"
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value.replace(/[^\d\s-]/g, '').slice(0, 16))}
+                    className="min-h-11 flex-1 px-3.5 py-2.5 text-base border border-border-color rounded-md bg-white dark:bg-slate-800 text-title focus:outline-none focus:ring-1 focus:ring-primary"
+                    required
+                    autoFocus={mode === 'signin'}
+                  />
+                </div>
+              </div>
+            )}
 
             <div>
               <div className="flex justify-between items-center mb-1">

@@ -844,21 +844,21 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
         onSignOut={handleSignOut}
       />
 
-      <header className="navbar-header flex items-center max-lg:w-full border-b border-border/60 bg-background/80 backdrop-blur-md transition-colors">
-        <div className="topbar-menu flex items-center justify-between w-full gap-2 px-1 sm:px-2 flex-nowrap">
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <header className="navbar-header flex items-center max-lg:w-full h-15 lg:h-16 border-b border-border/60 bg-background/80 backdrop-blur-md transition-colors overflow-hidden">
+        <div className="topbar-menu flex items-center justify-between w-full min-w-0 gap-1.5 sm:gap-2 px-0.5 sm:px-2 flex-nowrap">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial overflow-hidden">
             <button
               type="button"
               id="mobile_btn"
-              className="mobile-btn lg:hidden flex items-center justify-center size-9 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+              className="mobile-btn lg:hidden flex items-center justify-center size-11 shrink-0 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
               onClick={() => setMobileOpen((m) => !m)}
               aria-label="Toggle Navigation Menu"
             >
               <i className="ph-duotone ph-list text-xl"></i>
             </button>
 
-            <Link to="/super" className="logo lg:hidden flex items-center gap-1.5 shrink-0">
-              <img src={activeLogo} alt={appConfig?.appName || 'Master Platform'} className="h-7 max-h-7 w-auto object-contain" onError={(e) => { (e.target as HTMLImageElement).src = isDark ? '/white-logo.webp' : '/logo.webp'; }} />
+            <Link to="/super" className="logo lg:hidden flex items-center gap-1.5 min-w-0 max-w-[124px] sm:max-w-[160px] overflow-hidden">
+              <img src={activeLogo} alt={appConfig?.appName || 'Master Platform'} className="h-7 max-h-7 max-w-full w-auto object-contain object-left" onError={(e) => { (e.target as HTMLImageElement).src = isDark ? '/white-logo.webp' : '/logo.webp'; }} />
             </Link>
 
             <button
@@ -884,23 +884,23 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
               <i className={cn('ph-duotone', collapsed ? 'ph-arrow-line-right' : 'ph-arrow-line-left')}></i>
             </button>
 
-            <div className="hidden sm:flex items-center gap-2 text-xs font-semibold">
-              <Badge className="bg-primary text-primary-foreground text-[10px] font-bold py-0.5 px-2 rounded-md shadow-2xs">Super Admin</Badge>
-              <span className="text-muted-foreground/40">/</span>
-              <span className="text-foreground font-bold truncate max-w-[200px]">{currentTitle}</span>
+            <div className="hidden md:flex items-center gap-2 text-xs font-semibold min-w-0">
+              <Badge className="bg-primary text-primary-foreground text-[10px] font-bold py-0.5 px-2 rounded-md shadow-2xs shrink-0">Super Admin</Badge>
+              <span className="text-muted-foreground/40 shrink-0">/</span>
+              <span className="text-foreground font-bold truncate max-w-[180px] lg:max-w-[220px]">{currentTitle}</span>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="header-item flex items-center gap-2 px-3 py-1.5 h-8.5 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-colors shadow-2xs cursor-pointer"
+              className="header-item flex items-center justify-center gap-2 size-11 md:w-auto md:px-3 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-colors shadow-2xs cursor-pointer shrink-0"
               aria-label="Global Search"
             >
-              <i className="ph-duotone ph-magnifying-glass text-sm"></i>
+              <i className="ph-duotone ph-magnifying-glass text-base"></i>
               <span className="hidden md:inline font-medium">Search Console...</span>
-              <kbd className="hidden sm:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-border/60 bg-background px-1.5 font-mono text-[9px] font-semibold text-muted-foreground shadow-2xs">⌘K</kbd>
+              <kbd className="hidden lg:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-border/60 bg-background px-1.5 font-mono text-[9px] font-semibold text-muted-foreground shadow-2xs">⌘K</kbd>
             </button>
 
             <div className="header-item hidden lg:flex">
@@ -909,7 +909,7 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
                 id="btn_full_view"
                 onClick={() => setFullView((v) => !v)}
                 className={cn(
-                  'topbar-link flex items-center justify-center size-8.5 rounded-xl border transition-all cursor-pointer shadow-2xs',
+                  'topbar-link flex items-center justify-center size-10 rounded-xl border transition-all cursor-pointer shadow-2xs',
                   fullView
                     ? 'bg-primary text-primary-foreground border-primary hover:bg-primary/90'
                     : 'bg-card border-border/70 hover:bg-muted/70 text-foreground'
@@ -921,12 +921,12 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <div className="header-item">
+            <div className="header-item hidden lg:flex">
               <button
                 type="button"
                 id="btn_fullscreen"
                 onClick={toggleBrowserFullscreen}
-                className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+                className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
                 title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Full View Screen (Fullscreen)'}
                 aria-label="Toggle Fullscreen"
               >
@@ -934,19 +934,19 @@ export function SuperShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            <div className="header-item">
+            <div className="header-item shrink-0">
               <ThemeToggle />
             </div>
 
-            <div className="profile-dropdown">
+            <div className="profile-dropdown shrink-0">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="flex items-center justify-center rounded-full ring-2 ring-primary/30 hover:ring-primary/60 transition-all p-0.5 cursor-pointer"
+                    className="flex items-center justify-center size-11 rounded-full hover:bg-muted/60 transition-all cursor-pointer"
                     aria-label="Super Admin Profile"
                   >
-                    <Avatar className="size-8">
+                    <Avatar className="size-8 ring-2 ring-primary/30 hover:ring-primary/60">
                       <AvatarImage src={profile?.avatar_url || '/favicon.webp'} alt={profile?.full_name || 'Admin'} />
                       <AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">{initials}</AvatarFallback>
                     </Avatar>

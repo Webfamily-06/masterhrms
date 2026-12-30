@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.KnowledgeBaseService = void 0;
 const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 const DEFAULT_CATEGORIES = [
     { name: "Getting Started & Onboarding", slug: "getting-started", description: "Company introduction and initial setup guides", icon: "rocket", sortOrder: 1 },
     { name: "HR Policies & Leave", slug: "hr-policies", description: "Standard operating procedures, leaves, and workplace conduct", icon: "shield-check", sortOrder: 2 },

@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AiProjectPlannerFlow } from '@/components/copilot/risk-triage-and-planner';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { MorphActionButton, type MorphButtonState } from '@/components/ui/motion-primitives';
 import { DatePickerField } from '@/components/ui/picker-fields';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
@@ -24,8 +27,11 @@ export default function CreateOrEditProjectSheet() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { projectId } = useLocalSearchParams<{ projectId?: string }>();
+  const { projectId, mode } = useLocalSearchParams<{ projectId?: string; mode?: string }>();
   const isEdit = Boolean(projectId);
+  const [createMode, setCreateMode] = useState<'manual' | 'ai'>(() =>
+    !projectId && mode === 'ai' ? 'ai' : 'manual'
+  );
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -117,76 +123,95 @@ export default function CreateOrEditProjectSheet() {
       variant="sheet"
       onClose={() => router.back()}
       disableBackdropDismiss={btnState === 'loading'}
-      rightAction={{
-        icon: 'checkmark',
-        accessibilityLabel: isEdit ? 'Save Project' : 'Create Project',
-        disabled: btnState === 'loading' || !name.trim(),
-        onPress: () => void handleSave(),
-      }}
+      rightAction={
+        createMode === 'ai' && !isEdit
+          ? undefined
+          : {
+              icon: 'checkmark',
+              accessibilityLabel: isEdit ? 'Save Project' : 'Create Project',
+              disabled: btnState === 'loading' || !name.trim(),
+              onPress: () => void handleSave(),
+            }
+      }
     >
       <KeyboardAwareScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={styles.content}
         extraScrollHeight={104}
       >
+        {!isEdit ? (
+          <SegmentedControl<'manual' | 'ai'>
+            value={createMode}
+            onChange={setCreateMode}
+            options={[
+              { key: 'manual', label: 'Manual Setup' },
+              { key: 'ai', label: 'AI 4-Week Planner' },
+            ]}
+          />
+        ) : null}
+
+        {!isEdit && createMode === 'ai' ? (
+          <AiProjectPlannerFlow
+            onCreated={async () => {
+              await queryClient.invalidateQueries({ queryKey: ['mobile-projects'] });
+              router.back();
+            }}
+          />
+        ) : (
+          <>
         <GroupedSection title="Project Profile" disableViewToggle>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Project Name *</AppText>
-            <TextInput
+            <AppInput
               testID="project-name-input"
+              label="Project Name"
+              required
               value={name}
               onChangeText={setName}
               placeholder="e.g. FY27 HRMS Core Rollout"
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="words"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              error={errorMsg && !name.trim() ? 'Project name is required.' : null}
             />
           </GroupedRow>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Description</AppText>
-            <TextInput
+            <AppInput
+              label="Description"
+              variant="multiline"
               value={description}
               onChangeText={setDescription}
-              multiline
               placeholder="Scope, key deliverables, stakeholders..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
           </GroupedRow>
           <GroupedRow>
             <View style={styles.rowTwo}>
               <View style={styles.flex}>
-                <AppText variant="captionSemiBold">Client / Sponsor</AppText>
-                <TextInput
+                <AppInput
+                  label="Client / Sponsor"
                   value={clientName}
                   onChangeText={setClientName}
                   placeholder="Optional"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="organization"
                   textContentType="organizationName"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                 />
               </View>
               <View style={styles.flex}>
-                <AppText variant="captionSemiBold">Budget (INR ₹)</AppText>
-                <TextInput
+                <AppInput
+                  label="Budget (INR)"
+                  variant="currency"
                   value={budget}
                   onChangeText={setBudget}
                   placeholder="250000"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="numeric"
                   returnKeyType="done"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                 />
               </View>
             </View>
@@ -271,6 +296,8 @@ export default function CreateOrEditProjectSheet() {
           disabled={!name.trim()}
           onPress={() => void handleSave()}
         />
+          </>
+        )}
       </KeyboardAwareScrollView>
     </BottomSheetFrame>
   );

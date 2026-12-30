@@ -51,20 +51,20 @@ const Navbar = () => {
     <header onMouseLeave={() => setMenuDropdownId(null)}>
       <div
         className={cn(
-          'fixed left-1/2 z-50 mx-auto w-[calc(100%-2.5rem)] max-w-[1280px] -translate-x-1/2 rounded-full border border-stroke-1/90 bg-white/95 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] lg:w-[calc(100%-4rem)]',
-          scroll.isScrolled ? 'top-3' : 'top-5'
+          'fixed left-1/2 z-50 mx-auto w-[calc(100%-1rem)] sm:w-[calc(100%-2rem)] max-w-[1280px] -translate-x-1/2 rounded-full border border-stroke-1/90 bg-white/95 shadow-[0_8px_30px_-16px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] lg:w-[calc(100%-4rem)]',
+          scroll.isScrolled ? 'top-2.5 sm:top-3' : 'top-3 sm:top-5'
         )}
       >
-        <div className="flex w-full items-center justify-between rounded-full px-4 py-2.5 lg:px-6 xl:py-1">
-          <div className="px-2 py-1">
-            <Link href="/" className="flex items-center" aria-label="MasterHRMS Home">
-              <span className="relative flex h-9 w-auto max-w-[198px] items-center sm:h-10">
+        <div className="flex w-full min-w-0 items-center justify-between gap-2 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 lg:px-6 xl:py-1">
+          <div className="min-w-0 px-1 py-0.5 sm:px-2 sm:py-1">
+            <Link href="/" className="flex min-w-0 items-center" aria-label="MasterHRMS Home">
+              <span className="relative flex h-8 w-auto max-w-[148px] items-center sm:h-10 sm:max-w-[198px]">
                 <Image
                   src="/images/logo/logo.webp"
                   alt="MasterHRMS"
                   width={180}
                   height={40}
-                  className="h-9 w-auto object-contain object-left sm:h-10"
+                  className="h-8 max-w-full w-auto object-contain object-left sm:h-10"
                   priority
                 />
               </span>

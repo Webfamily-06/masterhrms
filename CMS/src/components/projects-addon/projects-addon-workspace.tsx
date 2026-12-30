@@ -13,7 +13,18 @@ import { AccessDenied } from "@/components/access-denied";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { LiveDataTransition, TableSkeleton, WorkspacePageSkeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import { ChevronRight, Link2, Mail, MessageSquare, ExternalLink, UserPlus, X } from "lucide-react";
+import {
+  ChevronRight,
+  Link2,
+  Mail,
+  MessageSquare,
+  ExternalLink,
+  UserPlus,
+  X,
+  Sparkles,
+  Bell,
+  CheckCircle2,
+} from "lucide-react";
 import { ModuleEmailSendDialog } from "@/components/email/module-email-send-dialog";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -107,6 +118,7 @@ export function ProjectsAddonWorkspace({
     return initialTasksView;
   });
   const [inviteDismissed, setInviteDismissed] = useState(false);
+  const [digestExpanded, setDigestExpanded] = useState(false);
   const [emailProjectOpen, setEmailProjectOpen] = useState(false);
   const tabButtonRefs = useRef<Partial<Record<ProjectTabKey, HTMLButtonElement | null>>>({});
 
@@ -190,6 +202,57 @@ export function ProjectsAddonWorkspace({
       return res?.data || res || null;
     },
     enabled: Boolean(selectedProjectId && isEntitled && canViewWorkspace),
+  });
+
+  const { data: dailyDigest } = useQuery<{
+    generatedAt: string;
+    summary: string;
+    counts: {
+      activeProjects: number;
+      dueSoonTasks: number;
+      overdueTasks: number;
+      highRisks: number;
+    };
+    risks: Array<{
+      id: string;
+      projectId: string;
+      projectName: string;
+      title: string;
+      severity: string;
+      ownerName: string;
+      dueDate: string | null;
+    }>;
+  } | null>({
+    queryKey: ["projects-ai-daily-digest"],
+    queryFn: async () => {
+      const res: any = await api.get("/projects/ai/daily-digest");
+      return res?.data || res || null;
+    },
+    enabled: Boolean(isEntitled && canViewWorkspace),
+  });
+
+  const triageRiskMutation = useMutation({
+    mutationFn: async (vars: {
+      projectId: string;
+      riskId: string;
+      action: "nudge" | "dismiss";
+      message?: string;
+      reason?: string;
+    }) =>
+      api.post(`/projects/${vars.projectId}/risks/${vars.riskId}/triage`, {
+        action: vars.action,
+        message: vars.message,
+        reason: vars.reason,
+      }),
+    onSuccess: (_res, vars) => {
+      toast.success(vars.action === "nudge" ? "Owner nudged" : "Risk marked mitigated");
+      queryClient.invalidateQueries({ queryKey: ["projects-ai-daily-digest"] });
+      if (selectedProjectId) {
+        queryClient.invalidateQueries({ queryKey: ["project-workspace-detail", selectedProjectId] });
+      }
+    },
+    onError: (err: any) =>
+      toast.error(err?.response?.data?.error || err?.message || "Risk triage failed"),
   });
 
   const createProjectMutation = useMutation({
@@ -388,7 +451,7 @@ export function ProjectsAddonWorkspace({
         }
         onPermanentDelete={(proj) => permDeleteMutation.mutate(proj.id)}
         onCreateProject={async (payload) => {
-          await createProjectMutation.mutateAsync(payload);
+          return await createProjectMutation.mutateAsync(payload);
         }}
         canCreateProject={allow("project.projects.create", true)}
         canEditProject={allow("project.projects.edit", true)}
@@ -408,6 +471,93 @@ export function ProjectsAddonWorkspace({
             <span>Last Update on {lastUpdateStr}</span>
           </div>
         </div>
+
+        {/* Wave FS-6 Daily Digest & Risk Triage Banner */}
+        {dailyDigest && (
+          <div
+            data-testid="cms-projects-daily-digest-banner"
+            className="rounded-xl border border-border/80 bg-card px-4 py-3 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Sparkles className="size-4 text-primary shrink-0" />
+                <span className="text-xs font-semibold text-foreground">Daily Digest</span>
+                <span className="text-xs text-muted-foreground truncate">
+                  {dailyDigest.summary}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 text-[11px] font-medium">
+                <span className="px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600">
+                  {dailyDigest.counts?.overdueTasks ?? 0} overdue
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700">
+                  {dailyDigest.counts?.highRisks ?? 0} high risks
+                </span>
+                {(dailyDigest.risks?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDigestExpanded((v) => !v)}
+                    className="px-2.5 py-1 rounded-lg border border-border hover:bg-muted text-foreground cursor-pointer"
+                  >
+                    {digestExpanded ? "Hide Risks" : `Triage (${dailyDigest.risks.length})`}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {digestExpanded && (dailyDigest.risks?.length ?? 0) > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-border/60">
+                {dailyDigest.risks.slice(0, 5).map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-foreground">{r.title}</span>
+                      <span className="text-muted-foreground">
+                        {" "}· {r.projectName} · Owner: {r.ownerName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={triageRiskMutation.isPending}
+                        onClick={() =>
+                          triageRiskMutation.mutate({
+                            projectId: r.projectId,
+                            riskId: r.id,
+                            action: "nudge",
+                            message: `Please share an ETA update on "${r.title}".`,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border bg-card hover:bg-muted text-foreground cursor-pointer"
+                      >
+                        <Bell className="size-3" />
+                        Nudge
+                      </button>
+                      <button
+                        type="button"
+                        disabled={triageRiskMutation.isPending}
+                        onClick={() =>
+                          triageRiskMutation.mutate({
+                            projectId: r.projectId,
+                            riskId: r.id,
+                            action: "dismiss",
+                            reason: "Mitigated via CMS Daily Digest triage",
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 cursor-pointer"
+                      >
+                        <CheckCircle2 className="size-3" />
+                        Mitigated
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Optional Invite Link Banner (?invite=...) */}
         {qInviteParam && !inviteDismissed && (

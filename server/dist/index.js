@@ -40,6 +40,7 @@ exports.server = exports.app = exports.isOriginAllowed = void 0;
 exports.getMissingRequiredEnvNames = getMissingRequiredEnvNames;
 require("express-async-errors");
 const db_url_1 = require("./lib/db-url");
+const db_safety_guard_1 = require("./lib/db-safety-guard");
 (0, db_url_1.ensureLocalEnvLoaded)();
 const path_1 = __importDefault(require("path"));
 const fs_1 = __importDefault(require("fs"));
@@ -53,20 +54,8 @@ const auth_cookies_1 = require("./lib/auth-cookies");
 const idempotency_middleware_1 = require("./middleware/idempotency.middleware");
 const idempotency_service_1 = require("./services/idempotency.service");
 const tenant_connection_manager_service_1 = require("./services/tenant-connection-manager.service");
-// Centralized environment variable initialization (Development / Local environments only)
+// Centralized environment detection (local `.env` loading is handled strictly by `ensureLocalEnvLoaded()` above so test runs never inherit production `.env` credentials)
 const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT);
-const isProduction = process.env.NODE_ENV === "production";
-if (!isServerless && !isProduction) {
-    try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const dotenv = require("dotenv");
-        dotenv.config({ path: path_1.default.resolve(__dirname, "../../.env") }); // project root .env
-        dotenv.config({ path: path_1.default.resolve(__dirname, "../.env"), override: true }); // server/.env (override)
-    }
-    catch {
-        // Gracefully ignore if dotenv is omitted or unresolvable
-    }
-}
 // Global BigInt JSON serialization support for Express API boundaries
 if (!BigInt.prototype.toJSON) {
     BigInt.prototype.toJSON = function () {
@@ -190,6 +179,9 @@ const benefits_admin_routes_1 = require("./routes/benefits-admin.routes");
 const posh_compliance_routes_1 = require("./routes/posh-compliance.routes");
 const exit_intelligence_routes_1 = require("./routes/exit-intelligence.routes");
 const clra_management_routes_1 = require("./routes/clra-management.routes");
+const hr_org_entities_routes_1 = require("./routes/hr-org-entities.routes");
+const wave4_approved_apis_routes_1 = require("./routes/wave4-approved-apis.routes");
+const deprecation_headers_middleware_1 = require("./middleware/deprecation-headers.middleware");
 const wave3_talent_ewa_ai_routes_1 = require("./routes/wave3-talent-ewa-ai.routes");
 const wave3_vernacular_integrations_plant_routes_1 = require("./routes/wave3-vernacular-integrations-plant.routes");
 const assets_routes_1 = require("./routes/assets.routes");
@@ -302,6 +294,8 @@ const backup_restore_routes_1 = require("./modules/backup-restore/backup-restore
 const activity_logs_routes_1 = require("./modules/activity-logs/activity-logs.routes");
 const internal_reminders_routes_1 = require("./modules/internal-reminders/internal-reminders.routes");
 const public_api_routes_1 = require("./modules/public-api/public-api.routes");
+const public_api_service_1 = require("./modules/public-api/public-api.service");
+const saml_sso_routes_1 = require("./routes/saml-sso.routes");
 const masterhrms_suite_bridges_routes_1 = require("./routes/masterhrms-suite-bridges.routes");
 const attendance_verification_routes_1 = require("./routes/attendance-verification.routes");
 const field_operations_routes_1 = require("./routes/field-operations.routes");
@@ -325,6 +319,7 @@ const probation_contract_expiry_cron_1 = require("./cron/probation-contract-expi
 const reporting_manager_change_cron_1 = require("./cron/reporting-manager-change.cron");
 const saas_billing_cron_1 = require("./cron/saas-billing.cron");
 const complaint_followup_reminder_cron_1 = require("./cron/complaint-followup-reminder.cron");
+const wave2_core_automations_cron_1 = require("./cron/wave2-core-automations.cron");
 const chat_scheduled_messages_1 = require("./cron/chat-scheduled-messages");
 const calendar_reminder_scheduler_1 = require("./services/calendar-reminder.scheduler");
 const background_tasks_1 = require("./lib/background-tasks");
@@ -798,6 +793,10 @@ app.use("/api/v1/super/notifications", global_notifications_routes_1.superGlobal
 app.use("/api/super/notifications", global_notifications_routes_1.superGlobalNotificationsRouter);
 app.use("/api/v1/platform/notifications", global_notifications_routes_1.platformGlobalNotificationsRouter);
 app.use("/api/platform/notifications", global_notifications_routes_1.platformGlobalNotificationsRouter);
+// FIX-050: Canonical OpenAPI 3.1 JSON Spec endpoint under /api/v1/public/openapi.json
+app.get("/api/v1/public/openapi.json", (_req, res) => {
+    res.json(public_api_service_1.PublicApiService.getOpenApiSpec());
+});
 app.use("/api/v1/public", security_hardening_middleware_1.publicApiRateLimiter, common_flows_routes_1.commonFlowsPublicRouter);
 app.use("/api/public", security_hardening_middleware_1.publicApiRateLimiter, common_flows_routes_1.commonFlowsPublicRouter);
 app.use("/api/v1/common", common_flows_routes_1.commonFlowsAuthRouter);
@@ -867,8 +866,8 @@ app.use(["/api/v1/payroll/suite", "/api/payroll/suite"], paydesk_payroll_routes_
 app.use(["/api/v1/search", "/api/search"], paydesk_payroll_routes_1.paydeskSearchRouter);
 app.use("/api/payroll/cycles", payroll_cycles_routes_1.payrollCyclesRouter);
 app.use("/api/payroll-cycles", payroll_cycles_routes_1.payrollCyclesRouter);
-app.use("/api/payroll", payroll_routes_1.payrollRouter);
-app.use("/api/payroll", payroll_phase1_routes_1.payrollPhase1Router);
+app.use("/api/payroll", (0, deprecation_headers_middleware_1.markDeprecatedRoute)("/api/v1/hr/payroll"), payroll_routes_1.payrollRouter);
+app.use("/api/payroll", (0, deprecation_headers_middleware_1.markDeprecatedRoute)("/api/v1/hr/payroll"), payroll_phase1_routes_1.payrollPhase1Router);
 app.use("/api/payroll/disbursement", bank_disbursement_routes_1.bankDisbursementRouter);
 app.use("/api/payroll/statutory", statutory_returns_routes_1.statutoryReturnsRouter);
 app.use("/api/payroll/statutory-forms", statutory_registers_routes_1.statutoryRegistersRouter);
@@ -902,6 +901,8 @@ app.use(["/api/hr/posh-compliance", "/api/v1/hr/posh-compliance"], posh_complian
 app.use(["/api/me/posh", "/api/v1/me/posh"], posh_compliance_routes_1.mePoshRouter);
 app.use(["/api/hr/exit-intelligence", "/api/v1/hr/exit-intelligence"], exit_intelligence_routes_1.hrExitIntelligenceRouter);
 app.use(["/api/hr/clra", "/api/v1/hr/clra"], clra_management_routes_1.hrClraRouter);
+app.use(["/api/hr/org-setup", "/api/v1/hr/org-setup"], hr_org_entities_routes_1.hrOrgEntitiesRouter);
+app.use(["/api/hr/wave4", "/api/v1/hr/wave4"], wave4_approved_apis_routes_1.wave4ApprovedRouter);
 app.use(["/api/hr/succession-skills", "/api/v1/hr/succession-skills"], wave3_talent_ewa_ai_routes_1.hrSuccessionSkillsRouter);
 app.use(["/api/me/career-skills", "/api/v1/me/career-skills"], wave3_talent_ewa_ai_routes_1.meSuccessionSkillsRouter);
 app.use(["/api/hr/ewa", "/api/v1/hr/ewa"], wave3_talent_ewa_ai_routes_1.hrEwaRouter);
@@ -909,8 +910,8 @@ app.use(["/api/me/ewa", "/api/v1/me/ewa"], wave3_talent_ewa_ai_routes_1.meEwaRou
 app.use(["/api/hr/people-analytics-ai", "/api/v1/hr/people-analytics-ai"], wave3_talent_ewa_ai_routes_1.hrPeopleAnalyticsAiRouter);
 app.use(["/api/hr/enterprise-integrations", "/api/v1/hr/enterprise-integrations"], wave3_vernacular_integrations_plant_routes_1.hrEnterpriseIntegrationsRouter);
 app.use(["/api/hr/plant-ops", "/api/v1/hr/plant-ops"], wave3_vernacular_integrations_plant_routes_1.hrPlantOpsRouter);
-app.use("/api/addons/assets", assets_routes_1.assetsRouter);
-app.use("/api/assets", assets_routes_1.assetsRouter);
+app.use("/api/addons/assets", (0, deprecation_headers_middleware_1.markDeprecatedRoute)("/api/v1/hr/assets"), assets_routes_1.assetsRouter);
+app.use("/api/assets", (0, deprecation_headers_middleware_1.markDeprecatedRoute)("/api/v1/hr/assets"), assets_routes_1.assetsRouter);
 app.use("/api/v1/two-factor-auth", two_factor_routes_1.twoFactorRouter);
 app.use("/api/two-factor-auth", two_factor_routes_1.twoFactorRouter);
 app.use("/api/v1/backup-restore", backup_restore_routes_1.backupRestoreRouter);
@@ -923,6 +924,8 @@ app.use("/api/v1/internal-reminders", internal_reminders_routes_1.internalRemind
 app.use("/api/internal-reminders", internal_reminders_routes_1.internalRemindersRouter);
 app.use("/api/v1/public-api", public_api_routes_1.publicApiRouter);
 app.use("/api/public-api", public_api_routes_1.publicApiRouter);
+// FIX-051: Enterprise SAML 2.0 SP Metadata, Fail-Closed ACS & Tenant IdP Config routes
+app.use(["/api/v1/saml", "/api/saml"], saml_sso_routes_1.samlSsoRouter);
 app.use("/api/v1/notice-board", notice_board_routes_1.noticeBoardRouter);
 app.use("/api/notice-board", notice_board_routes_1.noticeBoardRouter);
 app.use("/api/v1/addons/webhook", outbound_webhooks_routes_1.outboundWebhooksRouter);
@@ -948,7 +951,7 @@ app.use("/api/expenses", expenses_routes_1.expensesRouter);
 app.use("/api/training", training_routes_1.trainingRouter);
 app.use("/api/offboarding", offboarding_routes_1.offboardingRouter);
 app.use("/api/documents", documents_routes_1.documentsRouter);
-app.use("/api/fbp", fbp_routes_1.fbpRouter);
+app.use("/api/fbp", (0, deprecation_headers_middleware_1.markDeprecatedRoute)("/api/v1/hr/benefits"), fbp_routes_1.fbpRouter);
 app.use("/api/helpdesk", helpdesk_routes_1.helpdeskRouter);
 app.use("/api/support/platform", platform_support_routes_1.platformSupportRouter);
 app.use("/api/announcements", announcements_routes_1.announcementsRouter);
@@ -1320,6 +1323,83 @@ function registerPlatformScheduledJobs() {
         tenantScoped: false,
         handler: async () => idempotency_service_1.IdempotencyService.purgeExpiredAndReclaimStale(),
     });
+    // FIX-031 (GAP-024): 6 core Wave 2 automation jobs registered on ManagedSchedulerService
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "leave.periodic_accrual",
+        name: "Periodic Leave Accrual Sync",
+        category: "leave",
+        description: "Synchronizes employee yearly/monthly leave accruals idempotently across active workspaces.",
+        scheduleLabel: "Daily at 02:00 UTC",
+        dailyUtcHour: 2,
+        dailyUtcMinute: 0,
+        maxAttempts: 3,
+        backoffBaseMs: 30_000,
+        tenantScoped: true,
+        handler: async (ctx) => (0, wave2_core_automations_cron_1.runLeavePeriodicAccrualCron)(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+    });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "leave.year_end_rollover",
+        name: "Year-End Leave Carry-Forward Rollover",
+        category: "leave",
+        description: "Idempotent carry-forward rollover check executing within the Jan 1-3 UTC window.",
+        scheduleLabel: "Daily at 03:30 UTC (acts Jan 1-3)",
+        dailyUtcHour: 3,
+        dailyUtcMinute: 30,
+        maxAttempts: 3,
+        backoffBaseMs: 30_000,
+        tenantScoped: true,
+        handler: async (ctx) => (0, wave2_core_automations_cron_1.runLeaveYearEndRolloverCron)(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+    });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "attendance.missing_punch_alert",
+        name: "Missing Check-Out Punch Alerts",
+        category: "attendance",
+        description: "Sends deduplicated alerts to employees whose previous-day attendance has check-in without check-out.",
+        scheduleLabel: "Daily at 04:00 UTC",
+        dailyUtcHour: 4,
+        dailyUtcMinute: 0,
+        maxAttempts: 3,
+        backoffBaseMs: 15_000,
+        tenantScoped: true,
+        handler: async (ctx) => (0, wave2_core_automations_cron_1.runAttendanceMissingPunchAlertCron)(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+    });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "lms.cert_expiry",
+        name: "LMS Certification Expiry Monitor",
+        category: "learning",
+        description: "Dispatches deduplicated 30d/7d/expired alerts for CourseEnrollment certifications.",
+        scheduleLabel: "Daily at 05:00 UTC",
+        dailyUtcHour: 5,
+        dailyUtcMinute: 0,
+        maxAttempts: 3,
+        backoffBaseMs: 15_000,
+        tenantScoped: true,
+        handler: async (ctx) => (0, wave2_core_automations_cron_1.runLmsCertExpiryCron)(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+    });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "helpdesk.sla_escalation",
+        name: "Helpdesk Ticket SLA Escalation Sweep",
+        category: "helpdesk",
+        description: "Scans open helpdesk tickets exceeding slaHours and dispatches deduplicated escalation notifications.",
+        scheduleLabel: "Every 60 minutes",
+        intervalMs: 60 * 60 * 1000,
+        maxAttempts: 2,
+        backoffBaseMs: 15_000,
+        tenantScoped: true,
+        handler: async (ctx) => (0, wave2_core_automations_cron_1.runHelpdeskSlaEscalationCron)(ctx.tenantId ? { tenantId: ctx.tenantId } : {}),
+    });
+    managed_scheduler_service_1.ManagedSchedulerService.registerJob({
+        jobKey: "reports.scheduled_dispatch",
+        name: "Scheduled Reports Dispatch",
+        category: "reports",
+        description: "Dispatches configured recurring report exports when ScheduledReport schedules are present.",
+        scheduleLabel: "Every 60 minutes",
+        intervalMs: 60 * 60 * 1000,
+        maxAttempts: 2,
+        backoffBaseMs: 15_000,
+        tenantScoped: false,
+        handler: async () => (0, wave2_core_automations_cron_1.runReportsScheduledDispatchCron)(),
+    });
     // Register Calendar & Todo Reminder Sweep cleanly on ManagedSchedulerService (single managed tick; zero duplicate timer)
     (0, calendar_reminder_scheduler_1.registerCalendarReminderSchedule)(managed_scheduler_service_1.ManagedSchedulerService);
 }
@@ -1329,18 +1409,41 @@ let server;
 if (!isServerless && process.env.NODE_ENV !== "test") {
     exports.server = server = http_1.default.createServer(app);
     (0, socket_1.initSocket)(server, cors_origin_1.allowedOrigins);
-    // Start Transactional Outbox Background Processor (Every 3 seconds)
-    outbox_service_1.OutboxService.startProcessor(3000);
-    email_outbox_service_1.EmailOutboxService.startWorker(5000);
-    mail_background_worker_service_1.MailBackgroundWorker.startWorker(3000);
-    // Start Outbound Webhook Background Retry Worker (Every 5 seconds)
-    webhook_retry_worker_1.WebhookRetryWorker.start(5000);
-    // Start Chat Scheduled Messages Dispatcher (Every 30 seconds, guarded out of Vercel serverless)
-    if (process.env.VERCEL !== "1") {
+    // Batch S-0: Controlled background worker & scheduled job startup.
+    // Production preserves all workers by default; local development pauses workers
+    // unless explicitly enabled via ENABLE_BACKGROUND_WORKERS=true (and external
+    // customer email/webhook/scheduler dispatch also requires ALLOW_LOCAL_EXTERNAL_DISPATCH=true
+    // when targeting the shared production database).
+    const workerPlan = (0, db_safety_guard_1.resolveBackgroundWorkerConfig)(process.env);
+    const enabledWorkerSet = new Set(workerPlan.enabledWorkers);
+    if (enabledWorkerSet.has("outbox")) {
+        outbox_service_1.OutboxService.startProcessor(3000);
+    }
+    if (enabledWorkerSet.has("email_outbox")) {
+        email_outbox_service_1.EmailOutboxService.startWorker(5000);
+    }
+    if (enabledWorkerSet.has("mail_worker")) {
+        mail_background_worker_service_1.MailBackgroundWorker.startWorker(3000);
+    }
+    if (enabledWorkerSet.has("webhook_retry")) {
+        webhook_retry_worker_1.WebhookRetryWorker.start(5000);
+    }
+    if (enabledWorkerSet.has("chat_scheduled") && process.env.VERCEL !== "1") {
         (0, chat_scheduled_messages_1.startChatScheduledMessagesCron)();
     }
-    // Start DB-Backed Managed Async Job Scheduler (includes calendar.reminders_tick; guarded out of serverless & NODE_ENV=test)
-    managed_scheduler_service_1.ManagedSchedulerService.startAll();
+    if (enabledWorkerSet.has("scheduler")) {
+        managed_scheduler_service_1.ManagedSchedulerService.startAll();
+    }
+    if (workerPlan.enabledWorkers.length === 0) {
+        console.log(`⏸️ [WORKERS] ${workerPlan.reason}`);
+        console.log(`ℹ️ [WORKERS] ${workerPlan.howToEnableLocally}`);
+    }
+    else {
+        console.log(`⚙️ [WORKERS] Active workers: [${workerPlan.enabledWorkers.join(", ")}]` +
+            (workerPlan.pausedWorkers.length > 0
+                ? ` | Paused: [${workerPlan.pausedWorkers.join(", ")}]`
+                : ""));
+    }
     server.listen(Number(PORT), HOST, async () => {
         console.log(`🚀 Master HRMS Backend Server running on http://${HOST}:${PORT}`);
         console.log(`🔌 Database Provider: Supabase PostgreSQL (Prisma ORM connected)`);

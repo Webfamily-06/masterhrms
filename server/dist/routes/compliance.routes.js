@@ -9,6 +9,7 @@ const prisma_1 = require("../prisma");
 const compliance_rules_service_1 = require("../services/compliance-rules.service");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
 const financial_year_1 = require("../utils/financial-year");
+const pagination_1 = require("../lib/pagination");
 exports.complianceRouter = (0, express_1.Router)();
 exports.complianceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 /**
@@ -130,7 +131,7 @@ exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, (0,
     deniedMessage: "Forbidden: HR or Payroll Administrator privileges are required to run Labour Codes wage audits.",
 }), async (req, res) => {
     try {
-        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const db = prisma_1.prisma;
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
@@ -147,6 +148,7 @@ exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, (0,
                     },
                 },
                 orderBy: { firstName: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.generatedLetter.findMany({
                 where: {
@@ -157,6 +159,7 @@ exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, (0,
                     ],
                 },
                 select: { employeeId: true, issuedAt: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }).catch(() => []),
         ]);
         const letterByEmp = new Map();
@@ -306,7 +309,7 @@ exports.complianceRouter.get("/labour-codes/wage-audit", auth_1.requireAuth, (0,
  */
 const handleSalaryTdsCertificate = async (req, res) => {
     try {
-        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const db = prisma_1.prisma;
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
@@ -344,6 +347,7 @@ const handleSalaryTdsCertificate = async (req, res) => {
                     include: { department: true },
                 })
                 : Promise.resolve(null),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (payslip) requires complete scoped set for transactional/business integrity
             db.payslip.findMany({
                 where: {
                     tenantId,
@@ -468,7 +472,7 @@ exports.complianceRouter.get("/forms/form-16", auth_1.requireAuth, handleSalaryT
  */
 const handleQuarterlySalaryTdsReturn = async (req, res) => {
     try {
-        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const db = prisma_1.prisma;
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });
@@ -490,6 +494,7 @@ const handleQuarterlySalaryTdsReturn = async (req, res) => {
         const [tenant, companyProfile, payslips] = await Promise.all([
             db.tenant.findUnique({ where: { id: tenantId } }),
             db.companyProfile.findUnique({ where: { tenantId } }).catch(() => null),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (payslip) requires complete scoped set for transactional/business integrity
             db.payslip.findMany({
                 where: {
                     tenantId,
@@ -585,7 +590,7 @@ exports.complianceRouter.get("/forms/form-24q", auth_1.requireAuth, (0, domain_r
  */
 exports.complianceRouter.get("/forms/:formType", auth_1.requireAuth, async (req, res) => {
     try {
-        const db = prisma_1.rawPrisma || prisma_1.prisma;
+        const db = prisma_1.prisma;
         const tenantId = req.user?.tenantId;
         if (!tenantId) {
             return res.status(400).json({ error: "Tenant context required." });

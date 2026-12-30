@@ -585,7 +585,7 @@ exports.platformGlobalNotificationsRouter.get("/retail-alerts", async (req, res)
             prisma_1.rawPrisma.sale.count({ where: { tenantId, paymentStatus: { in: ["unpaid", "partial"] } } }),
             prisma_1.rawPrisma.purchase.count({ where: { tenantId, status: { in: ["draft", "ordered", "pending"] } } }),
             prisma_1.rawPrisma.productBatch
-                .findMany({ where: { tenantId, status: "live", expiresAt: { lte: soonCutoff } }, select: { expiresAt: true } })
+                .findMany({ where: { tenantId, status: "live", expiresAt: { lte: soonCutoff } }, select: { expiresAt: true }, take: 300 })
                 .catch(() => []),
         ]);
         let outOfStock = 0;

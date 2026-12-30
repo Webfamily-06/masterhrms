@@ -44,6 +44,7 @@ exports.productsRouter.get("/summary", (0, auth_1.requirePermission)("inventory.
         const warehouseId = (req.query.warehouseId && req.query.warehouseId !== "all" ? String(req.query.warehouseId) : null) ||
             req.storeScope?.activeWarehouseId ||
             null;
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (product) totals
         const products = await prisma_1.prisma.product.findMany({
             where: { tenantId, isActive: true },
             include: {
@@ -113,6 +114,7 @@ exports.productsRouter.post("/bulk-price", (0, auth_1.requirePermission)("invent
         const value = Number(req.body.value || 0);
         if (ids.length === 0)
             return res.status(400).json({ error: "ids array is required" });
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-price (product) requires complete scoped set for transactional/business integrity
         const rows = await prisma_1.prisma.product.findMany({ where: { tenantId, id: { in: ids } }, select: { id: true, salePrice: true } });
         await prisma_1.prisma.$transaction(rows.map((r) => {
             const cur = Number(r.salePrice || 0);
@@ -280,6 +282,8 @@ exports.productsRouter.get("/variant-attributes", (0, auth_1.requirePermission)(
             where: { tenantId },
             include: { options: { orderBy: { sortOrder: "asc" } } },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json(attrs);
     }
@@ -383,6 +387,8 @@ exports.productsRouter.get("/warranties", (0, auth_1.requirePermission)("invento
             where: { tenantId },
             include: { _count: { select: { productMetas: true } } },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json(list);
     }
@@ -551,11 +557,15 @@ exports.productsRouter.get("/", (0, auth_1.requirePermission)("inventory.product
         const prodIds = products.map((p) => p.id);
         const [retailMetas, variantRows] = prodIds.length
             ? await Promise.all([
-                (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productRetailMeta.findMany({
+                (0, retail_schema_guard_1.safeRetailQuery)(() => 
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for productRetailMeta in GET / is bounded by parent ID set
+                prisma_1.prisma.productRetailMeta.findMany({
                     where: { tenantId, productId: { in: prodIds } },
                     include: { warranty: { select: { id: true, name: true, durationValue: true, durationUnit: true } } },
                 }), []),
-                (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productVariant.findMany({
+                (0, retail_schema_guard_1.safeRetailQuery)(() => 
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for productVariant in GET / is bounded by parent ID set
+                prisma_1.prisma.productVariant.findMany({
                     where: { tenantId, productId: { in: prodIds }, isActive: true },
                     include: { stocks: true },
                 }), []),
@@ -822,6 +832,7 @@ exports.productsRouter.get("/categories", (0, auth_1.requirePermission)("invento
             where: { tenantId },
             include: { _count: { select: { products: true } } },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (categories.length === 0) {
             const defaults = [
@@ -837,9 +848,10 @@ exports.productsRouter.get("/categories", (0, auth_1.requirePermission)("invento
                 where: { tenantId },
                 include: { _count: { select: { products: true } } },
                 orderBy: { name: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             });
         }
-        const metas = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productCategoryMeta.findMany({ where: { tenantId } }), []);
+        const metas = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productCategoryMeta.findMany({ where: { tenantId }, take: (0, pagination_1.resolveSafeTake)(req) }), []);
         const metaByCat = new Map(metas.map((m) => [m.categoryId, m]));
         const nameById = new Map(categories.map((c) => [c.id, c.name]));
         const enriched = categories.map((c) => {
@@ -870,6 +882,8 @@ exports.productsRouter.get("/warehouses", (0, auth_1.requirePermission)("invento
         const warehouses = await prisma_1.prisma.warehouse.findMany({
             where: { tenantId },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(warehouses);
     }
@@ -886,6 +900,7 @@ exports.productsRouter.get("/brands", (0, auth_1.requirePermission)("inventory.c
         let brands = await prisma_1.prisma.brand.findMany({
             where: { tenantId },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (brands.length === 0) {
             const defaults = [
@@ -900,7 +915,7 @@ exports.productsRouter.get("/brands", (0, auth_1.requirePermission)("inventory.c
                     data: { tenantId, name: d.name, description: d.description, image: d.image },
                 });
             }
-            brands = await prisma_1.prisma.brand.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
+            brands = await prisma_1.prisma.brand.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) });
         }
         return res.json(brands.map((b) => ({
             id: b.id,
@@ -1105,6 +1120,7 @@ exports.productsRouter.get("/taxes", (0, auth_1.requirePermission)("inventory.pr
         let taxes = await prisma_1.prisma.taxRate.findMany({
             where: { tenantId },
             orderBy: { rate: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (taxes.length === 0) {
             const defaults = [
@@ -1118,7 +1134,7 @@ exports.productsRouter.get("/taxes", (0, auth_1.requirePermission)("inventory.pr
                     data: { tenantId, name: d.name, rate: d.rate, isDefault: !!d.isDefault },
                 });
             }
-            taxes = await prisma_1.prisma.taxRate.findMany({ where: { tenantId }, orderBy: { rate: "asc" } });
+            taxes = await prisma_1.prisma.taxRate.findMany({ where: { tenantId }, orderBy: { rate: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) });
         }
         return res.json(taxes.map(t => ({ id: t.id, name: t.name, rate: Number(t.rate), isDefault: t.isDefault })));
     }
@@ -1202,13 +1218,14 @@ exports.productsRouter.get("/units", (0, auth_1.requirePermission)("inventory.ca
         let units = await prisma_1.prisma.unit.findMany({
             where: { tenantId },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (units.length === 0) {
             const defaults = ["Piece (Pcs)", "Pair (Pr)", "Kilogram (Kg)", "Box (Bx)", "Meter (Mtr)", "Hours (Hr)", "Month (Mo)"];
             for (const d of defaults) {
                 await prisma_1.prisma.unit.create({ data: { tenantId, name: d } });
             }
-            units = await prisma_1.prisma.unit.findMany({ where: { tenantId }, orderBy: { name: "asc" } });
+            units = await prisma_1.prisma.unit.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) });
         }
         return res.json(units.map(u => ({ id: u.id, name: u.name, shortName: u.shortName })));
     }
@@ -1531,6 +1548,8 @@ exports.productsRouter.get("/:id/variants", (0, auth_1.requirePermission)("inven
             where: { tenantId, productId: req.params.id },
             include: { stocks: true },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json(rows.map((v) => (0, retail_schema_guard_1.redactProductCostFields)({ ...v, salePrice: Number(v.salePrice), purchasePrice: Number(v.purchasePrice) }, canSeeCosts)));
     }

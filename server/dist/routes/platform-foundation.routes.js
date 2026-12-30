@@ -39,6 +39,7 @@ const me_documents_routes_1 = require("./me-documents.routes");
 const hr_collaboration_routes_1 = require("./hr-collaboration.routes");
 const me_collaboration_routes_1 = require("./me-collaboration.routes");
 const hr_profile_changes_routes_1 = require("./hr-profile-changes.routes");
+const pagination_1 = require("../lib/pagination");
 exports.platformFoundationRouter = (0, express_1.Router)();
 exports.platformFoundationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // =========================================================================
@@ -274,6 +275,8 @@ exports.platformFoundationRouter.get("/hr/workflows", super_audit_1.requireTenan
         const workflows = await db.workflowDefinition.findMany({
             where: { tenantId },
             include: { steps: { orderBy: { stepOrder: "asc" } } },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ workflows });
     }
@@ -320,6 +323,55 @@ exports.platformFoundationRouter.post("/hr/workflows", super_audit_1.requireTena
         return res.status(500).json({ error: err.message });
     }
 });
+// FIX-030: Update/toggle workflow definition (HR / workspace administrators only)
+exports.platformFoundationRouter.patch("/hr/workflows/:id", super_audit_1.requireTenantAdmin, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.workflowDefinition.findFirst({
+            where: { id: req.params.id, tenantId },
+            select: { id: true },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Workflow definition not found." });
+        }
+        const data = {};
+        if (req.body.name !== undefined)
+            data.name = String(req.body.name).trim();
+        if (req.body.description !== undefined)
+            data.description = req.body.description ?? null;
+        if (req.body.isActive !== undefined)
+            data.isActive = Boolean(req.body.isActive);
+        const updated = await db.workflowDefinition.update({
+            where: { id: existing.id },
+            data,
+            include: { steps: { orderBy: { stepOrder: "asc" } } },
+        });
+        return res.json(updated);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
+// FIX-030: Delete workflow definition (HR / workspace administrators only)
+exports.platformFoundationRouter.delete("/hr/workflows/:id", super_audit_1.requireTenantAdmin, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.workflowDefinition.findFirst({
+            where: { id: req.params.id, tenantId },
+            select: { id: true },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Workflow definition not found." });
+        }
+        await db.workflowDefinition.delete({ where: { id: existing.id } });
+        return res.json({ deleted: true, id: existing.id });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message });
+    }
+});
 // Unified HR Approval Inbox (All pending requests in tenant — HR / workspace administrators only)
 exports.platformFoundationRouter.get("/hr/approvals", super_audit_1.requireTenantAdmin, async (req, res) => {
     try {
@@ -359,6 +411,7 @@ exports.platformFoundationRouter.get("/me/approvals", auth_1.requireAuth, async 
             where: { tenantId, requesterId: userId },
             include: { workflow: true, actions: { orderBy: { createdAt: "desc" } } },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         // 2. Requests awaiting MY action: current step must target me (USER), one of my roles (ROLE),
         //    or me as the requester's reporting manager (MANAGER). Own requests are excluded.
@@ -387,6 +440,7 @@ exports.platformFoundationRouter.get("/me/approvals", auth_1.requireAuth, async 
                 const reports = await db.employee.findMany({
                     where: { tenantId, managerId: me.id, userId: { not: null } },
                     select: { userId: true },
+                    take: (0, pagination_1.resolveSafeTake)(req),
                 });
                 reports.forEach((e) => e.userId && reportUserIds.add(e.userId));
             }

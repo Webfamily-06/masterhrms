@@ -12,6 +12,7 @@ const ledger_posting_service_1 = require("../services/ledger-posting.service");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
 const inventory_movement_errors_1 = require("../services/inventory-movement.errors");
+const pagination_1 = require("../lib/pagination");
 exports.returnsRouter = (0, express_1.Router)();
 // Enforce auth + tenant on all routes
 exports.returnsRouter.use((req, res, next) => {
@@ -124,6 +125,7 @@ exports.returnsRouter.post("/sales", auth_1.requireAuth, (0, auth_1.requirePermi
         if (!sale)
             return res.status(404).json({ error: "Sale not found" });
         // Calculate already returned quantities across existing non-cancelled returns for this sale
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /sales (salesReturn) requires complete scoped set for transactional/business integrity
         const existingReturns = await prisma_1.prisma.salesReturn.findMany({
             where: { saleId, tenantId, status: { not: "cancelled" } },
             include: { details: true },
@@ -375,6 +377,8 @@ exports.returnsRouter.get("/credit-notes", auth_1.requireAuth, (0, auth_1.requir
                 sale: { select: { invoiceNo: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         res.json(notes);
     }
@@ -481,6 +485,7 @@ exports.returnsRouter.post("/purchases", auth_1.requireAuth, (0, auth_1.requireP
         if (!purchase)
             return res.status(404).json({ error: "Purchase not found" });
         // Calculate already returned quantities across existing non-cancelled returns for this purchase
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /purchases (purchaseReturn) requires complete scoped set for transactional/business integrity
         const existingReturns = await prisma_1.prisma.purchaseReturn.findMany({
             where: { purchaseId, tenantId, status: { not: "cancelled" } },
             include: { details: true },
@@ -724,6 +729,8 @@ exports.returnsRouter.get("/debit-notes", auth_1.requireAuth, (0, auth_1.require
                 purchase: { select: { purchaseNo: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         res.json(notes);
     }

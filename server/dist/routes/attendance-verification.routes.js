@@ -10,11 +10,12 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const pagination_1 = require("../lib/pagination");
 const requireAttendanceAdmin = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
     allowedPermissions: ["hrm.attendance.manage"],
     deniedMessage: "Forbidden: HR or Attendance Administrator privileges are required to manage verification settings.",
 });
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.attendanceVerificationRouter = (0, express_1.Router)();
 exports.attendanceVerificationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function getTenantId(req, res) {
@@ -66,7 +67,7 @@ exports.attendanceVerificationRouter.get("/geofences", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const groups = await db.geofenceGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const groups = await db.geofenceGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) });
         return res.json({ success: true, geofences: groups });
     }
     catch (err) {
@@ -123,6 +124,7 @@ exports.attendanceVerificationRouter.post("/geofences/validate", async (req, res
         return;
     try {
         const { latitude, longitude, accuracyMeters, isMockLocation } = req.body || {};
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /geofences/validate (geofenceGroup) requires complete scoped set for transactional/business integrity
         const groups = await db.geofenceGroup.findMany({ where: { tenantId, isActive: true } });
         if (groups.length === 0)
             return res.json({ valid: true, matchedGeofence: null, distanceMeters: 0 });
@@ -157,7 +159,7 @@ exports.attendanceVerificationRouter.get("/ip-groups", async (req, res) => {
     try {
         const rawIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
         const detectedIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
-        const groups = await db.attendanceIpGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const groups = await db.attendanceIpGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) });
         return res.json({ success: true, detectedIp, ipGroups: groups });
     }
     catch (err) {
@@ -213,6 +215,7 @@ exports.attendanceVerificationRouter.post("/ip-groups/validate", async (req, res
     try {
         const rawIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
         const clientIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /ip-groups/validate (attendanceIpGroup) requires complete scoped set for transactional/business integrity
         const groups = await db.attendanceIpGroup.findMany({ where: { tenantId, isActive: true } });
         if (groups.length === 0)
             return res.json({ valid: true, clientIp, matchedGroup: null });
@@ -233,7 +236,7 @@ exports.attendanceVerificationRouter.get("/qr-groups", async (req, res) => {
         return;
     try {
         const canViewLiveSeedToken = (0, domain_rbac_middleware_1.isHrAdminActor)(req, ["hrm.attendance.manage", "hrm.attendance.kiosk"]);
-        const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const groups = await db.qrCodeGroup.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) });
         const enriched = groups.map((g) => ({
             id: g.id,
             name: g.name,
@@ -327,7 +330,7 @@ exports.attendanceVerificationRouter.get("/sites", async (req, res) => {
     if (!tenantId)
         return;
     try {
-        const sites = await db.workSite.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const sites = await db.workSite.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) });
         return res.json({ success: true, sites });
     }
     catch (err) {

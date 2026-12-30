@@ -24,7 +24,7 @@ const media_service_1 = require("../media/media.service");
 const storage_provider_interface_1 = require("../storage/storage-provider.interface");
 const local_storage_provider_1 = require("../storage/local-storage.provider");
 const file_acl_service_1 = require("./file-acl.service");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const localStorageProvider = new local_storage_provider_1.LocalStorageProvider();
 class DocumentPreviewService {
     /**

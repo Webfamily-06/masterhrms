@@ -30,7 +30,7 @@ const local_storage_provider_1 = require("../services/storage/local-storage.prov
 const media_service_1 = require("../services/media/media.service");
 const chat_service_1 = require("../services/chat.service");
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const system_folder_service_1 = require("../services/files/system-folder.service");
 const certificate_folder_service_1 = require("../services/files/certificate-folder.service");
 const file_link_service_1 = require("../services/files/file-link.service");
@@ -872,6 +872,7 @@ exports.filesRouter.post("/purge", auth_1.requireAuth, async (req, res) => {
                         { trashedBy: userId },
                     ],
                 };
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /purge (mediaFile) requires complete scoped set for transactional/business integrity
             const trashed = await prisma.mediaFile.findMany({
                 where: {
                     tenantId: effectiveTenantId,

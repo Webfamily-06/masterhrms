@@ -6,6 +6,7 @@ const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 const training_service_js_1 = require("../services/training.service.js");
 const alumni_lms_routes_js_1 = require("./alumni-lms.routes.js");
+const pagination_1 = require("../lib/pagination");
 exports.meTrainingRouter = (0, express_1.Router)();
 exports.meTrainingRouter.use("/lms", alumni_lms_routes_js_1.meLmsRouter);
 async function resolveEmployee(req) {
@@ -136,6 +137,8 @@ exports.meTrainingRouter.get("/certifications", auth_js_1.requireAuth, async (re
                 },
             },
             orderBy: { certifiedAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(certs);
     }

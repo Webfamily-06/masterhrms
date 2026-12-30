@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Image } from 'expo-image';
 import {
   AccessibilityInfo,
   Animated,
   Easing,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -293,7 +293,7 @@ export function CompassOtterStage({
         <Image
           source={OTTER_IMG}
           style={{ width: otterWidth, height: otterHeight }}
-          resizeMode="contain"
+          contentFit="contain"
         />
 
         {EYE_SOCKETS.map((eye) => {
@@ -334,7 +334,7 @@ export function CompassOtterStage({
                   <Image
                     source={OTTER_IRIS_IMG}
                     style={{ width: irisSize, height: irisSize }}
-                    resizeMode="cover"
+                    contentFit="cover"
                   />
                   <View
                     style={[

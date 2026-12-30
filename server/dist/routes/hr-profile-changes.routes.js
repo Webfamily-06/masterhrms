@@ -4,6 +4,7 @@ exports.hrProfileChangesRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const permission_matcher_1 = require("../lib/permission-matcher");
 const employee_change_request_service_1 = require("../services/employee-change-request.service");
 const prisma_1 = require("../prisma");
 exports.hrProfileChangesRouter = (0, express_1.Router)();
@@ -47,8 +48,7 @@ exports.hrProfileChangesRouter.get("/", async (req, res) => {
     const { status, category, departmentId, search, page, limit } = req.query;
     // Determine if caller has permission to view unmasked sensitive statutory/banking details
     const canViewSensitive = Boolean(req.user?.roles?.includes("super_admin") ||
-        req.user?.permissions?.includes("hrm.sensitive.view") ||
-        req.user?.permissions?.includes("hr:employee:sensitive:read"));
+        (0, permission_matcher_1.matchesPermissionCode)("hrm.employees.view_sensitive", req.user?.permissions || []));
     try {
         const result = await employee_change_request_service_1.EmployeeChangeRequestService.listHrRequests(tenantId, {
             status: typeof status === "string" ? status : undefined,
@@ -83,8 +83,7 @@ exports.hrProfileChangesRouter.get("/:id", async (req, res) => {
     const tenantId = req.user.tenantId;
     const { id } = req.params;
     const canViewSensitive = Boolean(req.user?.roles?.includes("super_admin") ||
-        req.user?.permissions?.includes("hrm.sensitive.view") ||
-        req.user?.permissions?.includes("hr:employee:sensitive:read"));
+        (0, permission_matcher_1.matchesPermissionCode)("hrm.employees.view_sensitive", req.user?.permissions || []));
     try {
         const details = await employee_change_request_service_1.EmployeeChangeRequestService.getRequestDetails(tenantId, id, {
             isHrAdmin: true,
@@ -122,8 +121,7 @@ exports.hrProfileChangesRouter.post("/:id/action", async (req, res) => {
         select: { id: true },
     });
     const canViewSensitive = Boolean(req.user?.roles?.includes("super_admin") ||
-        req.user?.permissions?.includes("hrm.sensitive.view") ||
-        req.user?.permissions?.includes("hr:employee:sensitive:read"));
+        (0, permission_matcher_1.matchesPermissionCode)("hrm.employees.view_sensitive", req.user?.permissions || []));
     try {
         const result = await employee_change_request_service_1.EmployeeChangeRequestService.processReviewDecision({
             tenantId,

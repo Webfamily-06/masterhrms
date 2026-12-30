@@ -8,6 +8,8 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const audit_service_1 = require("../services/audit.service");
 const appraisal_comp_engine_service_1 = require("../services/appraisal-comp-engine.service");
+const revision_arrears_integration_service_1 = require("../services/payroll/revision-arrears-integration.service");
+const pagination_1 = require("../lib/pagination");
 const COMP_ADMIN_ROLES = [
     "super_admin",
     "admin",
@@ -56,6 +58,7 @@ function medianOf(nums) {
 }
 async function recalculateBudgetUtilization(db, compCycleId, departmentBudgetId) {
     if (departmentBudgetId) {
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN recalculateBudgetUtilization (compensationProposal) totals
         const deptProps = await db.compensationProposal.findMany({
             where: { compCycleId, departmentBudgetId },
             select: { currentAnnualCtc: true, proposedAnnualCtc: true, lumpSumBonus: true },
@@ -66,6 +69,7 @@ async function recalculateBudgetUtilization(db, compCycleId, departmentBudgetId)
             data: { utilizedAmount: Math.round(utilized * 100) / 100 },
         });
     }
+    // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN recalculateBudgetUtilization (compensationProposal) totals
     const allProps = await db.compensationProposal.findMany({
         where: { compCycleId },
         select: { currentAnnualCtc: true, proposedAnnualCtc: true, lumpSumBonus: true },
@@ -91,11 +95,13 @@ exports.hrCompensationRouter.get("/cycles", requireCompAdminOrManager, async (re
                     _count: { select: { proposals: true, departmentBudgets: true } },
                 },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.appraisalCycle.findMany({
                 where: { tenantId },
                 select: { id: true, code: true, name: true, status: true, financialYear: true },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }).catch(() => []),
         ]);
         return res.json({ cycles, appraisalCycles });
@@ -177,6 +183,7 @@ exports.hrCompensationRouter.post("/cycles/:id/initialize", requireCompAdmin, as
         if (!cycle)
             return res.status(404).json({ error: "Compensation cycle not found." });
         const [employees, appraisalParticipants] = await Promise.all([
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/initialize (employee) requires complete scoped set for transactional/business integrity
             db.employee.findMany({
                 where: { tenantId, status: { not: "terminated" } },
                 include: {
@@ -189,6 +196,7 @@ exports.hrCompensationRouter.post("/cycles/:id/initialize", requireCompAdmin, as
                 },
             }),
             cycle.linkedAppraisalCycleId
+                // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/initialize (appraisalParticipant) requires complete scoped set for transactional/business integrity
                 ? db.appraisalParticipant.findMany({
                     where: { tenantId, cycleId: cycle.linkedAppraisalCycleId },
                     select: { employeeId: true, calibratedRating: true, computedWeightedScore: true, managerScore: true },
@@ -327,6 +335,7 @@ exports.hrCompensationRouter.get("/cycles/:id/workbench", requireCompAdminOrMana
             db.departmentCompBudget.findMany({
                 where: { tenantId, compCycleId: req.params.id },
                 orderBy: { departmentName: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.compensationProposal.findMany({
                 where: { tenantId, compCycleId: req.params.id },
@@ -346,11 +355,13 @@ exports.hrCompensationRouter.get("/cycles/:id/workbench", requireCompAdminOrMana
                     arrearEntries: { select: { id: true, totalArrearAmount: true, monthsCount: true, status: true } },
                 },
                 orderBy: { createdAt: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.designation.findMany({
                 where: { tenantId },
                 select: { id: true, name: true },
                 orderBy: { name: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         if (!cycle)
@@ -553,6 +564,7 @@ exports.hrCompensationRouter.post("/cycles/:id/apply", requireCompAdmin, async (
         const cycle = await db.compensationCycle.findFirst({ where: { id: req.params.id, tenantId } });
         if (!cycle)
             return res.status(404).json({ error: "Compensation cycle not found." });
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/apply (compensationProposal) requires complete scoped set for transactional/business integrity
         const approvedProposals = await db.compensationProposal.findMany({
             where: {
                 tenantId,
@@ -630,31 +642,34 @@ exports.hrCompensationRouter.post("/cycles/:id/apply", requireCompAdmin, async (
                         : {}),
                 },
             });
-            // 4. Auto-Arrears if effectiveDate is retroactive
-            const arrearCalc = (0, appraisal_comp_engine_service_1.calculateRetroactiveArrears)({
+            // 4. FIX-064: Statutory Retroactive Arrears (EPF/ESI + locked payroll periods + duplicate guard)
+            const prevBasicItem = prevAssignment?.items?.find((it) => /basic/i.test(String(it.component?.name || it.component?.code || "")));
+            const oldBasicMonthly = prevBasicItem ? Number(prevBasicItem.monthlyAmount || 0) : undefined;
+            const newBasicMonthly = oldBasicMonthly !== undefined ? Math.round(oldBasicMonthly * scaleFactor * 100) / 100 : undefined;
+            const retroRes = await (0, revision_arrears_integration_service_1.computeAndPersistRevisionArrears)(db, {
+                tenantId,
+                actorId,
+                employeeId: prop.employeeId,
+                compProposalId: prop.id,
+                cycleCode: cycle.code,
+                proposedHikePct: Number(prop.proposedHikePct || 0),
                 oldMonthlyCtc: oldMonthly,
                 newMonthlyCtc: newMonthly,
+                oldBasicMonthly,
+                newBasicMonthly,
+                epfApplicable: prop.employee?.pfApplicable !== false,
+                esiApplicable: Boolean(prop.employee?.esiApplicable),
                 effectiveDate: prop.effectiveDate,
                 appliedDate: now,
             });
-            if (arrearCalc.hasArrears) {
-                await db.payrollArrearEntry.create({
-                    data: {
-                        tenantId,
-                        employeeId: prop.employeeId,
-                        compProposalId: prop.id,
-                        sourceType: "salary_revision",
-                        effectiveFrom: arrearCalc.effectiveFrom,
-                        effectiveTo: arrearCalc.effectiveTo,
-                        monthsCount: arrearCalc.monthsCount,
-                        monthlyDiffAmount: arrearCalc.monthlyDiffAmount,
-                        totalArrearAmount: arrearCalc.totalArrearAmount,
-                        status: "pending",
-                        remarks: `Retroactive salary revision arrears (${cycle.code}: +${prop.proposedHikePct}%)`,
-                    },
-                });
+            const arrearCalc = {
+                hasArrears: retroRes.hasArrears,
+                totalArrearAmount: retroRes.totalNetPayableArrear,
+                monthsCount: retroRes.monthsCount,
+            };
+            if (retroRes.hasArrears && !retroRes.duplicateSkipped) {
                 arrearsCreatedCount += 1;
-                totalArrearsValue += arrearCalc.totalArrearAmount;
+                totalArrearsValue += retroRes.totalNetPayableArrear;
             }
             // 5. Generate formal Salary Revision Letter (with Sandbox e-Sign readiness)
             const empName = `${prop.employee?.firstName || ""} ${prop.employee?.lastName || ""}`.trim();
@@ -725,6 +740,8 @@ exports.hrCompensationRouter.get("/arrears", requireCompAdmin, async (req, res) 
                 compProposal: { select: { id: true, proposedHikePct: true, compCycle: { select: { code: true, name: true } } } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ arrears });
     }
@@ -773,14 +790,17 @@ exports.meCompensationRouter.get("/my-revisions", async (req, res) => {
                     promotionDesignation: { select: { name: true } },
                 },
                 orderBy: { effectiveDate: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.payrollArrearEntry.findMany({
                 where: { tenantId, employeeId: emp.id },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.generatedLetter.findMany({
                 where: { tenantId, employeeId: emp.id, letterType: "salary_revision" },
                 orderBy: { issuedAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         return res.json({ revisions, arrears, letters });

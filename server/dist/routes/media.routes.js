@@ -11,7 +11,7 @@ const media_service_1 = require("../services/media/media.service");
 const chat_service_1 = require("../services/chat.service");
 const upload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
-    limits: { fileSize: 30 * 1024 * 1024 }, // 30 MB
+    limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB (FIX-080: aligned with validator cap)
 });
 exports.mediaRouter = (0, express_1.Router)();
 /**

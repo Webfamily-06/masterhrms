@@ -9,7 +9,12 @@ import { HrMasterHrmsWidgetsDeck } from "@/components/masterhrms-widgets/hr-widg
 import { Link } from "@/src/lib/router-compat";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
-import { AnimatedApexChart, useLiveChartTheme } from "@/components/ui/animated-chart";
+import {
+  AttendanceTrendBarChart,
+  DepartmentHeadcountBarChart,
+  LeaveDistributionPieChart,
+  PayrollTrajectoryAreaChart,
+} from "@/components/charts/hrms-dashboard-charts";
 import { LiveDataTransition, TableSkeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -96,7 +101,6 @@ export default function HrDashboardPage() {
   const [dateRange, setDateRange] = useState<HzDateRangeValue>("this_month");
   const [selectedDept, setSelectedDept] = useState<string>("all");
   const primaryHex = useRootPrimaryHex();
-  const { isDark } = useLiveChartTheme();
   const { can, canAny, isWorkspaceAdmin, isSuperAdmin } = usePermissions();
 
   const canViewEmployees = isWorkspaceAdmin || isSuperAdmin || canAny("hrm.employees.view", "hrm.departments.view");
@@ -186,179 +190,7 @@ export default function HrDashboardPage() {
     Number(empTypes.intern || 0) ||
     Number(headcount.total || 0);
 
-  const attendanceBarOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
-      chart: {
-        height: 270,
-        type: "bar",
-        stacked: true,
-        background: "transparent",
-        toolbar: { show: false },
-        fontFamily: "inherit",
-      },
-      plotOptions: { bar: { columnWidth: "42%", borderRadius: 6, borderRadiusApplication: "end" } },
-      colors: [primaryHex, isDark ? "#334155" : "#E2E8F0"],
-      xaxis: {
-        categories: attendanceTrend.labels,
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-        labels: { style: { fontSize: "12px" } },
-      },
-      yaxis: {
-        labels: { style: { fontSize: "11px" } },
-      },
-      dataLabels: { enabled: false },
-      legend: { position: "top", horizontalAlign: "right", fontSize: "12px" },
-    }),
-    [attendanceTrend.labels, primaryHex, isDark]
-  );
-
-  const attendanceBarSeries = useMemo(
-    () => [
-      { name: "Present", data: attendanceTrend.present },
-      { name: "Absent / Off", data: attendanceTrend.absent },
-    ],
-    [attendanceTrend.present, attendanceTrend.absent]
-  );
-
-  const deptBarOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
-      chart: {
-        height: 270,
-        type: "bar",
-        background: "transparent",
-        toolbar: { show: false },
-        fontFamily: "inherit",
-      },
-      colors: [primaryHex],
-      fill: {
-        type: "solid",
-        opacity: 0.9,
-      },
-      plotOptions: { bar: { borderRadius: 6, columnWidth: "44%" } },
-      dataLabels: { enabled: false },
-      xaxis: {
-        categories: filteredDeptDist.length > 0 ? filteredDeptDist.map((d) => d.name) : ["General"],
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-        labels: {
-          rotate: -25,
-          rotateAlways: false,
-          trim: true,
-          maxHeight: 75,
-          style: { colors: HZ_COLORS.slate500, fontSize: "11px" },
-        },
-      },
-      yaxis: {
-        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "11px" } },
-      },
-      grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4, padding: { left: 16, right: 16 } },
-    }),
-    [filteredDeptDist, primaryHex]
-  );
-
-  const deptBarSeries = useMemo(
-    () => [
-      {
-        name: "Employees",
-        data: filteredDeptDist.length > 0 ? filteredDeptDist.map((d) => d.count) : [0],
-      },
-    ],
-    [filteredDeptDist]
-  );
-
-  const leaveDonutOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
-      chart: {
-        height: 220,
-        type: "donut",
-        background: "transparent",
-        toolbar: { show: false },
-        fontFamily: "inherit",
-      },
-      colors: [primaryHex, HZ_COLORS.cyan, HZ_COLORS.emeraldBright, HZ_COLORS.amber, HZ_COLORS.roseBright],
-      labels:
-        leaveSummary.distribution?.length > 0
-          ? leaveSummary.distribution.map((d: any) => d.name)
-          : ["No Leave Activity"],
-      legend: { position: "bottom", fontSize: "12px" },
-      dataLabels: { enabled: false },
-      plotOptions: {
-        pie: {
-          donut: {
-            size: "68%",
-            labels: {
-              show: true,
-              total: {
-                show: true,
-                label: "Requests",
-                formatter: () => String(leaveSummary.totalRequests || 0),
-              },
-            },
-          },
-        },
-      },
-    }),
-    [leaveSummary.distribution, leaveSummary.totalRequests, primaryHex]
-  );
-
-  const leaveDonutSeries = useMemo(
-    () =>
-      leaveSummary.distribution?.length > 0
-        ? leaveSummary.distribution.map((d: any) => d.count)
-        : [1],
-    [leaveSummary.distribution]
-  );
-
   const payrollHistory: any[] = Array.isArray(payroll.history) ? payroll.history : [];
-  const payrollAreaOptions: ApexCharts.ApexOptions = useMemo(
-    () => ({
-      chart: {
-        height: 270,
-        type: "area",
-        background: "transparent",
-        toolbar: { show: false },
-        fontFamily: "inherit",
-      },
-      colors: [primaryHex],
-      stroke: { curve: "smooth", width: 2.5 },
-      fill: {
-        type: "solid",
-        opacity: 0.14,
-      },
-      dataLabels: { enabled: false },
-      xaxis: {
-        categories:
-          payrollHistory.length > 0
-            ? payrollHistory.map((h: any) => h.label || h.month || "Run")
-            : ["Current Cycle"],
-        axisBorder: { show: false },
-        axisTicks: { show: false },
-        labels: { style: { colors: HZ_COLORS.slate500, fontSize: "12px" } },
-      },
-      yaxis: {
-        labels: {
-          style: { colors: HZ_COLORS.slate500, fontSize: "11px" },
-          formatter: (val: number) => `₹${Math.round(val / 1000)}k`,
-        },
-      },
-      grid: { borderColor: "rgba(148,163,184,0.18)", strokeDashArray: 4 },
-    }),
-    [payrollHistory, primaryHex]
-  );
-
-  const payrollAreaSeries = useMemo(
-    () => [
-      {
-        name: "Net Disbursement",
-        data:
-          payrollHistory.length > 0
-            ? payrollHistory.map((h: any) => Number(h.net || h.totalNet || h.amount || 0))
-            : [Number(payroll.latestNet || 0)],
-      },
-    ],
-    [payrollHistory, payroll.latestNet]
-  );
 
   const payrollRunSteps = useMemo(() => {
     const hasRuns = Number(payroll.runsCount || 0) > 0;
@@ -554,12 +386,10 @@ export default function HrDashboardPage() {
                     </Button>
                   }
                 >
-                  <AnimatedApexChart
-                    options={deptBarOptions}
-                    series={deptBarSeries}
-                    type="bar"
-                    height={270}
+                  <DepartmentHeadcountBarChart
+                    data={filteredDeptDist}
                     isLoading={isLoading}
+                    primaryColor={primaryHex}
                   />
                 </HzSectionCard>
               )}
@@ -577,12 +407,12 @@ export default function HrDashboardPage() {
                     </Button>
                   }
                 >
-                  <AnimatedApexChart
-                    options={attendanceBarOptions}
-                    series={attendanceBarSeries}
-                    type="bar"
-                    height={270}
+                  <AttendanceTrendBarChart
+                    labels={attendanceTrend.labels}
+                    present={attendanceTrend.present}
+                    absent={attendanceTrend.absent}
                     isLoading={isLoading}
+                    presentColor={primaryHex}
                   />
                 </HzSectionCard>
               )}
@@ -687,11 +517,9 @@ export default function HrDashboardPage() {
                   title="Leave Type Distribution"
                   badge={<HzStatusPill label={`${leaveSummary.totalRequests} total`} tone="neutral" showDot={false} />}
                 >
-                  <AnimatedApexChart
-                    options={leaveDonutOptions}
-                    series={leaveDonutSeries}
-                    type="donut"
-                    height={220}
+                  <LeaveDistributionPieChart
+                    distribution={leaveSummary.distribution || []}
+                    totalRequests={Number(leaveSummary.totalRequests || 0)}
                     isLoading={isLoading}
                   />
                 </HzSectionCard>
@@ -845,12 +673,10 @@ export default function HrDashboardPage() {
                 </Button>
               }
             >
-              <AnimatedApexChart
-                options={deptBarOptions}
-                series={deptBarSeries}
-                type="bar"
-                height={270}
+              <DepartmentHeadcountBarChart
+                data={filteredDeptDist}
                 isLoading={isLoading}
+                primaryColor={primaryHex}
               />
             </HzSectionCard>
 
@@ -965,12 +791,12 @@ export default function HrDashboardPage() {
                 </div>
               }
             >
-              <AnimatedApexChart
-                options={attendanceBarOptions}
-                series={attendanceBarSeries}
-                type="bar"
-                height={270}
+              <AttendanceTrendBarChart
+                labels={attendanceTrend.labels}
+                present={attendanceTrend.present}
+                absent={attendanceTrend.absent}
                 isLoading={isLoading}
+                presentColor={primaryHex}
               />
             </HzSectionCard>
 
@@ -1074,12 +900,11 @@ export default function HrDashboardPage() {
                 </Button>
               }
             >
-              <AnimatedApexChart
-                options={payrollAreaOptions}
-                series={payrollAreaSeries}
-                type="area"
-                height={270}
+              <PayrollTrajectoryAreaChart
+                history={payrollHistory}
+                latestNet={Number(payroll.latestNet || 0)}
                 isLoading={isLoading}
+                primaryColor={primaryHex}
               />
               <div className="mt-4 flex flex-wrap gap-2 pt-3 border-t border-border/60">
                 <Button asChild variant="outline" size="xs" className="text-xs">

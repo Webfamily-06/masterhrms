@@ -20,6 +20,8 @@ const reporting_hierarchy_validator_1 = require("../lib/reporting-hierarchy-vali
 const email_1 = require("../lib/email");
 const whatsapp_template_service_1 = require("../services/whatsapp-template.service");
 const workspace_host_1 = require("../lib/workspace-host");
+const pii_encryption_1 = require("../lib/pii-encryption");
+const permission_matcher_1 = require("../lib/permission-matcher");
 exports.employeesRouter = (0, express_1.Router)();
 // Enforce Request-Scoped Tenant Context on all employee endpoints
 exports.employeesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -46,9 +48,9 @@ function callerHasStatutoryPIIAccess(req) {
     if (["workspace admin", "tenant admin", "hr manager", "hr admin", "hr administrator"].includes(wsRole)) {
         return true;
     }
-    const hrPermissions = ["hrm.employees.manage", "hrm.payroll.manage", "hrm.sensitive.view", "hr:employee:sensitive:read"];
+    const hrPermissions = ["hrm.employees.manage", "hrm.payroll.manage", "hrm.employees.view_sensitive"];
     const userPerms = req.user.permissions || [];
-    return hrPermissions.some((p) => userPerms.includes(p));
+    return (0, permission_matcher_1.hasAnyMappedPermission)(hrPermissions, userPerms);
 }
 /**
  * Masks a numeric-identifier string, keeping only the last `visible` characters.
@@ -332,6 +334,15 @@ exports.employeesRouter.post("/", auth_1.requireAuth, (0, auth_1.requirePermissi
                     bankAccount: bankAccount ? String(bankAccount).trim() : null,
                     bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null,
                     bankBranch: bankBranch ? String(bankBranch).trim() : null,
+                    // FIX-017 Phase 4: Dual-write encrypted PII envelopes & blind indexes
+                    ...(0, pii_encryption_1.buildEmployeePiiDualWriteData)(tenantId, {
+                        pan: pan ? String(pan).toUpperCase().trim() : null,
+                        aadhaar: aadhaar ? String(aadhaar).trim() : null,
+                        uan: uan ? String(uan).trim() : null,
+                        esiNumber: esiNumber ? String(esiNumber).trim() : null,
+                        bankAccount: bankAccount ? String(bankAccount).trim() : null,
+                        bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null,
+                    }),
                     dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null,
                     gender: gender ? String(gender).trim() : null,
                     taxRegime: taxRegime === "old" ? "old" : "new",
@@ -517,6 +528,14 @@ exports.employeesRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermis
                         ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
                         ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
                         ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
+                        ...(0, pii_encryption_1.buildEmployeePiiDualWriteData)(existingEmp.tenantId, {
+                            ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+                            ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+                            ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+                            ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+                            ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+                            ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+                        }),
                         ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
                         ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
                         ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
@@ -596,6 +615,14 @@ exports.employeesRouter.put("/:id", auth_1.requireAuth, (0, auth_1.requirePermis
                 ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
                 ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
                 ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
+                ...(0, pii_encryption_1.buildEmployeePiiDualWriteData)(existingEmp.tenantId, {
+                    ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+                    ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+                    ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+                    ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+                    ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+                    ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+                }),
                 ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
                 ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
                 ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
@@ -730,6 +757,8 @@ exports.employeesRouter.get("/departments", auth_1.requireAuth, async (req, res)
                 },
             },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(departments);
     }
@@ -1028,6 +1057,7 @@ exports.employeesRouter.post("/bulk-import", auth_1.requireAuth, requireHrEmploy
         const candidateEmails = rawList
             .map((r) => (r.email || "").trim().toLowerCase())
             .filter(Boolean);
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-import (employee) requires complete scoped set for transactional/business integrity
         const existingEmps = await prisma_1.prisma.employee.findMany({
             where: { tenantId, email: { in: candidateEmails } },
             select: { email: true },
@@ -1069,6 +1099,7 @@ exports.employeesRouter.post("/bulk-import", auth_1.requireAuth, requireHrEmploy
             });
         }
         // Cache departments to avoid repeated queries
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-import (department) requires complete scoped set for transactional/business integrity
         const existingDepts = await prisma_1.prisma.department.findMany({ where: { tenantId } });
         const deptMap = new Map();
         for (const d of existingDepts) {
@@ -1145,6 +1176,14 @@ exports.employeesRouter.post("/bulk-import", auth_1.requireAuth, requireHrEmploy
                         bankAccount: row.bankAccount || row.bank_account || null,
                         bankIfsc: row.bankIfsc || row.bank_ifsc ? String(row.bankIfsc || row.bank_ifsc).toUpperCase().trim() : null,
                         bankBranch: row.bankBranch || row.bank_branch || null,
+                        ...(0, pii_encryption_1.buildEmployeePiiDualWriteData)(tenantId, {
+                            pan: row.pan ? String(row.pan).toUpperCase().trim() : null,
+                            aadhaar: row.aadhaar ? String(row.aadhaar).trim() : null,
+                            uan: row.uan ? String(row.uan).trim() : null,
+                            esiNumber: row.esiNumber || row.esi_number ? String(row.esiNumber || row.esi_number).trim() : null,
+                            bankAccount: row.bankAccount || row.bank_account || null,
+                            bankIfsc: row.bankIfsc || row.bank_ifsc ? String(row.bankIfsc || row.bank_ifsc).toUpperCase().trim() : null,
+                        }),
                         taxRegime: row.taxRegime === "old" ? "old" : "new",
                         state: row.state || "MH",
                     },

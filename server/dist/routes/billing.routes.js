@@ -175,6 +175,7 @@ exports.billingRouter.get("/public-plans", async (_req, res) => {
             currency: platformBilling.currency || settingsContent.defaultCurrency || "INR",
             currencySymbol: platformBilling.currencySymbol || settingsContent.currencySymbol || "₹",
         };
+        // @bounded-exception: internal-get-helper — Helper-scoped subscriptionPlan query in GET /public-plans without direct request pagination scope
         const plans = await db.subscriptionPlan.findMany({
             where: {
                 status: "active",
@@ -304,6 +305,8 @@ exports.billingRouter.get("/plans", auth_1.requireAuth, async (req, res) => {
             db.subscriptionPlan.findMany({
                 where: { status: "active" },
                 orderBy: [{ sortOrder: "asc" }, { priceMonthly: "asc" }],
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
             tenantId
                 ? db.tenantSubscription.findFirst({
@@ -1363,6 +1366,7 @@ exports.billingRouter.get("/invoices", auth_1.requireAuth, requireBillingAdmin, 
         const planIds = Array.from(new Set((result.items || []).map((inv) => inv.planId).filter(Boolean)));
         const planNameMap = new Map();
         if (planIds.length > 0 && db.subscriptionPlan?.findMany) {
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for subscriptionPlan in GET /invoices is bounded by parent ID set
             const plans = await db.subscriptionPlan
                 .findMany({
                 where: { id: { in: planIds } },

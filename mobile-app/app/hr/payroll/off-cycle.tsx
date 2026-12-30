@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshControl, StyleSheet, TextInput, View } from 'react-native';
+import { RefreshControl, StyleSheet, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, todayIsoDate } from '@/components/ess/helpers';
@@ -14,6 +14,7 @@ import {
   PaydeskSectionCard,
   PaydeskSettingRow,
 } from '@/components/payroll-ui';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
@@ -521,29 +522,19 @@ export default function OffCycleRunScreen() {
                   icon="slider.horizontal.3"
                 >
                   <View style={styles.fieldGroup}>
-                    <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                      Run Title
-                    </AppText>
-                    <TextInput
+                    <AppInput
+                      label="Run Title"
+                      required
                       value={title}
                       onChangeText={(txt) => {
                         setTitleEdited(true);
                         setTitle(txt);
                       }}
                       placeholder="e.g. FY 2026 Year-End Bonus"
-                      placeholderTextColor={theme.textMuted}
                       autoComplete="off"
                       textContentType="none"
                       autoCapitalize="words"
                       returnKeyType="next"
-                      style={[
-                        styles.input,
-                        {
-                          backgroundColor: theme.bgCanvas,
-                          color: theme.textPrimary,
-                          borderColor: theme.border,
-                        },
-                      ]}
                     />
                   </View>
 
@@ -556,53 +547,33 @@ export default function OffCycleRunScreen() {
 
                   <View style={styles.twoColRow}>
                     <View style={[styles.fieldGroup, styles.flex]}>
-                      <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                        Budget Cap ({currency})
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label={`Budget Cap (${currency})`}
+                        variant="currency"
                         value={budgetCapInput}
                         onChangeText={setBudgetCapInput}
                         placeholder="500000"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="numeric"
                         autoCapitalize="none"
                         returnKeyType="done"
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            color: theme.textPrimary,
-                            borderColor: theme.border,
-                          },
-                        ]}
                       />
                     </View>
 
                     <View style={[styles.fieldGroup, styles.taxCol]}>
-                      <AppText variant="captionSemiBold" color={theme.textPrimary}>
-                        {statutory.incomeTaxShort} %
-                      </AppText>
-                      <TextInput
+                      <AppInput
+                        label={`${statutory.incomeTaxShort} %`}
+                        suffixText="%"
                         value={taxRateInput}
                         onChangeText={setTaxRateInput}
                         editable={deductTax}
                         placeholder="10"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="decimal-pad"
                         autoCapitalize="none"
                         returnKeyType="done"
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            color: deductTax ? theme.textPrimary : theme.textMuted,
-                            borderColor: theme.border,
-                          },
-                        ]}
                       />
                     </View>
                   </View>
@@ -748,25 +719,19 @@ export default function OffCycleRunScreen() {
                           </SpringPressable>
                         );
                       })}
-                      <TextInput
-                        value={basePctInput}
-                        onChangeText={setBasePctInput}
-                        placeholder="%"
-                        placeholderTextColor={theme.textMuted}
-                        autoComplete="off"
-                        textContentType="none"
-                        keyboardType="numeric"
-                        autoCapitalize="none"
-                        returnKeyType="done"
-                        style={[
-                          styles.compactInput,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            color: theme.textPrimary,
-                            borderColor: theme.border,
-                          },
-                        ]}
-                      />
+                      <View style={{ width: 88 }}>
+                        <AppInput
+                          value={basePctInput}
+                          onChangeText={setBasePctInput}
+                          placeholder="%"
+                          suffixText="%"
+                          autoComplete="off"
+                          textContentType="none"
+                          keyboardType="numeric"
+                          autoCapitalize="none"
+                          returnKeyType="done"
+                        />
+                      </View>
                     </View>
                   </View>
 
@@ -817,25 +782,19 @@ export default function OffCycleRunScreen() {
                                     −
                                   </AppText>
                                 </SpringPressable>
-                                <TextInput
-                                  value={multVal}
-                                  onChangeText={(txt) =>
-                                    setGradeMultipliers((prev) => ({ ...prev, [spec.key]: txt }))
-                                  }
-                                  keyboardType="decimal-pad"
-                                  autoComplete="off"
-                                  textContentType="none"
-                                  autoCapitalize="none"
-                                  returnKeyType="done"
-                                  style={[
-                                    styles.multInput,
-                                    {
-                                      backgroundColor: theme.bgCanvas,
-                                      color: theme.textPrimary,
-                                      borderColor: theme.border,
-                                    },
-                                  ]}
-                                />
+                                <View style={{ width: 76 }}>
+                                  <AppInput
+                                    value={multVal}
+                                    onChangeText={(txt) =>
+                                      setGradeMultipliers((prev) => ({ ...prev, [spec.key]: txt }))
+                                    }
+                                    keyboardType="decimal-pad"
+                                    autoComplete="off"
+                                    textContentType="none"
+                                    autoCapitalize="none"
+                                    returnKeyType="done"
+                                  />
+                                </View>
                                 <AppText variant="captionSemiBold" color={theme.textSecondary}>
                                   ×
                                 </AppText>
@@ -907,30 +866,25 @@ export default function OffCycleRunScreen() {
                                   {item.employee.grade} · {item.employee.department}
                                 </AppText>
                               </View>
-                              <TextInput
-                                value={
-                                  customAmounts[item.employee.id] ?? String(item.grossAmount)
-                                }
-                                onChangeText={(txt) =>
-                                  setCustomAmounts((prev) => ({
-                                    ...prev,
-                                    [item.employee.id]: txt,
-                                  }))
-                                }
-                                keyboardType="numeric"
-                                autoComplete="off"
-                                textContentType="none"
-                                autoCapitalize="none"
-                                returnKeyType="done"
-                                style={[
-                                  styles.customAmtInput,
-                                  {
-                                    backgroundColor: theme.bgCanvas,
-                                    color: theme.textPrimary,
-                                    borderColor: theme.border,
-                                  },
-                                ]}
-                              />
+                              <View style={{ width: 120 }}>
+                                <AppInput
+                                  variant="currency"
+                                  value={
+                                    customAmounts[item.employee.id] ?? String(item.grossAmount)
+                                  }
+                                  onChangeText={(txt) =>
+                                    setCustomAmounts((prev) => ({
+                                      ...prev,
+                                      [item.employee.id]: txt,
+                                    }))
+                                  }
+                                  keyboardType="numeric"
+                                  autoComplete="off"
+                                  textContentType="none"
+                                  autoCapitalize="none"
+                                  returnKeyType="done"
+                                />
+                              </View>
                             </View>
                           </View>
                         ))}

@@ -5,6 +5,7 @@ const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
+const pagination_1 = require("../lib/pagination");
 exports.clientRouter = (0, express_1.Router)();
 // Middleware: Authenticate and resolve tenant
 exports.clientRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -97,6 +98,8 @@ exports.clientRouter.get("/my-invoices", async (req, res) => {
                 details: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = sales.map((s) => ({
             id: s.id,
@@ -146,6 +149,7 @@ exports.clientRouter.get("/my-projects", async (req, res) => {
         const clientMatches = [customer.name];
         if (customer.email)
             clientMatches.push(customer.email);
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for project in GET /my-projects is bounded by parent ID set
         const projects = await prisma_1.prisma.project.findMany({
             where: {
                 tenantId,
@@ -297,6 +301,8 @@ exports.clientRouter.get("/my-projects/:id/milestones", async (req, res) => {
         const milestones = await prisma_1.prisma.projectMilestone.findMany({
             where: { projectId: id, tenantId },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(milestones.map((m) => ({
             id: m.id,

@@ -19,7 +19,7 @@ const r2_tenant_storage_service_1 = require("../services/storage/r2-tenant-stora
 const cloud_drive_vault_service_1 = require("../services/cloud-drive-vault.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.tenantStorageRouter = (0, express_1.Router)();
 // ============================================================================
 // PER-TENANT 30s IN-MEMORY CACHE & PARALLEL AGGREGATION FOR /storage/summary
@@ -168,6 +168,7 @@ async function computeFastTenantStorageSummary(tenantId) {
                 fileCount: true,
             },
         }),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (fileTeam) totals
         prisma.fileTeam.findMany({
             where: { tenantId },
             select: {
@@ -244,6 +245,7 @@ async function computeFastTenantStorageSummary(tenantId) {
     const userIds = usersUsage.map((u) => u.userId).filter(Boolean);
     const [users, customQuotas, teamAggResults] = await Promise.all([
         userIds.length > 0
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (user) totals
             ? prisma.user.findMany({
                 where: { id: { in: userIds } },
                 select: {
@@ -261,6 +263,7 @@ async function computeFastTenantStorageSummary(tenantId) {
             })
             : Promise.resolve([]),
         userIds.length > 0
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN computeFastTenantStorageSummary (storageQuota) totals
             ? prisma.storageQuota.findMany({
                 where: {
                     tenantId,

@@ -42,6 +42,11 @@ import {
   recordEmployeeBiometricConsentDecision,
   withdrawEmployeeBiometricConsent,
 } from "../services/privacy/biometric-consent.service";
+import { readEmployeePii } from "../lib/pii-encryption";
+import {
+  validateHelpdeskTicketInput,
+  validateProfileChangePayload,
+} from "../lib/ess-validation-helpers";
 
 export const employeeSelfServiceRouter = Router();
 
@@ -137,6 +142,7 @@ employeeSelfServiceRouter.get("/profile", async (req: EmployeeAuthRequest, res: 
       return "•".repeat(val.length - keepLast) + val.slice(-keepLast);
     };
 
+    const pii = readEmployeePii(emp as any);
     const sanitized = {
       id: emp.id,
       employeeCode: emp.employeeCode,
@@ -162,14 +168,14 @@ employeeSelfServiceRouter.get("/profile", async (req: EmployeeAuthRequest, res: 
       manager: emp.manager,
       taxRegime: emp.taxRegime,
       statutory: {
-        panMasked: maskString(emp.pan, 4),
-        aadhaarMasked: maskString(emp.aadhaar, 4),
-        uanMasked: maskString(emp.uan, 4),
-        esiNumberMasked: maskString(emp.esiNumber, 4),
-        pfNumberMasked: maskString(emp.pfNumber, 4),
+        panMasked: maskString(pii.pan, 4),
+        aadhaarMasked: maskString(pii.aadhaar, 4),
+        uanMasked: maskString(pii.uan, 4),
+        esiNumberMasked: maskString(pii.esiNumber, 4),
+        pfNumberMasked: maskString(pii.pfNumber, 4),
         bankName: emp.bankName,
-        bankAccountMasked: maskString(emp.bankAccount, 4),
-        bankIfsc: emp.bankIfsc,
+        bankAccountMasked: maskString(pii.bankAccount, 4),
+        bankIfsc: pii.bankIfsc || emp.bankIfsc,
         bankBranch: emp.bankBranch,
       },
       pendingChangeRequests: emp.changeRequests,
@@ -179,6 +185,60 @@ employeeSelfServiceRouter.get("/profile", async (req: EmployeeAuthRequest, res: 
   } catch (err: any) {
     console.error("[GET /me/profile] Error:", err);
     return res.status(500).json({ error: "Failed to fetch employee profile" });
+  }
+});
+
+/**
+ * POST /api/v1/me/profile/reveal-sensitive
+ * Audited self-service unmask of the caller's own statutory & bank fields (30s client display TTL).
+ */
+employeeSelfServiceRouter.post("/profile/reveal-sensitive", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+  const actorId = req.user!.userId;
+
+  try {
+    const emp = await db.employee.findFirst({
+      where: { id: employeeId, tenantId },
+    });
+    if (!emp) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
+
+    const pii = readEmployeePii(emp as any);
+
+    await AuditService.log({
+      tenantId,
+      actorId,
+      action: "PROFILE_SENSITIVE_FIELDS_REVEALED",
+      resourceType: "Employee",
+      resourceId: employeeId,
+      details: {
+        reason: typeof req.body?.reason === "string" ? req.body.reason.slice(0, 120) : "self_service_unmask",
+        biometricVerified: Boolean(req.body?.biometricVerified),
+      },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      data: {
+        pan: pii.pan || null,
+        aadhaar: pii.aadhaar || null,
+        uan: pii.uan || null,
+        esiNumber: pii.esiNumber || null,
+        pfNumber: pii.pfNumber || null,
+        bankAccount: pii.bankAccount || null,
+        bankIfsc: pii.bankIfsc || emp.bankIfsc || null,
+        bankName: emp.bankName || null,
+        bankBranch: emp.bankBranch || null,
+        revealedAt: new Date().toISOString(),
+        ttlSeconds: 30,
+      },
+    });
+  } catch (err: any) {
+    console.error("[POST /me/profile/reveal-sensitive] Error:", err);
+    return res.status(500).json({ error: "Failed to unmask sensitive profile fields" });
   }
 });
 
@@ -298,6 +358,16 @@ employeeSelfServiceRouter.post("/profile/change-requests", async (req: EmployeeA
   const targetCategory = category || fieldCategory;
   if (!targetCategory) {
     return res.status(400).json({ error: "category or fieldCategory is required" });
+  }
+
+  const validation = validateProfileChangePayload({
+    category: String(targetCategory),
+    fieldKey: typeof fieldKey === "string" ? fieldKey : undefined,
+    newValue,
+    changes: changes && typeof changes === "object" ? changes : undefined,
+  });
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error });
   }
 
   try {
@@ -2207,10 +2277,18 @@ employeeSelfServiceRouter.post("/tickets", async (req: EmployeeAuthRequest, res:
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
   const tenantId = req.user!.tenantId!;
-  const { subject, category, priority, description } = req.body;
+  const { subject, category, subCategory, priority, description, attachmentUrl } = req.body || {};
 
-  if (!subject || !description) {
-    return res.status(400).json({ error: "subject and description are required" });
+  const validated = validateHelpdeskTicketInput({
+    subject,
+    category,
+    subCategory,
+    priority,
+    description,
+    attachmentUrl,
+  });
+  if (!validated.ok || !validated.data) {
+    return res.status(400).json({ error: validated.error || "subject and description are required" });
   }
 
   try {
@@ -2220,10 +2298,10 @@ employeeSelfServiceRouter.post("/tickets", async (req: EmployeeAuthRequest, res:
         tenantId,
         employeeId,
         ticketCode: code,
-        subject,
-        category: category || "IT & Hardware",
-        priority: priority || "medium",
-        description,
+        subject: validated.data.subject,
+        category: validated.data.category,
+        priority: validated.data.priority,
+        description: validated.data.description,
         status: "open",
       },
     });
@@ -3147,8 +3225,16 @@ employeeSelfServiceRouter.get("/approvals", async (req: EmployeeAuthRequest, res
 employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const tenantId = req.user!.tenantId!;
+  const userId = req.user!.userId!;
   const rawYear = req.query.year ? String(req.query.year).trim() : "";
   const year = rawYear && rawYear !== "all" ? Number(rawYear) : new Date().getFullYear();
+  const rawMonth = req.query.month ? String(req.query.month).trim() : "";
+  const parsedMonth = rawMonth && rawMonth !== "all" ? Number(rawMonth) : null;
+  const monthFilter =
+    parsedMonth !== null && Number.isInteger(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12
+      ? parsedMonth
+      : null;
+  const includeEvents = String(req.query.includeEvents || "").toLowerCase() === "true";
   const search = String(req.query.search || "").trim();
   const typeFilter = String(req.query.type || "").trim();
   const requestedBranchId = String(req.query.branchId || "").trim();
@@ -3161,16 +3247,16 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
   const sortOrder = String(req.query.sortOrder || "asc").toLowerCase() === "desc" ? "desc" : "asc";
 
   try {
-    const andFilters: any[] = [{ tenantId }, { status: "active" }];
+    const baseFilters: any[] = [{ tenantId }, { status: "active" }];
 
     if (rawYear !== "all" && !Number.isNaN(year) && year > 1900) {
-      andFilters.push({ year });
+      baseFilters.push({ year });
     }
     if (typeFilter && typeFilter.toLowerCase() !== "all") {
-      andFilters.push({ type: { contains: typeFilter, mode: "insensitive" } });
+      baseFilters.push({ type: { contains: typeFilter, mode: "insensitive" } });
     }
     if (search) {
-      andFilters.push({
+      baseFilters.push({
         OR: [
           { name: { contains: search, mode: "insensitive" } },
           { description: { contains: search, mode: "insensitive" } },
@@ -3185,7 +3271,7 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
         : employeeBranchId;
 
     if (effectiveBranchId) {
-      andFilters.push({
+      baseFilters.push({
         OR: [
           { branchIds: { has: effectiveBranchId } },
           { branchIds: { isEmpty: true } },
@@ -3193,9 +3279,20 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
       });
     }
 
-    const where = { AND: andFilters };
+    const yearSummaryWhere = { AND: baseFilters };
+    const andFilters = [...baseFilters];
+    if (monthFilter !== null) {
+      const targetYear = !Number.isNaN(year) && year > 1900 ? year : new Date().getFullYear();
+      const monthStart = new Date(Date.UTC(targetYear, monthFilter - 1, 1, 0, 0, 0, 0));
+      const monthEnd = new Date(Date.UTC(targetYear, monthFilter, 1, 0, 0, 0, 0));
+      andFilters.push({ date: { gte: monthStart, lt: monthEnd } });
+    }
 
-    const [holidays, total, branches] = await Promise.all([
+    const where = { AND: andFilters };
+    const todayStart = new Date();
+    todayStart.setUTCHours(0, 0, 0, 0);
+
+    const [holidays, total, branches, allYearDates, upcomingEventsRaw] = await Promise.all([
       db.holiday.findMany({
         where,
         orderBy: { [sortBy]: sortOrder },
@@ -3208,7 +3305,46 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
         select: { id: true, name: true },
         take: 500,
       }),
+      db.holiday.findMany({
+        where: yearSummaryWhere,
+        select: { date: true },
+        take: 500,
+      }),
+      includeEvents
+        ? db.calendarEvent
+            .findMany({
+              where: {
+                tenantId,
+                startDate: { gte: todayStart },
+                status: { not: "cancelled" },
+                OR: [{ userId }, { allDay: true }],
+              },
+              orderBy: { startDate: "asc" },
+              take: 25,
+              select: {
+                id: true,
+                title: true,
+                description: true,
+                startDate: true,
+                endDate: true,
+                category: true,
+                location: true,
+                allDay: true,
+              },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
+
+    const monthCounts: Record<string, number> = {};
+    let upcomingCount = 0;
+    for (const row of allYearDates) {
+      const dt = new Date(row.date);
+      if (Number.isNaN(dt.getTime())) continue;
+      const mKey = String(dt.getUTCMonth() + 1);
+      monthCounts[mKey] = (monthCounts[mKey] || 0) + 1;
+      if (dt >= todayStart) upcomingCount += 1;
+    }
 
     const branchMap = new Map<string, { id: string; name: string }>(
       branches.map((b: any) => [b.id, { id: b.id, name: b.name }])
@@ -3222,6 +3358,7 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
       const branchNames = resolvedBranches.map((b) => b.name);
       return {
         ...h,
+        month: h.date ? new Date(h.date).getUTCMonth() + 1 : null,
         branch: resolvedBranches[0] || null,
         branches: resolvedBranches,
         branchNames,
@@ -3236,6 +3373,9 @@ employeeSelfServiceRouter.get("/organization/holidays", async (req: EmployeeAuth
       page,
       limit,
       totalPages: Math.max(1, Math.ceil(total / limit)),
+      monthCounts,
+      upcomingCount,
+      ...(includeEvents ? { upcomingEvents: upcomingEventsRaw } : {}),
     });
   } catch (err: any) {
     console.error("[GET /me/organization/holidays] Error:", err);
@@ -3353,6 +3493,65 @@ employeeSelfServiceRouter.get("/organization/announcements", async (req: Employe
 });
 
 // =========================================================================
+// P2 ESS: ANNOUNCEMENT DETAIL (GET /api/v1/me/organization/announcements/:id)
+// =========================================================================
+employeeSelfServiceRouter.get("/organization/announcements/:id", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const tenantId = req.user!.tenantId!;
+  const employeeId = req.employee!.id;
+  const departmentId = req.employee!.departmentId;
+  const branchId = req.employee!.branchId;
+  const announcementId = req.params.id;
+
+  try {
+    const announcement = await db.announcement.findFirst({
+      where: {
+        id: announcementId,
+        tenantId,
+        OR: [
+          { targetType: "all_company" },
+          ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
+          ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
+        ],
+      },
+      include: {
+        categoryModel: true,
+        targetDepartment: true,
+        targetBranch: true,
+        acknowledgements: {
+          where: { employeeId },
+          select: { id: true, acknowledgedAt: true, comments: true },
+        },
+        views: {
+          where: { employeeId },
+          select: { id: true, viewedAt: true, viewCount: true },
+        },
+      },
+    });
+
+    if (!announcement) {
+      return res.status(404).json({ error: "Announcement not found in your organization." });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        ...announcement,
+        hasAcknowledged: announcement.acknowledgements.length > 0,
+        acknowledgedAt: announcement.acknowledgements[0]?.acknowledgedAt || null,
+        ackComments: announcement.acknowledgements[0]?.comments || null,
+        hasViewed: announcement.views.length > 0,
+        myViewCount: announcement.views[0]?.viewCount || 0,
+        myLastViewedAt: announcement.views[0]?.viewedAt || null,
+      },
+    });
+  } catch (err: any) {
+    console.error("[GET /me/organization/announcements/:id] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch announcement details" });
+  }
+});
+
+// =========================================================================
 // P2 ESS: RECORD VIEW (POST /api/v1/me/organization/announcements/:id/view)
 // =========================================================================
 employeeSelfServiceRouter.post("/organization/announcements/:id/view", async (req: EmployeeAuthRequest, res: Response) => {
@@ -3429,7 +3628,12 @@ employeeSelfServiceRouter.post("/organization/announcements/:id/acknowledge", as
     });
 
     if (existing) {
-      return res.json({ success: true, message: "Already acknowledged", data: existing });
+      return res.json({
+        success: true,
+        message: "Already acknowledged",
+        hasAcknowledged: true,
+        data: existing,
+      });
     }
 
     const ack = await db.announcementAcknowledgement.create({
@@ -3437,11 +3641,16 @@ employeeSelfServiceRouter.post("/organization/announcements/:id/acknowledge", as
         tenantId,
         announcementId,
         employeeId,
-        comments: req.body?.comments || "Acknowledged and agreed.",
+        comments: String(req.body?.comments || "").trim().slice(0, 500) || "Acknowledged and agreed.",
       },
     });
 
-    return res.status(201).json({ success: true, message: "Policy acknowledged", data: ack });
+    return res.status(201).json({
+      success: true,
+      message: "Policy acknowledged",
+      hasAcknowledged: true,
+      data: ack,
+    });
   } catch (err: any) {
     console.error("[POST /me/organization/announcements/:id/acknowledge] Error:", err);
     return res.status(500).json({ error: "Failed to record acknowledgement" });

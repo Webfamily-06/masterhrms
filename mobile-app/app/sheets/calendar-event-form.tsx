@@ -5,13 +5,13 @@ import {
   ScrollView,
   StyleSheet,
   Switch,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
@@ -659,49 +659,26 @@ function CalendarEventFormBody({
           <AppText variant="cardTitle">Event Basics</AppText>
 
           <View style={styles.fieldBlock}>
-            <AppText variant="captionSemiBold" color={theme.textSecondary}>Title *</AppText>
-            <TextInput
+            <AppInput
+              label="Title"
+              required
               value={draft.title}
               onChangeText={(txt) => {
                 setDraft((p) => ({ ...p, title: txt }));
                 if (fieldErrors.title) setFieldErrors((fe) => ({ ...fe, title: undefined }));
               }}
               placeholder="e.g., Weekly Product Sync"
-              placeholderTextColor={theme.textMuted}
-              style={[
-                styles.input,
-                {
-                  color: theme.textPrimary,
-                  backgroundColor: theme.bgSurfaceAlt,
-                  borderColor: fieldErrors.title ? theme.danger : theme.border,
-                },
-              ]}
+              error={fieldErrors.title || null}
             />
-            {fieldErrors.title ? (
-              <AppText variant="caption" color={theme.danger}>
-                {fieldErrors.title}
-              </AppText>
-            ) : null}
           </View>
 
           <View style={styles.fieldBlock}>
-            <AppText variant="captionSemiBold" color={theme.textSecondary}>Description</AppText>
-            <TextInput
+            <AppInput
+              label="Description"
+              variant="multiline"
               value={draft.description}
               onChangeText={(txt) => setDraft((p) => ({ ...p, description: txt }))}
               placeholder="Agenda, objectives, or dial-in notes..."
-              placeholderTextColor={theme.textMuted}
-              multiline
-              numberOfLines={3}
-              style={[
-                styles.input,
-                styles.textarea,
-                {
-                  color: theme.textPrimary,
-                  backgroundColor: theme.bgSurfaceAlt,
-                  borderColor: theme.border,
-                },
-              ]}
             />
           </View>
 
@@ -877,16 +854,11 @@ function CalendarEventFormBody({
           <AppText variant="cardTitle">Location, Room & Video Conferencing</AppText>
 
           <View style={styles.fieldBlock}>
-            <AppText variant="captionSemiBold" color={theme.textSecondary}>Physical Location</AppText>
-            <TextInput
+            <AppInput
+              label="Physical Location"
               value={draft.location}
               onChangeText={(txt) => setDraft((p) => ({ ...p, location: txt }))}
               placeholder="e.g., Floor 4 HQ, Conf Bridge, etc."
-              placeholderTextColor={theme.textMuted}
-              style={[
-                styles.input,
-                { color: theme.textPrimary, backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border },
-              ]}
             />
           </View>
 
@@ -1118,28 +1090,21 @@ function CalendarEventFormBody({
                 ) : null}
 
                 {draft.recurrenceEndType === 'count' ? (
-                  <TextInput
-                    value={String(draft.recurrenceCount)}
-                    onChangeText={(txt) => {
-                      const n = Number.parseInt(txt.replace(/\D/g, ''), 10);
-                      setDraft((p) => ({
-                        ...p,
-                        recurrenceCount: Number.isFinite(n) ? Math.min(500, n) : 1,
-                      }));
-                    }}
-                    keyboardType="number-pad"
-                    placeholder="Number of occurrences (1–500)"
-                    placeholderTextColor={theme.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        color: theme.textPrimary,
-                        backgroundColor: theme.bgSurfaceAlt,
-                        borderColor: theme.border,
-                        marginTop: 8,
-                      },
-                    ]}
-                  />
+                  <View style={{ marginTop: 8 }}>
+                    <AppInput
+                      label="Occurrences (1–500)"
+                      value={String(draft.recurrenceCount)}
+                      onChangeText={(txt) => {
+                        const n = Number.parseInt(txt.replace(/\D/g, ''), 10);
+                        setDraft((p) => ({
+                          ...p,
+                          recurrenceCount: Number.isFinite(n) ? Math.min(500, n) : 1,
+                        }));
+                      }}
+                      keyboardType="number-pad"
+                      placeholder="Number of occurrences (1–500)"
+                    />
+                  </View>
                 ) : null}
 
                 {fieldErrors.recurrence ? (
@@ -1230,21 +1195,17 @@ function CalendarEventFormBody({
           <AppText variant="cardTitle">Attendees & Sharing</AppText>
 
           <View style={styles.fieldBlock}>
-            <AppText variant="captionSemiBold" color={theme.textSecondary}>
-              Search Workspace Members
-            </AppText>
-            <TextInput
+            <AppInput
+              label="Search Workspace Members"
+              variant="search"
               value={recipientQuery}
               onChangeText={(txt) => {
                 setRecipientQuery(txt);
                 setRecipientLimit(25);
               }}
               placeholder="Search name or email..."
-              placeholderTextColor={theme.textMuted}
-              style={[
-                styles.input,
-                { color: theme.textPrimary, backgroundColor: theme.bgSurfaceAlt, borderColor: theme.border },
-              ]}
+              clearable
+              onClear={() => setRecipientQuery('')}
             />
 
             {draft.shares.length > 0 ? (

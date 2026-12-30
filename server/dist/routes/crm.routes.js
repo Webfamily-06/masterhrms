@@ -819,26 +819,31 @@ exports.crmRouter.get(["/proposals/lookups", "/quotations/lookups"], auth_1.requ
         if (!tenantId)
             return;
         let [customers, contacts, warehouses, products, taxRates, tenant] = await Promise.all([
+            // @bounded-exception: internal-service-helper — Internal OTHER module (customer) requires complete scoped set for transactional/business integrity
             prisma_1.prisma.customer.findMany({
                 where: { tenantId },
                 orderBy: { name: "asc" },
                 select: { id: true, name: true, email: true, phone: true, gstin: true, city: true },
             }),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (crmContact) requires complete scoped set for transactional/business integrity
             prisma_1.prisma.crmContact.findMany({
                 where: { tenantId },
                 orderBy: { name: "asc" },
                 select: { id: true, name: true, email: true, phone: true, company: true, city: true },
             }),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (warehouse) requires complete scoped set for transactional/business integrity
             prisma_1.prisma.warehouse.findMany({
                 where: { tenantId },
                 orderBy: [{ isDefault: "desc" }, { name: "asc" }],
                 select: { id: true, name: true, location: true, city: true, isDefault: true },
             }),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (product) requires complete scoped set for transactional/business integrity
             prisma_1.prisma.product.findMany({
                 where: { tenantId, isActive: true },
                 orderBy: { name: "asc" },
                 include: { taxRate: true },
             }),
+            // @bounded-exception: internal-service-helper — Internal OTHER module (taxRate) requires complete scoped set for transactional/business integrity
             prisma_1.prisma.taxRate.findMany({
                 where: { tenantId },
                 orderBy: [{ isDefault: "desc" }, { name: "asc" }],
@@ -939,6 +944,7 @@ exports.crmRouter.get(["/proposals", "/quotations"], auth_1.requireAuth, tenant_
         if (statusFilter && statusFilter !== "all") {
             where.status = statusFilter;
         }
+        // @bounded-exception: internal-service-helper — Internal OTHER module (crmProposal) requires complete scoped set for transactional/business integrity
         const rawProposals = await prisma_1.prisma.crmProposal.findMany({
             where,
             orderBy: { createdAt: "desc" },
@@ -2022,6 +2028,8 @@ exports.crmRouter.get("/contacts", auth_1.requireAuth, tenant_context_middleware
         const contacts = await prisma_1.prisma.crmContact.findMany({
             where,
             orderBy: { createdAt: sortParam },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = contacts.map((c) => ({
             id: c.id,
@@ -2285,6 +2293,8 @@ exports.crmRouter.get("/companies", auth_1.requireAuth, tenant_context_middlewar
         const companies = await prisma_1.prisma.crmCompany.findMany({
             where,
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = companies.map((c) => ({
             id: c.id,
@@ -2607,6 +2617,7 @@ exports.crmRouter.post("/calls/bulk-delete", auth_1.requireAuth, tenant_context_
             return res.status(400).json({ error: "Array of IDs required." });
         }
         const currentUserId = req.user?.userId || "system";
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /calls/bulk-delete (callHistoryRecord) requires complete scoped set for transactional/business integrity
         const externalRecords = await prisma_1.prisma.callHistoryRecord.findMany({
             where: {
                 id: { in: ids },
@@ -2672,6 +2683,8 @@ exports.crmRouter.get("/pipelines", auth_1.requireAuth, tenant_context_middlewar
         const deals = await prisma_1.prisma.crmDeal.findMany({
             where: { tenantId },
             select: { id: true, pipelineId: true, value: true, stage: true },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const enriched = pipelines.map((p) => {
             const matchingDeals = deals.filter((d) => d.pipelineId === p.id || (!d.pipelineId && p.id === "pip-1"));

@@ -8,6 +8,8 @@ const workspace_host_1 = require("../lib/workspace-host");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const branding_resolver_service_1 = require("../services/branding/branding-resolver.service");
+const tenant_lifecycle_sync_service_1 = require("../services/tenant-lifecycle-sync.service");
+const pagination_1 = require("../lib/pagination");
 exports.workspaceRoutingRouter = (0, express_1.Router)();
 // ─────────────────────────────────────────────
 // 1. PUBLIC: Live Workspace Availability Check
@@ -265,10 +267,16 @@ exports.workspaceRoutingRouter.post("/rename", auth_1.requireAuth, tenant_contex
         if (!tenantId) {
             return res.status(403).json({ error: "Tenant context missing" });
         }
-        // Only tenant admins or super admins can rename
-        const isTenantAdmin = req.user?.roles?.some((r) => ["admin", "hr_admin", "super_admin"].includes(r));
+        // Only tenant/workspace admins or super admins can rename (FIX-090: recognize tenant_admin/workspace_admin/owner roles)
+        const wsRoleNorm = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+        const isWsAdmin = ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(wsRoleNorm);
+        const isTenantAdmin = isWsAdmin ||
+            Boolean(req.user?.roles?.some((r) => ["admin", "tenant_admin", "workspace_admin", "owner", "hr_admin", "super_admin"].includes(String(r).toLowerCase())));
         if (!isTenantAdmin) {
-            return res.status(403).json({ error: "Forbidden: Only workspace administrators can rename this workspace." });
+            return res.status(403).json({
+                error: "Forbidden: Only workspace administrators can rename this workspace.",
+                code: "FORBIDDEN_WORKSPACE_RENAME",
+            });
         }
         const { newSlug: rawNewSlug } = req.body;
         const newSlug = String(rawNewSlug || "").trim().toLowerCase();
@@ -368,9 +376,10 @@ exports.workspaceRoutingRouter.post("/rename", auth_1.requireAuth, tenant_contex
                 },
             }),
         ]);
-        // 6. Invalidate Routing Cache
+        // 6. Invalidate Routing & Tenant Caches so all URLs & tenant references refresh immediately
         (0, workspace_host_1.invalidateWorkspaceCache)(oldSlug);
         (0, workspace_host_1.invalidateWorkspaceCache)(newSlug);
+        (0, tenant_lifecycle_sync_service_1.invalidateTenantCaches)(tenantId);
         return res.json({
             success: true,
             oldSlug,
@@ -399,6 +408,8 @@ exports.workspaceRoutingRouter.get("/slug-history", auth_1.requireAuth, tenant_c
         const history = await prisma.workspaceSlugHistory.findMany({
             where: { tenantId },
             orderBy: { changedAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,

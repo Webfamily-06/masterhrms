@@ -69,6 +69,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard, StatsOverviewGrid } from "@/components/ui/stat-card";
 import { LoadingState } from "@/components/system-states/loading-state";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { MeAwardsMilestoneShowcase } from "@/components/trophy/hrms-trophy-widgets";
 
 function renderAwardIcon(iconName?: string | null, className = "h-5 w-5") {
   switch (iconName?.toLowerCase()) {
@@ -456,7 +457,14 @@ export default function MeAwardsSelfServicePage() {
 
       {/* ─── TAB 1: MY MERITS & HONORS ──────────────────────────────────────── */}
       {activeTab === "merits" && (
-        <>
+        <div className="space-y-6">
+          {!isAwardsLoading && (awards.length > 0 || awardCategories.length > 0) && (
+            <MeAwardsMilestoneShowcase
+              awards={awards}
+              awardCategories={awardCategories}
+              onSelectAward={(award) => setCertificateViewAward(award)}
+            />
+          )}
           {isAwardsLoading ? (
             <LoadingState message="Loading your personal merits and awards..." />
           ) : awards.length === 0 ? (
@@ -569,7 +577,7 @@ export default function MeAwardsSelfServicePage() {
               ))}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* ─── TAB 2: MY NOMINATIONS ─────────────────────────────────────────── */}

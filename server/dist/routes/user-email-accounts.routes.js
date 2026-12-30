@@ -19,6 +19,7 @@ const mail_cache_service_1 = require("../services/email/mail-cache.service");
 const mail_rules_and_search_service_1 = require("../services/email/mail-rules-and-search.service");
 const icloud_mail_config_service_1 = require("../services/email/icloud-mail-config.service");
 const user_email_features_routes_1 = require("./user-email-features.routes");
+const pagination_1 = require("../lib/pagination");
 const mailAttachmentUpload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
     limits: { fileSize: 15 * 1024 * 1024, files: 5 },
@@ -325,6 +326,8 @@ exports.userEmailAccountsRouter.get("/", async (req, res) => {
         const accounts = await prisma_1.prisma.userEmailAccount.findMany({
             where: { userId, tenantId },
             orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(accounts.map(sanitizeAccount));
     }

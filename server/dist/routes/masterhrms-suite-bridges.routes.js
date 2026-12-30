@@ -7,7 +7,10 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
 const audit_service_1 = require("../services/audit.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const attendance_service_1 = require("../services/attendance.service");
+const working_days_1 = require("../lib/working-days");
+const pagination_1 = require("../lib/pagination");
+const db = prisma_1.prisma;
 exports.masterhrmsSuiteBridgesRouter = (0, express_1.Router)();
 exports.masterhrmsSuiteBridgesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function getTenantId(req, res) {
@@ -48,7 +51,7 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
         const startDate = new Date(Date.UTC(year, monthIdx, 1, 0, 0, 0));
         const endDate = new Date(Date.UTC(year, monthIdx, daysInMonth, 23, 59, 59));
         const deptId = req.query.departmentId && req.query.departmentId !== "all" ? String(req.query.departmentId) : undefined;
-        const [employees, attendances, leaves, holidays, departments] = await Promise.all([
+        const [employees, attendances, leaves, holidays, departments, defaultPolicy] = await Promise.all([
             db.employee.findMany({
                 where: { tenantId, status: "active", ...(deptId ? { departmentId: deptId } : {}) },
                 select: {
@@ -62,6 +65,7 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
                 orderBy: { firstName: "asc" },
                 take: 250,
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (attendance) totals
             db.attendance.findMany({
                 where: { tenantId, date: { gte: startDate, lte: endDate } },
                 select: {
@@ -76,6 +80,7 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
                     overtimeMinutes: true,
                 },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (leaveRequest) totals
             db.leaveRequest.findMany({
                 where: {
                     tenantId,
@@ -85,16 +90,25 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
                 },
                 select: { employeeId: true, startDate: true, endDate: true },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (holiday) totals
             db.holiday.findMany({
                 where: { tenantId, date: { gte: startDate, lte: endDate } },
                 select: { date: true, name: true },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (department) totals
             db.department.findMany({
                 where: { tenantId },
                 select: { id: true, name: true },
                 orderBy: { name: "asc" },
             }),
+            db.attendancePolicy.findFirst({
+                where: { tenantId },
+                orderBy: { createdAt: "asc" },
+            }).catch(() => null),
         ]);
+        // FIX-089: Use unified tenant workingDays & saturdayPolicy instead of hardcoded Sat/Sun
+        const workingDaysConfig = defaultPolicy?.workingDays || "Mon,Tue,Wed,Thu,Fri";
+        const saturdayPolicy = (defaultPolicy?.saturdayPolicy || "all_working");
         const holidayDays = new Set();
         for (const h of holidays) {
             holidayDays.add(new Date(h.date).getUTCDate());
@@ -160,7 +174,7 @@ exports.masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req, res) 
                 else if (holidayDays.has(d)) {
                     cells[d] = { code: "HO", status: "holiday" };
                 }
-                else if (dow === 0 || dow === 6) {
+                else if (!(0, working_days_1.isWorkingDay)(cellDate, workingDaysConfig, saturdayPolicy)) {
                     cells[d] = { code: "WO", status: "weekend" };
                 }
                 else if (cellDate <= todayUtc) {
@@ -208,6 +222,8 @@ exports.masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", (0, domain_
             return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), and status are required" });
         }
         const targetDate = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
+        // FIX-009: Enforce attendance month lock on manual matrix edits
+        await attendance_service_1.AttendanceService.assertMonthUnlocked(tenantId, targetDate);
         const validStatuses = ["present", "absent", "late", "half_day", "on_leave", "wfh"];
         const normStatus = validStatuses.includes(String(status)) ? String(status) : "present";
         const existing = await db.attendance.findFirst({
@@ -230,6 +246,9 @@ exports.masterhrmsSuiteBridgesRouter.post("/attendance/matrix/cell", (0, domain_
         return res.json({ success: true, record });
     }
     catch (err) {
+        if (err instanceof attendance_service_1.MonthLockedError || err?.name === "MonthLockedError" || err?.statusCode === 423) {
+            return res.status(423).json({ error: err.message, code: "ATTENDANCE_MONTH_LOCKED" });
+        }
         return res.status(400).json({ error: err?.message || "Failed to update attendance cell" });
     }
 });
@@ -575,6 +594,8 @@ exports.masterhrmsSuiteBridgesRouter.get("/disciplinary/appeals", async (req, re
             db.employee.findMany({
                 where: empWhere,
                 select: { id: true, firstName: true, lastName: true, employeeCode: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
@@ -10,6 +11,7 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SpringToggle } from '@/components/ui/motion-primitives';
 import { DatePickerField } from '@/components/ui/picker-fields';
+import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   type CreateMobileProjectTaskPayload,
@@ -114,6 +116,7 @@ export default function CreateProjectTaskSheet() {
       hrmsApi.createMobileProjectTask(resolvedProjectId, payload),
     onSuccess: async () => {
       void notifySuccess();
+      showSuccessToast('Task created', 'Added to your project workspace.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['mobile-project-detail', resolvedProjectId] }),
         queryClient.invalidateQueries({ queryKey: ['mobile-projects'] }),
@@ -122,8 +125,10 @@ export default function CreateProjectTaskSheet() {
       router.back();
     },
     onError: (err) => {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to create task.');
+      const msg = err instanceof Error ? err.message : 'Unable to create task.';
+      setErrorMsg(msg);
       void notifyError();
+      showErrorToast('Create failed', msg);
     },
   });
 
@@ -176,32 +181,32 @@ export default function CreateProjectTaskSheet() {
       >
         <GroupedSection title="Task Details" disableViewToggle>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Task Title *</AppText>
-            <TextInput
+            <AppInput
               testID="create-task-title-input"
+              label="Task Title"
+              required
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(v) => {
+                setTitle(v);
+                if (errorMsg) setErrorMsg(null);
+              }}
               placeholder="e.g. Finalize Q3 payroll audit"
-              placeholderTextColor={theme.textMuted}
-              autoComplete="off"
-              textContentType="none"
               autoCapitalize="sentences"
+              maxLength={150}
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+              error={errorMsg && !title.trim() ? errorMsg : null}
             />
           </GroupedRow>
           <GroupedRow>
-            <AppText variant="captionSemiBold">Description</AppText>
-            <TextInput
+            <AppInput
+              variant="multiline"
+              label="Description"
               value={description}
               onChangeText={setDescription}
-              multiline
-              autoComplete="off"
-              textContentType="none"
               autoCapitalize="sentences"
+              maxLength={500}
+              showCounter
               placeholder="Scope, acceptance notes..."
-              placeholderTextColor={theme.textMuted}
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
             />
           </GroupedRow>
           <GroupedRow>
@@ -238,32 +243,24 @@ export default function CreateProjectTaskSheet() {
                 onChange={setDueDate}
                 style={styles.flex}
               />
-              <View style={{ width: 92 }}>
-                <AppText variant="captionSemiBold">Est. Hours</AppText>
-                <TextInput
+              <View style={{ width: 98 }}>
+                <AppInput
+                  label="Est. Hrs"
                   value={estimatedHours}
                   onChangeText={setEstimatedHours}
-                  autoComplete="off"
-                  textContentType="none"
                   keyboardType="decimal-pad"
                   returnKeyType="next"
                   placeholder="2"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
-              <View style={{ width: 84 }}>
-                <AppText variant="captionSemiBold">Points</AppText>
-                <TextInput
+              <View style={{ width: 88 }}>
+                <AppInput
+                  label="Points"
                   value={storyPoints}
                   onChangeText={setStoryPoints}
-                  autoComplete="off"
-                  textContentType="none"
                   keyboardType="number-pad"
                   returnKeyType="next"
                   placeholder="3"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
             </View>
@@ -285,17 +282,15 @@ export default function CreateProjectTaskSheet() {
           <GroupedSection title="Assignees (Organization Team)" disableViewToggle>
             {orgPeople.length > 0 ? (
               <GroupedRow>
-                <TextInput
-                  value={assigneeSearch}
-                  onChangeText={setAssigneeSearch}
-                  placeholder="Search teammate by name or role..."
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="name"
-                  textContentType="name"
-                  autoCapitalize="none"
-                  returnKeyType="search"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary, marginBottom: 8 }]}
-                />
+                <View style={{ marginBottom: 8 }}>
+                  <AppInput
+                    variant="search"
+                    value={assigneeSearch}
+                    onChangeText={setAssigneeSearch}
+                    placeholder="Search teammate by name or role..."
+                    clearable
+                  />
+                </View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
                   {filteredPeople.map((person) => {
                     const selected = selectedAssignees.some(
@@ -331,8 +326,8 @@ export default function CreateProjectTaskSheet() {
               </GroupedRow>
             ) : (
               <GroupedRow>
-                <AppText variant="captionSemiBold">Assignee Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Assignee Name"
                   value={fallbackAssignee}
                   onChangeText={setFallbackAssignee}
                   autoComplete="name"
@@ -340,8 +335,6 @@ export default function CreateProjectTaskSheet() {
                   autoCapitalize="words"
                   returnKeyType="done"
                   placeholder="Optional teammate name"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
             )}

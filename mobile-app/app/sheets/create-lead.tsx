@@ -3,12 +3,12 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
@@ -149,50 +149,45 @@ export default function CreateLeadSheet() {
       >
           <GroupedSection title="Lead Details">
             <GroupedRow>
-              <AppText variant="captionSemiBold">Deal / Lead Title *</AppText>
-              <TextInput
+              <AppInput
+                label="Deal / Lead Title"
+                required
                 value={title}
                 onChangeText={setTitle}
                 placeholder="e.g. Enterprise HRMS Annual License"
-                placeholderTextColor={theme.textMuted}
                 autoCapitalize="sentences"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Contact Name</AppText>
-              <TextInput
+              <AppInput
+                label="Contact Name"
                 value={contactName}
                 onChangeText={setContactName}
                 placeholder="Primary contact"
-                placeholderTextColor={theme.textMuted}
                 autoComplete="name"
                 textContentType="name"
                 autoCapitalize="words"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Company</AppText>
-              <TextInput
+              <AppInput
+                label="Company"
                 value={company}
                 onChangeText={setCompany}
                 placeholder="Organization name"
-                placeholderTextColor={theme.textMuted}
                 autoComplete="organization"
                 textContentType="organizationName"
                 autoCapitalize="words"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
               <View style={styles.rowTwo}>
                 <View style={styles.flex}>
-                  <AppText variant="captionSemiBold">Phone</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Phone"
                     value={phone}
                     onChangeText={setPhone}
                     keyboardType="phone-pad"
@@ -200,27 +195,24 @@ export default function CreateLeadSheet() {
                     textContentType="telephoneNumber"
                     returnKeyType="next"
                     placeholder="+91..."
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={styles.flex}>
-                  <AppText variant="captionSemiBold">Deal Value</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Deal Value"
+                    variant="currency"
                     value={value}
                     onChangeText={setValue}
                     keyboardType="numeric"
                     returnKeyType="next"
                     placeholder="50000"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Email</AppText>
-              <TextInput
+              <AppInput
+                label="Email"
                 value={email}
                 onChangeText={setEmail}
                 keyboardType="email-address"
@@ -230,8 +222,11 @@ export default function CreateLeadSheet() {
                 textContentType="emailAddress"
                 returnKeyType="next"
                 placeholder="contact@company.com"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                error={
+                  email.trim().length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+                    ? 'Enter a valid email.'
+                    : null
+                }
               />
             </GroupedRow>
           </GroupedSection>
@@ -311,25 +306,21 @@ export default function CreateLeadSheet() {
               </View>
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Next Follow-Up Date (Optional)</AppText>
-              <TextInput
+              <AppInput
+                label="Next Follow-Up Date (Optional)"
                 value={nextFollowUp}
                 onChangeText={setNextFollowUp}
                 placeholder="YYYY-MM-DD"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Notes</AppText>
-              <TextInput
+              <AppInput
+                label="Notes"
+                variant="multiline"
                 value={notes}
                 onChangeText={setNotes}
-                multiline
                 autoCapitalize="sentences"
                 placeholder="Context, requirements, next follow-up..."
-                placeholderTextColor={theme.textMuted}
-                style={[styles.textArea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
           </GroupedSection>

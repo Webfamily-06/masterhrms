@@ -1,8 +1,15 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.publicJobsRouter = exports.recruitmentRouter = void 0;
 const workspace_policy_service_1 = require("../services/workspace-policy.service");
 const express_1 = require("express");
+const crypto_1 = __importDefault(require("crypto"));
+const fs_1 = __importDefault(require("fs"));
+const path_1 = __importDefault(require("path"));
+const media_service_1 = require("../services/media/media.service");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
@@ -746,6 +753,7 @@ async function resolvePublicTenant(req, explicitSlug) {
 const PUBLISHED_STATUSES = ["published", "Published", "PUBLISHED", "open", "Open", "OPEN"];
 async function listPublicJobsForTenant(tenant) {
     const [jobs, jobTypes, jobLocations, sources, seoSetting] = await Promise.all([
+        // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobPosting) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.jobPosting.findMany({
             where: {
                 tenantId: tenant.id,
@@ -760,16 +768,19 @@ async function listPublicJobsForTenant(tenant) {
             },
             orderBy: { createdAt: "desc" },
         }),
+        // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobType) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.jobType.findMany({
             where: { tenantId: tenant.id, isActive: true },
             select: { id: true, name: true },
             orderBy: { name: "asc" },
         }),
+        // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (jobLocation) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.jobLocation.findMany({
             where: { tenantId: tenant.id, isActive: true },
             select: { id: true, name: true, city: true, country: true },
             orderBy: { name: "asc" },
         }),
+        // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (candidateSource) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.candidateSource.findMany({
             where: { tenantId: tenant.id, isActive: true },
             select: { id: true, name: true },
@@ -785,6 +796,7 @@ async function listPublicJobsForTenant(tenant) {
     ]);
     const jobIds = jobs.map((j) => j.id);
     const metaRows = jobIds.length
+        // @bounded-exception: internal-service-helper — Internal FN listPublicJobsForTenant (setting) requires complete scoped set for transactional/business integrity
         ? await prisma_1.rawPrisma.setting.findMany({
             where: {
                 scope: "TENANT",
@@ -886,6 +898,8 @@ exports.publicJobsRouter.get("/:tenantSlug/:jobSlug", async (req, res) => {
                 where: { tenantId: tenant.id, isActive: true },
                 select: { id: true, name: true },
                 orderBy: { name: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
             prisma_1.rawPrisma.setting.findFirst({
                 where: {
@@ -946,6 +960,64 @@ exports.publicJobsRouter.post("/:jobId/apply", (0, turnstile_middleware_1.requir
                 resolvedSourceId = matchedSource.id;
         }
         const locationStr = [city, state, country].filter(Boolean).join(", ") || null;
+        // FIX-036: Persist base64 resume/cover-letter uploads to disk storage instead of truncating in VarChar(500)
+        const persistPublicCareerFile = (rawVal, folder) => {
+            if (!rawVal)
+                return null;
+            const trimmed = String(rawVal).trim();
+            if (!trimmed)
+                return null;
+            if (!trimmed.startsWith("data:")) {
+                return trimmed.slice(0, 500);
+            }
+            const match = trimmed.match(/^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
+            if (!match) {
+                const err = new Error("Unsupported attachment format. Allowed: PDF, DOC, DOCX, PNG, JPG, or WEBP.");
+                err.statusCode = 400;
+                throw err;
+            }
+            const mime = match[1].toLowerCase();
+            const buffer = Buffer.from(match[2], "base64");
+            if (buffer.length === 0 || buffer.length > 10 * 1024 * 1024) {
+                const err = new Error("Uploaded attachment must be between 1 byte and 10 MB.");
+                err.statusCode = 400;
+                throw err;
+            }
+            if (mime === "application/pdf" && buffer.slice(0, 4).toString("ascii") !== "%PDF") {
+                const err = new Error("Invalid PDF file signature.");
+                err.statusCode = 400;
+                throw err;
+            }
+            if (mime === "image/png" && (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50)) {
+                const err = new Error("Invalid PNG file signature.");
+                err.statusCode = 400;
+                throw err;
+            }
+            if ((mime === "image/jpeg" || mime === "image/jpg") && (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8)) {
+                const err = new Error("Invalid JPEG file signature.");
+                err.statusCode = 400;
+                throw err;
+            }
+            const ext = mime === "application/pdf"
+                ? "pdf"
+                : mime === "application/msword"
+                    ? "doc"
+                    : mime.includes("wordprocessingml")
+                        ? "docx"
+                        : mime.includes("png")
+                            ? "png"
+                            : mime.includes("webp")
+                                ? "webp"
+                                : "jpg";
+            const safeTenant = String(job.tenantId || "default").replace(/[^a-zA-Z0-9_-]/g, "");
+            const destDir = path_1.default.join((0, media_service_1.getUploadsRoot)(), "careers", safeTenant, folder);
+            fs_1.default.mkdirSync(destDir, { recursive: true });
+            const storedName = `${Date.now()}-${crypto_1.default.randomBytes(6).toString("hex")}.${ext}`;
+            fs_1.default.writeFileSync(path_1.default.join(destDir, storedName), buffer);
+            return `/uploads/careers/${safeTenant}/${folder}/${storedName}`;
+        };
+        const persistedResumeUrl = persistPublicCareerFile(resumeUrl, "resumes");
+        const persistedCoverLetterUrl = persistPublicCareerFile(coverLetterUrl, "covers");
         const candidate = await prisma_1.rawPrisma.jobCandidate.create({
             data: {
                 tenantId: job.tenantId,
@@ -954,7 +1026,7 @@ exports.publicJobsRouter.post("/:jobId/apply", (0, turnstile_middleware_1.requir
                 fullName: resolvedName,
                 email: String(email).trim().toLowerCase(),
                 phone: phone ? String(phone).trim() : null,
-                resumeUrl: resumeUrl ? String(resumeUrl).trim() : null,
+                resumeUrl: persistedResumeUrl,
                 portfolioUrl: portfolioUrl ? String(portfolioUrl).trim() : null,
                 coverLetter: coverLetter ? String(coverLetter).trim() : null,
                 yearsOfExperience: yearsOfExperience !== undefined && yearsOfExperience !== "" ? Number(yearsOfExperience) : 0,
@@ -980,7 +1052,7 @@ exports.publicJobsRouter.post("/:jobId/apply", (0, turnstile_middleware_1.requir
             currentPosition: currentPosition || null,
             currentSalary: currentSalary !== undefined && currentSalary !== "" ? Number(currentSalary) : null,
             resumeFileName: resumeFileName || null,
-            coverLetterUrl: coverLetterUrl || null,
+            coverLetterUrl: persistedCoverLetterUrl,
             coverLetterFileName: coverLetterFileName || null,
             sourceName: sourceName || null,
             screeningAnswers: Array.isArray(screeningAnswers) ? screeningAnswers : [],
@@ -1043,6 +1115,8 @@ exports.recruitmentRouter.get("/campus-candidates", auth_1.requireAuth, async (r
         const candidates = await prisma_1.prisma.campusCandidate.findMany({
             where,
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(candidates);
     }
@@ -1206,6 +1280,8 @@ exports.recruitmentRouter.get("/referrals", auth_1.requireAuth, async (req, res)
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(referrals);
     }

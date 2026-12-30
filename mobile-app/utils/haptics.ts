@@ -13,6 +13,18 @@ export function notifyError(): void {
   }
 }
 
+export function notifyWarning(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+  }
+}
+
+export function selectionTick(): void {
+  if (Platform.OS !== 'web') {
+    void Haptics.selectionAsync();
+  }
+}
+
 export function impactLight(): void {
   if (Platform.OS !== 'web') {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

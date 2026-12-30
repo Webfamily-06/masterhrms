@@ -182,6 +182,7 @@ exports.hrAttendanceRouter.get("/departments", async (req, res) => {
             where: { tenantId },
             select: { id: true, name: true },
             orderBy: { name: "asc" },
+            take: 500,
         });
         return res.json({ data: departments });
     }
@@ -333,6 +334,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                     fullDayHours: true,
                     isOvertimeAllowed: true,
                 },
+                take: 500,
             }),
             prisma_1.rawPrisma.holiday.findMany({
                 where: {
@@ -345,6 +347,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                     date: true,
                     branchIds: true,
                 },
+                take: 500,
             }),
             sandwich_leave_service_js_1.SandwichLeaveService.getSandwichPolicySetting(tenantId),
         ]);
@@ -374,6 +377,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                         checkInIp: true,
                         checkOutIp: true,
                     },
+                    take: 500,
                 }),
                 prisma_1.rawPrisma.leaveRequest.findMany({
                     where: {
@@ -389,6 +393,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                         endDate: true,
                         leaveType: { select: { name: true } },
                     },
+                    take: 500,
                 }),
                 prisma_1.rawPrisma.shiftRoster.findMany({
                     where: {
@@ -401,6 +406,7 @@ exports.hrAttendanceRouter.get("/matrix", async (req, res) => {
                         rosterDate: true,
                         status: true,
                     },
+                    take: 500,
                 }),
             ]);
         const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -769,6 +775,7 @@ exports.hrAttendanceRouter.post("/records/bulk", async (req, res) => {
                 tenantId,
             },
             select: { id: true, firstName: true, lastName: true, employeeCode: true },
+            take: 500,
         });
         if (validEmployees.length === 0) {
             return res.status(404).json({ error: "No valid employees found for tenant.", invalidEmployeeIds: uniqueEmpIds });
@@ -953,6 +960,7 @@ exports.hrAttendanceRouter.get("/live", async (req, res) => {
                         },
                     },
                 },
+                take: 500,
             }),
             prisma_1.rawPrisma.leaveRequest.findMany({
                 where: {
@@ -962,6 +970,7 @@ exports.hrAttendanceRouter.get("/live", async (req, res) => {
                     endDate: { gte: today },
                 },
                 include: { employee: true, leaveType: true },
+                take: 500,
             }),
         ]);
         // Count distinct employees across punches and approved leaves so on_leave rows are never double-subtracted
@@ -1039,6 +1048,7 @@ exports.hrAttendanceRouter.get("/daily-reports", async (req, res) => {
                         },
                     },
                 },
+                take: 500,
             }),
             // M-P1-11: Include late & half_day punches inside totalPresent
             prisma_1.rawPrisma.attendance.count({
@@ -1076,6 +1086,7 @@ exports.hrAttendanceRouter.get("/daily-reports", async (req, res) => {
                     status: { in: ["present", "late", "half_day", "absent"] },
                 },
                 select: { date: true, status: true },
+                take: 500,
             }),
             prisma_1.rawPrisma.setting?.findMany
                 ? prisma_1.rawPrisma.setting
@@ -1085,6 +1096,7 @@ exports.hrAttendanceRouter.get("/daily-reports", async (req, res) => {
                         scopeId: tenantId,
                         group: "daily_work_reports",
                     },
+                    take: 500,
                 })
                     .catch(() => [])
                 : Promise.resolve([]),
@@ -1096,6 +1108,7 @@ exports.hrAttendanceRouter.get("/daily-reports", async (req, res) => {
                         tag: "daily_report",
                         dueDate: { gte: targetDate, lt: nextDay },
                     },
+                    take: 500,
                 })
                     .catch(() => [])
                 : Promise.resolve([]),
@@ -1213,6 +1226,7 @@ exports.hrAttendanceRouter.get("/daily-reports", async (req, res) => {
                         position: true,
                         department: { select: { name: true } },
                     },
+                    take: 500,
                 })
                     .catch(() => [])
                 : [];
@@ -1300,9 +1314,11 @@ exports.hrAttendanceRouter.get("/policies", async (req, res) => {
             prisma_1.rawPrisma.attendancePolicy.findMany({
                 where: { tenantId },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             prisma_1.rawPrisma.setting.findMany({
                 where: { scope: "TENANT", scopeId: tenantId, group: "policy_meta" },
+                take: 500,
             }),
         ]);
         const metaMap = new Map();
@@ -1507,6 +1523,7 @@ exports.hrAttendanceRouter.delete("/policies/:id", async (req, res) => {
 exports.hrAttendanceRouter.get("/regularizations", async (req, res) => {
     try {
         const tenantId = req.tenantId;
+        const regLimit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
         const regularizations = await prisma_1.rawPrisma.attendanceRegularization.findMany({
             where: { tenantId },
             include: {
@@ -1523,6 +1540,7 @@ exports.hrAttendanceRouter.get("/regularizations", async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: regLimit,
         });
         return res.json(regularizations);
     }
@@ -1723,9 +1741,11 @@ exports.hrAttendanceRouter.get("/shifts", async (req, res) => {
             prisma_1.rawPrisma.shiftDefinition.findMany({
                 where: { tenantId },
                 orderBy: { createdAt: "asc" },
+                take: 500,
             }),
             prisma_1.rawPrisma.setting.findMany({
                 where: { scope: "TENANT", scopeId: tenantId, group: "shift_meta" },
+                take: 500,
             }),
         ]);
         const metaMap = new Map();
@@ -1957,6 +1977,7 @@ exports.hrAttendanceRouter.get("/shifts/rosters", async (req, res) => {
                 shift: true,
             },
             orderBy: { rosterDate: "asc" },
+            take: 500,
         });
         return res.json(rosters);
     }
@@ -2001,6 +2022,7 @@ exports.hrAttendanceRouter.post("/shifts/rosters", async (req, res) => {
 exports.hrAttendanceRouter.get("/shifts/swaps", async (req, res) => {
     try {
         const tenantId = req.tenantId;
+        const swapLimit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
         const swaps = await prisma_1.rawPrisma.shiftSwapRequest.findMany({
             where: { tenantId },
             include: {
@@ -2008,6 +2030,7 @@ exports.hrAttendanceRouter.get("/shifts/swaps", async (req, res) => {
                 targetEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: swapLimit,
         });
         return res.json(swaps);
     }
@@ -2053,6 +2076,7 @@ exports.hrAttendanceRouter.get("/timesheets", async (req, res) => {
             where.status = String(status);
         if (employeeId && employeeId !== "all")
             where.employeeId = String(employeeId);
+        const tsLimit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
         const timesheets = await prisma_1.rawPrisma.timesheet.findMany({
             where,
             include: {
@@ -2060,6 +2084,7 @@ exports.hrAttendanceRouter.get("/timesheets", async (req, res) => {
                 project: { select: { id: true, name: true } },
             },
             orderBy: { date: "desc" },
+            take: tsLimit,
         });
         return res.json(timesheets);
     }
@@ -2116,6 +2141,7 @@ exports.hrAttendanceRouter.get("/overtime", async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(requests);
     }
@@ -2159,6 +2185,7 @@ exports.hrAttendanceRouter.get("/devices", async (req, res) => {
         const devices = await prisma_1.rawPrisma.biometricDevice.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(devices);
     }
@@ -2265,65 +2292,7 @@ exports.hrAttendanceRouter.delete("/shifts/:id", async (req, res) => {
         return res.status(500).json({ error: err.message });
     }
 });
-// PUT /api/v1/hr/attendance/policies/:id
-exports.hrAttendanceRouter.put("/policies/:id", async (req, res) => {
-    try {
-        const tenantId = req.tenantId;
-        const { id } = req.params;
-        const { name, code, description, workingDays, graceMinutes, halfDayHours, fullDayHours, isOvertimeAllowed, overtimeMultiplier, minOvertimeMinutes, regularizationLimit, isDefault, } = req.body;
-        const existing = await prisma_1.rawPrisma.attendancePolicy.findUnique({ where: { id } });
-        if (!existing || existing.tenantId !== tenantId) {
-            return res.status(404).json({ error: "Policy not found" });
-        }
-        if (isDefault) {
-            await prisma_1.rawPrisma.attendancePolicy.updateMany({
-                where: { tenantId, isDefault: true },
-                data: { isDefault: false },
-            });
-        }
-        const updated = await prisma_1.rawPrisma.attendancePolicy.update({
-            where: { id },
-            data: {
-                name: name !== undefined ? name : undefined,
-                code: code !== undefined ? code : undefined,
-                description: description !== undefined ? description : undefined,
-                workingDays: workingDays !== undefined ? workingDays : undefined,
-                graceMinutes: graceMinutes !== undefined ? Number(graceMinutes) : undefined,
-                halfDayHours: halfDayHours !== undefined ? Number(halfDayHours) : undefined,
-                fullDayHours: fullDayHours !== undefined ? Number(fullDayHours) : undefined,
-                isOvertimeAllowed: isOvertimeAllowed !== undefined ? !!isOvertimeAllowed : undefined,
-                overtimeMultiplier: overtimeMultiplier !== undefined ? Number(overtimeMultiplier) : undefined,
-                minOvertimeMinutes: minOvertimeMinutes !== undefined ? Number(minOvertimeMinutes) : undefined,
-                regularizationLimit: regularizationLimit !== undefined ? Number(regularizationLimit) : undefined,
-                isDefault: isDefault !== undefined ? !!isDefault : undefined,
-                version: { increment: 1 },
-            },
-        });
-        return res.json(updated);
-    }
-    catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
-});
-// DELETE /api/v1/hr/attendance/policies/:id
-exports.hrAttendanceRouter.delete("/policies/:id", async (req, res) => {
-    try {
-        const tenantId = req.tenantId;
-        const { id } = req.params;
-        const existing = await prisma_1.rawPrisma.attendancePolicy.findUnique({ where: { id } });
-        if (!existing || existing.tenantId !== tenantId) {
-            return res.status(404).json({ error: "Policy not found" });
-        }
-        if (existing.isDefault) {
-            return res.status(400).json({ error: "Cannot delete active default policy. Assign another default policy first." });
-        }
-        await prisma_1.rawPrisma.attendancePolicy.delete({ where: { id } });
-        return res.json({ message: "Attendance policy deleted successfully" });
-    }
-    catch (err) {
-        return res.status(500).json({ error: err.message });
-    }
-});
+// FIX-054: Duplicate shadowed PUT/DELETE /policies/:id handlers removed (canonical handlers remain at lines 1559 & 1676).
 // POST /api/v1/hr/attendance/timesheets
 exports.hrAttendanceRouter.post("/timesheets", async (req, res) => {
     try {

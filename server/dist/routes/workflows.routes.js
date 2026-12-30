@@ -11,6 +11,7 @@ const tenant_1 = require("../lib/tenant");
 const socket_1 = require("../socket");
 const workflow_dag_service_1 = require("../services/workflow-dag.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
+const pagination_1 = require("../lib/pagination");
 exports.workflowsRouter = (0, express_1.Router)();
 exports.workflowsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, domain_rbac_middleware_1.requireHrAdminGuard)({
     allowReads: true,
@@ -66,6 +67,8 @@ exports.workflowsRouter.get("/rules", auth_1.requireAuth, tenant_context_middlew
         const rules = await prisma_1.prisma.automationRule.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(rules.map((r) => ({
             id: r.id,

@@ -15,6 +15,8 @@ const outbox_service_1 = require("../services/outbox.service");
 const financial_year_1 = require("../utils/financial-year");
 const hr_payroll_routes_1 = require("./hr-payroll.routes");
 const payroll_phase3_routes_1 = require("./payroll-phase3.routes");
+const pagination_1 = require("../lib/pagination");
+const ess_validation_helpers_1 = require("../lib/ess-validation-helpers");
 exports.mePayrollRouter = (0, express_1.Router)();
 // Apply Auth & Tenant Context
 exports.mePayrollRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -86,6 +88,8 @@ exports.mePayrollRouter.get("/payslips", async (req, res) => {
                 employee: { select: hr_payroll_routes_1.EMPLOYEE_AVATAR_SELECT },
             },
             orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const enriched = rawPayslips.map(hr_payroll_routes_1.enrichPayslip);
         const counts = {
@@ -201,6 +205,8 @@ exports.mePayrollRouter.get("/salary", async (req, res) => {
                 taxRegime: true,
                 remarks: true,
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             currentSalary: currentAssignment,
@@ -255,12 +261,27 @@ exports.mePayrollRouter.post("/tax/declare", async (req, res) => {
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found" });
         const { financialYear, taxRegime, houseRentPaid, landlordPan, landlordName, section80C, section80D, section80G, homeLoanInterest, otherIncome, } = req.body;
+        const validation = (0, ess_validation_helpers_1.validateIndianTaxDeclaration)({
+            taxRegime,
+            houseRentPaid,
+            landlordPan,
+            landlordName,
+            section80C,
+            section80D,
+            section80G,
+            homeLoanInterest,
+            otherIncome,
+        });
+        if (!validation.ok || !validation.data) {
+            return res.status(400).json({ error: validation.error || "Invalid tax declaration input." });
+        }
+        const clean = validation.data;
         const db = (0, tenant_context_1.getTenantDb)();
         const fy = (0, financial_year_1.normalizeFinancialYear)(financialYear);
-        const totalDeductionClaimed = new decimal_js_1.default(section80C || 0)
-            .plus(new decimal_js_1.default(section80D || 0))
-            .plus(new decimal_js_1.default(section80G || 0))
-            .plus(new decimal_js_1.default(homeLoanInterest || 0));
+        const totalDeductionClaimed = new decimal_js_1.default(clean.section80C)
+            .plus(new decimal_js_1.default(clean.section80D))
+            .plus(new decimal_js_1.default(clean.section80G))
+            .plus(new decimal_js_1.default(clean.homeLoanInterest));
         const declaration = await db.employeeTaxDeclaration.upsert({
             where: {
                 tenantId_employeeId_financialYear: {
@@ -270,15 +291,15 @@ exports.mePayrollRouter.post("/tax/declare", async (req, res) => {
                 },
             },
             update: {
-                taxRegime: taxRegime || "new",
-                houseRentPaid: new decimal_js_1.default(houseRentPaid || 0),
-                landlordPan,
-                landlordName,
-                section80C: new decimal_js_1.default(section80C || 0),
-                section80D: new decimal_js_1.default(section80D || 0),
-                section80G: new decimal_js_1.default(section80G || 0),
-                homeLoanInterest: new decimal_js_1.default(homeLoanInterest || 0),
-                otherIncome: new decimal_js_1.default(otherIncome || 0),
+                taxRegime: clean.taxRegime,
+                houseRentPaid: new decimal_js_1.default(clean.houseRentPaid),
+                landlordPan: clean.landlordPan,
+                landlordName: clean.landlordName,
+                section80C: new decimal_js_1.default(clean.section80C),
+                section80D: new decimal_js_1.default(clean.section80D),
+                section80G: new decimal_js_1.default(clean.section80G),
+                homeLoanInterest: new decimal_js_1.default(clean.homeLoanInterest),
+                otherIncome: new decimal_js_1.default(clean.otherIncome),
                 totalDeductionClaimed,
                 status: "submitted",
             },
@@ -286,15 +307,15 @@ exports.mePayrollRouter.post("/tax/declare", async (req, res) => {
                 tenantId,
                 employeeId: employee.id,
                 financialYear: fy,
-                taxRegime: taxRegime || "new",
-                houseRentPaid: new decimal_js_1.default(houseRentPaid || 0),
-                landlordPan,
-                landlordName,
-                section80C: new decimal_js_1.default(section80C || 0),
-                section80D: new decimal_js_1.default(section80D || 0),
-                section80G: new decimal_js_1.default(section80G || 0),
-                homeLoanInterest: new decimal_js_1.default(homeLoanInterest || 0),
-                otherIncome: new decimal_js_1.default(otherIncome || 0),
+                taxRegime: clean.taxRegime,
+                houseRentPaid: new decimal_js_1.default(clean.houseRentPaid),
+                landlordPan: clean.landlordPan,
+                landlordName: clean.landlordName,
+                section80C: new decimal_js_1.default(clean.section80C),
+                section80D: new decimal_js_1.default(clean.section80D),
+                section80G: new decimal_js_1.default(clean.section80G),
+                homeLoanInterest: new decimal_js_1.default(clean.homeLoanInterest),
+                otherIncome: new decimal_js_1.default(clean.otherIncome),
                 totalDeductionClaimed,
                 status: "submitted",
             },
@@ -305,9 +326,9 @@ exports.mePayrollRouter.post("/tax/declare", async (req, res) => {
             action: "TAX_DECLARATION_SUBMITTED",
             resourceType: "EmployeeTaxDeclaration",
             resourceId: declaration.id,
-            details: { financialYear: fy, taxRegime },
+            details: { financialYear: fy, taxRegime: clean.taxRegime },
         });
-        return res.json({ declaration });
+        return res.json({ declaration, warnings: clean.warnings });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -422,6 +443,7 @@ exports.mePayrollRouter.get("/reimbursements-loans", async (req, res) => {
             where: { tenantId, employeeId: employee.id },
             include: { category: true },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         const loans = await db.employeeLoan.findMany({
             where: { tenantId, employeeId: employee.id },
@@ -429,8 +451,10 @@ exports.mePayrollRouter.get("/reimbursements-loans", async (req, res) => {
                 installments: { orderBy: { installmentNumber: "asc" } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
-        return res.json({ claims, loans });
+        const expenseSummary = (0, ess_validation_helpers_1.computeExpenseCategorySummary)(claims);
+        return res.json({ claims, loans, expenseSummary });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -448,15 +472,24 @@ exports.mePayrollRouter.post("/reimbursements", async (req, res) => {
         const employee = await resolveCurrentEmployee(req);
         if (!employee)
             return res.status(404).json({ error: "Employee profile not found" });
-        const { title, merchant, amount, expenseDate, description, receiptUrl, categoryId } = req.body || {};
+        const { title, merchant, amount, expenseDate, description, receiptUrl, categoryId, category } = req.body || {};
         const numAmount = Number(amount);
         if (!title || !String(title).trim() || !Number.isFinite(numAmount) || numAmount <= 0) {
             return res.status(400).json({ error: "Claim title and valid positive amount are required." });
+        }
+        const parsedDate = expenseDate ? new Date(expenseDate) : new Date();
+        if (Number.isNaN(parsedDate.getTime())) {
+            return res.status(400).json({ error: "Expense date must be a valid ISO date." });
         }
         const db = (0, tenant_context_1.getTenantDb)();
         let cat = categoryId
             ? await db.expenseCategory.findFirst({ where: { id: String(categoryId), tenantId } })
             : null;
+        if (!cat && typeof category === "string" && category.trim()) {
+            cat = await db.expenseCategory.findFirst({
+                where: { tenantId, name: { equals: category.trim(), mode: "insensitive" } },
+            });
+        }
         if (!cat) {
             cat = await db.expenseCategory.findFirst({ where: { tenantId } });
         }
@@ -479,7 +512,7 @@ exports.mePayrollRouter.post("/reimbursements", async (req, res) => {
                 merchant: String(merchant || title).trim().slice(0, 120),
                 title: String(title).trim().slice(0, 150),
                 amount: new decimal_js_1.default(numAmount),
-                expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
+                expenseDate: parsedDate,
                 description: description ? String(description).trim() : null,
                 receiptUrl: sanitizedReceiptUrl,
                 status: "pending",

@@ -260,6 +260,7 @@ async function dispatchBroadcastToAudience(broadcast) {
         tenantIds = Array.from(new Set(broadcast.targetTenantIds || []));
     }
     else if (broadcast.audienceType === "plans") {
+        // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (tenantSubscription) requires complete scoped set for transactional/business integrity
         const subs = await prisma_1.rawPrisma.tenantSubscription.findMany({
             where: { planId: { in: broadcast.targetPlanIds || [] } },
             select: { tenantId: true },
@@ -267,6 +268,7 @@ async function dispatchBroadcastToAudience(broadcast) {
         tenantIds = Array.from(new Set(subs.map((s) => s.tenantId).filter(Boolean)));
     }
     else {
+        // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (tenant) requires complete scoped set for transactional/business integrity
         const tenants = await prisma_1.rawPrisma.tenant.findMany({
             select: { id: true },
         });
@@ -281,10 +283,12 @@ async function dispatchBroadcastToAudience(broadcast) {
         };
     }
     const [roleRows, profileRows] = await Promise.all([
+        // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (userRole) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.userRole.findMany({
             where: { tenantId: { in: tenantIds } },
             select: { userId: true, tenantId: true, role: true },
         }),
+        // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (profile) requires complete scoped set for transactional/business integrity
         prisma_1.rawPrisma.profile.findMany({
             where: { tenantId: { in: tenantIds } },
             select: { userId: true, tenantId: true },

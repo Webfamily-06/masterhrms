@@ -317,11 +317,15 @@ export function DynamicIslandHost() {
 
   if (!liveCapsule) return null;
 
-  // Anchors safely below status bar / notch so it never collides with 9:41 or camera cutout
-  const safeTop = Math.max(insets.top, 8) + 4;
+  // On Web (insets.top === 0), anchor cleanly above bottom tabs so it NEVER collides with screen header titles.
+  // On native iOS/Android, anchor safely below status bar / notch.
+  const isWeb = Platform.OS === 'web';
+  const positionStyle = isWeb
+    ? { bottom: 84 }
+    : { top: Math.max(insets.top, 8) + 4 };
 
   return (
-    <View pointerEvents="box-none" style={[styles.host, { top: safeTop }]}>
+    <View pointerEvents="box-none" style={[styles.host, positionStyle]}>
       <Animated.View style={[styles.islandShell, capsuleStyle]}>
         <Pressable
           testID="dynamic-island-live-capsule"

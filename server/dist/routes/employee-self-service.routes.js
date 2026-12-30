@@ -29,6 +29,10 @@ const masterhrms_widgets_service_1 = require("../services/masterhrms-widgets.ser
 const digital_id_wallet_service_1 = require("../services/digital-id-wallet.service");
 const digital_id_wallet_config_service_1 = require("../services/digital-id-wallet-config.service");
 const branding_resolver_service_1 = require("../services/branding/branding-resolver.service");
+const employee_dsar_service_1 = require("../services/privacy/employee-dsar.service");
+const biometric_consent_service_1 = require("../services/privacy/biometric-consent.service");
+const pii_encryption_1 = require("../lib/pii-encryption");
+const ess_validation_helpers_1 = require("../lib/ess-validation-helpers");
 exports.employeeSelfServiceRouter = (0, express_1.Router)();
 // Apply auth and workspace tenant context to all /api/v1/me/* endpoints,
 // and run requireEmployee ONLY on paths handled directly by employeeSelfServiceRouter
@@ -61,6 +65,7 @@ const ESS_DIRECT_PREFIXES = [
     "/widgets",
     "/live-activities",
     "/digital-id",
+    "/privacy",
 ];
 exports.employeeSelfServiceRouter.use((req, res, next) => {
     const handlesPath = ESS_DIRECT_PREFIXES.some((prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`));
@@ -117,6 +122,7 @@ exports.employeeSelfServiceRouter.get("/profile", async (req, res) => {
                 return val;
             return "•".repeat(val.length - keepLast) + val.slice(-keepLast);
         };
+        const pii = (0, pii_encryption_1.readEmployeePii)(emp);
         const sanitized = {
             id: emp.id,
             employeeCode: emp.employeeCode,
@@ -142,14 +148,14 @@ exports.employeeSelfServiceRouter.get("/profile", async (req, res) => {
             manager: emp.manager,
             taxRegime: emp.taxRegime,
             statutory: {
-                panMasked: maskString(emp.pan, 4),
-                aadhaarMasked: maskString(emp.aadhaar, 4),
-                uanMasked: maskString(emp.uan, 4),
-                esiNumberMasked: maskString(emp.esiNumber, 4),
-                pfNumberMasked: maskString(emp.pfNumber, 4),
+                panMasked: maskString(pii.pan, 4),
+                aadhaarMasked: maskString(pii.aadhaar, 4),
+                uanMasked: maskString(pii.uan, 4),
+                esiNumberMasked: maskString(pii.esiNumber, 4),
+                pfNumberMasked: maskString(pii.pfNumber, 4),
                 bankName: emp.bankName,
-                bankAccountMasked: maskString(emp.bankAccount, 4),
-                bankIfsc: emp.bankIfsc,
+                bankAccountMasked: maskString(pii.bankAccount, 4),
+                bankIfsc: pii.bankIfsc || emp.bankIfsc,
                 bankBranch: emp.bankBranch,
             },
             pendingChangeRequests: emp.changeRequests,
@@ -162,6 +168,56 @@ exports.employeeSelfServiceRouter.get("/profile", async (req, res) => {
     }
 });
 /**
+ * POST /api/v1/me/profile/reveal-sensitive
+ * Audited self-service unmask of the caller's own statutory & bank fields (30s client display TTL).
+ */
+exports.employeeSelfServiceRouter.post("/profile/reveal-sensitive", async (req, res) => {
+    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const employeeId = req.employee.id;
+    const tenantId = req.user.tenantId;
+    const actorId = req.user.userId;
+    try {
+        const emp = await db.employee.findFirst({
+            where: { id: employeeId, tenantId },
+        });
+        if (!emp) {
+            return res.status(404).json({ error: "Employee record not found" });
+        }
+        const pii = (0, pii_encryption_1.readEmployeePii)(emp);
+        await audit_service_1.AuditService.log({
+            tenantId,
+            actorId,
+            action: "PROFILE_SENSITIVE_FIELDS_REVEALED",
+            resourceType: "Employee",
+            resourceId: employeeId,
+            details: {
+                reason: typeof req.body?.reason === "string" ? req.body.reason.slice(0, 120) : "self_service_unmask",
+                biometricVerified: Boolean(req.body?.biometricVerified),
+            },
+        }).catch(() => { });
+        return res.json({
+            success: true,
+            data: {
+                pan: pii.pan || null,
+                aadhaar: pii.aadhaar || null,
+                uan: pii.uan || null,
+                esiNumber: pii.esiNumber || null,
+                pfNumber: pii.pfNumber || null,
+                bankAccount: pii.bankAccount || null,
+                bankIfsc: pii.bankIfsc || emp.bankIfsc || null,
+                bankName: emp.bankName || null,
+                bankBranch: emp.bankBranch || null,
+                revealedAt: new Date().toISOString(),
+                ttlSeconds: 30,
+            },
+        });
+    }
+    catch (err) {
+        console.error("[POST /me/profile/reveal-sensitive] Error:", err);
+        return res.status(500).json({ error: "Failed to unmask sensitive profile fields" });
+    }
+});
+/**
  * PUT /api/v1/me/profile
  * Updates instant non-sensitive fields (phone, gender, avatarUrl, address, emergency contact)
  */
@@ -171,14 +227,31 @@ exports.employeeSelfServiceRouter.put("/profile", async (req, res) => {
     const userId = req.user.userId;
     const { phone, gender, firstName, lastName, address, emergencyContactName, emergencyContactPhone, emergencyContactRelation, avatarUrl, } = req.body;
     try {
+        // FIX-038: Route identity-sensitive changes (legal name / residential address) through Change Request approval queue
+        const currentEmp = await db.employee.findUnique({
+            where: { id: employeeId },
+            select: { firstName: true, lastName: true, presentAddress: true },
+        });
+        if (currentEmp) {
+            const nameChanged = (typeof firstName === "string" && firstName.trim() && firstName.trim() !== String(currentEmp.firstName || "").trim()) ||
+                (typeof lastName === "string" && lastName.trim() !== String(currentEmp.lastName || "").trim());
+            const addressChanged = typeof address === "string" && address.trim() !== String(currentEmp.presentAddress || "").trim();
+            if (nameChanged || addressChanged) {
+                return res.status(409).json({
+                    error: "Legal name and address updates require HR verification. Please submit a Profile Change Request instead.",
+                    code: "PROFILE_CHANGE_REQUEST_REQUIRED",
+                    fields: [
+                        ...(nameChanged ? ["name"] : []),
+                        ...(addressChanged ? ["address"] : []),
+                    ],
+                });
+            }
+        }
         const updated = await db.employee.update({
             where: { id: employeeId },
             data: {
-                ...(typeof firstName === "string" && firstName.trim() ? { firstName: firstName.trim() } : {}),
-                ...(typeof lastName === "string" ? { lastName: lastName.trim() } : {}),
                 ...(typeof phone === "string" ? { phone } : {}),
                 ...(typeof gender === "string" ? { gender } : {}),
-                ...(typeof address === "string" ? { presentAddress: address, addressLine1: address } : {}),
                 ...(typeof emergencyContactName === "string" ? { emergencyContactName } : {}),
                 ...(typeof emergencyContactPhone === "string" ? { emergencyContactPhone } : {}),
                 ...(typeof emergencyContactRelation === "string" ? { emergencyContactRelationship: emergencyContactRelation } : {}),
@@ -243,6 +316,15 @@ exports.employeeSelfServiceRouter.post("/profile/change-requests", async (req, r
     const targetCategory = category || fieldCategory;
     if (!targetCategory) {
         return res.status(400).json({ error: "category or fieldCategory is required" });
+    }
+    const validation = (0, ess_validation_helpers_1.validateProfileChangePayload)({
+        category: String(targetCategory),
+        fieldKey: typeof fieldKey === "string" ? fieldKey : undefined,
+        newValue,
+        changes: changes && typeof changes === "object" ? changes : undefined,
+    });
+    if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
     }
     try {
         const result = await employee_change_request_service_1.EmployeeChangeRequestService.createRequest({
@@ -443,6 +525,7 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                     overtimeMinutes: true,
                 },
                 orderBy: { date: "asc" },
+                take: 500,
             }),
         ]);
         const attendanceToday = todayStatus.attendance;
@@ -514,11 +597,13 @@ exports.employeeSelfServiceRouter.get("/dashboard", async (req, res) => {
                 where: { tenantId },
                 select: { id: true, name: true, daysPerYear: true, isPaid: true },
                 orderBy: { name: "asc" },
+                take: 500,
             }),
             db.leaveRequest.findMany({
                 where: { tenantId, employeeId, startDate: { gte: startOfYear } },
                 include: { leaveType: { select: { id: true, name: true, isPaid: true } } },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
         ]);
         const totalLeavesAllocated = leaveTypes.reduce((sum, lt) => sum + Number(lt.daysPerYear || 0), 0);
@@ -981,6 +1066,7 @@ exports.employeeSelfServiceRouter.get("/regularizations", async (req, res) => {
         const list = await db.attendanceRegularization.findMany({
             where: { employeeId },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({ success: true, data: list });
     }
@@ -1004,6 +1090,8 @@ exports.employeeSelfServiceRouter.post("/regularizations", async (req, res) => {
     try {
         const d = new Date(attendanceDate);
         const targetDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        // FIX-009: Enforce attendance month lock on ESS regularization submissions
+        await attendance_service_1.AttendanceService.assertMonthUnlocked(tenantId, targetDate);
         const record = await db.attendanceRegularization.create({
             data: {
                 tenantId,
@@ -1022,6 +1110,9 @@ exports.employeeSelfServiceRouter.post("/regularizations", async (req, res) => {
         });
     }
     catch (err) {
+        if (err?.name === "MonthLockedError" || err?.statusCode === 423) {
+            return res.status(423).json({ error: err.message, code: "ATTENDANCE_MONTH_LOCKED" });
+        }
         console.error("[POST /me/regularizations] Error:", err);
         return res.status(500).json({ error: "Failed to submit regularization request" });
     }
@@ -1146,6 +1237,7 @@ exports.employeeSelfServiceRouter.get("/leaves", async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({
             success: true,
@@ -1201,6 +1293,7 @@ exports.employeeSelfServiceRouter.get("/payslips", async (req, res) => {
         const payslips = await db.payslip.findMany({
             where: { employeeId, isPublished: true },
             orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }],
+            take: 500,
         });
         return res.json({ success: true, data: payslips });
     }
@@ -1472,6 +1565,7 @@ exports.employeeSelfServiceRouter.get("/okrs", async (req, res) => {
                 cycle: { select: { name: true, startDate: true, endDate: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({ success: true, data: objectives });
     }
@@ -1508,6 +1602,8 @@ exports.employeeSelfServiceRouter.get("/awards", async (req, res) => {
                 },
             },
             orderBy: { awardDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ success: true, data: awards });
     }
@@ -1756,6 +1852,7 @@ exports.employeeSelfServiceRouter.get("/trainings", async (req, res) => {
             where: { employeeId },
             include: { course: true },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({ success: true, data: enrollments });
     }
@@ -1775,6 +1872,7 @@ exports.employeeSelfServiceRouter.get("/document-requests", async (req, res) => 
         const requests = await db.documentRequest.findMany({
             where: { employeeId },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({ success: true, data: requests });
     }
@@ -1832,10 +1930,12 @@ exports.employeeSelfServiceRouter.get("/assets-overview", async (req, res) => {
                 where: { employeeId },
                 include: { asset: true },
                 orderBy: { assignedAt: "desc" },
+                take: 500,
             }),
             db.assetRequest.findMany({
                 where: { employeeId },
                 orderBy: { requestedAt: "desc" },
+                take: 500,
             }),
         ]);
         return res.json({
@@ -1962,6 +2062,7 @@ exports.employeeSelfServiceRouter.get("/tickets", async (req, res) => {
             where: { employeeId },
             include: { comments: { orderBy: { createdAt: "asc" } } },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json({ success: true, data: tickets });
     }
@@ -1978,9 +2079,17 @@ exports.employeeSelfServiceRouter.post("/tickets", async (req, res) => {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
     const employeeId = req.employee.id;
     const tenantId = req.user.tenantId;
-    const { subject, category, priority, description } = req.body;
-    if (!subject || !description) {
-        return res.status(400).json({ error: "subject and description are required" });
+    const { subject, category, subCategory, priority, description, attachmentUrl } = req.body || {};
+    const validated = (0, ess_validation_helpers_1.validateHelpdeskTicketInput)({
+        subject,
+        category,
+        subCategory,
+        priority,
+        description,
+        attachmentUrl,
+    });
+    if (!validated.ok || !validated.data) {
+        return res.status(400).json({ error: validated.error || "subject and description are required" });
     }
     try {
         const code = `TCK-${Date.now().toString().slice(-6)}`;
@@ -1989,10 +2098,10 @@ exports.employeeSelfServiceRouter.post("/tickets", async (req, res) => {
                 tenantId,
                 employeeId,
                 ticketCode: code,
-                subject,
-                category: category || "IT & Hardware",
-                priority: priority || "medium",
-                description,
+                subject: validated.data.subject,
+                category: validated.data.category,
+                priority: validated.data.priority,
+                description: validated.data.description,
                 status: "open",
             },
         });
@@ -2038,6 +2147,7 @@ exports.employeeSelfServiceRouter.get("/team", async (req, res) => {
                 user: { select: { profile: { select: { avatarUrl: true } } } },
             },
             orderBy: { firstName: "asc" },
+            take: 500,
         });
         const formattedTeam = directReports.map((r) => ({
             ...r,
@@ -2062,6 +2172,7 @@ exports.employeeSelfServiceRouter.get("/team/approvals", async (req, res) => {
         const directReports = await db.employee.findMany({
             where: { tenantId, managerId: employeeId },
             select: { id: true },
+            take: 500,
         });
         const reportIds = directReports.map((r) => r.id);
         if (reportIds.length === 0) {
@@ -2087,6 +2198,7 @@ exports.employeeSelfServiceRouter.get("/team/approvals", async (req, res) => {
                     leaveType: { select: { id: true, name: true, color: true } },
                 },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             db.attendanceRegularization.findMany({
                 where: {
@@ -2098,6 +2210,7 @@ exports.employeeSelfServiceRouter.get("/team/approvals", async (req, res) => {
                     employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
                 },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             db.employeeChangeRequest.findMany({
                 where: {
@@ -2109,6 +2222,7 @@ exports.employeeSelfServiceRouter.get("/team/approvals", async (req, res) => {
                     employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
                 },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             db.leaveRequest.findMany({
                 where: {
@@ -2557,16 +2671,19 @@ exports.employeeSelfServiceRouter.get("/organization/structure", async (req, res
                 where: { tenantId, status: "active" },
                 select: { id: true, name: true, code: true },
                 orderBy: { name: "asc" },
+                take: 500,
             }),
             db.department.findMany({
                 where: { tenantId, status: "active" },
                 select: { id: true, name: true, branchId: true },
                 orderBy: { name: "asc" },
+                take: 500,
             }),
             db.designation.findMany({
                 where: { tenantId, status: "active" },
                 select: { id: true, name: true, departmentId: true },
                 orderBy: { name: "asc" },
+                take: 500,
             }),
             db.employee.findMany({
                 where: { tenantId, status: "active" },
@@ -2583,6 +2700,7 @@ exports.employeeSelfServiceRouter.get("/organization/structure", async (req, res
                     branch: { select: { id: true, name: true } },
                     designation: { select: { id: true, name: true } },
                 },
+                take: 500,
             }),
         ]);
         // Build hierarchy tree
@@ -2634,12 +2752,14 @@ exports.employeeSelfServiceRouter.get("/leave/encashment-compoff/policy-status",
                 .findMany({
                 where: { tenantId, status: "active", enabled: true },
                 select: { id: true, name: true, allowEssSubmission: true },
+                take: 500,
             })
                 .catch(() => []),
             db.leaveEncashmentConfig
                 .findMany({
                 where: { tenantId, status: "active", enabled: true },
                 select: { id: true, name: true, allowEssSubmission: true },
+                take: 500,
             })
                 .catch(() => []),
         ]);
@@ -2688,6 +2808,7 @@ exports.employeeSelfServiceRouter.get("/approvals", async (req, res) => {
                 where: { tenantId, requesterId: userId },
                 include: { workflow: true, actions: { orderBy: { createdAt: "desc" } } },
                 orderBy: { createdAt: "desc" },
+                take: 500,
             }),
             db.approvalRequest.findMany({
                 where: {
@@ -2758,6 +2879,7 @@ exports.employeeSelfServiceRouter.get("/approvals", async (req, res) => {
             const reports = await db.employee.findMany({
                 where: { tenantId, managerId: meEmployee.id, userId: { not: null } },
                 select: { userId: true },
+                take: 500,
             });
             reports.forEach((e) => e.userId && reportUserIds.add(e.userId));
         }
@@ -2795,8 +2917,15 @@ exports.employeeSelfServiceRouter.get("/approvals", async (req, res) => {
 exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res) => {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
     const tenantId = req.user.tenantId;
+    const userId = req.user.userId;
     const rawYear = req.query.year ? String(req.query.year).trim() : "";
     const year = rawYear && rawYear !== "all" ? Number(rawYear) : new Date().getFullYear();
+    const rawMonth = req.query.month ? String(req.query.month).trim() : "";
+    const parsedMonth = rawMonth && rawMonth !== "all" ? Number(rawMonth) : null;
+    const monthFilter = parsedMonth !== null && Number.isInteger(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12
+        ? parsedMonth
+        : null;
+    const includeEvents = String(req.query.includeEvents || "").toLowerCase() === "true";
     const search = String(req.query.search || "").trim();
     const typeFilter = String(req.query.type || "").trim();
     const requestedBranchId = String(req.query.branchId || "").trim();
@@ -2808,15 +2937,15 @@ exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res)
     const sortBy = allowedSortFields.has(sortByRaw) ? sortByRaw : "date";
     const sortOrder = String(req.query.sortOrder || "asc").toLowerCase() === "desc" ? "desc" : "asc";
     try {
-        const andFilters = [{ tenantId }, { status: "active" }];
+        const baseFilters = [{ tenantId }, { status: "active" }];
         if (rawYear !== "all" && !Number.isNaN(year) && year > 1900) {
-            andFilters.push({ year });
+            baseFilters.push({ year });
         }
         if (typeFilter && typeFilter.toLowerCase() !== "all") {
-            andFilters.push({ type: { contains: typeFilter, mode: "insensitive" } });
+            baseFilters.push({ type: { contains: typeFilter, mode: "insensitive" } });
         }
         if (search) {
-            andFilters.push({
+            baseFilters.push({
                 OR: [
                     { name: { contains: search, mode: "insensitive" } },
                     { description: { contains: search, mode: "insensitive" } },
@@ -2828,15 +2957,25 @@ exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res)
             ? requestedBranchId
             : employeeBranchId;
         if (effectiveBranchId) {
-            andFilters.push({
+            baseFilters.push({
                 OR: [
                     { branchIds: { has: effectiveBranchId } },
                     { branchIds: { isEmpty: true } },
                 ],
             });
         }
+        const yearSummaryWhere = { AND: baseFilters };
+        const andFilters = [...baseFilters];
+        if (monthFilter !== null) {
+            const targetYear = !Number.isNaN(year) && year > 1900 ? year : new Date().getFullYear();
+            const monthStart = new Date(Date.UTC(targetYear, monthFilter - 1, 1, 0, 0, 0, 0));
+            const monthEnd = new Date(Date.UTC(targetYear, monthFilter, 1, 0, 0, 0, 0));
+            andFilters.push({ date: { gte: monthStart, lt: monthEnd } });
+        }
         const where = { AND: andFilters };
-        const [holidays, total, branches] = await Promise.all([
+        const todayStart = new Date();
+        todayStart.setUTCHours(0, 0, 0, 0);
+        const [holidays, total, branches, allYearDates, upcomingEventsRaw] = await Promise.all([
             db.holiday.findMany({
                 where,
                 orderBy: { [sortBy]: sortOrder },
@@ -2847,8 +2986,49 @@ exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res)
             db.branch.findMany({
                 where: { tenantId },
                 select: { id: true, name: true },
+                take: 500,
             }),
+            db.holiday.findMany({
+                where: yearSummaryWhere,
+                select: { date: true },
+                take: 500,
+            }),
+            includeEvents
+                ? db.calendarEvent
+                    .findMany({
+                    where: {
+                        tenantId,
+                        startDate: { gte: todayStart },
+                        status: { not: "cancelled" },
+                        OR: [{ userId }, { allDay: true }],
+                    },
+                    orderBy: { startDate: "asc" },
+                    take: 25,
+                    select: {
+                        id: true,
+                        title: true,
+                        description: true,
+                        startDate: true,
+                        endDate: true,
+                        category: true,
+                        location: true,
+                        allDay: true,
+                    },
+                })
+                    .catch(() => [])
+                : Promise.resolve([]),
         ]);
+        const monthCounts = {};
+        let upcomingCount = 0;
+        for (const row of allYearDates) {
+            const dt = new Date(row.date);
+            if (Number.isNaN(dt.getTime()))
+                continue;
+            const mKey = String(dt.getUTCMonth() + 1);
+            monthCounts[mKey] = (monthCounts[mKey] || 0) + 1;
+            if (dt >= todayStart)
+                upcomingCount += 1;
+        }
         const branchMap = new Map(branches.map((b) => [b.id, { id: b.id, name: b.name }]));
         const enriched = holidays.map((h) => {
             const ids = Array.isArray(h.branchIds) ? h.branchIds : [];
@@ -2858,6 +3038,7 @@ exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res)
             const branchNames = resolvedBranches.map((b) => b.name);
             return {
                 ...h,
+                month: h.date ? new Date(h.date).getUTCMonth() + 1 : null,
                 branch: resolvedBranches[0] || null,
                 branches: resolvedBranches,
                 branchNames,
@@ -2871,6 +3052,9 @@ exports.employeeSelfServiceRouter.get("/organization/holidays", async (req, res)
             page,
             limit,
             totalPages: Math.max(1, Math.ceil(total / limit)),
+            monthCounts,
+            upcomingCount,
+            ...(includeEvents ? { upcomingEvents: upcomingEventsRaw } : {}),
         });
     }
     catch (err) {
@@ -2960,6 +3144,7 @@ exports.employeeSelfServiceRouter.get("/organization/announcements", async (req,
                 },
             },
             orderBy: [{ isPinned: "desc" }, { publishDate: "desc" }],
+            take: 500,
         });
         const formatted = announcements.map((a) => ({
             ...a,
@@ -2978,6 +3163,62 @@ exports.employeeSelfServiceRouter.get("/organization/announcements", async (req,
     catch (err) {
         console.error("[GET /me/organization/announcements] Error:", err);
         return res.status(500).json({ error: "Failed to fetch announcements" });
+    }
+});
+// =========================================================================
+// P2 ESS: ANNOUNCEMENT DETAIL (GET /api/v1/me/organization/announcements/:id)
+// =========================================================================
+exports.employeeSelfServiceRouter.get("/organization/announcements/:id", async (req, res) => {
+    const db = prisma_1.rawPrisma || prisma_1.prisma;
+    const tenantId = req.user.tenantId;
+    const employeeId = req.employee.id;
+    const departmentId = req.employee.departmentId;
+    const branchId = req.employee.branchId;
+    const announcementId = req.params.id;
+    try {
+        const announcement = await db.announcement.findFirst({
+            where: {
+                id: announcementId,
+                tenantId,
+                OR: [
+                    { targetType: "all_company" },
+                    ...(departmentId ? [{ targetType: "department", targetDepartmentId: departmentId }] : []),
+                    ...(branchId ? [{ targetType: "branch", targetBranchId: branchId }] : []),
+                ],
+            },
+            include: {
+                categoryModel: true,
+                targetDepartment: true,
+                targetBranch: true,
+                acknowledgements: {
+                    where: { employeeId },
+                    select: { id: true, acknowledgedAt: true, comments: true },
+                },
+                views: {
+                    where: { employeeId },
+                    select: { id: true, viewedAt: true, viewCount: true },
+                },
+            },
+        });
+        if (!announcement) {
+            return res.status(404).json({ error: "Announcement not found in your organization." });
+        }
+        return res.json({
+            success: true,
+            data: {
+                ...announcement,
+                hasAcknowledged: announcement.acknowledgements.length > 0,
+                acknowledgedAt: announcement.acknowledgements[0]?.acknowledgedAt || null,
+                ackComments: announcement.acknowledgements[0]?.comments || null,
+                hasViewed: announcement.views.length > 0,
+                myViewCount: announcement.views[0]?.viewCount || 0,
+                myLastViewedAt: announcement.views[0]?.viewedAt || null,
+            },
+        });
+    }
+    catch (err) {
+        console.error("[GET /me/organization/announcements/:id] Error:", err);
+        return res.status(500).json({ error: "Failed to fetch announcement details" });
     }
 });
 // =========================================================================
@@ -3050,17 +3291,27 @@ exports.employeeSelfServiceRouter.post("/organization/announcements/:id/acknowle
             },
         });
         if (existing) {
-            return res.json({ success: true, message: "Already acknowledged", data: existing });
+            return res.json({
+                success: true,
+                message: "Already acknowledged",
+                hasAcknowledged: true,
+                data: existing,
+            });
         }
         const ack = await db.announcementAcknowledgement.create({
             data: {
                 tenantId,
                 announcementId,
                 employeeId,
-                comments: req.body?.comments || "Acknowledged and agreed.",
+                comments: String(req.body?.comments || "").trim().slice(0, 500) || "Acknowledged and agreed.",
             },
         });
-        return res.status(201).json({ success: true, message: "Policy acknowledged", data: ack });
+        return res.status(201).json({
+            success: true,
+            message: "Policy acknowledged",
+            hasAcknowledged: true,
+            data: ack,
+        });
     }
     catch (err) {
         console.error("[POST /me/organization/announcements/:id/acknowledge] Error:", err);
@@ -3510,5 +3761,126 @@ exports.employeeSelfServiceRouter.get("/digital-id/vcard.vcf", async (req, res) 
     catch (err) {
         console.error("[GET /me/digital-id/vcard.vcf] Error:", err);
         return res.status(500).json({ error: "Failed to generate Employee vCard" });
+    }
+});
+// =========================================================================
+// FIX-067: EMPLOYEE DSAR PRIVACY EXPORT & REVIEWABLE ERASURE REQUESTS
+// Mounted at /api/v1/me/privacy/* and /api/me/privacy/*
+// =========================================================================
+exports.employeeSelfServiceRouter.get("/privacy/export", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const tenantId = req.user.tenantId;
+        const userId = req.user.userId;
+        const employeeId = req.employee.id;
+        const pkg = await (0, employee_dsar_service_1.buildEmployeePrivacyExport)(db, {
+            tenantId,
+            userId,
+            employeeId,
+            actorEmail: req.user?.email,
+        });
+        res.setHeader("Cache-Control", "no-store, private");
+        return res.json(pkg);
+    }
+    catch (err) {
+        return res.status(err?.statusCode || 500).json({
+            error: err?.message || "Failed to generate personal data privacy export.",
+            code: err?.code,
+        });
+    }
+});
+exports.employeeSelfServiceRouter.get("/privacy/erasure-requests", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const requests = await (0, employee_dsar_service_1.listEmployeeErasureRequests)(db, req.user.tenantId, req.employee.id);
+        return res.json({ data: requests });
+    }
+    catch (err) {
+        return res.status(500).json({ error: err?.message || "Failed to load erasure requests." });
+    }
+});
+exports.employeeSelfServiceRouter.post("/privacy/erasure-request", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const record = await (0, employee_dsar_service_1.createEmployeeErasureRequest)(db, {
+            tenantId: req.user.tenantId,
+            userId: req.user.userId,
+            employeeId: req.employee.id,
+            actorEmail: req.user?.email,
+            reason: String(req.body?.reason || ""),
+            requestedCategories: Array.isArray(req.body?.categories) ? req.body.categories : undefined,
+        });
+        return res.status(201).json({ success: true, request: record });
+    }
+    catch (err) {
+        return res.status(err?.statusCode || 400).json({
+            error: err?.message || "Failed to submit erasure request.",
+            code: err?.code,
+        });
+    }
+});
+// =========================================================================
+// FIX-035 (GAP-028 / GAP-031): DPDP Employee Biometric Consent Endpoints
+// =========================================================================
+exports.employeeSelfServiceRouter.get("/privacy/biometric-consent", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const result = await (0, biometric_consent_service_1.getEmployeeBiometricConsent)(db, {
+            tenantId: req.user.tenantId,
+            employeeId: req.employee.id,
+            userId: req.user.userId,
+            enforceSelf: true,
+        });
+        res.setHeader("Cache-Control", "no-store, private");
+        return res.json(result);
+    }
+    catch (err) {
+        return res.status(err?.statusCode || 500).json({
+            error: err?.message || "Failed to load biometric consent status.",
+            code: err?.code,
+        });
+    }
+});
+exports.employeeSelfServiceRouter.post("/privacy/biometric-consent", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const result = await (0, biometric_consent_service_1.recordEmployeeBiometricConsentDecision)(db, {
+            tenantId: req.user.tenantId,
+            employeeId: req.employee.id,
+            userId: req.user.userId,
+            actorEmail: req.user?.email,
+            decision: req.body?.decision,
+            explicitConfirmation: req.body?.explicitConfirmation === true,
+            policyVersion: typeof req.body?.policyVersion === "string" ? req.body.policyVersion : undefined,
+            preferredFallbackMethod: req.body?.preferredFallbackMethod,
+            reason: typeof req.body?.reason === "string" ? req.body.reason : undefined,
+        });
+        return res.status(200).json({ success: true, ...result });
+    }
+    catch (err) {
+        return res.status(err?.statusCode || 400).json({
+            error: err?.message || "Failed to record biometric consent decision.",
+            code: err?.code,
+        });
+    }
+});
+exports.employeeSelfServiceRouter.post("/privacy/biometric-consent/withdraw", async (req, res) => {
+    try {
+        const db = (0, tenant_context_1.getTenantDb)();
+        const result = await (0, biometric_consent_service_1.withdrawEmployeeBiometricConsent)(db, {
+            tenantId: req.user.tenantId,
+            employeeId: req.employee.id,
+            userId: req.user.userId,
+            actorEmail: req.user?.email,
+            preferredFallbackMethod: req.body?.preferredFallbackMethod,
+            reason: typeof req.body?.reason === "string" ? req.body.reason : undefined,
+        });
+        return res.status(200).json({ success: true, ...result });
+    }
+    catch (err) {
+        return res.status(err?.statusCode || 400).json({
+            error: err?.message || "Failed to withdraw biometric consent.",
+            code: err?.code,
+        });
     }
 });

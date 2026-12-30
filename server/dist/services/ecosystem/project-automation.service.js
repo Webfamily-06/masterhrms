@@ -4,7 +4,7 @@ exports.ProjectAutomationService = void 0;
 const prisma_1 = require("../../prisma");
 const ecosystem_dispatch_service_1 = require("./ecosystem-dispatch.service");
 const calendar_sync_service_1 = require("./calendar-sync.service");
-const db = (prisma_1.rawPrisma || prisma_1.prisma);
+const db = prisma_1.prisma;
 class ProjectAutomationService {
     /**
      * Detects circular dependencies (`A -> B -> A`) before saving `blockedByTaskIds`.

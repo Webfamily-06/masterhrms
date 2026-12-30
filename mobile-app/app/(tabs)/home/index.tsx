@@ -5,8 +5,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatShortDate } from '@/components/ess/helpers';
 import {
   MasterHrmsAttendanceShiftStrip,
-  MasterHrmsGreetingSyncCard,
-  MasterHrmsModulesQuickGrid,
   MasterHrmsMonthlyBreakdownCard,
 } from '@/components/ess/masterhrms-dashboard-widgets';
 import { PeekDraggableCard } from '@/components/navigation/peek-draggable-card';
@@ -540,10 +538,37 @@ export default function HomeTabScreen() {
             />
           ) : (
             <MotionLayoutView style={styles.sectionStack}>
-              {/* Cloned MasterHRMS Greeting & Offline Sync Status Banner */}
-              <MasterHrmsGreetingSyncCard dashboard={meDashQuery.data} />
+              {/* Reference 6.19.24 PM Greeting Row + Avatar */}
+              <StaggerReveal index={0}>
+                <View style={styles.greetingRow}>
+                  <View style={styles.flex}>
+                    <AppText variant="caption" color={theme.textSecondary}>
+                      {new Date().getHours() < 12
+                        ? 'Good Morning'
+                        : new Date().getHours() < 17
+                          ? 'Good Afternoon'
+                          : 'Good Evening'}
+                    </AppText>
+                    <AppText variant="h1" color={theme.textPrimary} numberOfLines={1}>
+                      {(user?.fullName || 'Employee').split(' ')[0]}
+                    </AppText>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Open profile"
+                    onPress={() => router.navigate('/(tabs)/profile' as never)}
+                  >
+                    <TalentoAvatar
+                      name={user?.fullName || 'Employee'}
+                      avatarUrl={myAvatarUrl}
+                      size={44}
+                      online={isCheckedIn}
+                    />
+                  </Pressable>
+                </View>
+              </StaggerReveal>
 
-              {/* Quick Self-Service Punch Bar (Hold & Drag -> #1 Drop to Save / #8 Split Draft) */}
+              {/* Reference 6.19.24 PM Dark Obsidian Today's Attendance Hero Card */}
               <StaggerReveal index={1}>
                 <PeekDraggableCard
                   item={{
@@ -557,65 +582,122 @@ export default function HomeTabScreen() {
                     route: '/(tabs)/attendance',
                   }}
                 >
-                <View
-                  style={[
-                    styles.quickPunchBar,
-                    getLiquidGlassStyle(theme, 'card'),
-                  ]}
-                >
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Open profile"
-                    onPress={() => router.navigate('/(tabs)/profile' as never)}
-                  >
-                    <TalentoAvatar
-                      name={user?.fullName || 'Employee'}
-                      avatarUrl={myAvatarUrl}
-                      size={42}
-                      online={isCheckedIn}
-                    />
-                  </Pressable>
-                  <View style={styles.punchMiddle}>
-                    <View style={styles.punchTitleRow}>
-                      <AppText
-                        variant="bodySemiBold"
-                        color={theme.textPrimary}
-                        numberOfLines={1}
-                        style={styles.punchTitleText}
-                      >
-                        {isCheckedIn ? 'On Duty' : 'Not Clocked In'}
+                  <View style={styles.obsidianHeroCard}>
+                    <View style={styles.obsidianTopRow}>
+                      <AppText variant="bodySemiBold" color="#FFFFFF">
+                        Today&apos;s Attendance
                       </AppText>
-                      {isCheckedIn ? (
-                        <AppBadge
-                          label="Clocked In"
-                          tone="success"
-                          style={styles.noShrink}
-                        />
-                      ) : null}
+                      <SpringPressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Open Attendance screen"
+                        onPress={() => router.navigate('/(tabs)/attendance' as never)}
+                        style={styles.obsidianArrowCircle}
+                      >
+                        <AppSymbol name="arrow.right" size={16} color="#111827" weight="semibold" />
+                      </SpringPressable>
                     </View>
-                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
-                      {meDashQuery.data?.shiftToday
-                        ? `${meDashQuery.data.shiftToday.name} · ${meDashQuery.data.shiftToday.startTime}–${meDashQuery.data.shiftToday.endTime}`
-                        : `${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h today · ${asNum(meDashQuery.data?.attendanceSummary?.weekHours, 0).toFixed(1)}h this week`}
-                    </AppText>
+
+                    <View style={styles.obsidianStatsRow}>
+                      <SpringPressable
+                        accessibilityRole="button"
+                        disabled={punchMutation.isPending}
+                        onPress={() => punchMutation.mutate(isCheckedIn ? 'check_out' : 'check_in')}
+                        style={styles.obsidianLeftCol}
+                      >
+                        <View
+                          style={[
+                            styles.obsidianClockBadge,
+                            { backgroundColor: isCheckedIn ? '#10B981' : '#F5B700' },
+                          ]}
+                        >
+                          <AppSymbol name="clock" size={20} color="#111827" weight="semibold" />
+                        </View>
+                        <View style={styles.flex}>
+                          <AppText variant="h3" color="#FFFFFF" tabular numberOfLines={1}>
+                            {isCheckedIn && (meDashQuery.data?.attendanceToday?.checkIn || shiftState.checkInTime)
+                              ? new Date(
+                                  String(meDashQuery.data?.attendanceToday?.checkIn || shiftState.checkInTime)
+                                ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                              : punchMutation.isPending
+                                ? 'Punching...'
+                                : 'Clock In'}
+                          </AppText>
+                          <AppText variant="micro" color="rgba(255,255,255,0.72)" numberOfLines={1}>
+                            {isCheckedIn ? 'Checked in · Tap to out' : 'Tap to check in'}
+                          </AppText>
+                        </View>
+                      </SpringPressable>
+
+                      <View style={styles.obsidianDivider} />
+
+                      <View style={styles.obsidianRightCol}>
+                        <AppText variant="micro" color="rgba(255,255,255,0.72)">
+                          Work Hours
+                        </AppText>
+                        <AppText variant="h3" color="#FFFFFF" tabular>
+                          {`${asNum(meDashQuery.data?.attendanceSummary?.todayHours, 0).toFixed(1)}h`}
+                        </AppText>
+                      </View>
+                    </View>
                   </View>
-                  <SpringPressable
-                    accessibilityRole="button"
-                    disabled={punchMutation.isPending}
-                    onPress={() => punchMutation.mutate(isCheckedIn ? 'check_out' : 'check_in')}
-                    pressScale={0.94}
-                    style={[
-                      styles.punchPillBtn,
-                      { backgroundColor: isCheckedIn ? theme.danger : theme.brandPrimary },
-                    ]}
-                  >
-                    <AppSymbol name="clock" size={14} color={theme.textOnBrand} weight="semibold" />
-                    <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-                      {punchMutation.isPending ? '...' : isCheckedIn ? 'Clock Out' : 'Clock In'}
-                    </AppText>
-                  </SpringPressable>
-                </View>
                 </PeekDraggableCard>
+              </StaggerReveal>
+
+              {/* Reference 6.19.24 PM 3×2 Clean White Module Quick Grid */}
+              <StaggerReveal index={2}>
+                <View style={styles.quickGrid3x2}>
+                  {(
+                    [
+                      {
+                        label: 'Attendance',
+                        icon: 'clock' as AppSymbolName,
+                        onPress: () => router.navigate('/(tabs)/attendance' as never),
+                      },
+                      {
+                        label: 'Leave',
+                        icon: 'calendar' as AppSymbolName,
+                        onPress: () => router.push('/sheets/apply-leave' as never),
+                      },
+                      {
+                        label: 'Payslip',
+                        icon: 'doc' as AppSymbolName,
+                        onPress: () => router.navigate('/(tabs)/pay' as never),
+                      },
+                      {
+                        label: 'Directory',
+                        icon: 'person.2' as AppSymbolName,
+                        onPress: () => router.push('/ess/people' as never),
+                      },
+                      {
+                        label: 'Expenses',
+                        icon: 'creditcard' as AppSymbolName,
+                        onPress: () => router.push('/ess/expenses' as never),
+                      },
+                      {
+                        label: 'More',
+                        icon: 'square.grid.2x2' as AppSymbolName,
+                        onPress: () => router.navigate('/(tabs)/apps' as never),
+                      },
+                    ] as const
+                  ).map((tile) => (
+                    <SpringPressable
+                      key={tile.label}
+                      testID={`home-quick-${tile.label.toLowerCase()}`}
+                      accessibilityRole="button"
+                      onPress={tile.onPress}
+                      pressScale={0.95}
+                      style={[
+                        styles.quickGrid3Tile,
+                        { backgroundColor: theme.bgSurface, borderColor: theme.border },
+                      ]}
+                    >
+                      <AppSymbol name={tile.icon} size={22} color={theme.textPrimary} weight="medium" />
+                      <AppText variant="captionSemiBold" color={theme.textPrimary} numberOfLines={1}>
+                        {tile.label}
+                      </AppText>
+                    </SpringPressable>
+                  ))}
+                </View>
               </StaggerReveal>
 
               {/* Employee 2×2 Editorial KPI Grid with RollingNumber */}
@@ -756,9 +838,6 @@ export default function HomeTabScreen() {
                   />
                 </GroupedSection>
               </StaggerReveal>
-
-              {/* Cloned MasterHRMS 3D Employee Modules Quick Grid */}
-              <MasterHrmsModulesQuickGrid />
 
               {/* Cloned MasterHRMS Monthly Attendance Snapshot */}
               <MasterHrmsMonthlyBreakdownCard dashboard={meDashQuery.data} />
@@ -973,5 +1052,72 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  obsidianHeroCard: {
+    backgroundColor: '#18181B',
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    padding: 18,
+    gap: 16,
+  },
+  obsidianTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  obsidianArrowCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  obsidianStatsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  obsidianLeftCol: {
+    flex: 1.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 48,
+  },
+  obsidianClockBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  obsidianDivider: {
+    width: 1,
+    height: 38,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  obsidianRightCol: {
+    flex: 0.9,
+    gap: 2,
+    alignItems: 'flex-start',
+  },
+  quickGrid3x2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 10,
+  },
+  quickGrid3Tile: {
+    width: '31.5%',
+    minHeight: 84,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 12,
   },
 });

@@ -23,6 +23,7 @@ import {
   type PaydeskStatusTone,
 } from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
@@ -688,138 +689,91 @@ export default function CorporateTreasuryScreen() {
                   />
 
                   <View style={styles.fieldGroup}>
-                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                      Account Label
-                    </AppText>
-                    <TextInput
+                    <AppInput
                       ref={labelRef}
+                      label="Account Label"
                       value={accountLabel}
                       onChangeText={setAccountLabel}
                       placeholder={`${bankName} ${purposeLabel(purpose)}`}
-                      placeholderTextColor={theme.textMuted}
                       autoComplete="off"
                       textContentType="none"
                       keyboardType="default"
                       autoCapitalize="words"
                       returnKeyType="next"
                       onSubmitEditing={() => accNumRef.current?.focus()}
-                      style={[
-                        styles.input,
-                        {
-                          backgroundColor: theme.bgCanvas,
-                          borderColor: theme.border,
-                          color: theme.textPrimary,
-                        },
-                      ]}
                     />
                   </View>
 
                   <View style={styles.twoColRow}>
                     <View style={[styles.fieldGroup, styles.flex]}>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                        Account Number *
-                      </AppText>
-                      <TextInput
+                      <AppInput
                         ref={accNumRef}
+                        label="Account Number"
+                        required
                         value={accountNumber}
                         onChangeText={setAccountNumber}
                         placeholder="502000481920"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="number-pad"
                         autoCapitalize="none"
                         returnKeyType="next"
                         onSubmitEditing={() => ifscRef.current?.focus()}
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
                       />
                     </View>
                     <View style={[styles.fieldGroup, styles.flex]}>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                        {statutory.bankRoutingLabel}
-                      </AppText>
-                      <TextInput
+                      <AppInput
                         ref={ifscRef}
+                        label={statutory.bankRoutingLabel}
                         value={ifscCode}
-                        onChangeText={setIfscCode}
+                        onChangeText={(txt) => setIfscCode(txt.toUpperCase())}
                         placeholder="HDFC0001234"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="default"
                         autoCapitalize="characters"
                         returnKeyType="next"
                         onSubmitEditing={() => balRef.current?.focus()}
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
+                        error={
+                          ifscCode.trim().length > 0 && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode.trim().toUpperCase())
+                            ? '11-char IFSC required.'
+                            : null
+                        }
                       />
                     </View>
                   </View>
 
                   <View style={styles.twoColRow}>
                     <View style={[styles.fieldGroup, styles.flex]}>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                        Current Balance ({currency})
-                      </AppText>
-                      <TextInput
+                      <AppInput
                         ref={balRef}
+                        label={`Current Balance (${currency})`}
+                        variant="currency"
                         value={openingBalance}
                         onChangeText={setOpeningBalance}
                         placeholder="1500000"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="number-pad"
                         autoCapitalize="none"
                         returnKeyType="next"
                         onSubmitEditing={() => limitRef.current?.focus()}
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
                       />
                     </View>
                     <View style={[styles.fieldGroup, styles.flex]}>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                        Daily Limit ({currency})
-                      </AppText>
-                      <TextInput
+                      <AppInput
                         ref={limitRef}
+                        label={`Daily Limit (${currency})`}
+                        variant="currency"
                         value={dailyLimit}
                         onChangeText={setDailyLimit}
                         placeholder="2500000"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="off"
                         textContentType="none"
                         keyboardType="number-pad"
                         autoCapitalize="none"
                         returnKeyType="done"
                         onSubmitEditing={handleAddAccount}
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgCanvas,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
                       />
                     </View>
                   </View>

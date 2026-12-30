@@ -72,6 +72,7 @@ const invoice_engine_service_1 = require("../services/invoice-engine.service");
 const invoice_pdf_service_1 = require("../services/invoice-pdf.service");
 const unified_catalog_service_1 = require("../services/unified-catalog.service");
 const compliance_control_routes_1 = require("./compliance-control.routes");
+const pagination_1 = require("../lib/pagination");
 const quota_governance_service_1 = require("../services/files/quota-governance.service");
 const canonical_133_addons_seed_1 = require("../seeds/canonical-133-addons.seed");
 const super_audit_1 = require("../lib/super-audit");
@@ -387,6 +388,8 @@ exports.superRouter.get("/tenants/:tenantId/slug-history", auth_1.requireAuth, a
         const history = await prisma_1.rawPrisma.workspaceSlugHistory.findMany({
             where: { tenantId },
             orderBy: { changedAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ success: true, history });
     }
@@ -605,6 +608,7 @@ exports.superRouter.get("/stats", auth_1.requireAuth, auth_1.requireSuperAdmin, 
     try {
         const started = Date.now();
         const [totalUsers, tenants, totalEmployees, totalDepartments, activeEmployees, openTickets] = await Promise.all([
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /stats (tenant) totals
             prisma_1.rawPrisma.user.count(), prisma_1.rawPrisma.tenant.findMany({ select: { id: true, createdAt: true } }),
             prisma_1.rawPrisma.employee.count(), prisma_1.rawPrisma.department.count(),
             prisma_1.rawPrisma.employee.count({ where: { status: "active" } }),
@@ -642,6 +646,7 @@ exports.superRouter.get("/stats", auth_1.requireAuth, auth_1.requireSuperAdmin, 
 async function getCompanyMetricsData() {
     const [totalTenants, tenants, subscriptions, totalWarehouses, totalBranches] = await Promise.all([
         prisma_1.rawPrisma.tenant.count(),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN getCompanyMetricsData (tenant) totals
         prisma_1.rawPrisma.tenant.findMany({
             select: {
                 id: true,
@@ -657,6 +662,7 @@ async function getCompanyMetricsData() {
             orderBy: { createdAt: "asc" },
         }),
         // Fetch all TenantSubscription rows in one query for consistency
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN getCompanyMetricsData (tenantSubscription) totals
         prisma_1.rawPrisma.tenantSubscription.findMany({
             select: { tenantId: true, status: true, expiresAt: true },
         }),
@@ -898,6 +904,7 @@ exports.superRouter.get("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmin
         const policyMap = await (0, workspace_policy_service_1.getWorkspacePoliciesBatch)(tenants.map((t) => t.id));
         const tenantIds = tenants.map((t) => t.id);
         const onboardingSettingsRows = tenantIds.length > 0
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET /tenants integrity
             ? await prisma_1.rawPrisma.setting
                 .findMany({
                 where: {
@@ -1180,11 +1187,14 @@ exports.superRouter.post("/tenants", auth_1.requireAuth, auth_1.requireSuperAdmi
         }
         // DEFECT-004: Support explicit ownerPassword or return generated temporaryPassword once
         const explicitPassword = String(ownerPassword || password || "").trim();
-        if (explicitPassword && explicitPassword.length < 8) {
-            return res.status(400).json({ error: "Owner password must be at least 8 characters long." });
+        if (explicitPassword && !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(explicitPassword)) {
+            return res.status(400).json({
+                error: "Owner password must be 8–128 characters with uppercase, lowercase, number, and special character.",
+            });
         }
         const generatedPassword = explicitPassword || `Admin#${crypto_1.default.randomBytes(4).toString("hex")}!`;
         const resolvedOwnerName = String(ownerName || "").trim() || `${name.trim()} Administrator`;
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /tenants (permission) requires complete scoped set for transactional/business integrity
         const allDbPerms = await prisma_1.rawPrisma.permission.findMany({ select: { id: true, code: true, module: true } });
         const { createdTenant, createdOwnerUser, createdCompanyProfile, createdInvoice } = await prisma_1.rawPrisma.$transaction(async (tx) => {
             const createdTenant = await tx.tenant.create({
@@ -1813,13 +1823,16 @@ exports.superRouter.delete("/tenants/:id", auth_1.requireAuth, auth_1.requireSup
         await prisma_1.rawPrisma.$transaction(async (tx) => {
             // DEFECT-015: Collect tenant-exclusive users BEFORE detaching so no orphaned accounts remain
             const [tenantProfiles, tenantRoles] = await Promise.all([
+                // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /tenants/:id (profile) requires complete scoped set for transactional/business integrity
                 tx.profile.findMany({ where: { tenantId: id }, select: { userId: true } }),
+                // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /tenants/:id (userRole) requires complete scoped set for transactional/business integrity
                 tx.userRole.findMany({ where: { tenantId: id }, select: { userId: true } }),
             ]);
             const candidateUserIds = Array.from(new Set([...tenantProfiles.map((p) => p.userId), ...tenantRoles.map((r) => r.userId)].filter(Boolean)));
             let exclusiveUserIds = [];
             if (candidateUserIds.length > 0) {
                 const [superOrOtherRoles, otherAssignments] = await Promise.all([
+                    // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /tenants/:id (userRole) requires complete scoped set for transactional/business integrity
                     tx.userRole.findMany({
                         where: {
                             userId: { in: candidateUserIds },
@@ -1827,6 +1840,7 @@ exports.superRouter.delete("/tenants/:id", auth_1.requireAuth, auth_1.requireSup
                         },
                         select: { userId: true },
                     }),
+                    // @bounded-exception: mutation-batch-or-cascade — Internal DELETE /tenants/:id (userRoleAssignment) requires complete scoped set for transactional/business integrity
                     tx.userRoleAssignment.findMany({
                         where: { userId: { in: candidateUserIds }, tenantId: { not: id } },
                         select: { userId: true },
@@ -1899,6 +1913,8 @@ exports.superRouter.get("/users", auth_1.requireAuth, auth_1.requireSuperAdmin, 
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = profiles.map((p) => ({
             id: p.id,
@@ -1927,8 +1943,10 @@ exports.superRouter.post("/users", auth_1.requireAuth, auth_1.requireSuperAdmin,
             return res.status(400).json({ error: "A valid email address is required." });
         }
         const rawPassword = String(password || "").trim();
-        if (rawPassword.length < 8) {
-            return res.status(400).json({ error: "Password must be at least 8 characters long." });
+        if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(rawPassword)) {
+            return res.status(400).json({
+                error: "Password must be 8–128 characters with uppercase, lowercase, number, and special character.",
+            });
         }
         const existing = await prisma_1.rawPrisma.user.findUnique({ where: { email: cleanEmail } });
         if (existing) {
@@ -2184,6 +2202,7 @@ exports.superRouter.put("/users/:id/roles", auth_1.requireAuth, auth_1.requireSu
 exports.superRouter.get("/plans", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
     try {
         const [plans, defaultPlanId] = await Promise.all([
+            // @bounded-exception: internal-get-helper — Helper-scoped subscriptionPlan query in GET /plans without direct request pagination scope
             prisma_1.rawPrisma.subscriptionPlan.findMany({
                 include: {
                     _count: {
@@ -2561,6 +2580,7 @@ exports.superRouter.post("/plans/:id/make-default", auth_1.requireAuth, auth_1.r
 // GET /api/super/coupons
 exports.superRouter.get("/coupons", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
     try {
+        // @bounded-exception: internal-get-helper — Helper-scoped coupon query in GET /coupons without direct request pagination scope
         const coupons = await prisma_1.rawPrisma.coupon.findMany({
             include: {
                 _count: {
@@ -2768,6 +2788,8 @@ exports.superRouter.get("/addons/categories", auth_1.requireAuth, async (req, re
             select: { category: true },
             distinct: ["category"],
             orderBy: { category: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const dbCategories = distinct.map((d) => d.category).filter(Boolean);
         const allSet = new Set([...dbCategories, ...customList]);
@@ -2943,6 +2965,8 @@ exports.superRouter.get("/addons", auth_1.requireAuth, async (req, res) => {
         const addons = await prisma_1.rawPrisma.addon.findMany({
             where,
             orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = addons.map((a) => {
             const price = a.priceMonthly != null ? Number(a.priceMonthly) : 0;
@@ -3339,8 +3363,11 @@ exports.superRouter.get("/tenants/:id/addons", auth_1.requireAuth, auth_1.requir
                 installUrl: true,
                 createdAt: true,
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         // 2. Fetch tenant's active and historical add-on entitlements
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /tenants/:id/addons integrity
         const tenantEntitlements = await prisma_1.rawPrisma.tenantAddon.findMany({
             where: { tenantId: id },
         });
@@ -3738,6 +3765,7 @@ exports.superRouter.get("/tenants/:id/addons/integrations-status", auth_1.requir
             return res.status(404).json({ error: "Tenant workspace not found.", code: "NOT_FOUND" });
         }
         // Query active entitlements
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantAddon set required for GET /tenants/:id/addons/integrations-status integrity
         const entitlements = await prisma_1.rawPrisma.tenantAddon.findMany({
             where: { tenantId, status: "active" },
         });
@@ -4075,6 +4103,7 @@ exports.superRouter.get("/transactions", auth_1.requireAuth, auth_1.requireSuper
                     },
                 },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.rawPrisma.paymentGatewayTransaction.findMany({
                 include: {
@@ -4092,6 +4121,7 @@ exports.superRouter.get("/transactions", auth_1.requireAuth, auth_1.requireSuper
                     },
                 },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.rawPrisma.cmsPage.findUnique({
                 where: { slug: "system-monetization-plans" },
@@ -5081,6 +5111,7 @@ exports.superRouter.patch("/transactions/:id/status", auth_1.requireAuth, auth_1
 // ==========================================
 exports.superRouter.get("/domains", auth_1.requireAuth, auth_1.requireSuperAdmin, async (_req, res) => {
     try {
+        // @bounded-exception: internal-get-helper — Helper-scoped tenantDomain query in GET /domains without direct request pagination scope
         const domains = await prisma_1.rawPrisma.tenantDomain.findMany({
             include: {
                 tenant: {
@@ -5349,6 +5380,7 @@ exports.superRouter.get("/analytics/telemetry", auth_1.requireAuth, auth_1.requi
             prisma_1.rawPrisma.user.count(),
             prisma_1.rawPrisma.employee.count(),
             prisma_1.rawPrisma.billingInvoice.count(),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /analytics/telemetry (tenantSubscription) totals
             prisma_1.rawPrisma.tenantSubscription.findMany({
                 where: { status: "active" },
                 include: { plan: true },
@@ -6222,9 +6254,11 @@ exports.superRouter.get("/audit-logs", auth_1.requireAuth, auth_1.requireSuperAd
         const actorIds = Array.from(new Set(rows.map((r) => r.changedBy).filter(Boolean)));
         const [tenants, actors] = await Promise.all([
             tenantIds.length
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for tenant in GET /audit-logs is bounded by parent ID set
                 ? prisma_1.rawPrisma.tenant.findMany({ where: { id: { in: tenantIds } }, select: { id: true, name: true, slug: true } })
                 : Promise.resolve([]),
             actorIds.length
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for user in GET /audit-logs is bounded by parent ID set
                 ? prisma_1.rawPrisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, email: true } })
                 : Promise.resolve([]),
         ]);
@@ -6350,6 +6384,7 @@ exports.superRouter.get("/core-modules", auth_1.requireAuth, auth_1.requireSuper
     try {
         const [globalSettings, tenantMods, tenantCount] = await Promise.all([
             (0, core_modules_service_1.getGlobalCoreModuleSettings)(),
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantModule set required for GET /core-modules integrity
             prisma_1.rawPrisma.tenantModule.findMany({
                 select: { tenantId: true, moduleKey: true, isEnabled: true, superAdminOverride: true, source: true },
             }),

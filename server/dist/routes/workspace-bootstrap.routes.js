@@ -181,6 +181,7 @@ async function resolveSlimEntitlements(tenantId, coreModules) {
     const db = prisma_1.rawPrisma || prisma_1.prisma;
     const [tenantAddons, platformAddons, activeSub] = await Promise.all([
         typeof db?.tenantAddon?.findMany === "function"
+            // @bounded-exception: internal-service-helper — Internal FN resolveSlimEntitlements (tenantAddon) requires complete scoped set for transactional/business integrity
             ? db.tenantAddon
                 .findMany({
                 where: { tenantId },
@@ -195,6 +196,7 @@ async function resolveSlimEntitlements(tenantId, coreModules) {
                 .catch(() => [])
             : Promise.resolve([]),
         typeof db?.addon?.findMany === "function"
+            // @bounded-exception: internal-service-helper — Internal FN resolveSlimEntitlements (addon) requires complete scoped set for transactional/business integrity
             ? db.addon
                 .findMany({
                 where: { status: { not: "active" } },

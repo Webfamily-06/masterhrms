@@ -7,6 +7,11 @@ import { AuditService } from "../services/audit.service";
 import { enforceIdempotency } from "../middleware/idempotency.middleware";
 import { requireNonAlumniActiveEmployee } from "./alumni-lms.routes";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  computeMonthlyAttendanceSummary,
+  computeOvertimeHoursFromWindow,
+  validateRegularizationWindow,
+} from "../lib/attendance-request-helpers";
 
 export const meAttendanceRouter = Router();
 
@@ -235,11 +240,7 @@ meAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
       take,
     });
 
-    // Summary calculation
-    const presentCount = records.filter((r) => r.status === "present").length;
-    const halfDayCount = records.filter((r) => r.status === "half_day").length;
-    const lateCount = records.filter((r) => r.status === "late").length;
-    const leaveCount = records.filter((r) => r.status === "on_leave").length;
+    const summary = computeMonthlyAttendanceSummary(records as any);
     const availableYears = Array.from(
       new Set(
         records
@@ -251,13 +252,7 @@ meAttendanceRouter.get("/records", async (req: AuthRequest, res: Response) => {
     return res.json({
       records,
       availableYears,
-      summary: {
-        totalRecords: records.length,
-        present: presentCount,
-        halfDay: halfDayCount,
-        late: lateCount,
-        leave: leaveCount,
-      },
+      summary,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
@@ -289,13 +284,28 @@ meAttendanceRouter.post("/regularizations", requireNonAlumniActiveEmployee, asyn
     const employee = await getSelfEmployee(req);
     const { attendanceDate, proposedIn, proposedOut, reason } = req.body;
 
-    if (!attendanceDate || !reason) {
-      return res.status(400).json({ error: "attendanceDate and reason are required" });
+    const cleanDate = String(attendanceDate || "").trim().slice(0, 10);
+    const cleanReason = String(reason || "").trim();
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      return res.status(400).json({ error: "attendanceDate must be in YYYY-MM-DD format." });
+    }
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return res.status(400).json({ error: "Reason must be between 3 and 300 characters." });
     }
 
-    const dateStr = String(attendanceDate).slice(0, 10);
-    const date = new Date(`${dateStr}T00:00:00.000Z`);
+    const date = new Date(`${cleanDate}T00:00:00.000Z`);
+    if (Number.isNaN(date.getTime())) {
+      return res.status(400).json({ error: "Invalid attendance date." });
+    }
     const tenantTz = await resolveMeTenantTimeZone(tenantId);
+    const parsedIn = parseMeWallClockTime(cleanDate, proposedIn, tenantTz);
+    const parsedOut = parseMeWallClockTime(cleanDate, proposedOut, tenantTz);
+
+    const windowCheck = validateRegularizationWindow(parsedIn, parsedOut);
+    if (windowCheck.ok === false) {
+      return res.status(400).json({ error: windowCheck.error });
+    }
 
     await AttendanceService.assertMonthUnlocked(tenantId, date);
 
@@ -304,9 +314,9 @@ meAttendanceRouter.post("/regularizations", requireNonAlumniActiveEmployee, asyn
         tenantId,
         employeeId: employee.id,
         attendanceDate: date,
-        proposedIn: parseMeWallClockTime(dateStr, proposedIn, tenantTz),
-        proposedOut: parseMeWallClockTime(dateStr, proposedOut, tenantTz),
-        reason,
+        proposedIn: parsedIn,
+        proposedOut: parsedOut,
+        reason: cleanReason,
         status: "PENDING",
       },
     });
@@ -316,6 +326,40 @@ meAttendanceRouter.post("/regularizations", requireNonAlumniActiveEmployee, asyn
     return res.status(500).json({ error: err.message });
   }
 });
+
+// POST /api/v1/me/attendance/regularizations/:id/withdraw
+meAttendanceRouter.post(
+  "/regularizations/:id/withdraw",
+  requireNonAlumniActiveEmployee,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.tenantId!;
+      const employee = await getSelfEmployee(req);
+      const id = String(req.params.id || "").trim();
+
+      const existing = await rawPrisma.attendanceRegularization.findFirst({
+        where: { id, tenantId, employeeId: employee.id },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Regularization request not found." });
+      }
+      if (String(existing.status || "").toUpperCase() !== "PENDING") {
+        return res.status(400).json({ error: "Only pending regularization requests can be withdrawn." });
+      }
+
+      const updated = await rawPrisma.attendanceRegularization.update({
+        where: { id: existing.id },
+        data: {
+          status: "WITHDRAWN",
+          reviewComments: "Withdrawn by employee",
+        },
+      });
+      return res.json({ success: true, data: updated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+);
 
 // GET /api/v1/me/attendance/shifts
 meAttendanceRouter.get("/shifts", async (req: AuthRequest, res: Response) => {
@@ -408,28 +452,74 @@ meAttendanceRouter.post("/requests", requireNonAlumniActiveEmployee, async (req:
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const { type, date, fromDate, toDate, hours, reason } = req.body;
+    const { type, date, fromDate, toDate, hours, startTime, endTime, reason } = req.body;
+    const cleanReason = String(reason || "").trim();
+
+    if (cleanReason.length < 3 || cleanReason.length > 300) {
+      return res.status(400).json({ error: "Reason must be between 3 and 300 characters." });
+    }
 
     if (type === "OVERTIME") {
+      const cleanDate = String(date || "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return res.status(400).json({ error: "Overtime date must be in YYYY-MM-DD format." });
+      }
+      const otDate = new Date(`${cleanDate}T00:00:00.000Z`);
+      if (Number.isNaN(otDate.getTime())) {
+        return res.status(400).json({ error: "Invalid overtime date." });
+      }
+
+      let resolvedHours: number | null = null;
+      if (startTime || endTime) {
+        resolvedHours = computeOvertimeHoursFromWindow(startTime, endTime);
+        if (resolvedHours === null) {
+          return res.status(400).json({
+            error: "Overtime end time must be strictly later than start time (HH:MM).",
+          });
+        }
+      } else {
+        const parsed = Number(hours);
+        resolvedHours = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
+      }
+
+      if (resolvedHours === null || resolvedHours < 0.25 || resolvedHours > 16) {
+        return res.status(400).json({
+          error: "Overtime hours must be between 0.25 and 16 hours.",
+        });
+      }
+
+      const windowNote =
+        startTime && endTime ? `[${String(startTime).trim()}–${String(endTime).trim()}] ` : "";
       const ot = await rawPrisma.overtimeRequest.create({
         data: {
           tenantId,
           employeeId: employee.id,
-          overtimeDate: new Date(date),
-          hoursRequested: Number(hours),
-          reason,
+          overtimeDate: otDate,
+          hoursRequested: resolvedHours,
+          reason: `${windowNote}${cleanReason}`.slice(0, 300),
           status: "pending",
         },
       });
       return res.status(201).json(ot);
     } else if (type === "WFH") {
+      const cleanFrom = String(fromDate || date || "").trim().slice(0, 10);
+      const cleanTo = String(toDate || fromDate || date || "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(cleanTo)) {
+        return res.status(400).json({ error: "WFH dates must be in YYYY-MM-DD format." });
+      }
+      const startDt = new Date(`${cleanFrom}T00:00:00.000Z`);
+      const endDt = new Date(`${cleanTo}T00:00:00.000Z`);
+      if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt < startDt) {
+        return res.status(400).json({ error: "WFH end date must be on or after start date." });
+      }
+
       const wfh = await rawPrisma.wfhRequest.create({
         data: {
           tenantId,
           employeeId: employee.id,
-          fromDate: new Date(fromDate || date),
-          toDate: new Date(toDate || date),
-          reason,
+          fromDate: startDt,
+          toDate: endDt,
+          reason: cleanReason,
           status: "pending",
         },
       });

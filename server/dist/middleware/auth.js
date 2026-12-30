@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.QUERY_TOKEN_ALLOWED_PATTERNS = exports.authAccountCache = exports.WORKSPACE_USER_ACCESS_GROUP = void 0;
+exports.QUERY_TOKEN_ALLOWED_PATTERNS = exports.isTokenRevokedInSecurityCache = exports.revokeTokenInSecurityCache = exports.authAccountCache = exports.WORKSPACE_USER_ACCESS_GROUP = void 0;
 exports.buildWorkspaceUserDisabledKey = buildWorkspaceUserDisabledKey;
 exports.isWorkspaceUserDisabled = isWorkspaceUserDisabled;
+exports.getAuthSecurityCacheStats = getAuthSecurityCacheStats;
 exports.invalidateAuthCache = invalidateAuthCache;
 exports.isQueryTokenAllowedRequest = isQueryTokenAllowedRequest;
 exports.requireAuth = requireAuth;
@@ -10,6 +11,9 @@ exports.requireRole = requireRole;
 exports.requireSuperAdmin = requireSuperAdmin;
 exports.requirePermission = requirePermission;
 const auth_me_cache_1 = require("../lib/auth-me-cache");
+const security_cache_1 = require("../lib/security-cache");
+Object.defineProperty(exports, "isTokenRevokedInSecurityCache", { enumerable: true, get: function () { return security_cache_1.isTokenRevokedInSecurityCache; } });
+Object.defineProperty(exports, "revokeTokenInSecurityCache", { enumerable: true, get: function () { return security_cache_1.revokeTokenInSecurityCache; } });
 exports.WORKSPACE_USER_ACCESS_GROUP = "user_access";
 function buildWorkspaceUserDisabledKey(userId) {
     return `user_disabled:${userId}`;
@@ -39,13 +43,39 @@ async function isWorkspaceUserDisabled(tenantId, userId) {
         return false;
     }
 }
-exports.authAccountCache = new Map();
-const tenantModuleCache = new Map();
+const AUTH_ACCOUNT_CACHE_TTL_MS = 60_000;
+const AUTH_ACCOUNT_CACHE_MAX_KEYS = 10_000;
+const TENANT_MODULE_CACHE_TTL_MS = 60_000;
+const TENANT_MODULE_CACHE_MAX_KEYS = 2_000;
+exports.authAccountCache = (0, security_cache_1.createBoundedSecurityCache)({
+    namespace: "auth:account",
+    maxKeys: AUTH_ACCOUNT_CACHE_MAX_KEYS,
+    defaultTtlMs: AUTH_ACCOUNT_CACHE_TTL_MS,
+});
+const tenantModuleCache = (0, security_cache_1.createBoundedSecurityCache)({
+    namespace: "auth:tenant_modules",
+    maxKeys: TENANT_MODULE_CACHE_MAX_KEYS,
+    defaultTtlMs: TENANT_MODULE_CACHE_TTL_MS,
+});
+function getAuthSecurityCacheStats() {
+    const store = (0, security_cache_1.getDefaultSecurityCacheStore)();
+    return {
+        backend: store.backend,
+        isDistributed: store.isDistributed,
+        scope: store.isDistributed ? "distributed_redis" : "process_local_bounded",
+        accountCache: exports.authAccountCache.getStats(),
+        tenantModuleCache: tenantModuleCache.getStats(),
+    };
+}
 function invalidateAuthCache(userId, tenantId) {
     (0, auth_me_cache_1.invalidateAuthMeCache)(userId, tenantId);
     if (!userId && !tenantId) {
         exports.authAccountCache.clear();
         tenantModuleCache.clear();
+        // Never clear revocations in production; reset between isolated test cases when running under test/Vitest
+        if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+            (0, security_cache_1.clearRevokedTokensForTest)();
+        }
         return;
     }
     if (tenantId) {
@@ -68,6 +98,7 @@ const workspace_policy_service_1 = require("../services/workspace-policy.service
 const device_session_service_1 = require("../services/device-session.service");
 const tenant_ip_restriction_service_1 = require("../services/tenant-ip-restriction.service");
 const permission_matcher_1 = require("../lib/permission-matcher");
+const role_templates_service_1 = require("../services/rbac/role-templates.service");
 /**
  * Wave 2.2: Explicit allowlist of GET/HEAD download, media stream, PDF, attachment,
  * asset preview, export, and SSE endpoints where browser navigation / <img src> / EventSource
@@ -184,9 +215,37 @@ async function requireAuth(req, res, next) {
                 code: "SESSION_REQUIRED",
             });
         }
+        // FIX-016: Fail-closed route scope guard for alumni-only sessions (exited employees w/ alumni_access)
+        if (decoded.alumniOnly === true) {
+            const reqPath = String(req.originalUrl || req.url || "").split("?")[0].replace(/\/{2,}/g, "/");
+            const ALUMNI_ALLOWED_PREFIXES = [
+                "/api/me/lifecycle/alumni",
+                "/api/v1/me/lifecycle/alumni",
+                "/api/auth/me",
+                "/api/v1/auth/me",
+                "/api/auth/logout",
+                "/api/v1/auth/logout",
+                "/api/auth/refresh",
+                "/api/v1/auth/refresh",
+            ];
+            const allowed = ALUMNI_ALLOWED_PREFIXES.some((prefix) => reqPath === prefix || reqPath.startsWith(`${prefix}/`));
+            if (!allowed) {
+                return res.status(403).json({
+                    error: "Forbidden: Alumni portal sessions are restricted strictly to read-only alumni records.",
+                    code: "ALUMNI_SCOPE_RESTRICTED",
+                });
+            }
+        }
         const userId = decoded.userId || decoded.id;
         if (!userId) {
             return res.status(401).json({ error: "Unauthorized: Invalid token payload" });
+        }
+        // FIX-068: Fail-closed check against centralized security-cache revocation store
+        if (await (0, security_cache_1.isTokenRevokedInSecurityCache)(decoded.sessionId, decoded.tenantId)) {
+            return res.status(401).json({
+                error: "Unauthorized: Session has been revoked",
+                code: "SESSION_REVOKED",
+            });
         }
         const db = prisma_1.rawPrisma || prisma_1.prisma;
         const session = await db.deviceSession.findUnique({
@@ -206,6 +265,7 @@ async function requireAuth(req, res, next) {
             });
         }
         if (session.revoked) {
+            void (0, security_cache_1.revokeTokenInSecurityCache)(session.id, 3600, session.tenantId).catch(() => { });
             return res.status(401).json({
                 error: "Unauthorized: Session has been revoked",
                 code: "SESSION_REVOKED",
@@ -380,17 +440,8 @@ async function requireAuth(req, res, next) {
         if (!cachedPermissions && tenantId && userId) {
             try {
                 const db = prisma_1.rawPrisma || prisma_1.prisma;
-                const [assignment, overrides] = await Promise.all([
-                    db.userRoleAssignment.findUnique({
-                        where: { userId_tenantId: { userId, tenantId } },
-                        include: {
-                            role: {
-                                include: {
-                                    permissions: { include: { permission: true } },
-                                },
-                            },
-                        },
-                    }),
+                const [aggregatedRoles, overrides] = await Promise.all([
+                    (0, role_templates_service_1.resolveAggregatedMultiRoleAssignment)(db, tenantId, userId),
                     db.userPermissionOverride
                         ? db.userPermissionOverride.findMany({
                             where: { userId, tenantId },
@@ -398,14 +449,14 @@ async function requireAuth(req, res, next) {
                         }).catch(() => [])
                         : Promise.resolve([]),
                 ]);
-                resolvedAssignment = assignment;
+                resolvedAssignment = aggregatedRoles.primaryAssignment;
                 roleAssignmentLoaded = true;
-                const roleCodes = assignment?.role?.permissions
-                    ? assignment.role.permissions.map((rp) => rp.permission.code)
-                    : [];
+                const roleCodes = aggregatedRoles.permissionCodes;
                 const eff = (0, permission_matcher_1.resolveEffectivePermissions)({
                     rolePermissions: Array.from(new Set([...userPermissions, ...roleCodes])),
-                    roleScopes: assignment?.role?.permissionScopes || undefined,
+                    roleScopes: Object.keys(aggregatedRoles.permissionScopes).length > 0
+                        ? aggregatedRoles.permissionScopes
+                        : (resolvedAssignment?.role?.permissionScopes || undefined),
                     overrides: (overrides || []).map((ov) => ({
                         code: ov.permission?.code || "",
                         effect: ov.effect,
@@ -416,11 +467,29 @@ async function requireAuth(req, res, next) {
                 userPermissions = eff.grantedPermissions;
                 deniedPermissions = eff.deniedPermissions;
                 permissionScopes = eff.permissionScopes;
+                // Propagate multi-role semantic role keys (payroll_admin, recruiter, department_head, etc.)
+                for (const assignedRole of aggregatedRoles.roles) {
+                    const rKey = String(assignedRole.templateKey || assignedRole.name || "")
+                        .toLowerCase()
+                        .trim()
+                        .replace(/\s+/g, "_");
+                    if (rKey && ["payroll_admin", "recruiter", "department_head", "hr_admin", "manager"].includes(rKey)) {
+                        if (!roles.includes(rKey))
+                            roles.push(rKey);
+                    }
+                }
             }
             catch { }
         }
         // Unify effective roles from active WorkspaceRole assignment (prevents dual-role split-brain — DEFECT-019)
-        if (resolvedAssignment?.role?.isActive) {
+        // FIX-016: Alumni-only sessions NEVER inherit active workspace role grants or admin permissions
+        if (decoded.alumniOnly === true) {
+            roles.splice(0, roles.length, "alumni");
+            userPermissions = [];
+            deniedPermissions = [];
+            permissionScopes = {};
+        }
+        else if (resolvedAssignment?.role?.isActive) {
             const wsName = String(resolvedAssignment.role.name || "").toLowerCase().trim();
             if (["workspace admin", "tenant admin", "administrator", "owner"].includes(wsName)) {
                 for (const r of ["admin", "tenant_admin", "workspace_admin", "hr_admin"]) {
@@ -451,11 +520,12 @@ async function requireAuth(req, res, next) {
         }
         // Default system role administrative permissions
         const rawRoleNames = roles;
-        if (rawRoleNames.includes("super_admin") ||
-            rawRoleNames.includes("Workspace Admin") ||
-            rawRoleNames.includes("admin") ||
-            rawRoleNames.includes("hr_admin") ||
-            rawRoleNames.includes("hr_manager")) {
+        if (decoded.alumniOnly !== true &&
+            (rawRoleNames.includes("super_admin") ||
+                rawRoleNames.includes("Workspace Admin") ||
+                rawRoleNames.includes("admin") ||
+                rawRoleNames.includes("hr_admin") ||
+                rawRoleNames.includes("hr_manager"))) {
             userPermissions = Array.from(new Set([
                 ...userPermissions,
                 "hr:employee:sensitive:write",
@@ -574,10 +644,11 @@ function requirePermission(permissionCode) {
                             disabledModules: new Set(mods.map((m) => m.moduleKey)),
                             expiresAt: Date.now() + 60000,
                         };
-                        tenantModuleCache.set(tenantId, modEntry);
+                        tenantModuleCache.set(tenantId, modEntry, TENANT_MODULE_CACHE_TTL_MS);
                     }
                     catch {
                         modEntry = { disabledModules: new Set(), expiresAt: Date.now() + 15000 };
+                        tenantModuleCache.set(tenantId, modEntry, 15_000);
                     }
                 }
                 if (modEntry.disabledModules.has(moduleKey)) {

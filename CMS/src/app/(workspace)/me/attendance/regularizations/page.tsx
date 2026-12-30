@@ -82,10 +82,21 @@ export default function MeAttendanceRegularizationsPage() {
   const workspaceTz = system?.defaultTimezone || "Asia/Kolkata";
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
+    regularizationType: "missed_check_in" as "missed_check_in" | "missed_check_out" | "missed_both" | "time_correction",
     attendanceDate: new Date().toISOString().slice(0, 10),
     proposedIn: "09:30",
     proposedOut: "18:30",
     reason: "",
+  });
+
+  const withdrawMutation = useMutation({
+    mutationFn: async (id: string) =>
+      api.post(`/api/v1/me/attendance/regularizations/${encodeURIComponent(id)}/withdraw`, {}),
+    onSuccess: () => {
+      toast.success("Regularization request withdrawn");
+      queryClient.invalidateQueries({ queryKey: ["me-regularizations"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Unable to withdraw request"),
   });
 
   const { data: regularizations = [], isLoading, refetch } = useQuery({
@@ -98,15 +109,21 @@ export default function MeAttendanceRegularizationsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (payload: any) => {
-      // M-P1-10: Build wall-clock ISO timestamp in workspace timezone (Asia/Kolkata) instead of raw UTC Z
-      const proposedInIso = buildWallClockIso(payload.attendanceDate, payload.proposedIn, workspaceTz);
-      const proposedOutIso = buildWallClockIso(payload.attendanceDate, payload.proposedOut, workspaceTz);
+      const proposedInIso =
+        payload.regularizationType === "missed_check_out"
+          ? undefined
+          : buildWallClockIso(payload.attendanceDate, payload.proposedIn, workspaceTz);
+      const proposedOutIso =
+        payload.regularizationType === "missed_check_in"
+          ? undefined
+          : buildWallClockIso(payload.attendanceDate, payload.proposedOut, workspaceTz);
+      const taggedReason = `[${String(payload.regularizationType || "time_correction").replace(/_/g, " ").toUpperCase()}] ${String(payload.reason || "").trim()}`;
 
       const res = await api.post("/api/v1/me/attendance/regularizations", {
         attendanceDate: payload.attendanceDate,
         proposedIn: proposedInIso,
         proposedOut: proposedOutIso,
-        reason: payload.reason,
+        reason: taggedReason.slice(0, 290),
       });
       return (res as any)?.data ?? res;
     },
@@ -115,6 +132,7 @@ export default function MeAttendanceRegularizationsPage() {
       queryClient.invalidateQueries({ queryKey: ["me-regularizations"] });
       setModalOpen(false);
       setForm({
+        regularizationType: "missed_check_in",
         attendanceDate: new Date().toISOString().slice(0, 10),
         proposedIn: "09:30",
         proposedOut: "18:30",
@@ -212,7 +230,20 @@ export default function MeAttendanceRegularizationsPage() {
                         {r.reviewComments || "—"}
                       </td>
                       <td className="py-3 px-4 tabular-nums text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(r.createdAt).toLocaleDateString()}
+                        <div className="flex items-center gap-2">
+                          <span>{new Date(r.createdAt).toLocaleDateString()}</span>
+                          {r.status === "PENDING" && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={withdrawMutation.isPending}
+                              onClick={() => withdrawMutation.mutate(r.id)}
+                              className="h-7 px-2 text-xs text-destructive"
+                            >
+                              Withdraw
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -230,6 +261,29 @@ export default function MeAttendanceRegularizationsPage() {
             <DialogTitle>Request Attendance Regularization</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: "missed_check_in", label: "Missed Check-In" },
+                  { id: "missed_check_out", label: "Missed Check-Out" },
+                  { id: "missed_both", label: "Missed Both" },
+                  { id: "time_correction", label: "Time Correction" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setForm({ ...form, regularizationType: opt.id })}
+                  className={`min-h-11 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    form.regularizationType === opt.id
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-background text-foreground hover:border-primary/40"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <div>
               <label className="text-xs font-semibold">Attendance Date</label>
               <DatePickerInput
@@ -238,26 +292,34 @@ export default function MeAttendanceRegularizationsPage() {
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Proposed Check-In</label>
-                <TimeSelect12h
-                  value={form.proposedIn}
-                  onChange={(val) => setForm({ ...form, proposedIn: val })}
-                  aria-label="Proposed check-in time"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Proposed Check-Out</label>
-                <TimeSelect12h
-                  value={form.proposedOut}
-                  onChange={(val) => setForm({ ...form, proposedOut: val })}
-                  aria-label="Proposed check-out time"
-                />
-              </div>
+              {form.regularizationType !== "missed_check_out" && (
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold">Proposed Check-In</label>
+                  <TimeSelect12h
+                    value={form.proposedIn}
+                    onChange={(val) => setForm({ ...form, proposedIn: val })}
+                    aria-label="Proposed check-in time"
+                  />
+                </div>
+              )}
+              {form.regularizationType !== "missed_check_in" && (
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold">Proposed Check-Out</label>
+                  <TimeSelect12h
+                    value={form.proposedOut}
+                    onChange={(val) => setForm({ ...form, proposedOut: val })}
+                    aria-label="Proposed check-out time"
+                  />
+                </div>
+              )}
             </div>
             <div>
-              <label className="text-xs font-semibold">Reason for Regularization</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold">Reason for Regularization</label>
+                <span className="text-xs text-muted-foreground tabular-nums">{form.reason.length}/200</span>
+              </div>
               <Input
+                maxLength={200}
                 placeholder="e.g. Biometric device offline upon arrival"
                 value={form.reason}
                 onChange={(e) => setForm({ ...form, reason: e.target.value })}

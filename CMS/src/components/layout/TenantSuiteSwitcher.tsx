@@ -163,6 +163,7 @@ const SUITE_ICONS: Record<TenantSuiteKey, React.ComponentType<{ className?: stri
 export interface TenantSuiteSwitcherProps {
   /** Allowed suites derived from tenant entitlements & user RBAC */
   availableSuites?: TenantSuiteKey[];
+  variant?: "topbar" | "dropdown";
   className?: string;
 }
 
@@ -172,6 +173,7 @@ export interface TenantSuiteSwitcherProps {
  */
 export function TenantSuiteSwitcher({
   availableSuites,
+  variant = "topbar",
   className,
 }: TenantSuiteSwitcherProps) {
   const [activeSuite, setActiveSuite] = useTenantSuitePreference();
@@ -189,14 +191,44 @@ export function TenantSuiteSwitcher({
 
   if (suites.length <= 2) return null;
 
+  if (variant === "dropdown") {
+    return (
+      <div
+        className={cn("rounded-xl border border-border/70 bg-muted/30 p-2 space-y-1.5", className)}
+        role="navigation"
+        aria-label="Workspace Suite Switcher"
+      >
+        <label
+          htmlFor="mobile-tenant-suite-select"
+          className="block px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
+        >
+          Workspace Suite
+        </label>
+        <select
+          id="mobile-tenant-suite-select"
+          aria-label="Switch workspace suite"
+          value={activeSuite}
+          onChange={(e) => setActiveSuite(e.target.value as TenantSuiteKey)}
+          className="min-h-11 w-full rounded-lg border border-border bg-background px-2.5 text-base font-medium text-foreground"
+        >
+          {suites.map((suite) => (
+            <option key={suite.key} value={suite.key}>
+              {suite.label}
+            </option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn("flex items-center gap-1 min-w-0", className)}
       role="navigation"
       aria-label="Workspace Suite Switcher"
     >
-      {/* Desktop Pill Strip */}
-      <div className="hidden xl:flex items-center gap-1 rounded-lg bg-muted/60 p-1 border border-border/60">
+      {/* Wide Desktop Pill Strip */}
+      <div className="hidden 2xl:flex items-center gap-1 rounded-lg bg-muted/60 p-1 border border-border/60">
         {suites.map((suite) => {
           const Icon = SUITE_ICONS[suite.key];
           const active = activeSuite === suite.key;
@@ -220,13 +252,13 @@ export function TenantSuiteSwitcher({
         })}
       </div>
 
-      {/* Tablet / Mobile Compact Select */}
-      <div className="xl:hidden">
+      {/* Tablet / Laptop Compact Select */}
+      <div className="2xl:hidden min-w-0">
         <select
           aria-label="Switch workspace suite"
           value={activeSuite}
           onChange={(e) => setActiveSuite(e.target.value as TenantSuiteKey)}
-          className="min-h-11 rounded-lg border border-border bg-background px-2.5 text-sm font-semibold text-foreground"
+          className="min-h-11 max-w-[144px] truncate rounded-lg border border-border bg-background px-2.5 text-sm font-semibold text-foreground"
         >
           {suites.map((suite) => (
             <option key={suite.key} value={suite.key}>

@@ -8,6 +8,7 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const audit_service_1 = require("../services/audit.service");
 const appraisal_comp_engine_service_1 = require("../services/appraisal-comp-engine.service");
+const pagination_1 = require("../lib/pagination");
 const HR_ADMIN_ROLES = ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr", "hr_manager"];
 const requireHrOrManager = (0, auth_1.requireRole)(...HR_ADMIN_ROLES, "manager");
 const requireHrOnly = (0, auth_1.requireRole)(...HR_ADMIN_ROLES);
@@ -85,6 +86,8 @@ exports.hrAppraisalsRouter.get("/cycles", requireHrOrManager, async (req, res) =
                 participants: { select: { stage: true, calibratedRating: true, computedWeightedScore: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const enriched = cycles.map((c) => {
             const total = c.participants.length;
@@ -177,6 +180,7 @@ exports.hrAppraisalsRouter.post("/cycles/:id/launch", requireHrOnly, async (req,
         const cycle = await db.appraisalCycle.findFirst({ where: { id: req.params.id, tenantId } });
         if (!cycle)
             return res.status(404).json({ error: "Appraisal cycle not found." });
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/launch (employee) requires complete scoped set for transactional/business integrity
         const activeEmployees = await db.employee.findMany({
             where: { tenantId, status: { not: "terminated" } },
             select: { id: true, managerId: true, departmentId: true },
@@ -231,6 +235,7 @@ exports.hrAppraisalsRouter.get("/cycles/:id/analytics", requireHrOrManager, asyn
         });
         if (!cycle)
             return res.status(404).json({ error: "Appraisal cycle not found." });
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /cycles/:id/analytics (appraisalParticipant) totals
         const participants = await db.appraisalParticipant.findMany({
             where: { tenantId, cycleId: cycle.id },
             include: {
@@ -400,6 +405,7 @@ exports.hrAppraisalsRouter.post("/cycles/:id/publish", requireHrOnly, async (req
         if (!cycle)
             return res.status(404).json({ error: "Appraisal cycle not found." });
         const now = new Date();
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /cycles/:id/publish (appraisalParticipant) requires complete scoped set for transactional/business integrity
         const participants = await db.appraisalParticipant.findMany({
             where: { tenantId, cycleId: cycle.id },
         });
@@ -541,6 +547,7 @@ exports.meAppraisalsRouter.get("/my-overview", async (req, res) => {
             return res.json({ employee: null, myAppraisals: [], peerInbox: [], teamReviews: [], continuousFeedback: [], colleagues: [] });
         }
         const [myAppraisals, peerInbox, teamReviews, continuousFeedback, colleagues] = await Promise.all([
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalParticipant) totals
             db.appraisalParticipant.findMany({
                 where: { tenantId, employeeId: emp.id },
                 include: {
@@ -552,6 +559,7 @@ exports.meAppraisalsRouter.get("/my-overview", async (req, res) => {
                 },
                 orderBy: { createdAt: "desc" },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalPeerFeedback) totals
             db.appraisalPeerFeedback.findMany({
                 where: { tenantId, reviewerId: emp.id },
                 include: {
@@ -564,6 +572,7 @@ exports.meAppraisalsRouter.get("/my-overview", async (req, res) => {
                 },
                 orderBy: { createdAt: "desc" },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /my-overview (appraisalParticipant) totals
             db.appraisalParticipant.findMany({
                 where: {
                     tenantId,

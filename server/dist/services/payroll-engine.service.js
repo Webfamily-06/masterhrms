@@ -18,8 +18,15 @@ exports.markLeaveEncashmentsPaid = markLeaveEncashmentsPaid;
 exports.queryAndApplyPendingArrears = queryAndApplyPendingArrears;
 exports.markArrearsPaid = markArrearsPaid;
 const decimal_js_1 = __importDefault(require("decimal.js"));
-function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth = 1, customRules) {
+const india_tax_surcharge_1 = require("../lib/india-tax-surcharge");
+function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth = 1, customRules, options) {
     const normState = (state || "MH").trim().toUpperCase();
+    const normGender = String(options?.gender || "").trim().toLowerCase();
+    const isFemale = normGender === "female" || normGender === "f";
+    // FIX-027: Maharashtra statutory exemption — female employees earning <= ₹25,000/month pay ₹0 PT
+    if ((normState === "MAHARASHTRA" || normState === "MH") && isFemale && monthlyEarnedGross <= 25000) {
+        return 0;
+    }
     // If a matching active versioned DB rule exists for this state, use its slabs
     if (customRules && Array.isArray(customRules)) {
         const dbPtRule = customRules.find((r) => r.ruleType === "PT" &&
@@ -68,25 +75,21 @@ function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth 
         case "TN": {
             // Tamil Nadu Professional Tax is statutory levied on a half-yearly basis
             // under Tamil Nadu Municipal Laws / Rules, 1998 (amended by G.O. Ms. No. 45).
-            // Half-yearly assessment slabs:
-            // Up to ₹21,000: Nil
-            // ₹21,001 to ₹30,000: ₹100 half-yearly (₹16.67/month)
-            // ₹30,001 to ₹45,000: ₹235 half-yearly (₹39.17/month)
-            // ₹45,001 to ₹60,000: ₹510 half-yearly (₹85.00/month)
-            // ₹60,001 to ₹75,000: ₹760 half-yearly (₹126.67/month)
-            // Above ₹75,000: ₹1,250 half-yearly (₹208.33/month; Article 276(2) Constitution ceiling ₹2,500/yr)
+            // FIX-089: Exact half-yearly closing-month reconciliation (Mar & Sep) eliminates
+            // the 4-paise annual drift (5 x 208.33 + 208.35 = 1250.00 half-yearly / 2500.00 annual).
+            const isHalfYearClosing = periodMonth === 3 || periodMonth === 9;
             const halfYearlyGross = monthlyEarnedGross * 6;
             if (halfYearlyGross <= 21000)
                 return 0;
             if (halfYearlyGross <= 30000)
-                return Math.round((100 / 6) * 100) / 100; // 16.67/mo
+                return isHalfYearClosing ? 16.65 : 16.67; // 100.00 / half-year
             if (halfYearlyGross <= 45000)
-                return Math.round((235 / 6) * 100) / 100; // 39.17/mo
+                return isHalfYearClosing ? 39.15 : 39.17; // 235.00 / half-year
             if (halfYearlyGross <= 60000)
-                return Math.round((510 / 6) * 100) / 100; // 85.00/mo
+                return 85.0; // 510.00 / half-year
             if (halfYearlyGross <= 75000)
-                return Math.round((760 / 6) * 100) / 100; // 126.67/mo
-            return Math.round((1250 / 6) * 100) / 100; // 208.33/mo
+                return isHalfYearClosing ? 126.65 : 126.67; // 760.00 / half-year
+            return isHalfYearClosing ? 208.35 : 208.33; // 1250.00 / half-year (₹2,500/yr exact)
         }
         case "WEST BENGAL":
         case "WB":
@@ -104,6 +107,113 @@ function calculateProfessionalTax(monthlyEarnedGross, state = "MH", periodMonth 
             if (monthlyEarnedGross <= 12000)
                 return 0;
             return 200;
+        // FIX-027: Additional Indian State PT fallback slabs (effective-dated DB rules override when present)
+        case "MADHYA PRADESH":
+        case "MP":
+            if (monthlyEarnedGross <= 18750)
+                return 0;
+            if (monthlyEarnedGross <= 25000)
+                return 125;
+            if (monthlyEarnedGross <= 33333)
+                return 166;
+            return periodMonth === 3 ? 212 : 208;
+        case "ODISHA":
+        case "OR":
+        case "OD":
+            if (monthlyEarnedGross <= 13304)
+                return 0;
+            if (monthlyEarnedGross <= 25000)
+                return 125;
+            return periodMonth === 3 ? 300 : 200;
+        case "ASSAM":
+        case "AS":
+            if (monthlyEarnedGross <= 15000)
+                return 0;
+            if (monthlyEarnedGross <= 25000)
+                return 180;
+            return 208;
+        case "KERALA":
+        case "KL": {
+            const hy = monthlyEarnedGross * 6;
+            if (hy <= 11999)
+                return 0;
+            if (hy <= 17999)
+                return Math.round((120 / 6) * 100) / 100;
+            if (hy <= 29999)
+                return Math.round((180 / 6) * 100) / 100;
+            if (hy <= 44999)
+                return Math.round((300 / 6) * 100) / 100;
+            if (hy <= 59999)
+                return Math.round((450 / 6) * 100) / 100;
+            if (hy <= 74999)
+                return Math.round((600 / 6) * 100) / 100;
+            if (hy <= 99999)
+                return Math.round((750 / 6) * 100) / 100;
+            if (hy <= 124999)
+                return Math.round((1000 / 6) * 100) / 100;
+            return Math.round((1250 / 6) * 100) / 100;
+        }
+        case "JHARKHAND":
+        case "JH":
+            if (monthlyEarnedGross <= 25000)
+                return 0;
+            if (monthlyEarnedGross <= 41666)
+                return 100;
+            if (monthlyEarnedGross <= 66666)
+                return 150;
+            if (monthlyEarnedGross <= 83333)
+                return 175;
+            return 208;
+        case "BIHAR":
+        case "BR":
+            if (monthlyEarnedGross <= 25000)
+                return 0;
+            if (monthlyEarnedGross <= 41666)
+                return 83;
+            if (monthlyEarnedGross <= 83333)
+                return 167;
+            return 208;
+        case "PUNJAB":
+        case "PB":
+            if (monthlyEarnedGross <= 20833)
+                return 0;
+            return 200;
+        case "TRIPURA":
+        case "TR":
+            if (monthlyEarnedGross <= 7500)
+                return 0;
+            if (monthlyEarnedGross <= 15000)
+                return 150;
+            return 208;
+        case "MEGHALAYA":
+        case "ML":
+            if (monthlyEarnedGross <= 4166)
+                return 0;
+            if (monthlyEarnedGross <= 6250)
+                return 16.5;
+            if (monthlyEarnedGross <= 8333)
+                return 25;
+            if (monthlyEarnedGross <= 12500)
+                return 41.5;
+            if (monthlyEarnedGross <= 16666)
+                return 62.5;
+            if (monthlyEarnedGross <= 20833)
+                return 83.33;
+            if (monthlyEarnedGross <= 25000)
+                return 104.17;
+            if (monthlyEarnedGross <= 33333)
+                return 141.67;
+            if (monthlyEarnedGross <= 41666)
+                return 175;
+            return 208;
+        case "CHHATTISGARH":
+        case "CG":
+        case "CH":
+            if (monthlyEarnedGross <= 18750)
+                return 0;
+            if (monthlyEarnedGross <= 25000)
+                return 150;
+            return 208;
         case "DELHI":
         case "DL":
         case "HARYANA":
@@ -147,11 +257,12 @@ function calculateStatutoryEPF(basicSalary, capAtCeiling = true, ruleRecord, opt
     let epfEmployer;
     let edli;
     let adminCharges;
+    const epsExcluded = Boolean(options?.isAge58OrAbove || options?.joinedAfterSep2014Above15k);
     if (isContractGross && options?.grossWages !== undefined) {
         // 12% on Gross Wages (Requires Joint Declaration under Para 26(6))
         pfWage = options.grossWages;
         employeePf = Math.round(pfWage * employeeRate);
-        eps = Math.min(epsMaxMonthly, Math.round(pfWage * employerEpsRate));
+        eps = epsExcluded ? 0 : Math.min(epsMaxMonthly, Math.round(pfWage * employerEpsRate));
         epfEmployer = Math.max(0, employeePf - eps);
         edli = Math.round(pfWage * edliRate);
         adminCharges = Math.round(pfWage * pfAdminRate);
@@ -160,7 +271,7 @@ function calculateStatutoryEPF(basicSalary, capAtCeiling = true, ruleRecord, opt
         // Statutory Standard Mode (Default): Capped at statutory wage ceiling (₹15,000)
         pfWage = capAtCeiling ? Math.min(statutoryCeiling, basicSalary) : basicSalary;
         employeePf = Math.round(pfWage * employeeRate);
-        eps = Math.min(epsMaxMonthly, Math.round(pfWage * employerEpsRate));
+        eps = epsExcluded ? 0 : Math.min(epsMaxMonthly, Math.round(pfWage * employerEpsRate));
         epfEmployer = Math.max(0, employeePf - eps);
         edli = Math.min(75, Math.round(pfWage * edliRate));
         adminCharges = Math.round(pfWage * pfAdminRate);
@@ -180,14 +291,15 @@ function calculateStatutoryEPF(basicSalary, capAtCeiling = true, ruleRecord, opt
         pfWage,
     };
 }
-function calculateStatutoryESI(monthlyEarnedGross, isPwd = false, ruleRecord) {
+function calculateStatutoryESI(monthlyEarnedGross, isPwd = false, ruleRecord, options) {
     const config = ruleRecord?.configJson || ruleRecord;
     const standardCeiling = Number(config?.wageCeiling ?? 21000);
     const pwdCeiling = Number(config?.wageCeilingPwd ?? config?.disabilityWageCeiling ?? 25000);
     const wageCeiling = isPwd ? pwdCeiling : standardCeiling;
     const employeeRate = normalizeStatutoryRate(config?.employeeRate, 0.0075, 0.1);
     const employerRate = normalizeStatutoryRate(config?.employerRate, 0.0325, 0.2);
-    if (monthlyEarnedGross > wageCeiling) {
+    const lockedForContributionPeriod = Boolean(options?.wasEligibleAtCycleStart);
+    if (monthlyEarnedGross > wageCeiling && !lockedForContributionPeriod) {
         return {
             isEligible: false,
             employeeEsi: 0,
@@ -198,6 +310,7 @@ function calculateStatutoryESI(monthlyEarnedGross, isPwd = false, ruleRecord) {
             wageCeiling,
             employeeRate,
             employerRate,
+            lockedForContributionPeriod: false,
         };
     }
     // ESI Regulation 52 mandates rounding employee contribution up to NEXT HIGHER RUPEE
@@ -213,6 +326,7 @@ function calculateStatutoryESI(monthlyEarnedGross, isPwd = false, ruleRecord) {
         wageCeiling,
         employeeRate,
         employerRate,
+        lockedForContributionPeriod,
     };
 }
 function calculateLabourWelfareFund(monthlyEarnedGross, state = "TN", periodMonth = 12, customRules) {
@@ -591,9 +705,57 @@ function calculateAnnualTDS(projectedAnnualGross, regime = "new", declarations, 
             rebateDec = new decimal_js_1.default(0);
             taxAfterRebateDec = rawTaxDec;
         }
+        const calcNewBaseTax = (inc) => {
+            const incDec = decimal_js_1.default.max(0, new decimal_js_1.default(inc));
+            if (Array.isArray(customSlabs) && customSlabs.length > 0) {
+                let rem = incDec;
+                let t = new decimal_js_1.default(0);
+                for (const slab of customSlabs) {
+                    if (rem.lessThanOrEqualTo(0))
+                        break;
+                    const slabSpan = slab.max !== null && slab.max !== undefined ? new decimal_js_1.default(slab.max).minus(slab.min) : new decimal_js_1.default(Infinity);
+                    const taxableInSlab = decimal_js_1.default.min(rem, slabSpan);
+                    if (taxableInSlab.greaterThan(0) && slab.rate > 0)
+                        t = t.plus(taxableInSlab.times(slab.rate));
+                    rem = decimal_js_1.default.max(0, rem.minus(taxableInSlab));
+                }
+                return t.toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP).toNumber();
+            }
+            if (isFY2024) {
+                let t = new decimal_js_1.default(0);
+                if (incDec.greaterThan(1500000))
+                    t = incDec.minus(1500000).times(0.30).plus(150000);
+                else if (incDec.greaterThan(1200000))
+                    t = incDec.minus(1200000).times(0.20).plus(90000);
+                else if (incDec.greaterThan(900000))
+                    t = incDec.minus(900000).times(0.15).plus(45000);
+                else if (incDec.greaterThan(600000))
+                    t = incDec.minus(600000).times(0.10).plus(15000);
+                else if (incDec.greaterThan(300000))
+                    t = incDec.minus(300000).times(0.05);
+                return t.toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP).toNumber();
+            }
+            let t = new decimal_js_1.default(0);
+            if (incDec.greaterThan(2400000))
+                t = incDec.minus(2400000).times(0.30).plus(300000);
+            else if (incDec.greaterThan(2000000))
+                t = incDec.minus(2000000).times(0.25).plus(200000);
+            else if (incDec.greaterThan(1600000))
+                t = incDec.minus(1600000).times(0.20).plus(120000);
+            else if (incDec.greaterThan(1200000))
+                t = incDec.minus(1200000).times(0.15).plus(60000);
+            else if (incDec.greaterThan(800000))
+                t = incDec.minus(800000).times(0.10).plus(20000);
+            else if (incDec.greaterThan(400000))
+                t = incDec.minus(400000).times(0.05);
+            return t.toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP).toNumber();
+        };
+        // FIX-018: Apply CBDT surcharge (10%/15%/25% capped in New Regime) with marginal relief before 4% cess
+        const surchargeRes = (0, india_tax_surcharge_1.calculateSurchargeWithMarginalRelief)(totalTaxableIncome, taxAfterRebateDec.toNumber(), "new", calcNewBaseTax);
+        const taxPlusSurchargeDec = new decimal_js_1.default(surchargeRes.taxPlusSurcharge);
         const cessRateDec = new decimal_js_1.default(normalizeStatutoryRate(tdsRule?.configJson?.cessRate, 0.04, 0.25));
-        const cessDec = taxAfterRebateDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
-        const totalAnnualTdsDec = taxAfterRebateDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+        const cessDec = taxPlusSurchargeDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+        const totalAnnualTdsDec = taxPlusSurchargeDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTds = totalAnnualTdsDec.toNumber();
         let monthlyTdsDec;
         const isFinal = Boolean(options?.isFinalPeriod || (options?.remainingPeriods !== undefined && options.remainingPeriods === 1));
@@ -655,8 +817,10 @@ function calculateAnnualTDS(projectedAnnualGross, regime = "new", declarations, 
         section24b = Math.min(max24b, Number(declarations?.homeLoanInterest || 0));
         // HRA calculation approximation (least of actual rent paid - 10% basic, 40% basic, HRA)
         const annualBasic = projectedAnnualGross * 0.5;
+        // FIX-018: houseRentPaid on EmployeeTaxDeclaration is ANNUAL — avoid 12x over-multiplication
         const annualHra = projectedAnnualGross * 0.2;
-        const annualRentPaid = (declarations?.houseRentPaid || 0) * 12;
+        const rawRent = Number(declarations?.houseRentPaid || 0);
+        const annualRentPaid = declarations?.houseRentIsMonthly ? rawRent * 12 : rawRent;
         if (annualRentPaid > 0) {
             const rentMinusBasic = Math.max(0, annualRentPaid - annualBasic * 0.1);
             hraExemption = Math.min(annualHra, rentMinusBasic, annualBasic * 0.4);
@@ -710,9 +874,37 @@ function calculateAnnualTDS(projectedAnnualGross, regime = "new", declarations, 
                 taxAfterRebateDec = decimal_js_1.default.max(0, rawTaxDec.minus(rebateDec));
             }
         }
+        const calcOldBaseTax = (inc) => {
+            const incDec = decimal_js_1.default.max(0, new decimal_js_1.default(inc));
+            if (Array.isArray(oldCustomSlabs) && oldCustomSlabs.length > 0) {
+                let rem = incDec;
+                let t = new decimal_js_1.default(0);
+                for (const slab of oldCustomSlabs) {
+                    if (rem.lessThanOrEqualTo(0))
+                        break;
+                    const slabSpan = slab.max !== null && slab.max !== undefined ? new decimal_js_1.default(slab.max).minus(slab.min) : new decimal_js_1.default(Infinity);
+                    const taxableInSlab = decimal_js_1.default.min(rem, slabSpan);
+                    if (taxableInSlab.greaterThan(0) && slab.rate > 0)
+                        t = t.plus(taxableInSlab.times(slab.rate));
+                    rem = decimal_js_1.default.max(0, rem.minus(taxableInSlab));
+                }
+                return t.toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP).toNumber();
+            }
+            let t = new decimal_js_1.default(0);
+            if (incDec.greaterThan(1000000))
+                t = incDec.minus(1000000).times(0.30).plus(112500);
+            else if (incDec.greaterThan(500000))
+                t = incDec.minus(500000).times(0.20).plus(12500);
+            else if (incDec.greaterThan(250000))
+                t = incDec.minus(250000).times(0.05);
+            return t.toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP).toNumber();
+        };
+        // FIX-018: Apply CBDT surcharge (10%/15%/25%/37% in Old Regime) with marginal relief before 4% cess
+        const surchargeRes = (0, india_tax_surcharge_1.calculateSurchargeWithMarginalRelief)(totalTaxableIncome, taxAfterRebateDec.toNumber(), "old", calcOldBaseTax);
+        const taxPlusSurchargeDec = new decimal_js_1.default(surchargeRes.taxPlusSurcharge);
         const cessRateDec = new decimal_js_1.default(normalizeStatutoryRate(tdsRule?.configJson?.cessRate, 0.04, 0.25));
-        const cessDec = taxAfterRebateDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
-        const totalAnnualTdsDec = taxAfterRebateDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+        const cessDec = taxPlusSurchargeDec.times(cessRateDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
+        const totalAnnualTdsDec = taxPlusSurchargeDec.plus(cessDec).toDecimalPlaces(2, decimal_js_1.default.ROUND_HALF_UP);
         const totalAnnualTds = totalAnnualTdsDec.toNumber();
         let monthlyTdsDec;
         const isFinal = Boolean(options?.isFinalPeriod || (options?.remainingPeriods !== undefined && options.remainingPeriods === 1));
@@ -977,10 +1169,12 @@ function computeEmployeePayrollBreakdown(employee, attendance, options) {
         })
         : { employeePf: 0, epfEmployer: 0, eps: 0, edli: 0, adminCharges: 0, totalEmployerCost: 0, ruleVersion: 1, ruleId: undefined, statutoryCeiling: 15000, employeeRate: 0.12 };
     const esiCalc = employee.esiEligible !== false
-        ? calculateStatutoryESI(statutoryWages, Boolean(employee.isDisability), esiRule)
+        ? calculateStatutoryESI(statutoryWages, Boolean(employee.isDisability), esiRule, {
+            wasEligibleAtCycleStart: options?.wasEsiEligibleAtCycleStart,
+        })
         : { isEligible: false, employeeEsi: 0, employerEsi: 0, totalCost: 0, ruleVersion: 1, ruleId: undefined, wageCeiling: 21000, employeeRate: 0.0075, employerRate: 0.0325 };
     const ptAmount = employee.ptEligible !== false && attendance.payableDays > 0
-        ? calculateProfessionalTax(statutoryWages, employee.state || "MH", periodMonth, options?.statutoryRules)
+        ? calculateProfessionalTax(statutoryWages, employee.state || "MH", periodMonth, options?.statutoryRules, { gender: employee.gender })
         : 0;
     const lwfCalc = employee.lwfEligible !== false && attendance.payableDays > 0
         ? calculateLabourWelfareFund(statutoryWages, employee.state || "MH", periodMonth, options?.statutoryRules)

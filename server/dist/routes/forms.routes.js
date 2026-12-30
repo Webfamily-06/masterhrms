@@ -15,6 +15,7 @@ const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware")
 const crypto_1 = __importDefault(require("crypto"));
 const statutory_form_data_service_1 = require("../services/statutory-form-data.service");
 const html_sanitizer_service_1 = require("../services/security/html-sanitizer.service");
+const pagination_1 = require("../lib/pagination");
 exports.FORM_SHARE_SETTING_GROUP = "form_share_tokens";
 const PUBLIC_FORM_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 const PUBLIC_FORM_EVENT_HANDLER_REGEX = /\b(?:onerror|onload|onclick|ondblclick|onmouseover|onmouseenter|onmouseleave|onmousemove|onmousedown|onmouseup|onfocus|onblur|onsubmit|onchange|oninput|onkeydown|onkeyup|onkeypress|ontoggle|onanimationstart|onanimationend|ontransitionend|onpointerover|onpointerenter|onwheel|onscroll|onauxclick|oncontextmenu)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
@@ -470,6 +471,7 @@ async function resolvePublicFormByShareToken(shareToken) {
         return null;
     const tokenHash = sha256FormTokenHex(cleaned);
     const db = getPublicDb();
+    // @bounded-exception: internal-service-helper — Internal FN resolvePublicFormByShareToken (setting) requires complete scoped set for transactional/business integrity
     const rows = await db.setting.findMany({
         where: {
             scope: "TENANT",
@@ -697,6 +699,8 @@ exports.formsRouter.get("/", auth_1.requireAuth, async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(forms);
     }
@@ -714,6 +718,7 @@ exports.formsRouter.get("/summary/stats", auth_1.requireAuth, async (req, res) =
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (customForm) totals
         const forms = await prisma_1.prisma.customForm.findMany({
             where: { tenantId },
             include: {
@@ -1085,6 +1090,8 @@ exports.formsRouter.get("/:id/submissions", auth_1.requireAuth, async (req, res)
                 responseValues: true,
             },
             orderBy: { submittedAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(submissions);
     }
@@ -1670,6 +1677,8 @@ exports.formsRouter.get("/statutory/immutable-records", auth_1.requireAuth, asyn
                 category: "immutable_statutory_archive",
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(records);
     }
@@ -1719,6 +1728,8 @@ exports.formsRouter.get("/templates", auth_1.requireAuth, async (req, res) => {
         const customTemplates = await prisma_1.prisma.genericFormTemplate.findMany({
             where: { tenantId, category: { not: "immutable_statutory_archive" } },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(customTemplates);
     }

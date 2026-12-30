@@ -5,6 +5,12 @@ import * as Location from 'expo-location';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AttendanceHistoryList } from '@/components/ess/attendance-history-list';
 import {
+  BreakStopwatchCard,
+  LeaveBalanceProgressCard,
+  LeaveDetailAndCancelModal,
+  MonthlyAttendanceSummaryCard,
+} from '@/components/ess/attendance-break-leave-widgets';
+import {
   asStr,
   employeeDisplayName,
   formatShortDate,
@@ -60,7 +66,29 @@ const PUNCH_MODES: readonly {
 ];
 
 type EmployeeTimeScope = 'attendance' | 'requests' | 'approvals';
+type AttendanceRangeTab = 'today' | 'week' | 'month';
 type HrTimeScope = 'directory' | 'rollcall' | 'approvals';
+
+function formatCheckInClock(iso?: string | null): string {
+  if (!iso) return '--:--';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatWorkDuration(checkInIso?: string | null, fallbackHours = 0): string {
+  if (checkInIso) {
+    const start = new Date(checkInIso).getTime();
+    if (!Number.isNaN(start)) {
+      const mins = Math.max(0, Math.floor((Date.now() - start) / 60_000));
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return `${h}h ${m}m`;
+    }
+  }
+  const totalMins = Math.max(0, Math.round(fallbackHours * 60));
+  return `${Math.floor(totalMins / 60)}h ${totalMins % 60}m`;
+}
 
 function asApprovalKind(value: unknown): TeamApprovalKind {
   if (value === 'regularization' || value === 'profile_change') return value;
@@ -83,6 +111,7 @@ export default function AttendanceTabScreen() {
 
   const [hrView, setHrView] = useState<HrTimeScope>('directory');
   const [empScope, setEmpScope] = useState<EmployeeTimeScope>('attendance');
+  const [attendanceRange, setAttendanceRange] = useState<AttendanceRangeTab>('today');
   const [mode, setMode] = useState<(typeof PUNCH_MODES)[number]['key']>(shiftState.mode);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState('Tap Refresh GPS to acquire live device coordinates');
@@ -90,6 +119,7 @@ export default function AttendanceTabScreen() {
   const [punchError, setPunchError] = useState<string | null>(null);
   const [breakBusy, setBreakBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedLeaveDetail, setSelectedLeaveDetail] = useState<Record<string, unknown> | null>(null);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const setUnreadItems = usePeekGestureStore((s) => s.setUnreadItems);
@@ -139,6 +169,46 @@ export default function AttendanceTabScreen() {
     }
     return { total: list.length, pending, approved };
   }, [myLeavesQuery.data]);
+
+  const weekStripDays = useMemo(() => {
+    const now = new Date();
+    const dayOfWeek = (now.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+    const monday = new Date(now);
+    monday.setDate(now.getDate() - dayOfWeek);
+    const byDate = new Map<string, string>();
+    for (const r of records) {
+      const iso = asStr(r.date || r.attendanceDate || r.createdAt).slice(0, 10);
+      if (iso) byDate.set(iso, asStr(r.status).toLowerCase());
+    }
+    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const todayIso = now.toISOString().slice(0, 10);
+    return labels.map((label, idx) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + idx);
+      const iso = d.toISOString().slice(0, 10);
+      return {
+        label,
+        dayNum: String(d.getDate()).padStart(2, '0'),
+        monthShort: d.toLocaleDateString('en-IN', { month: 'short' }),
+        iso,
+        isToday: iso === todayIso,
+        status: byDate.get(iso) || '',
+      };
+    });
+  }, [records]);
+
+  const summaryCounts = useMemo(() => {
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    for (const r of records) {
+      const s = asStr(r.status).toLowerCase();
+      if (s === 'present') present += 1;
+      else if (s === 'late') late += 1;
+      else if (s === 'absent') absent += 1;
+    }
+    return { present, absent, late };
+  }, [records]);
 
   // Sync live pending requests & team approvals into PEEK #4 Next Unread Hop & #7 Pull-to-Peek
   useEffect(() => {
@@ -412,144 +482,403 @@ export default function AttendanceTabScreen() {
           onChange={setEmpScope}
           style={styles.stackGap}
         >
-          {/* ── 1. ATTENDANCE & PUNCH ── */}
+          {/* ── 1. ATTENDANCE & PUNCH (Reference 6.19.54 PM & 6.20.36 PM) ── */}
           {empScope === 'attendance' ? (
             <>
-              <MasterHrmsHeroBanner
-                asset={shiftState.checkedIn ? 'time' : 'map_marker'}
-                title={shiftState.checkedIn ? 'On Duty · Shift Active' : 'Attendance Check-In'}
-                subtitle={gpsStatus}
-                badgeLabel={shiftState.checkedIn ? 'Checked In' : undefined}
-                tone={shiftState.checkedIn ? 'success' : 'brand'}
-                stats={[
-                  { label: 'Mode', value: PUNCH_MODES.find((p) => p.key === mode)?.label || 'Office GPS' },
-                  { label: 'Break', value: onBreak ? `Active (${breakMinutes}m)` : `${breakMinutes}m` },
-                  { label: 'Logs', value: String(records.length) },
-                ]}
-              />
-
-              <MasterHrmsQuickActionRow
-                actions={[
-                  {
-                    key: 'selfie',
-                    label: 'Selfie AI',
-                    asset: 'camera',
-                    bg: theme.bgBrandSoft,
-                    onPress: () => router.push('/ess/smart-punch'),
-                  },
-                  {
-                    key: 'leave',
-                    label: 'Apply Leave',
-                    asset: 'leave',
-                    bg: theme.bgSuccessSoft,
-                    onPress: () => router.push('/sheets/apply-leave' as never),
-                  },
-                  {
-                    key: 'regularize',
-                    label: 'Regularize',
-                    asset: 'clipboard',
-                    bg: theme.bgWarningSoft,
-                    onPress: () => router.push('/sheets/submit-regularization' as never),
-                  },
-                  {
-                    key: 'offline',
-                    label: 'Sync',
-                    asset: 'location_routes',
-                    bg: theme.bgVioletSoft,
-                    onPress: () => router.push('/offline'),
-                  },
-                ]}
-              />
-
-              <AppCard padding={16} style={styles.heroCard}>
-                <View style={styles.heroRow}>
-                  <CircularProgress
-                    progress={shiftState.checkedIn ? 0.65 : 0.12}
-                    size={76}
-                    strokeWidth={7}
-                    color={shiftState.checkedIn ? theme.success : theme.brandPrimary}
-                  >
-                    <AppText
-                      variant="captionSemiBold"
-                      color={shiftState.checkedIn ? theme.success : theme.brandPrimary}
+              {/* 3-Pill Range Switcher: Today | This Week | This Month */}
+              <View style={styles.rangePillRow}>
+                {(
+                  [
+                    { key: 'today', label: 'Today' },
+                    { key: 'week', label: 'This Week' },
+                    { key: 'month', label: 'This Month' },
+                  ] as const
+                ).map((tab) => {
+                  const active = attendanceRange === tab.key;
+                  return (
+                    <Pressable
+                      key={tab.key}
+                      testID={`attendance-range-${tab.key}`}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setAttendanceRange(tab.key)}
+                      style={[
+                        styles.rangePill,
+                        {
+                          backgroundColor: active
+                            ? theme.mode === 'dark'
+                              ? theme.brandPrimary
+                              : '#18181B'
+                            : theme.bgSurface,
+                          borderColor: active ? 'transparent' : theme.border,
+                        },
+                      ]}
                     >
-                      {shiftState.checkedIn ? 'ON' : 'IDLE'}
-                    </AppText>
-                  </CircularProgress>
-                  <View style={styles.flex}>
-                    <AppBadge
-                      label={shiftState.checkedIn ? 'SHIFT ACTIVE' : 'NOT CLOCKED IN'}
-                      tone={shiftState.checkedIn ? 'success' : 'warning'}
-                    />
-                    <AppText variant="h3" style={styles.mt4}>
-                      {shiftState.checkedIn ? 'Slide to Clock Out' : 'Slide to Clock In'}
-                    </AppText>
-                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
-                      {coords
-                        ? `GPS Verified (${coords.lat}, ${coords.lng})`
-                        : 'Tap Refresh GPS to lock location'}
-                    </AppText>
-                  </View>
-                </View>
+                      <AppText
+                        variant="captionSemiBold"
+                        color={active ? '#FFFFFF' : theme.textSecondary}
+                      >
+                        {tab.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-                <View style={styles.modeGrid}>
-                  {PUNCH_MODES.map((m) => {
-                    const active = mode === m.key;
-                    return (
+              {attendanceRange === 'today' ? (
+                <>
+                  {/* Concentric Progress Ring Hero Card (Reference 6.19.54 PM) */}
+                  <View
+                    style={[
+                      styles.attHeroCard,
+                      {
+                        backgroundColor: theme.bgBrandSoft,
+                        borderColor: theme.border,
+                      },
+                    ]}
+                  >
+                    <View style={styles.attHeroTop}>
+                      <CircularProgress
+                        progress={shiftState.checkedIn ? 0.72 : 0.14}
+                        secondaryProgress={Math.min(1, breakMinutes / 60)}
+                        showThumbDot
+                        size={132}
+                        strokeWidth={11}
+                        color={shiftState.checkedIn ? theme.success : theme.brandPrimary}
+                      >
+                        <AppText variant="micro" color={theme.textSecondary}>
+                          {shiftState.checkedIn ? 'Checked In' : 'Ready'}
+                        </AppText>
+                        <AppText variant="h3" color={theme.textPrimary} tabular>
+                          {shiftState.checkedIn ? formatCheckInClock(shiftState.checkInTime) : '--:--'}
+                        </AppText>
+                        <AppText variant="micro" color={theme.textMuted}>
+                          {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                        </AppText>
+                      </CircularProgress>
+
+                      <View style={styles.attHeroStatsCol}>
+                        <View style={styles.attStatItem}>
+                          <AppSymbol name="clock" size={16} color={theme.textSecondary} />
+                          <View>
+                            <AppText variant="micro" color={theme.textSecondary}>
+                              Work Hours
+                            </AppText>
+                            <AppText variant="h3" color={theme.textPrimary} tabular>
+                              {formatWorkDuration(shiftState.checkInTime, 0)}
+                            </AppText>
+                          </View>
+                        </View>
+                        <View style={styles.attStatItem}>
+                          <AppSymbol name="cup.and.saucer" size={16} color={theme.textSecondary} />
+                          <View>
+                            <AppText variant="micro" color={theme.textSecondary}>
+                              Break Time
+                            </AppText>
+                            <AppText variant="h3" color={theme.textPrimary} tabular>
+                              {`${breakMinutes}m`}
+                            </AppText>
+                          </View>
+                        </View>
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => void handleFetchGps()}
+                          style={[styles.gpsMiniPill, { backgroundColor: theme.bgSurface }]}
+                        >
+                          <AppSymbol name="mappin.and.ellipse" size={13} color={theme.brandPrimary} />
+                          <AppText variant="micro" color={theme.brandPrimary} numberOfLines={1}>
+                            {coords ? `${coords.lat}, ${coords.lng}` : 'Lock GPS'}
+                          </AppText>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {/* Compact Punch Mode Chips */}
+                    <View style={styles.modeGrid}>
+                      {PUNCH_MODES.map((m) => {
+                        const active = mode === m.key;
+                        return (
+                          <Pressable
+                            key={m.key}
+                            onPress={() => setMode(m.key)}
+                            style={[
+                              styles.modeChip,
+                              {
+                                backgroundColor: active ? theme.bgSurface : 'rgba(255,255,255,0.55)',
+                                borderColor: active ? theme.brandPrimary : theme.border,
+                              },
+                            ]}
+                          >
+                            <MasterHrmsAssetIcon name={m.asset} size={16} />
+                            <AppText
+                              variant="micro"
+                              color={active ? theme.brandPrimary : theme.textSecondary}
+                              numberOfLines={1}
+                            >
+                              {m.label}
+                            </AppText>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    {punchError ? (
+                      <AppText variant="caption" color={theme.danger}>
+                        {punchError}
+                      </AppText>
+                    ) : null}
+
+                    {/* Reference Dark Obsidian Full-Width Pill CTA (Check Out → / Check In →) */}
+                    <Pressable
+                      testID="attendance-hero-punch-cta"
+                      accessibilityRole="button"
+                      disabled={loading}
+                      onPress={() => void handlePunch()}
+                      style={[
+                        styles.heroObsidianCta,
+                        {
+                          backgroundColor:
+                            theme.mode === 'dark' ? theme.brandPrimary : '#18181B',
+                        },
+                      ]}
+                    >
+                      <View style={styles.flex} />
+                      <AppText variant="bodySemiBold" color="#FFFFFF">
+                        {loading
+                          ? 'Recording...'
+                          : shiftState.checkedIn
+                            ? 'Check Out'
+                            : 'Check In'}
+                      </AppText>
+                      <View style={[styles.flex, styles.alignEnd]}>
+                        <AppSymbol name="arrow.right" size={18} color="#FFFFFF" weight="semibold" />
+                      </View>
+                    </Pressable>
+                  </View>
+
+                  {/* 4 Quick Action Tiles: Break | Regularize | Overtime | Logs (Reference 6.19.54 PM) */}
+                  <View style={styles.quickAction4Row}>
+                    {(
+                      [
+                        {
+                          key: 'break',
+                          label: onBreak ? 'End Break' : 'Break',
+                          icon: 'cup.and.saucer' as AppSymbolName,
+                          onPress: () => void handleToggleBreak(),
+                        },
+                        {
+                          key: 'regularize',
+                          label: 'Regularize',
+                          icon: 'doc' as AppSymbolName,
+                          onPress: () => router.push('/sheets/submit-regularization' as never),
+                        },
+                        {
+                          key: 'overtime',
+                          label: 'Overtime',
+                          icon: 'clock' as AppSymbolName,
+                          onPress: () => router.push('/sheets/submit-regularization?mode=overtime' as never),
+                        },
+                        {
+                          key: 'logs',
+                          label: 'Logs',
+                          icon: 'chart.bar' as AppSymbolName,
+                          onPress: () => setAttendanceRange('month'),
+                        },
+                      ] as const
+                    ).map((tile) => (
                       <Pressable
-                        key={m.key}
-                        onPress={() => setMode(m.key)}
+                        key={tile.key}
+                        testID={`att-quick-${tile.key}`}
+                        accessibilityRole="button"
+                        onPress={tile.onPress}
                         style={[
-                          styles.modeChip,
-                          {
-                            backgroundColor: active ? theme.bgBrandSoft : theme.bgCanvas,
-                            borderColor: active ? theme.brandPrimary : theme.border,
-                          },
+                          styles.quickTileBox,
+                          { backgroundColor: theme.bgSurface, borderColor: theme.border },
                         ]}
                       >
-                        <MasterHrmsAssetIcon name={m.asset} size={17} />
-                        <AppText
-                          variant="micro"
-                          color={active ? theme.brandPrimary : theme.textSecondary}
-                          numberOfLines={1}
-                        >
-                          {m.label}
+                        <AppSymbol
+                          name={tile.icon}
+                          size={21}
+                          color={tile.key === 'break' && onBreak ? theme.danger : theme.textPrimary}
+                          weight="semibold"
+                        />
+                        <AppText variant="micro" color={theme.textPrimary} numberOfLines={1}>
+                          {tile.label}
                         </AppText>
                       </Pressable>
-                    );
-                  })}
-                </View>
+                    ))}
+                  </View>
 
-                {punchError ? (
-                  <AppText variant="caption" color={theme.danger}>
-                    {punchError}
-                  </AppText>
-                ) : null}
+                  {/* This Week 7-Day Dot Strip (Reference 6.19.54 PM) */}
+                  <AppCard padding={16} style={styles.heroCard}>
+                    <View style={styles.rowBetween}>
+                      <AppText variant="cardTitle" color={theme.textPrimary}>
+                        This Week
+                      </AppText>
+                      <Pressable accessibilityRole="button" onPress={() => setAttendanceRange('week')}>
+                        <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                          View All
+                        </AppText>
+                      </Pressable>
+                    </View>
+                    <View style={styles.weekStripRow}>
+                      {weekStripDays.map((d) => {
+                        const dotColor =
+                          d.status === 'present'
+                            ? theme.success
+                            : d.status === 'late'
+                              ? theme.warning
+                              : d.status === 'absent'
+                                ? theme.danger
+                                : theme.border;
+                        return (
+                          <View
+                            key={d.iso}
+                            style={[
+                              styles.weekDayCell,
+                              d.isToday ? { backgroundColor: theme.bgBrandSoft } : null,
+                            ]}
+                          >
+                            <AppText variant="micro" color={theme.textSecondary}>
+                              {d.label}
+                            </AppText>
+                            <AppText
+                              variant="bodySemiBold"
+                              color={d.isToday ? theme.brandPrimary : theme.textPrimary}
+                              tabular
+                            >
+                              {d.dayNum}
+                            </AppText>
+                            <View style={[styles.weekStatusDot, { backgroundColor: dotColor }]} />
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </AppCard>
 
-                <SlideToPunch
-                  checkedIn={shiftState.checkedIn}
-                  loading={loading}
-                  onPunch={() => void handlePunch()}
-                />
+                  {/* Attendance Summary 3-Column Strip (Reference 6.19.54 PM) */}
+                  <AppCard padding={16} style={styles.heroCard}>
+                    <View style={styles.rowBetween}>
+                      <AppText variant="cardTitle" color={theme.textPrimary}>
+                        Attendance Summary
+                      </AppText>
+                      <Pressable accessibilityRole="button" onPress={() => setAttendanceRange('month')}>
+                        <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                          View All
+                        </AppText>
+                      </Pressable>
+                    </View>
+                    <View style={styles.summary3Row}>
+                      <View style={styles.summary3Cell}>
+                        <View style={styles.summaryDotRow}>
+                          <View style={[styles.weekStatusDot, { backgroundColor: theme.success }]} />
+                          <AppText variant="micro" color={theme.textSecondary}>Present</AppText>
+                        </View>
+                        <AppText variant="h2" color={theme.textPrimary} tabular>
+                          {String(summaryCounts.present)}
+                        </AppText>
+                        <AppText variant="micro" color={theme.textMuted}>Days</AppText>
+                      </View>
+                      <View style={styles.summary3Cell}>
+                        <View style={styles.summaryDotRow}>
+                          <View style={[styles.weekStatusDot, { backgroundColor: theme.danger }]} />
+                          <AppText variant="micro" color={theme.textSecondary}>Absent</AppText>
+                        </View>
+                        <AppText variant="h2" color={theme.textPrimary} tabular>
+                          {String(summaryCounts.absent)}
+                        </AppText>
+                        <AppText variant="micro" color={theme.textMuted}>Days</AppText>
+                      </View>
+                      <View style={styles.summary3Cell}>
+                        <View style={styles.summaryDotRow}>
+                          <View style={[styles.weekStatusDot, { backgroundColor: theme.warning }]} />
+                          <AppText variant="micro" color={theme.textSecondary}>Late</AppText>
+                        </View>
+                        <AppText variant="h2" color={theme.textPrimary} tabular>
+                          {String(summaryCounts.late)}
+                        </AppText>
+                        <AppText variant="micro" color={theme.textMuted}>Days</AppText>
+                      </View>
+                    </View>
+                  </AppCard>
 
-                <View style={styles.rowGap}>
-                  <AppButton
-                    label="Refresh GPS"
-                    variant="outline"
-                    onPress={() => void handleFetchGps()}
-                    style={styles.flex}
+                  <BreakStopwatchCard
+                    breakState={breakState}
+                    onBreakChanged={() => refetchBreak()}
                   />
-                  <AppButton
-                    label={onBreak ? `End Break (${breakMinutes}m)` : `Start Break (${breakMinutes}m)`}
-                    variant={onBreak ? 'danger' : 'soft'}
-                    loading={breakBusy}
-                    onPress={() => void handleToggleBreak()}
-                    style={styles.flex}
+
+                  <SlideToPunch
+                    checkedIn={shiftState.checkedIn}
+                    loading={loading}
+                    onPunch={() => void handlePunch()}
                   />
-                </View>
-              </AppCard>
+                </>
+              ) : attendanceRange === 'week' ? (
+                <>
+                  <AppCard padding={16} style={styles.heroCard}>
+                    <AppText variant="cardTitle" color={theme.textPrimary}>
+                      Current Week Roll Call
+                    </AppText>
+                    <View style={styles.weekStripRow}>
+                      {weekStripDays.map((d) => {
+                        const dotColor =
+                          d.status === 'present'
+                            ? theme.success
+                            : d.status === 'late'
+                              ? theme.warning
+                              : d.status === 'absent'
+                                ? theme.danger
+                                : theme.border;
+                        return (
+                          <View
+                            key={d.iso}
+                            style={[
+                              styles.weekDayCell,
+                              d.isToday ? { backgroundColor: theme.bgBrandSoft } : null,
+                            ]}
+                          >
+                            <AppText variant="micro" color={theme.textSecondary}>
+                              {d.label}
+                            </AppText>
+                            <AppText
+                              variant="bodySemiBold"
+                              color={d.isToday ? theme.brandPrimary : theme.textPrimary}
+                              tabular
+                            >
+                              {d.dayNum}
+                            </AppText>
+                            <View style={[styles.weekStatusDot, { backgroundColor: dotColor }]} />
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </AppCard>
+
+                  <BreakStopwatchCard
+                    breakState={breakState}
+                    onBreakChanged={() => refetchBreak()}
+                  />
+                </>
+              ) : (
+                <MonthlyAttendanceSummaryCard records={records} />
+              )}
 
               <GroupedSection header="Attendance Tools" disableViewToggle>
+                <GroupedRow
+                  title="Selfie AI Smart Punch"
+                  subtitle="Verify face check-in with branch geofence"
+                  leading={
+                    <MasterHrmsAssetIcon
+                      name="camera"
+                      size={20}
+                      containerSize={36}
+                      backgroundColor={theme.bgBrandSoft}
+                      radius={Radius.sm}
+                    />
+                  }
+                  onPress={() => router.push('/ess/smart-punch')}
+                  showChevron
+                />
                 <GroupedRow
                   title="Submit Regularization / WFH"
                   subtitle="Correct missed punches or request work-from-home"
@@ -650,6 +979,8 @@ export default function AttendanceTabScreen() {
                 ]}
               />
 
+              <LeaveBalanceProgressCard />
+
               {myLeavesQuery.isLoading ? (
                 <ApprovalCardSkeleton count={3} />
               ) : myLeavesQuery.isError ? (
@@ -707,35 +1038,7 @@ export default function AttendanceTabScreen() {
                           trailing={<AppBadge label={rawStatus} tone={statusTone(req.status)} />}
                           showChevron
                           onPress={() => {
-                            setApplicationStatus({
-                              state: visualState,
-                              title:
-                                visualState === 'approved'
-                                  ? 'Application approved'
-                                  : visualState === 'rejected'
-                                    ? 'Application rejected'
-                                    : 'Application pending',
-                              subtitle:
-                                visualState === 'approved'
-                                  ? `${leaveName} (${dateRange}) has been approved.`
-                                  : visualState === 'rejected'
-                                    ? `${leaveName} (${dateRange}) could not be approved based on the provided details.`
-                                    : `We are currently reviewing your ${leaveName.toLowerCase()} request (${dateRange}).`,
-                              requestType: leaveName,
-                              referenceId: asStr(req.id).slice(0, 8).toUpperCase() || undefined,
-                              helperNote:
-                                visualState === 'rejected'
-                                  ? 'For any questions, please reach out to HR or your reporting manager.'
-                                  : visualState === 'approved'
-                                    ? 'Your leave balance and attendance calendar have been updated.'
-                                    : 'You will be notified immediately once your manager responds.',
-                              ctaLabel: visualState === 'rejected' ? 'Open Help Center' : 'Done',
-                              onCtaPress:
-                                visualState === 'rejected'
-                                  ? () => router.push('/apps/tickets' as Href)
-                                  : undefined,
-                            });
-                            router.push('/sheets/application-status' as Href);
+                            setSelectedLeaveDetail(req);
                           }}
                           isLast={idx === arr.length - 1}
                         />
@@ -744,6 +1047,11 @@ export default function AttendanceTabScreen() {
                   })}
                 </GroupedSection>
               )}
+
+              <LeaveDetailAndCancelModal
+                leave={selectedLeaveDetail}
+                onClose={() => setSelectedLeaveDetail(null)}
+              />
             </>
           ) : null}
 
@@ -848,10 +1156,116 @@ const styles = StyleSheet.create({
     paddingBottom: 112,
     gap: 20,
   },
-  stackGap: { gap: 20 },
+  stackGap: { gap: 16 },
   heroCard: { gap: 14 },
   heroRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
   rowGap: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  alignEnd: { alignItems: 'flex-end' },
+  rangePillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  rangePill: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: Radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  attHeroCard: {
+    borderRadius: 26,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 18,
+    gap: 16,
+  },
+  attHeroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  attHeroStatsCol: {
+    flex: 1,
+    gap: 10,
+  },
+  attStatItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  gpsMiniPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radius.full,
+  },
+  heroObsidianCta: {
+    minHeight: 52,
+    borderRadius: Radius.full,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  quickAction4Row: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  quickTileBox: {
+    flex: 1,
+    minHeight: 78,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 2,
+  },
+  weekStripRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  weekDayCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 8,
+    borderRadius: 14,
+  },
+  weekStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  summary3Row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  summary3Cell: {
+    flex: 1,
+    gap: 2,
+  },
+  summaryDotRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   modeGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshControl,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack } from 'expo-router';
@@ -18,6 +17,7 @@ import {
   PaydeskStatusPill,
   type PaydeskStatusTone,
 } from '@/components/payroll-ui';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { PdfFileIcon } from '@/components/ui/file-type-icon';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
@@ -313,130 +313,92 @@ export default function ContractorPaymentsScreen() {
                         New Contractor Profile
                       </AppText>
 
-                      <TextInput
+                      <AppInput
+                        label="Contractor / Agency Legal Name"
+                        required
                         value={name}
                         onChangeText={setName}
                         placeholder="Contractor / Agency legal name"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="name"
                         textContentType="name"
                         keyboardType="default"
                         autoCapitalize="words"
                         returnKeyType="next"
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgSurface,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
                       />
 
                       <View style={styles.twoColRow}>
-                        <TextInput
-                          value={serviceCategory}
-                          onChangeText={setServiceCategory}
-                          placeholder="Service category"
-                          placeholderTextColor={theme.textMuted}
-                          autoComplete="off"
-                          textContentType="none"
-                          keyboardType="default"
-                          autoCapitalize="words"
-                          returnKeyType="next"
-                          style={[
-                            styles.input,
-                            styles.flexOne,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
-                        />
-                        <TextInput
-                          value={taxId}
-                          onChangeText={setTaxId}
-                          placeholder="PAN / Tax ID"
-                          placeholderTextColor={theme.textMuted}
-                          autoComplete="off"
-                          textContentType="none"
-                          keyboardType="default"
-                          autoCapitalize="characters"
-                          returnKeyType="next"
-                          style={[
-                            styles.input,
-                            styles.flexOne,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
-                        />
+                        <View style={styles.flexOne}>
+                          <AppInput
+                            label="Service Category"
+                            value={serviceCategory}
+                            onChangeText={setServiceCategory}
+                            placeholder="Service category"
+                            autoComplete="off"
+                            textContentType="none"
+                            keyboardType="default"
+                            autoCapitalize="words"
+                            returnKeyType="next"
+                          />
+                        </View>
+                        <View style={styles.flexOne}>
+                          <AppInput
+                            label="PAN / Tax ID"
+                            value={taxId}
+                            onChangeText={(txt) => setTaxId(txt.toUpperCase())}
+                            placeholder="ABCDE1234F"
+                            autoComplete="off"
+                            textContentType="none"
+                            keyboardType="default"
+                            autoCapitalize="characters"
+                            returnKeyType="next"
+                            error={
+                              taxId.trim().length > 0 && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(taxId.trim().toUpperCase())
+                                ? 'Format: ABCDE1234F'
+                                : null
+                            }
+                          />
+                        </View>
                       </View>
 
-                      <TextInput
+                      <AppInput
+                        label="Remittance Email"
                         value={email}
                         onChangeText={setEmail}
                         placeholder="Remittance email (optional)"
-                        placeholderTextColor={theme.textMuted}
                         autoComplete="email"
                         textContentType="emailAddress"
                         keyboardType="email-address"
                         autoCapitalize="none"
                         returnKeyType="next"
-                        style={[
-                          styles.input,
-                          {
-                            backgroundColor: theme.bgSurface,
-                            borderColor: theme.border,
-                            color: theme.textPrimary,
-                          },
-                        ]}
                       />
 
                       <View style={styles.twoColRow}>
-                        <TextInput
-                          value={bankName}
-                          onChangeText={setBankName}
-                          placeholder="Bank name"
-                          placeholderTextColor={theme.textMuted}
-                          autoComplete="off"
-                          textContentType="none"
-                          keyboardType="default"
-                          autoCapitalize="words"
-                          returnKeyType="next"
-                          style={[
-                            styles.input,
-                            styles.flexOne,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
-                        />
-                        <TextInput
-                          value={bankAccount}
-                          onChangeText={setBankAccount}
-                          placeholder="Account number"
-                          placeholderTextColor={theme.textMuted}
-                          autoComplete="off"
-                          textContentType="none"
-                          keyboardType="number-pad"
-                          autoCapitalize="none"
-                          returnKeyType="done"
-                          style={[
-                            styles.input,
-                            styles.flexOne,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
-                        />
+                        <View style={styles.flexOne}>
+                          <AppInput
+                            label="Bank Name"
+                            value={bankName}
+                            onChangeText={setBankName}
+                            placeholder="Bank name"
+                            autoComplete="off"
+                            textContentType="none"
+                            keyboardType="default"
+                            autoCapitalize="words"
+                            returnKeyType="next"
+                          />
+                        </View>
+                        <View style={styles.flexOne}>
+                          <AppInput
+                            label="Account Number"
+                            value={bankAccount}
+                            onChangeText={setBankAccount}
+                            placeholder="Account number"
+                            autoComplete="off"
+                            textContentType="none"
+                            keyboardType="number-pad"
+                            autoCapitalize="none"
+                            returnKeyType="done"
+                          />
+                        </View>
                       </View>
 
                       <MorphSegmentedControl<string>

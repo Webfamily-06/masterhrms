@@ -7,7 +7,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DocumentAnnotationService = void 0;
 const prisma_1 = require("../../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class DocumentAnnotationService {
     /**
      * List annotations for a specific file, optionally filtered by version.

@@ -35,12 +35,16 @@ exports.MASTER_DATA_ALLOWED_FIELDS = {
         "name",
         "description",
         "branchId",
+        "parentId",
+        "headEmployeeId",
         "status",
     ],
     designation: [
         "name",
         "description",
         "departmentId",
+        "jobGradeId",
+        "noticePeriodDays",
         "status",
     ],
     awardType: [

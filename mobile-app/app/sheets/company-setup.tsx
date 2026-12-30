@@ -27,6 +27,7 @@ import {
   PaydeskStatusPill,
 } from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
@@ -810,164 +811,104 @@ export default function CompanySetupSheet() {
         return (
           <View style={styles.stepFormBody}>
             <View style={styles.fieldGroup}>
-              <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                Legal Entity Name
-              </AppText>
-              <TextInput
+              <AppInput
+                label="Legal Entity Name"
+                required
                 value={legalName}
                 onChangeText={setLegalNameDraft}
                 placeholder="Acme Technologies Pvt. Ltd."
-                placeholderTextColor={theme.textMuted}
                 autoComplete="organization"
                 textContentType="organizationName"
                 keyboardType="default"
                 autoCapitalize="words"
                 returnKeyType="next"
                 onSubmitEditing={() => panRef.current?.focus()}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.bgCanvas,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
               />
             </View>
 
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  {statutory.taxIdLabel}
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={panRef}
+                  label={statutory.taxIdLabel}
                   value={pan}
-                  onChangeText={setPan}
+                  onChangeText={(txt) => setPan(txt.toUpperCase())}
                   placeholder="AAACA1234B"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="default"
                   autoCapitalize="characters"
                   returnKeyType="next"
                   onSubmitEditing={() => tanRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
+                  error={
+                    pan.trim().length > 0 && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan.trim().toUpperCase())
+                      ? 'Format: AAACA1234B'
+                      : null
+                  }
                 />
               </View>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  TAN
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={tanRef}
+                  label="TAN"
                   value={tan}
-                  onChangeText={setTan}
+                  onChangeText={(txt) => setTan(txt.toUpperCase())}
                   placeholder="BLRA12345C"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="default"
                   autoCapitalize="characters"
                   returnKeyType="next"
                   onSubmitEditing={() => gstinRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
             </View>
 
             <View style={styles.fieldGroup}>
-              <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                GSTIN (Optional)
-              </AppText>
-              <TextInput
+              <AppInput
                 ref={gstinRef}
+                label="GSTIN (Optional)"
                 value={gstin}
-                onChangeText={setGstin}
+                onChangeText={(txt) => setGstin(txt.toUpperCase())}
                 placeholder="29AAACA1234B1Z5"
-                placeholderTextColor={theme.textMuted}
                 autoComplete="off"
                 textContentType="none"
                 keyboardType="default"
                 autoCapitalize="characters"
                 returnKeyType="next"
                 onSubmitEditing={() => pfRef.current?.focus()}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.bgCanvas,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
               />
             </View>
 
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  {statutory.socialSecurityShort} Registration
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={pfRef}
+                  label={`${statutory.socialSecurityShort} Registration`}
                   value={pfCode}
                   onChangeText={setPfCode}
                   placeholder="BG/BNG/0045123"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="default"
                   autoCapitalize="characters"
                   returnKeyType="next"
                   onSubmitEditing={() => esicRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  {statutory.healthInsuranceShort} Code
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={esicRef}
+                  label={`${statutory.healthInsuranceShort} Code`}
                   value={esicCode}
                   onChangeText={setEsicCode}
                   placeholder="53000123450000999"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="default"
                   autoCapitalize="characters"
                   returnKeyType="done"
                   onSubmitEditing={handleSaveStep1}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
             </View>
@@ -1000,54 +941,42 @@ export default function CompanySetupSheet() {
 
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  Pay Day (1–31)
-                </AppText>
-                <TextInput
+                <AppInput
+                  label="Pay Day (1–31)"
                   value={payDay}
                   onChangeText={setPayDayDraft}
                   placeholder="28"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="number-pad"
                   autoCapitalize="none"
                   returnKeyType="next"
                   onSubmitEditing={() => cutoffDayRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
+                  error={
+                    payDay.trim().length > 0 && (Number(payDay) < 1 || Number(payDay) > 31)
+                      ? 'Enter 1–31.'
+                      : null
+                  }
                 />
               </View>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  Cut-off Day (1–31)
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={cutoffDayRef}
+                  label="Cut-off Day (1–31)"
                   value={cutoffDay}
                   onChangeText={setCutoffDayDraft}
                   placeholder="24"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="number-pad"
                   autoCapitalize="none"
                   returnKeyType="done"
                   onSubmitEditing={handleSaveStep2}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
+                  error={
+                    cutoffDay.trim().length > 0 && (Number(cutoffDay) < 1 || Number(cutoffDay) > 31)
+                      ? 'Enter 1–31.'
+                      : null
+                  }
                 />
               </View>
             </View>
@@ -1158,54 +1087,32 @@ export default function CompanySetupSheet() {
 
             {selectedBank === 'Other' ? (
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  Bank Name
-                </AppText>
-                <TextInput
+                <AppInput
+                  label="Bank Name"
                   value={customBankName}
                   onChangeText={setCustomBankNameDraft}
                   placeholder="Enter bank institution name"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="organization"
                   textContentType="organizationName"
                   keyboardType="default"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
             ) : null}
 
             <View style={styles.fieldGroup}>
-              <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                Payroll Account Number (stored masked)
-              </AppText>
-              <TextInput
+              <AppInput
+                label="Payroll Account Number (stored masked)"
                 value={accountNumber}
                 onChangeText={setAccountNumberDraft}
                 placeholder="50200048192044"
-                placeholderTextColor={theme.textMuted}
                 autoComplete="off"
                 textContentType="none"
                 keyboardType="number-pad"
                 autoCapitalize="none"
                 returnKeyType="next"
                 onSubmitEditing={() => ifscRef.current?.focus()}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: theme.bgCanvas,
-                    borderColor: theme.border,
-                    color: theme.textPrimary,
-                  },
-                ]}
               />
               {accountNumber.trim().length >= 4 ? (
                 <AppText variant="micro" color={theme.textMuted} tabular>
@@ -1216,55 +1123,39 @@ export default function CompanySetupSheet() {
 
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  {statutory.bankRoutingLabel}
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={ifscRef}
+                  label={statutory.bankRoutingLabel}
                   value={ifscCode}
-                  onChangeText={setIfscCodeDraft}
+                  onChangeText={(txt) => setIfscCodeDraft(txt.toUpperCase())}
                   placeholder="HDFC0001234"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="default"
                   autoCapitalize="characters"
                   returnKeyType="next"
                   onSubmitEditing={() => balanceRef.current?.focus()}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
+                  error={
+                    ifscCode.trim().length > 0 && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode.trim().toUpperCase())
+                      ? '11-char IFSC required.'
+                      : null
+                  }
                 />
               </View>
               <View style={[styles.fieldGroup, styles.flex]}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  Opening Balance ({currency})
-                </AppText>
-                <TextInput
+                <AppInput
                   ref={balanceRef}
+                  label={`Opening Balance (${currency})`}
+                  variant="currency"
                   value={openingBalance}
                   onChangeText={setOpeningBalanceDraft}
                   placeholder="2500000"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   keyboardType="decimal-pad"
                   autoCapitalize="none"
                   returnKeyType="done"
                   onSubmitEditing={handleSaveBank}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </View>
             </View>
@@ -1380,32 +1271,22 @@ export default function CompanySetupSheet() {
             </View>
 
             <View style={styles.fieldGroup}>
-              <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                Work Email
-              </AppText>
               <View style={styles.emailAddRow}>
-                <TextInput
-                  value={approverEmail}
-                  onChangeText={setApproverEmail}
-                  placeholder="finance.lead@company.com"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="email"
-                  textContentType="emailAddress"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  returnKeyType="done"
-                  onSubmitEditing={handleAddApprover}
-                  style={[
-                    styles.input,
-                    styles.flex,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
-                />
+                <View style={styles.flex}>
+                  <AppInput
+                    label="Work Email"
+                    value={approverEmail}
+                    onChangeText={setApproverEmail}
+                    placeholder="finance.lead@company.com"
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="done"
+                    onSubmitEditing={handleAddApprover}
+                  />
+                </View>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Add approver"

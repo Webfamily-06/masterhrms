@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -50,6 +51,8 @@ import {
   ProfileChangeRequestForm,
 } from './ProfileChangeRequestForm';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
+import { DocumentPreviewModal } from './payroll-expense-widgets';
+import { EssAnnouncementsSection, EssHolidaysSection } from './people-holidays-announcements';
 
 const LETTER_PRESETS = [
   'NOC Letter',
@@ -77,6 +80,7 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
   const [renewStatus, setRenewStatus] = useState<string | null>(null);
   const [renewTargetDocId, setRenewTargetDocId] = useState<string | null>(null);
   const [renewedAttachment, setRenewedAttachment] = useState<PickedProofAttachment | null>(null);
+  const [previewDocIndex, setPreviewDocIndex] = useState<number | null>(null);
 
   const docsQuery = useQuery({ queryKey: ['ess-documents'], queryFn: () => hrmsApi.getDocuments(), enabled: tab === 'vault' });
   const complianceQuery = useQuery({
@@ -279,6 +283,10 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                       key={docId || String(idx)}
                       title={asStr(doc.title || doc.name || doc.fileName, 'Document')}
                       subtitle={[asStr(doc.category || doc.documentType, 'HR Document'), expiry ? `Exp ${expiry}` : null].filter(Boolean).join(' · ')}
+                      onPress={() => {
+                        impactLight();
+                        setPreviewDocIndex(idx);
+                      }}
                       leading={
                         canonicalKind ? (
                           <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
@@ -327,6 +335,13 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                 })}
               </GroupedSection>
             )}
+            <DocumentPreviewModal
+              documents={docsQuery.data || []}
+              activeIndex={previewDocIndex ?? 0}
+              visible={previewDocIndex !== null}
+              onChangeIndex={setPreviewDocIndex}
+              onClose={() => setPreviewDocIndex(null)}
+            />
           </>
         )
       ) : null}
@@ -360,28 +375,27 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
                 );
               })}
             </ScrollView>
-            <TextInput
+            <AppInput
+              label="Letter Type"
+              required
               value={letterTitle}
               onChangeText={setLetterTitle}
-              placeholder="Letter type (e.g. Employment Verification / NOC)"
-              placeholderTextColor={theme.textMuted}
+              placeholder="e.g. Employment Verification / NOC"
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            <TextInput
+            <AppInput
+              label="Purpose / Recipient Details"
+              variant="multiline"
               value={letterNotes}
               onChangeText={setLetterNotes}
               placeholder="Purpose or recipient details..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {letterErr ? <AppText variant="caption" color={theme.danger}>{letterErr}</AppText> : null}
             <AppButton
@@ -442,16 +456,17 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
         <>
           <AppCard padding={14} style={styles.formCard}>
             <AppText variant="cardTitle">Ask HR Policy Assistant</AppText>
-            <TextInput
+            <AppInput
+              label="Ask Policy Question"
               value={policyInput}
               onChangeText={setPolicyInput}
               placeholder="Ask about leave carryover, WFH, or notice period..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="send"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+              clearable
+              onClear={() => setPolicyInput('')}
             />
             <AppButton
               label="Ask Assistant"
@@ -707,16 +722,16 @@ export function EssAssetsPanel() {
                 );
               })}
             </ScrollView>
-            <TextInput
+            <AppInput
+              label={requestMode === 'repair' ? 'Asset Name & Tag' : 'Equipment Requested'}
+              required
               value={assetType}
               onChangeText={setAssetType}
-              placeholder={requestMode === 'repair' ? 'Asset name & tag (e.g. MacBook Pro · AST-104)' : 'Equipment (e.g. External Monitor, Keyboard)'}
-              placeholderTextColor={theme.textMuted}
+              placeholder={requestMode === 'repair' ? 'e.g. MacBook Pro · AST-104' : 'e.g. External Monitor, Keyboard'}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="words"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             <View style={styles.chipWrap}>
               {ASSET_URGENCIES.map((u) => {
@@ -743,17 +758,17 @@ export function EssAssetsPanel() {
                 );
               })}
             </View>
-            <TextInput
+            <AppInput
+              label={requestMode === 'repair' ? 'Hardware Issue Details' : 'Business Justification'}
+              required
+              variant="multiline"
               value={reason}
               onChangeText={setReason}
               placeholder={requestMode === 'repair' ? 'Describe the hardware issue, damage, or error...' : 'Business justification or specs needed...'}
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
             <AppButton
@@ -794,7 +809,6 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
   const theme = useAppTheme();
   const user = useAppStore((s) => s.user);
   const kudosEnabled = isEssSubTabEnabled(user, 'engagement-suite');
-  const queryClient = useQueryClient();
   const resolvedInitTab: 'directory' | 'announcements' | 'holidays' | 'kudos' =
     initialTab === 'announcements' || initialTab === 'holidays' || (initialTab === 'kudos' && kudosEnabled)
       ? initialTab
@@ -809,18 +823,7 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
     enabled: tab === 'directory',
     staleTime: 60_000,
   });
-  const annQuery = useQuery({ queryKey: ['ess-announcements'], queryFn: () => hrmsApi.getOrgAnnouncements(), enabled: tab === 'announcements' });
-  const holQuery = useQuery({ queryKey: ['ess-holidays'], queryFn: () => hrmsApi.getOrgHolidays(), enabled: tab === 'holidays' });
   const engQuery = useQuery({ queryKey: ['ess-engagement'], queryFn: () => hrmsApi.getMyEngagementHub(), enabled: tab === 'kudos' });
-
-  const ackAnnMutation = useMutation({
-    mutationFn: (id: string) => hrmsApi.acknowledgeAnnouncement(id),
-    onSuccess: async () => {
-      void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['ess-announcements'] });
-    },
-    onError: () => void notifyError(),
-  });
 
   const contactAvatarMap = useMemo(() => {
     const byEmail = new Map<string, string>();
@@ -878,16 +881,16 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
       >
       {tab === 'directory' ? (
         <MotionLayoutView style={styles.stack}>
-          <TextInput
+          <AppInput
+            variant="search"
             value={search}
             onChangeText={setSearch}
             placeholder="Search colleagues by name or role..."
-            placeholderTextColor={theme.textMuted}
             autoComplete="off"
             textContentType="none"
             autoCapitalize="none"
             returnKeyType="search"
-            style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
+            clearable
           />
           <SkeletonCrossfade isLoading={dirQuery.isLoading} skeleton={<EmployeeRowSkeleton count={6} />}>
             {filteredDirectory.length === 0 ? (
@@ -973,69 +976,9 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
         </MotionLayoutView>
       ) : null}
 
-      {tab === 'announcements' ? (
-        annQuery.isLoading ? (
-          <ApprovalCardSkeleton count={3} />
-        ) : (annQuery.data || []).length === 0 ? (
-          <EmptyState title="No Announcements" message="Company-wide broadcasts from HR will appear here." />
-        ) : (
-          <GroupedSection header="Announcements">
-            {(annQuery.data || []).map((ann, idx) => {
-              const id = asStr(ann.id);
-              const acked = Boolean(ann.acknowledged || ann.isAcknowledged);
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={asStr(ann.title, 'Announcement')}
-                  subtitle={asStr(ann.summary || ann.content, formatShortDate(ann.publishDate || ann.createdAt))}
-                  leading={
-                    <View style={[styles.iconTile, { backgroundColor: theme.bgBrandSoft }]}>
-                      <AppSymbol name="megaphone" size={18} color={theme.brandPrimary} weight="medium" />
-                    </View>
-                  }
-                  trailing={
-                    acked ? (
-                      <AppBadge label="READ" tone="success" />
-                    ) : id ? (
-                      <Pressable onPress={() => ackAnnMutation.mutate(id)} style={[styles.miniBtn, { backgroundColor: theme.bgBrandSoft }]}>
-                        <AppText variant="micro" color={theme.brandPrimary}>
-                          Ack
-                        </AppText>
-                      </Pressable>
-                    ) : null
-                  }
-                  isLast={idx === (annQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
-        )
-      ) : null}
+      {tab === 'announcements' ? <EssAnnouncementsSection /> : null}
 
-      {tab === 'holidays' ? (
-        holQuery.isLoading ? (
-          <CalendarSkeleton />
-        ) : (holQuery.data || []).length === 0 ? (
-          <EmptyState title="No Holidays Listed" message="Upcoming company holidays will appear here." />
-        ) : (
-          <GroupedSection header="Holiday Calendar">
-            {(holQuery.data || []).map((h, idx) => (
-              <GroupedRow
-                key={asStr(h.id) || String(idx)}
-                title={asStr(h.name || h.title, 'Holiday')}
-                subtitle={formatShortDate(h.date || h.holidayDate)}
-                leading={
-                  <View style={[styles.iconTile, { backgroundColor: theme.bgSuccessSoft }]}>
-                    <AppSymbol name="calendar" size={18} color={theme.success} weight="medium" />
-                  </View>
-                }
-                trailing={<AppBadge label={asStr(h.type, 'PUBLIC').toUpperCase()} tone="info" />}
-                isLast={idx === (holQuery.data || []).length - 1}
-              />
-            ))}
-          </GroupedSection>
-        )
-      ) : null}
+      {tab === 'holidays' ? <EssHolidaysSection /> : null}
 
       {tab === 'kudos' ? (
         engQuery.isLoading ? (
@@ -1147,28 +1090,27 @@ export function EssSupportPanel() {
         <>
           <AppCard padding={16} style={styles.formCard}>
             <AppText variant="cardTitle">Raise HR / IT Support Ticket</AppText>
-            <TextInput
+            <AppInput
+              label="Ticket Subject"
+              required
               value={subject}
               onChangeText={setSubject}
               placeholder="Ticket subject"
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
-            <TextInput
+            <AppInput
+              label="Description"
+              variant="multiline"
               value={desc}
               onChangeText={setDesc}
               placeholder="Describe your request..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {ticketErr ? <AppText variant="caption" color={theme.danger}>{ticketErr}</AppText> : null}
             <AppButton
@@ -1203,33 +1145,33 @@ export function EssSupportPanel() {
             <AppText variant="caption" color={theme.textSecondary}>
               Submissions go directly to the Internal Complaints Committee (ICC) with strict confidentiality.
             </AppText>
-            <TextInput
+            <AppInput
+              label="Respondent Name"
+              required
               value={respondent}
               onChangeText={setRespondent}
               placeholder="Respondent name"
-              placeholderTextColor={theme.textMuted}
               autoComplete="name"
               textContentType="name"
               autoCapitalize="words"
               returnKeyType="next"
-              style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             <DatePickerField
               label="Incident Date"
               value={incidentDate}
               onChange={setIncidentDate}
             />
-            <TextInput
+            <AppInput
+              label="Incident Summary & Details"
+              required
+              variant="multiline"
               value={summary}
               onChangeText={setSummary}
               placeholder="Incident summary & details..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {poshErr ? <AppText variant="caption" color={theme.danger}>{poshErr}</AppText> : null}
             <AppButton

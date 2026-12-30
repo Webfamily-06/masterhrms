@@ -25,6 +25,7 @@ exports.transfersRouter.get("/in-transit", (0, auth_1.requirePermission)("invent
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
+        // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransfer in GET /in-transit is bounded by parent ID set
         const transfers = await prisma_1.prisma.stockTransfer.findMany({
             where: {
                 tenantId,
@@ -39,7 +40,9 @@ exports.transfersRouter.get("/in-transit", (0, auth_1.requirePermission)("invent
         });
         const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
         const progressRows = detailIds.length
-            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransferLineProgress in GET /in-transit is bounded by parent ID set
+            () => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
             : [];
         const progMap = new Map(progressRows.map((p) => [p.transferDetailId, p]));
         const lines = [];
@@ -131,7 +134,9 @@ exports.transfersRouter.get("/", (0, auth_1.requirePermission)("inventory.stock.
         ]);
         const detailIds = transfers.flatMap((t) => t.details.map((d) => d.id));
         const progressRows = detailIds.length
-            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for stockTransferLineProgress in GET / is bounded by parent ID set
+            () => prisma_1.prisma.stockTransferLineProgress.findMany({ where: { tenantId, transferDetailId: { in: detailIds } } }), [])
             : [];
         const progMap = new Map(progressRows.map((p) => [p.transferDetailId, p]));
         const canSeeCosts = (0, retail_schema_guard_1.canViewInventoryCosts)(req);

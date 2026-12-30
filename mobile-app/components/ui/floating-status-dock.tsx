@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -8,6 +9,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -60,8 +62,8 @@ function toneVisual(
 
 /**
  * Non-blocking contextual Liquid Glass pill floating in the bottom 60% thumb zone
- * right above the 4-tab bar — clears the 34pt home indicator & never blocks tabs or
- * freezes the screen like center Alert modals.
+ * right above the tab bar — supports Undo actions, swipe-down dismiss, and
+ * press-to-pause auto-dismiss while honoring Reduce Motion.
  */
 export function FloatingStatusDock() {
   const theme = useAppTheme();
@@ -69,10 +71,14 @@ export function FloatingStatusDock() {
   const reducedMotion = useReducedMotion();
   const notice = useFloatingDockStore((s) => s.notice);
   const dismissNotice = useFloatingDockStore((s) => s.dismissNotice);
+  const pauseAutoDismiss = useFloatingDockStore((s) => s.pauseAutoDismiss);
+  const resumeAutoDismiss = useFloatingDockStore((s) => s.resumeAutoDismiss);
 
   const progress = useSharedValue(0);
+  const dragY = useSharedValue(0);
 
   useEffect(() => {
+    dragY.set(0);
     const target = notice ? 1 : 0;
     if (reducedMotion) {
       progress.set(withTiming(target, { duration: IOS26_MOTION.reducedDuration }));
@@ -83,14 +89,57 @@ export function FloatingStatusDock() {
         ? withSpring(1, IOS26_MOTION.pillSpring)
         : withTiming(0, { duration: 150, easing: Easing.out(Easing.cubic) })
     );
-  }, [notice, progress, reducedMotion]);
+  }, [dragY, notice, progress, reducedMotion]);
+
+  const dismissCurrent = useCallback(() => {
+    if (!notice) return;
+    impactLight();
+    dismissNotice(notice.id);
+  }, [dismissNotice, notice]);
+
+  const swipeDismiss = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY([-6, 12])
+        .onBegin(() => {
+          scheduleOnRN(pauseAutoDismiss);
+        })
+        .onUpdate((e) => {
+          if (e.translationY > 0) {
+            dragY.set(e.translationY);
+          } else {
+            dragY.set(e.translationY * 0.2);
+          }
+        })
+        .onEnd((e) => {
+          if (e.translationY > 44 || e.velocityY > 420) {
+            dragY.set(
+              withTiming(96, { duration: 140 }, (finished) => {
+                if (finished) {
+                  scheduleOnRN(dismissCurrent);
+                }
+              })
+            );
+            return;
+          }
+          dragY.set(
+            reducedMotion
+              ? withTiming(0, { duration: 100 })
+              : withSpring(0, IOS26_MOTION.pillSpring)
+          );
+          scheduleOnRN(resumeAutoDismiss);
+        }),
+    [dismissCurrent, dragY, pauseAutoDismiss, reducedMotion, resumeAutoDismiss]
+  );
 
   const animStyle = useAnimatedStyle(() => {
     const p = progress.get();
+    const dy = dragY.get();
+    const fadeOut = dy > 0 ? Math.max(0.25, 1 - dy / 96) : 1;
     return {
-      opacity: p,
+      opacity: p * fadeOut,
       transform: [
-        { translateY: (1 - p) * 20 },
+        { translateY: (1 - p) * 20 + dy },
         { scale: 0.94 + p * 0.06 },
       ],
     };
@@ -99,7 +148,6 @@ export function FloatingStatusDock() {
   if (!notice) return null;
 
   const vis = toneVisual(notice.tone, theme);
-  // Clears iOS 34pt home indicator + 58pt floating 4-tab bar + 14pt breathing gap
   const bottomClearance = Math.max(insets.bottom, 12) + 78;
   const glass = getLiquidGlassStyle(theme, 'pill');
 
@@ -109,79 +157,87 @@ export function FloatingStatusDock() {
       accessibilityLiveRegion="polite"
       style={[styles.host, { bottom: bottomClearance }, animStyle]}
     >
-      <LiquidGlassSurface
-        variant="pill"
-        glassEffectStyle="regular"
-        style={[
-          styles.pill,
-          {
-            backgroundColor: glass.backgroundColor,
-            borderColor: theme.border,
-          },
-          Platform.OS === 'web'
-            ? ({
-                backdropFilter: 'blur(24px) saturate(180%)',
-                WebkitBackdropFilter: 'blur(24px) saturate(180%)',
-              } as object)
-            : undefined,
-        ]}
-      >
-        <View style={[styles.iconTile, { backgroundColor: vis.bg }]}>
-          <AppSymbol name={vis.icon} size={18} color={vis.fg} weight="semibold" filled />
-        </View>
-
-        <View style={styles.copyWrap}>
-          <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
-            {notice.title}
-          </AppText>
-          {notice.message ? (
-            <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
-              {notice.message}
-            </AppText>
-          ) : null}
-        </View>
-
-        {notice.actionLabel && notice.onAction ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={notice.actionLabel}
-            onPress={() => {
-              void impactLight();
-              const fn = notice.onAction;
-              dismissNotice(notice.id);
-              fn?.();
-            }}
-            style={({ pressed }) => [
-              styles.actionBtn,
+      <GestureDetector gesture={swipeDismiss}>
+        <Pressable
+          onPressIn={pauseAutoDismiss}
+          onPressOut={resumeAutoDismiss}
+          style={styles.pillWrap}
+        >
+          <LiquidGlassSurface
+            variant="pill"
+            glassEffectStyle="regular"
+            style={[
+              styles.pill,
               {
-                backgroundColor: theme.brandPrimary,
-                opacity: pressed ? 0.85 : 1,
+                backgroundColor: glass.backgroundColor,
+                borderColor: theme.border,
               },
+              Platform.OS === 'web'
+                ? ({
+                    backdropFilter: 'blur(24px) saturate(180%)',
+                    WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+                  } as object)
+                : undefined,
             ]}
           >
-            <AppText variant="captionSemiBold" color={theme.textOnBrand}>
-              {notice.actionLabel}
-            </AppText>
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss notification"
-            onPress={() => {
-              void impactLight();
-              dismissNotice(notice.id);
-            }}
-            style={({ pressed }) => [
-              styles.dismissBtn,
-              {
-                backgroundColor: pressed ? theme.bgSurfaceAlt : 'transparent',
-              },
-            ]}
-          >
-            <AppSymbol name="xmark" size={14} color={theme.textMuted} weight="semibold" />
-          </Pressable>
-        )}
-      </LiquidGlassSurface>
+            <View style={[styles.iconTile, { backgroundColor: vis.bg }]}>
+              <AppSymbol name={vis.icon} size={18} color={vis.fg} weight="semibold" filled />
+            </View>
+
+            <View style={styles.copyWrap}>
+              <AppText variant="bodySemiBold" color={theme.textPrimary} numberOfLines={1}>
+                {notice.title}
+              </AppText>
+              {notice.message ? (
+                <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
+                  {notice.message}
+                </AppText>
+              ) : null}
+            </View>
+
+            {notice.actionLabel && notice.onAction ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={notice.actionLabel}
+                onPress={() => {
+                  impactLight();
+                  const fn = notice.onAction;
+                  dismissNotice(notice.id);
+                  fn?.();
+                }}
+                style={({ pressed }) => [
+                  styles.actionBtn,
+                  {
+                    backgroundColor: theme.brandPrimary,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <AppText variant="captionSemiBold" color={theme.textOnBrand}>
+                  {notice.actionLabel}
+                </AppText>
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss notification"
+                onPress={() => {
+                  impactLight();
+                  dismissNotice(notice.id);
+                }}
+                style={({ pressed }) => [
+                  styles.dismissBtn,
+                  {
+                    backgroundColor: pressed ? theme.bgSurfaceAlt : 'transparent',
+                  },
+                ]}
+              >
+                <AppSymbol name="xmark" size={14} color={theme.textMuted} weight="semibold" />
+              </Pressable>
+            )}
+          </LiquidGlassSurface>
+        </Pressable>
+      </GestureDetector>
     </Animated.View>
   );
 }
@@ -194,9 +250,12 @@ const styles = StyleSheet.create({
     zIndex: 70,
     alignItems: 'center',
   },
-  pill: {
+  pillWrap: {
     width: '100%',
     maxWidth: 480,
+  },
+  pill: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,

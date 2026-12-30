@@ -9,7 +9,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const decimal_js_1 = __importDefault(require("decimal.js"));
 const prisma_1 = require("../prisma");
 function getDb() {
-    return prisma_1.rawPrisma || prisma_1.prisma;
+    return prisma_1.prisma;
 }
 const FINANCE_EXTENSIONS_SETTING_GROUP = "finance_extensions";
 const PETTY_CASH_SETTING_KEY = "petty_cash_funds";

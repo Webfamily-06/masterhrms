@@ -239,10 +239,15 @@ class OrganizationTreeService {
                 managerName: emp.manager ? `${emp.manager.firstName} ${emp.manager.lastName}`.trim() : null,
             });
         });
-        // 3. Build Department tree nodes
+        // 3. Build Department tree nodes with actual headEmployee resolution & nested parentId children (FIX-056)
+        const empById = new Map(employees.map((e) => [e.id, e]));
         const departmentNodes = departments.map((dept) => {
             const deptEmps = deptEmployeesMap.get(dept.id) || [];
             const activeCount = deptEmps.filter((e) => e.status === "active").length;
+            const headEmp = dept.headEmployeeId ? empById.get(dept.headEmployeeId) : null;
+            const resolvedHead = headEmp
+                ? `${headEmp.firstName} ${headEmp.lastName}`.trim()
+                : "Department head not assigned";
             // Group designations within this department
             const desigCountMap = new Map();
             deptEmps.forEach((e) => {
@@ -260,14 +265,27 @@ class OrganizationTreeService {
                 description: dept.description,
                 status: dept.status,
                 branch: dept.branch,
-                // Mandatory rule: If no explicit head column exists, use clear fallback
-                head: "Department head not assigned",
+                parentId: dept.parentId ?? null,
+                headEmployeeId: dept.headEmployeeId ?? null,
+                head: resolvedHead,
                 totalEmployees: deptEmps.length,
                 activeEmployees: activeCount,
                 designations: desigBreakdown,
                 employees: deptEmps,
+                children: [],
             };
         });
+        // Attach nested child departments under parent departments without duplicating roots
+        const deptNodeById = new Map(departmentNodes.map((n) => [n.id, n]));
+        const rootDepartmentNodes = [];
+        for (const node of departmentNodes) {
+            if (node.parentId && deptNodeById.has(node.parentId) && node.parentId !== node.id) {
+                deptNodeById.get(node.parentId).children.push(node);
+            }
+            else {
+                rootDepartmentNodes.push(node);
+            }
+        }
         // Handle employees without a department
         const unassignedEmps = deptEmployeesMap.get("unassigned") || [];
         if (unassignedEmps.length > 0) {
@@ -286,6 +304,7 @@ class OrganizationTreeService {
         }
         return {
             departments: departmentNodes,
+            nestedDepartments: rootDepartmentNodes,
             totalDepartments: departments.length,
             totalEmployees: employees.length,
         };

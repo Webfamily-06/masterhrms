@@ -9,7 +9,11 @@ import {
   Plus,
   RotateCcw,
   Trash2,
+  Sparkles,
+  AlertTriangle,
 } from "lucide-react";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,7 +51,9 @@ interface ProjectsLeftSidebarProps {
     description: string;
     color: string;
     section: "all" | "company_stuff";
-  }) => Promise<void>;
+    startDate?: string;
+    dueDate?: string;
+  }) => Promise<any>;
   canCreateProject: boolean;
   canEditProject: boolean;
   canDeleteProject: boolean;
@@ -79,11 +85,88 @@ export function ProjectsLeftSidebar({
   const [openTrash, setOpenTrash] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createMode, setCreateMode] = useState<"manual" | "ai">("manual");
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newColor, setNewColor] = useState("#f59e0b");
   const [newSection, setNewSection] = useState<"all" | "company_stuff">("all");
   const [creating, setCreating] = useState(false);
+
+  // Wave FS-6 AI 4-Week Plan Drafter state
+  const [aiGoal, setAiGoal] = useState("");
+  const [aiTemplate, setAiTemplate] = useState<
+    "hrms_rollout" | "product_launch" | "compliance_audit" | "client_delivery"
+  >("hrms_rollout");
+  const [aiTeamSize, setAiTeamSize] = useState(2);
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiPlan, setAiPlan] = useState<any | null>(null);
+
+  const handleDraftAiPlan = async () => {
+    if (aiGoal.trim().length < 4) {
+      toast.error("Describe the project goal in at least 4 characters.");
+      return;
+    }
+    try {
+      setAiDrafting(true);
+      const res: any = await api.post("/projects/ai/draft-plan", {
+        goal: aiGoal.trim(),
+        template: aiTemplate,
+        teamSize: aiTeamSize,
+      });
+      const plan = res?.data?.plan || res?.plan;
+      if (!plan) throw new Error("No plan returned");
+      setAiPlan(plan);
+      toast.success("4-week plan drafted — review and commit when ready.");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to draft AI plan");
+    } finally {
+      setAiDrafting(false);
+    }
+  };
+
+  const handleCommitAiPlan = async () => {
+    if (!aiPlan) return;
+    try {
+      setCreating(true);
+      const res: any = await onCreateProject({
+        name: aiPlan.projectName,
+        description: aiPlan.description,
+        color: newColor,
+        section: newSection,
+        startDate: aiPlan.startDate,
+        dueDate: aiPlan.dueDate,
+      });
+      const createdId = res?.data?.id || res?.id;
+      if (createdId) {
+        for (const ms of aiPlan.milestones || []) {
+          await api
+            .post(`/projects/${createdId}/milestones`, {
+              title: ms.title,
+              dueDate: ms.dueDate,
+            })
+            .catch(() => {});
+        }
+        for (const wk of aiPlan.weeks || []) {
+          for (const tk of wk.tasks || []) {
+            await api
+              .post(`/projects/${createdId}/tasks`, {
+                title: tk.title,
+                priority: tk.priority,
+                dueDate: tk.dueDate,
+                description: `${wk.title} (${tk.estimatedHours}h est.)`,
+              })
+              .catch(() => {});
+          }
+        }
+      }
+      setAiPlan(null);
+      setAiGoal("");
+      setCreateMode("manual");
+      setCreateOpen(false);
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,15 +437,159 @@ export function ProjectsLeftSidebar({
         )}
       </div>
 
-      {/* Create New Project Dialog */}
+      {/* Create New Project Dialog (Manual + Wave FS-6 AI 4-Week Plan Drafter) */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-[440px] rounded-2xl">
+        <DialogContent className="sm:max-w-[540px] max-h-[88vh] overflow-y-auto rounded-2xl">
           <DialogHeader>
             <DialogTitle>Create New Project</DialogTitle>
             <DialogDescription>
-              Launch a workspace project with Kanban, Table &amp; Timeline tracking, team permissions, and files.
+              Launch a workspace project manually or draft a 4-week milestone &amp; task plan with AI.
             </DialogDescription>
           </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-muted/60 border border-border/60">
+            <button
+              type="button"
+              onClick={() => setCreateMode("manual")}
+              className={cn(
+                "min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer",
+                createMode === "manual"
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Manual Setup
+            </button>
+            <button
+              type="button"
+              data-testid="btn-cms-ai-planner-mode"
+              onClick={() => setCreateMode("ai")}
+              className={cn(
+                "min-h-10 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer",
+                createMode === "ai"
+                  ? "bg-card text-primary shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Sparkles className="size-3.5" />
+              AI 4-Week Planner
+            </button>
+          </div>
+
+          {createMode === "ai" ? (
+            <div className="space-y-4">
+              {!aiPlan ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ai-proj-goal">Project Goal *</Label>
+                    <Textarea
+                      id="ai-proj-goal"
+                      data-testid="input-cms-ai-goal"
+                      value={aiGoal}
+                      onChange={(e) => setAiGoal(e.target.value)}
+                      placeholder="e.g. Roll out FY27 Indian Payroll, Form 24Q & Attendance Geofencing"
+                      rows={3}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { key: "hrms_rollout", label: "HRMS Rollout" },
+                        { key: "product_launch", label: "Product Launch" },
+                        { key: "compliance_audit", label: "Compliance Audit" },
+                        { key: "client_delivery", label: "Client Delivery" },
+                      ] as const
+                    ).map((tpl) => (
+                      <button
+                        key={tpl.key}
+                        type="button"
+                        onClick={() => setAiTemplate(tpl.key)}
+                        className={cn(
+                          "min-h-11 px-3 py-2 rounded-xl border text-left text-xs font-medium cursor-pointer",
+                          aiTemplate === tpl.key
+                            ? "bg-primary/10 border-primary text-primary"
+                            : "border-border text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {tpl.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="ai-team-size">Team Size</Label>
+                    <Input
+                      id="ai-team-size"
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={aiTeamSize}
+                      onChange={(e) => setAiTeamSize(Math.max(1, Number(e.target.value || 1)))}
+                    />
+                  </div>
+                  <DialogFooter>
+                    <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      data-testid="btn-cms-draft-ai-plan"
+                      disabled={aiDrafting || aiGoal.trim().length < 4}
+                      onClick={() => void handleDraftAiPlan()}
+                    >
+                      <Sparkles className="size-3.5 mr-1.5" />
+                      {aiDrafting ? "Drafting..." : "Draft 4-Week Plan"}
+                    </Button>
+                  </DialogFooter>
+                </>
+              ) : (
+                <>
+                  <div className="rounded-xl border border-border/80 bg-muted/30 p-3 space-y-1">
+                    <div className="text-sm font-semibold text-foreground">{aiPlan.projectName}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {aiPlan.startDate} → {aiPlan.dueDate} · {(aiPlan.milestones || []).length} milestones
+                    </div>
+                  </div>
+                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                    {(aiPlan.weeks || []).map((wk: any) => (
+                      <div key={wk.weekNumber} className="rounded-xl border border-border/70 p-3 space-y-1.5">
+                        <div className="text-xs font-semibold text-primary">{wk.title}</div>
+                        {(wk.tasks || []).map((tk: any) => (
+                          <div key={tk.id} className="text-xs flex flex-col gap-1 border-t border-border/40 pt-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-foreground">{tk.title}</span>
+                              <span className="text-[11px] text-muted-foreground shrink-0">
+                                {tk.estimatedHours}h · {tk.dueDate}
+                              </span>
+                            </div>
+                            {tk.conflictWarning && (
+                              <div className="inline-flex items-center gap-1 text-[11px] text-amber-600">
+                                <AlertTriangle className="size-3 shrink-0" />
+                                <span>{tk.conflictWarning}</span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                  <DialogFooter>
+                    <Button type="button" variant="outline" onClick={() => setAiPlan(null)}>
+                      Redraft
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={creating}
+                      onClick={() => void handleCommitAiPlan()}
+                    >
+                      {creating ? "Creating..." : "Create Project & Tasks"}
+                    </Button>
+                  </DialogFooter>
+                </>
+              )}
+            </div>
+          ) : (
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="new-proj-name">Project Name *</Label>
@@ -447,6 +674,7 @@ export function ProjectsLeftSidebar({
               </Button>
             </DialogFooter>
           </form>
+          )}
         </DialogContent>
       </Dialog>
     </aside>

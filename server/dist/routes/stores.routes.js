@@ -18,6 +18,7 @@ const tenant_1 = require("../lib/tenant");
 const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const settings_service_1 = require("../services/settings/settings.service");
+const pagination_1 = require("../lib/pagination");
 exports.storesRouter = (0, express_1.Router)();
 exports.storesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // GET /api/stores/mine - Returns the stores the authenticated user is allowed to switch between (Header Store Switcher)
@@ -42,6 +43,8 @@ exports.storesRouter.get("/mine", async (req, res) => {
                 },
             },
             orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json({
             isGlobalStoreAccess: scope?.isGlobalStoreAccess ?? (0, retail_schema_guard_1.isAdminRequest)(req),
@@ -73,6 +76,8 @@ exports.storesRouter.get("/", (0, auth_1.requirePermission)("inventory.warehouse
                     _count: { select: { userAccesses: true, registerLinks: true } },
                 },
                 orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }), []),
             settings_service_1.SettingsService.getGroup("TENANT", tenantId, "retail_modules")
                 .then((g) => g?.["retail_modules.store_mode"] || "multi")
@@ -235,6 +240,8 @@ exports.storesRouter.get("/users/:userId/access", (0, auth_1.requirePermission)(
         const rows = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userStoreAccess.findMany({
             where: { tenantId, userId },
             include: { store: { select: { id: true, name: true, code: true, warehouseId: true } } },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         return res.json({ userId, storeIds: rows.map((r) => r.storeId), assignments: rows });
     }
@@ -257,6 +264,7 @@ exports.storesRouter.put("/users/:userId/access", (0, auth_1.requirePermission)(
         await prisma_1.prisma.$transaction(async (tx) => {
             await tx.userStoreAccess.deleteMany({ where: { tenantId, userId } });
             if (storeIds.length > 0) {
+                // @bounded-exception: mutation-batch-or-cascade — Internal PUT /users/:userId/access (store) requires complete scoped set for transactional/business integrity
                 const validStores = await tx.store.findMany({
                     where: { tenantId, id: { in: storeIds } },
                     select: { id: true },

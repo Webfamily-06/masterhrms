@@ -13,6 +13,7 @@ const ai_document_service_1 = require("../services/ai-document.service");
 const ai_gateway_service_1 = require("../services/ai-gateway.service");
 const super_audit_1 = require("../lib/super-audit");
 const support_chatbot_service_1 = require("../services/support-chatbot.service");
+const pagination_1 = require("../lib/pagination");
 exports.aiRouter = (0, express_1.Router)();
 // Step 3.3.5: Enforce Request-Scoped Tenant Context on all AI endpoints.
 // The OCR save path writes tenant-owned Purchase/Product/Supplier rows through the
@@ -830,10 +831,12 @@ exports.aiRouter.get("/hiring-forecast", auth_1.requireAuth, requireHrOrAdminAi,
                     department: true,
                     _count: { select: { candidates: true } },
                 },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.prisma.jobCandidate.findMany({
                 where: { tenantId },
                 select: { id: true, stage: true, createdAt: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.prisma.employee.count({ where: { tenantId, status: "active" } }),
             prisma_1.prisma.employeeExit.count({ where: { tenantId } }),

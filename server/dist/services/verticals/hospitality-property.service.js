@@ -41,7 +41,7 @@ const KEY_COWORKING_DESKS = "vhp_coworking_desks";
 const KEY_COWORKING_RESERVATIONS = "vhp_coworking_reservations";
 const GUEST_ID_VAULT_NAMESPACE = "verticals:hospitality:guest_id";
 function getDb() {
-    return (prisma_1.rawPrisma || prisma_1.prisma);
+    return prisma_1.prisma;
 }
 function deepClone(value) {
     return JSON.parse(JSON.stringify(value));

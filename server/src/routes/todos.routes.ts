@@ -5,6 +5,13 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { TodoNotificationService } from "../services/todo-notification.service";
 import { AuditService } from "../services/audit.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  classifyTaskDueBucket,
+  computeDaysUntilDue,
+  computeTaskBucketCounts,
+  computeTaskFolderCounts,
+  validateTaskCommentInput,
+} from "../lib/task-workflow-helpers";
 
 export const todosRouter = Router();
 
@@ -693,7 +700,7 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const userId = req.user!.userId || (req.user as any).id;
-    const { priority, tag, completed, search, scope, starred } = req.query;
+    const { priority, tag, completed, search, scope, starred, dueBucket } = req.query;
 
     const isAdmin = req.user?.roles?.some((r: string) =>
       ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
@@ -854,10 +861,99 @@ todosRouter.get("/", async (req: AuthRequest, res: Response) => {
       }
     }
 
-    res.json({ success: true, data: formatted });
+    const now = new Date();
+    const enriched = formatted.map((t: any) => ({
+      ...t,
+      dueBucket: classifyTaskDueBucket(t.dueDate, Boolean(t.completed), now),
+      daysUntilDue: computeDaysUntilDue(t.dueDate, now),
+    }));
+
+    const bucketCounts = computeTaskBucketCounts(enriched, now);
+    const folderCounts = computeTaskFolderCounts(enriched, now);
+
+    const requestedBucket = typeof dueBucket === "string" ? dueBucket.trim().toLowerCase() : "all";
+    const finalList =
+      requestedBucket && requestedBucket !== "all"
+        ? enriched.filter((t: any) => t.dueBucket === requestedBucket)
+        : enriched;
+
+    res.json({
+      success: true,
+      data: finalList,
+      meta: {
+        bucketCounts,
+        folderCounts,
+      },
+    });
   } catch (error: any) {
     console.error("Error fetching todos:", error);
     res.status(500).json({ error: error.message || "Failed to fetch todos" });
+  }
+});
+
+// GET /api/todos/:id - Fetch single task detail with full checklist, comments, assignees & due bucket
+todosRouter.get("/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const userId = req.user!.userId || (req.user as any).id;
+    const { id } = req.params;
+
+    const existing = await prisma.workspaceTodo.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Todo not found" });
+    }
+
+    const emp = await prisma.employee.findFirst({
+      where: { tenantId, userId },
+      select: { id: true },
+    });
+    const currentEmpId = emp?.id;
+    const meta = parseTodoMeta(existing.description);
+    const isOwner = existing.userId === userId;
+    const isAssignee =
+      meta.assignee?.id === userId ||
+      (currentEmpId && meta.assignee?.id === currentEmpId) ||
+      meta.assignees.some((a) => a.id === userId || (currentEmpId && a.id === currentEmpId)) ||
+      existing.description?.includes(`[Assignee:${userId}]`) ||
+      (currentEmpId && existing.description?.includes(`[Assignee:${currentEmpId}]`));
+    const isAdmin = req.user?.roles?.some((r: string) =>
+      ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
+    );
+
+    if (!isOwner && !isAssignee && !isAdmin) {
+      return res.status(403).json({
+        error: "Access Denied: You do not have permission to view this task.",
+      });
+    }
+
+    const now = new Date();
+    return res.json({
+      success: true,
+      data: {
+        ...existing,
+        description: meta.cleanDescription,
+        assignedTo: meta.assignee?.id || null,
+        assigneeId: meta.assignee?.id || null,
+        assignee: meta.assignee,
+        assignees: meta.assignees,
+        progress: meta.progress || (existing.completed ? 100 : 0),
+        startDate: meta.startDate || existing.createdAt.toISOString(),
+        starred: Boolean(meta.starred),
+        checklist: meta.checklist || [],
+        comments: meta.comments || [],
+        attachments: meta.attachments || [],
+        activity: meta.activity || [],
+        isCreator: isOwner,
+        isAssignee: Boolean(isAssignee),
+        dueBucket: classifyTaskDueBucket(existing.dueDate, Boolean(existing.completed), now),
+        daysUntilDue: computeDaysUntilDue(existing.dueDate, now),
+      },
+    });
+  } catch (error: any) {
+    console.error("Error fetching single todo:", error);
+    return res.status(500).json({ error: error.message || "Failed to fetch todo" });
   }
 });
 
@@ -1504,14 +1600,33 @@ todosRouter.post("/:id/comments", async (req: AuthRequest, res: Response) => {
     const { id } = req.params;
     const { text } = req.body;
 
-    if (!text || !text.trim()) {
-      return res.status(400).json({ error: "Comment text is required" });
+    const validatedComment = validateTaskCommentInput(text);
+    if (!validatedComment.ok || !validatedComment.text) {
+      return res.status(400).json({ error: validatedComment.error || "Comment text is required" });
     }
 
     const existing = await prisma.workspaceTodo.findFirst({
       where: { id, tenantId },
     });
     if (!existing) return res.status(404).json({ error: "Todo not found" });
+
+    const emp = await prisma.employee.findFirst({
+      where: { tenantId, userId },
+      select: { id: true },
+    });
+    const currentEmpId = emp?.id;
+    const preMeta = parseTodoMeta(existing.description);
+    const isOwner = existing.userId === userId;
+    const isAssignee =
+      preMeta.assignee?.id === userId ||
+      (currentEmpId && preMeta.assignee?.id === currentEmpId) ||
+      preMeta.assignees.some((a) => a.id === userId || (currentEmpId && a.id === currentEmpId));
+    const isAdmin = req.user?.roles?.some((r: string) =>
+      ["super_admin", "tenant_admin", "hr_admin", "admin"].includes(r)
+    );
+    if (!isOwner && !isAssignee && !isAdmin) {
+      return res.status(403).json({ error: "Access Denied: You do not have permission to comment on this task." });
+    }
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
@@ -1522,12 +1637,12 @@ todosRouter.post("/:id/comments", async (req: AuthRequest, res: Response) => {
     });
     const authorName = user?.profile?.fullName || user?.email || "Team Member";
 
-    const meta = parseTodoMeta(existing.description);
+    const meta = preMeta;
     const newCommentItem: TodoCommentItem = {
       id: `cmt_${Date.now()}`,
       author: authorName,
       authorId: userId,
-      text: text.trim(),
+      text: validatedComment.text,
       createdAt: new Date().toISOString(),
     };
 

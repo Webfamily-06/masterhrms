@@ -7,7 +7,7 @@ exports.requireTurnstile = requireTurnstile;
 const crypto_1 = __importDefault(require("crypto"));
 const turnstile_service_1 = require("../services/security/turnstile.service");
 const crypto_config_1 = require("../lib/crypto-config");
-function hasVerifiedMobileAttestation(req) {
+function hasVerifiedMobileAttestation(req, allowLegacyMobileHeader = false) {
     const attestationSecret = String(process.env.MOBILE_APP_ATTESTATION_SECRET || "").trim();
     const attestHeader = String(req.headers["x-mobile-attestation"] || "").trim();
     const attestTs = String(req.headers["x-mobile-attestation-ts"] || "").trim();
@@ -23,8 +23,9 @@ function hasVerifiedMobileAttestation(req) {
             }
         }
     }
-    // Only allow unattested mobile header bypass outside production when explicitly not overridden
-    if (process.env.NODE_ENV !== "production") {
+    // Allow unattested mobile headers outside production, or ONLY on explicitly exempted
+    // routes (forgot-password / verify-reset-otp) until native mobile attestation ships.
+    if (process.env.NODE_ENV !== "production" || allowLegacyMobileHeader) {
         const userAgent = req.headers["user-agent"] || "";
         return (req.headers["x-client-platform"] === "mobile" ||
             req.headers["x-mobile-app"] === "true" ||
@@ -37,10 +38,10 @@ function hasVerifiedMobileAttestation(req) {
  * Express middleware that enforces Cloudflare Turnstile bot verification
  * on public submission endpoints (login, registration, super-login, career apply).
  */
-function requireTurnstile(actionOrResolver) {
+function requireTurnstile(actionOrResolver, options) {
     return async (req, res, next) => {
         const expectedAction = typeof actionOrResolver === "function" ? actionOrResolver(req) : actionOrResolver;
-        if (hasVerifiedMobileAttestation(req)) {
+        if (hasVerifiedMobileAttestation(req, Boolean(options?.allowLegacyMobileHeader))) {
             req.turnstile = {
                 success: true,
                 status: "bypassed",

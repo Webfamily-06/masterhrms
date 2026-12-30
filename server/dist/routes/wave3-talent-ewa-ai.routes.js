@@ -13,6 +13,7 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const wave3_enterprise_engine_service_1 = require("../services/wave3-enterprise-engine.service");
 const engagement_engine_service_1 = require("../services/engagement-engine.service");
+const pagination_1 = require("../lib/pagination");
 const HR_ADMIN_ROLES = [
     "super_admin",
     "tenant_admin",
@@ -349,10 +350,12 @@ exports.meSuccessionSkillsRouter.get("/my-profile", async (req, res) => {
                 where: { tenantId, employeeId: emp.id },
                 include: { skill: true },
                 orderBy: { assessedAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.successionNomination.findMany({
                 where: { tenantId, candidateEmployeeId: emp.id, status: "active" },
                 include: { criticalRole: { include: { department: { select: { name: true } } } } },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         return res.json({
@@ -532,6 +535,7 @@ exports.meEwaRouter.get("/my-ewa", async (req, res) => {
         const [policy, attCount, monthReqs, allReqs, monthlyNetBaseInr] = await Promise.all([
             db.ewaPolicyConfig.findUnique({ where: { tenantId } }),
             db.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+            // @bounded-exception: payroll-financial-aggregation — Full single-employee monthly EWA drawdowns required for accurate wage cap
             db.ewaDrawdownRequest.findMany({
                 where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
             }),
@@ -609,6 +613,7 @@ exports.meEwaRouter.post("/drawdown", async (req, res) => {
             const [policy, attCount, monthReqs, monthlyNetBaseInr] = await Promise.all([
                 tx.ewaPolicyConfig.findUnique({ where: { tenantId } }),
                 tx.attendance.count({ where: { tenantId, employeeId: emp.id, date: { gte: monthStart } } }),
+                // @bounded-exception: mutation-batch-or-cascade — Internal POST /drawdown (ewaDrawdownRequest) requires complete scoped set for transactional/business integrity
                 tx.ewaDrawdownRequest.findMany({
                     where: { tenantId, employeeId: emp.id, periodMonth: month, periodYear: year, status: { not: "rejected" } },
                 }),
@@ -677,6 +682,7 @@ async function buildLivePeopleAnalytics(db, tenantId) {
     const todayDate = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
     const sixtyDaysAgo = new Date(todayDate.getTime() - 60 * 86400000);
     const [employees, exits, enpsResponses, appraisals, presentToday, recentAbsences, salaryAssignments] = await Promise.all([
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (employee) totals
         db.employee.findMany({
             where: { tenantId, status: { not: "terminated" } },
             select: {
@@ -692,7 +698,9 @@ async function buildLivePeopleAnalytics(db, tenantId) {
             },
         }),
         db.employeeExit.count({ where: { tenantId } }).catch(() => 0),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (engagementSurveyResponse) totals
         db.engagementSurveyResponse.findMany({ where: { tenantId }, select: { enpsScore: true } }).catch(() => []),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (appraisalParticipant) totals
         db.appraisalParticipant.findMany({
             where: { tenantId },
             select: { employeeId: true, calibratedRating: true, computedWeightedScore: true },
@@ -710,6 +718,7 @@ async function buildLivePeopleAnalytics(db, tenantId) {
             where: { tenantId, date: { gte: sixtyDaysAgo }, status: "absent" },
             _count: { id: true },
         }).catch(() => []),
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate FN buildLivePeopleAnalytics (employeeSalaryAssignment) totals
         db.employeeSalaryAssignment.findMany({
             where: { tenantId, isCurrent: true },
             select: { employeeId: true, ctcMonthly: true, effectiveFrom: true },

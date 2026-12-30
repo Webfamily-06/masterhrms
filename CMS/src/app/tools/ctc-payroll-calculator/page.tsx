@@ -6,8 +6,26 @@ import CTA from '@/src/components/shared/cta';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
 import { ButtonPrimary, ButtonWhite } from '@/src/components/shared/ui/button';
 import { cn } from '@/src/utils/cn';
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Fieldset,
+  FieldsetLegend,
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/coss';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+const INR_CURRENCY_FORMAT: Intl.NumberFormatOptions = {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+};
 
 function formatINR(amount: number) {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
@@ -117,43 +135,53 @@ export default function CtcPayrollCalculatorPage() {
 
           <div className="grid grid-cols-12 gap-6">
             {/* Left Controls */}
-            <div className="border-stroke-1 col-span-12 space-y-6 rounded-[20px] border bg-white p-7 lg:col-span-5">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="annual-ctc" className="text-tagline-2 text-secondary font-medium">
+            <Fieldset className="border-stroke-1 col-span-12 space-y-6 rounded-[20px] border bg-white p-7 lg:col-span-5">
+              <FieldsetLegend className="sr-only">CTC and Tax Parameters</FieldsetLegend>
+              <Field className="w-full space-y-2">
+                <div className="flex w-full items-center justify-between">
+                  <FieldLabel htmlFor="annual-ctc" className="text-tagline-2 text-secondary font-medium">
                     Annual CTC (INR)
-                  </label>
-                  <span className="text-heading-6 text-primary-700 font-semibold">
+                  </FieldLabel>
+                  <span className="text-heading-6 text-primary-700 font-semibold tabular-nums">
                     {formatINR(annualCtc)}
                   </span>
                 </div>
                 <input
-                  id="annual-ctc"
+                  aria-label="Annual CTC slider"
                   type="range"
                   min={300000}
                   max={6000000}
                   step={50000}
-                  value={annualCtc}
+                  value={Math.min(6000000, Math.max(300000, annualCtc))}
                   onChange={(e) => setAnnualCtc(Number(e.target.value))}
-                  className="accent-primary-500 w-full cursor-pointer"
+                  className="accent-primary-500 min-h-11 w-full cursor-pointer"
                 />
-                <input
-                  type="number"
+                <NumberField
+                  id="annual-ctc"
+                  locale="en-IN"
+                  format={INR_CURRENCY_FORMAT}
                   min={100000}
                   max={50000000}
                   step={25000}
                   value={annualCtc}
-                  onChange={(e) => setAnnualCtc(Math.max(100000, Number(e.target.value) || 0))}
-                  className="border-stroke-1 text-tagline-2 text-secondary w-full rounded-xl border bg-background-4 px-4 py-2.5 focus:border-secondary/60 focus:outline-none"
-                />
-              </div>
+                  onValueChange={(val) => {
+                    if (val !== null) setAnnualCtc(Math.max(100000, Math.round(val)));
+                  }}
+                >
+                  <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                    <NumberFieldDecrement aria-label="Decrease Annual CTC" />
+                    <NumberFieldInput aria-label="Annual CTC amount" />
+                    <NumberFieldIncrement aria-label="Increase Annual CTC" />
+                  </NumberFieldGroup>
+                </NumberField>
+              </Field>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="basic-pct" className="text-tagline-2 text-secondary font-medium">
+              <Field className="w-full space-y-2">
+                <div className="flex w-full items-center justify-between">
+                  <FieldLabel htmlFor="basic-pct" className="text-tagline-2 text-secondary font-medium">
                     Basic Salary % of CTC
-                  </label>
-                  <span className="text-tagline-2 text-secondary font-semibold">
+                  </FieldLabel>
+                  <span className="text-tagline-2 text-secondary font-semibold tabular-nums">
                     {basicPercent}%
                   </span>
                 </div>
@@ -165,17 +193,17 @@ export default function CtcPayrollCalculatorPage() {
                   step={5}
                   value={basicPercent}
                   onChange={(e) => setBasicPercent(Number(e.target.value))}
-                  className="accent-primary-500 w-full cursor-pointer"
+                  className="accent-primary-500 min-h-11 w-full cursor-pointer"
                 />
-                <p className="text-tagline-3 text-background-14/60">
+                <FieldDescription className="text-tagline-3 text-background-14/65">
                   Tip: Under India’s Wage Code guidelines, 50% Basic aligns with statutory wage
                   compliance.
-                </p>
-              </div>
+                </FieldDescription>
+              </Field>
 
               {/* Toggles */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
                   <p className="text-tagline-3 text-secondary/75 font-medium">City Type (HRA)</p>
                   <div className="flex gap-1.5">
                     {[
@@ -187,7 +215,7 @@ export default function CtcPayrollCalculatorPage() {
                         type="button"
                         onClick={() => setIsMetro(opt.val)}
                         className={cn(
-                          'text-tagline-3 flex-1 cursor-pointer rounded-xl border px-2.5 py-2 transition-colors',
+                          'text-tagline-3 min-h-11 flex-1 cursor-pointer rounded-xl border px-2.5 py-2 transition-colors',
                           isMetro === opt.val
                             ? 'border-secondary bg-secondary text-white'
                             : 'border-stroke-1 text-secondary/75 bg-background-4'
@@ -199,7 +227,7 @@ export default function CtcPayrollCalculatorPage() {
                   </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <p className="text-tagline-3 text-secondary/75 font-medium">EPF Contribution</p>
                   <div className="flex gap-1.5">
                     {[
@@ -211,7 +239,7 @@ export default function CtcPayrollCalculatorPage() {
                         type="button"
                         onClick={() => setEpfCapped(opt.val)}
                         className={cn(
-                          'text-tagline-3 flex-1 cursor-pointer rounded-xl border px-2.5 py-2 transition-colors',
+                          'text-tagline-3 min-h-11 flex-1 cursor-pointer rounded-xl border px-2.5 py-2 transition-colors',
                           epfCapped === opt.val
                             ? 'border-secondary bg-secondary text-white'
                             : 'border-stroke-1 text-secondary/75 bg-background-4'
@@ -224,40 +252,56 @@ export default function CtcPayrollCalculatorPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label htmlFor="pt-input" className="text-tagline-3 text-secondary/75 font-medium">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field className="w-full">
+                  <FieldLabel htmlFor="pt-input" className="text-tagline-3 text-secondary/75 font-medium">
                     Monthly Prof. Tax (₹)
-                  </label>
-                  <input
+                  </FieldLabel>
+                  <NumberField
                     id="pt-input"
-                    type="number"
+                    locale="en-IN"
+                    format={INR_CURRENCY_FORMAT}
                     min={0}
                     max={300}
+                    step={25}
                     value={monthlyPt}
-                    onChange={(e) => setMonthlyPt(Math.max(0, Number(e.target.value) || 0))}
-                    className="border-stroke-1 text-tagline-2 text-secondary w-full rounded-xl border bg-background-4 px-3.5 py-2"
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="sec80c" className="text-tagline-3 text-secondary/75 font-medium">
+                    onValueChange={(val) => {
+                      if (val !== null) setMonthlyPt(Math.min(300, Math.max(0, Math.round(val))));
+                    }}
+                  >
+                    <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                      <NumberFieldDecrement aria-label="Decrease Monthly Professional Tax" />
+                      <NumberFieldInput aria-label="Monthly Professional Tax" />
+                      <NumberFieldIncrement aria-label="Increase Monthly Professional Tax" />
+                    </NumberFieldGroup>
+                  </NumberField>
+                </Field>
+
+                <Field className="w-full">
+                  <FieldLabel htmlFor="sec80c" className="text-tagline-3 text-secondary/75 font-medium">
                     Old Regime 80C (₹)
-                  </label>
-                  <input
+                  </FieldLabel>
+                  <NumberField
                     id="sec80c"
-                    type="number"
+                    locale="en-IN"
+                    format={INR_CURRENCY_FORMAT}
                     min={0}
                     max={150000}
                     step={10000}
                     value={section80c}
-                    onChange={(e) =>
-                      setSection80c(Math.min(150000, Math.max(0, Number(e.target.value) || 0)))
-                    }
-                    className="border-stroke-1 text-tagline-2 text-secondary w-full rounded-xl border bg-background-4 px-3.5 py-2"
-                  />
-                </div>
+                    onValueChange={(val) => {
+                      if (val !== null) setSection80c(Math.min(150000, Math.max(0, Math.round(val))));
+                    }}
+                  >
+                    <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                      <NumberFieldDecrement aria-label="Decrease Section 80C deduction" />
+                      <NumberFieldInput aria-label="Section 80C deduction" />
+                      <NumberFieldIncrement aria-label="Increase Section 80C deduction" />
+                    </NumberFieldGroup>
+                  </NumberField>
+                </Field>
               </div>
-            </div>
+            </Fieldset>
 
             {/* Right Results */}
             <div className="col-span-12 space-y-6 lg:col-span-7">

@@ -2,15 +2,19 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RiskDetailAndTriageModal } from '@/components/copilot/risk-triage-and-planner';
+import {
+  DailyDigestView,
+  type DigestRiskItem,
+  VoiceTeammateComposer,
+} from '@/components/copilot/voice-teammate-widgets';
 import { formatCurrency, formatShortDate, statusTone } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
@@ -24,6 +28,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi } from '@/services/hrms-api';
 import {
   type CopilotActionReceipt,
   type CopilotQueryResponse,
@@ -36,7 +41,7 @@ import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { isHrUser, isManagerUser } from '@/utils/roles';
 
-type CopilotTabScope = 'assistant' | 'history';
+type CopilotTabScope = 'assistant' | 'digest' | 'history';
 
 interface ChatTurn {
   id: string;
@@ -64,11 +69,14 @@ const MANAGER_HR_SUGGESTIONS: readonly { label: string; prompt: string; symbol: 
 export default function CopilotTabScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const { capture, tab } = useLocalSearchParams<{ capture?: string; tab?: string }>();
   const user = useAppStore((s) => s.user);
   const canSeeTeamChips = isHrUser(user) || isManagerUser(user);
 
-  const [scope, setScope] = useState<CopilotTabScope>('assistant');
-  const [inputText, setInputText] = useState('');
+  const [scope, setScope] = useState<CopilotTabScope>(() =>
+    tab === 'digest' ? 'digest' : tab === 'history' ? 'history' : 'assistant'
+  );
+  const [selectedDigestRisk, setSelectedDigestRisk] = useState<DigestRiskItem | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [confirmingTurnId, setConfirmingTurnId] = useState<string | null>(null);
   const [undoingActionId, setUndoingActionId] = useState<string | null>(null);
@@ -78,6 +86,12 @@ export default function CopilotTabScreen() {
     () => (canSeeTeamChips ? [...EMPLOYEE_SUGGESTIONS, ...MANAGER_HR_SUGGESTIONS] : EMPLOYEE_SUGGESTIONS),
     [canSeeTeamChips]
   );
+
+  // Live Daily Digest (projects, overdue/due-soon tasks, open RAID risks)
+  const digestQuery = useQuery({
+    queryKey: ['ai-daily-digest'],
+    queryFn: () => hrmsApi.getAiDailyDigest(),
+  });
 
   // 7-day reversible action history ledger
   const actionsQuery = useQuery({
@@ -189,10 +203,9 @@ export default function CopilotTabScreen() {
   });
 
   const handleSendPrompt = (rawPrompt?: string) => {
-    const prompt = (rawPrompt ?? inputText).trim();
+    const prompt = (rawPrompt ?? '').trim();
     if (!prompt || queryMutation.isPending) return;
     impactLight();
-    if (!rawPrompt) setInputText('');
     const turnId = `turn-${Date.now()}`;
     setTurns((prev) => [
       ...prev,
@@ -226,6 +239,11 @@ export default function CopilotTabScreen() {
   const activeReversibleCount = receipts.filter(
     (r) => r.status === 'executed' && new Date(r.reversibleUntil).getTime() > Date.now()
   ).length;
+  const digestCounts = digestQuery.data?.counts;
+  const digestUpdates = digestQuery.data?.updates || [];
+  const riskCount = digestCounts?.highRisks ?? 0;
+  const updateCount = digestUpdates.length;
+  const dueTodayCount = (digestCounts?.dueSoonTasks ?? 0) + (digestCounts?.overdueTasks ?? 0);
 
   return (
     <KeyboardAvoidingView
@@ -235,17 +253,24 @@ export default function CopilotTabScreen() {
     >
       <Stack.Screen options={{ title: 'HR Copilot' }} />
 
-      <View style={styles.topControls}>
-        <OfflineBanner />
-        <SegmentedControl<CopilotTabScope>
-          value={scope}
-          onChange={setScope}
-          options={[
-            { key: 'assistant', label: 'Super Agent' },
-            { key: 'history', label: 'Undo History', count: activeReversibleCount },
-          ]}
-        />
-      </View>
+      {scope !== 'assistant' ? (
+        <View style={styles.topControls}>
+          <OfflineBanner />
+          <SegmentedControl<CopilotTabScope>
+            value={scope}
+            onChange={setScope}
+            options={[
+              { key: 'assistant', label: 'Teammate' },
+              {
+                key: 'digest',
+                label: 'Digest',
+                count: riskCount || undefined,
+              },
+              { key: 'history', label: 'Undo', count: activeReversibleCount },
+            ]}
+          />
+        </View>
+      ) : null}
 
       {scope === 'assistant' ? (
         <>
@@ -256,28 +281,109 @@ export default function CopilotTabScreen() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {/* Intro & Quick Suggestion Chips */}
-            <AppCard padding={16} style={styles.cardGap}>
-              <View style={styles.heroRow}>
-                <View
-                  style={[
-                    styles.heroBadge,
-                    {
-                      backgroundColor:
-                        theme.mode === 'dark'
-                          ? PeekGlassTokens.cobaltSoftDark
-                          : PeekGlassTokens.cobaltSoftLight,
-                    },
-                  ]}
-                >
-                  <AppSymbol name="sparkles" size={20} color={PeekGlassTokens.cobalt} weight="semibold" />
+            <OfflineBanner />
+
+            {/* Reference Project/AI — Main.png Hero Header: AI Orb + Eyebrow + Question + History Icon */}
+            <View style={styles.aiHeroHeader}>
+              <View style={[styles.aiOrbHero, { backgroundColor: theme.brandPrimary, borderColor: theme.bgBrandSoft }]}>
+                <View style={styles.aiOrbHeroInner}>
+                  <AppSymbol name="sparkles" size={22} color="#FFFFFF" weight="semibold" />
                 </View>
-                <View style={styles.flex}>
-                  <AppText variant="h3">HR Super Agent</AppText>
-                  <AppText variant="caption" color={theme.textSecondary}>
-                    Write actions preview first with 1-tap Confirm and 7-day reversible Undo.
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                  Your AI teammate
+                </AppText>
+                <AppText variant="h2" color={theme.textPrimary} numberOfLines={1}>
+                  What changed today?
+                </AppText>
+              </View>
+              <SpringPressable
+                testID="copilot-history-btn"
+                accessibilityRole="button"
+                accessibilityLabel="Open 7-day reversible action history"
+                onPress={() => {
+                  impactLight();
+                  setScope('history');
+                }}
+                style={[styles.historyCircleBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+              >
+                <AppSymbol name="arrow.uturn.backward" size={18} color={theme.textPrimary} weight="semibold" />
+                {activeReversibleCount > 0 ? (
+                  <View style={[styles.historyDot, { backgroundColor: theme.brandPrimary }]} />
+                ) : null}
+              </SpringPressable>
+            </View>
+
+            {/* Reference Tappable Today's Digest Banner Card */}
+            <SpringPressable
+              testID="copilot-todays-digest-card"
+              accessibilityRole="button"
+              accessibilityLabel="Open Today's Digest"
+              onPress={() => {
+                impactLight();
+                setScope('digest');
+              }}
+              style={[
+                styles.digestSummaryCard,
+                {
+                  backgroundColor: theme.bgBrandSoft,
+                  borderColor: theme.brandPrimary,
+                },
+              ]}
+            >
+              <View style={styles.flex}>
+                <AppText variant="cardTitle" color={theme.textPrimary}>
+                  Today&apos;s digest
+                </AppText>
+                <View style={styles.digestMetricsRow}>
+                  <View style={styles.digestMetricItem}>
+                    <AppSymbol name="exclamationmark.triangle" size={13} color={theme.warning} />
+                    <AppText variant="caption" color={theme.textSecondary} tabular>
+                      {`${riskCount} risks`}
+                    </AppText>
+                  </View>
+                  <View style={styles.digestMetricItem}>
+                    <AppSymbol name="checkmark.circle" size={13} color={theme.success} />
+                    <AppText variant="caption" color={theme.textSecondary} tabular>
+                      {`${updateCount} updates`}
+                    </AppText>
+                  </View>
+                  <View style={styles.digestMetricItem}>
+                    <AppSymbol name="clock" size={13} color={theme.textSecondary} />
+                    <AppText variant="caption" color={theme.textSecondary} tabular>
+                      {`${dueTodayCount} due soon`}
+                    </AppText>
+                  </View>
+                </View>
+              </View>
+              <AppSymbol name="chevron.right" size={16} color={theme.textSecondary} weight="semibold" />
+            </SpringPressable>
+
+            {/* Reference Quick Prompt Pills ("Today" + Count + "See all") */}
+            <View style={styles.sectionBlock}>
+              <View style={styles.rowBetween}>
+                <View style={styles.rowCenterGap}>
+                  <AppText variant="h3" color={theme.textPrimary}>
+                    Today
                   </AppText>
+                  <View style={[styles.countPill, { backgroundColor: theme.bgSurfaceAlt }]}>
+                    <AppText variant="micro" color={theme.textSecondary} tabular>
+                      {String(suggestionChips.length)}
+                    </AppText>
+                  </View>
                 </View>
+                <SpringPressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    impactLight();
+                    setScope('digest');
+                  }}
+                >
+                  <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                    See all
+                  </AppText>
+                </SpringPressable>
               </View>
 
               <View style={styles.chipWrap}>
@@ -290,19 +396,140 @@ export default function CopilotTabScreen() {
                     style={[
                       styles.suggestionChip,
                       {
-                        backgroundColor: theme.bgCanvas,
+                        backgroundColor: theme.bgSurface,
                         borderColor: theme.border,
                       },
                     ]}
                   >
-                    <AppSymbol name={chip.symbol} size={14} color={PeekGlassTokens.cobalt} weight="semibold" />
                     <AppText variant="captionSemiBold" color={theme.textPrimary}>
                       {chip.label}
                     </AppText>
                   </SpringPressable>
                 ))}
               </View>
-            </AppCard>
+            </View>
+
+            {/* Reference Recent Captures & Activity Feed (visible cleanly before/above active chat) */}
+            {turns.length === 0 ? (
+              <View style={styles.sectionBlock}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.rowCenterGap}>
+                    <AppText variant="h3" color={theme.textPrimary}>
+                      Recent activity
+                    </AppText>
+                    <View style={[styles.countPill, { backgroundColor: theme.bgSurfaceAlt }]}>
+                      <AppText variant="micro" color={theme.textSecondary} tabular>
+                        {String(receipts.length + digestUpdates.length)}
+                      </AppText>
+                    </View>
+                  </View>
+                  <SpringPressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      impactLight();
+                      setScope('history');
+                    }}
+                  >
+                    <AppText variant="captionSemiBold" color={theme.brandPrimary}>
+                      See all
+                    </AppText>
+                  </SpringPressable>
+                </View>
+
+                <AppCard padding={6} style={styles.recentFeedCard}>
+                  {receipts.length === 0 && digestUpdates.length === 0 ? (
+                    <View style={styles.recentRow}>
+                      <View style={[styles.recentIconCircle, { backgroundColor: theme.bgSurfaceAlt }]}>
+                        <AppSymbol name="mic" size={16} color={theme.textSecondary} />
+                      </View>
+                      <View style={styles.flex}>
+                        <AppText variant="bodySemiBold" numberOfLines={1}>
+                          Ready for your first standup or HR ask
+                        </AppText>
+                        <AppText variant="caption" color={theme.textSecondary}>
+                          Write actions preview first with 7-day reversible Undo.
+                        </AppText>
+                      </View>
+                    </View>
+                  ) : (
+                    <>
+                      {receipts.slice(0, 2).map((rec, idx) => (
+                        <SpringPressable
+                          key={rec.id}
+                          accessibilityRole="button"
+                          onPress={() => setScope('history')}
+                          style={[
+                            styles.recentRow,
+                            idx > 0
+                              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }
+                              : null,
+                          ]}
+                        >
+                          <View style={[styles.recentIconCircle, { backgroundColor: theme.bgSurfaceAlt }]}>
+                            <AppSymbol name="sparkles" size={16} color={theme.brandPrimary} />
+                          </View>
+                          <View style={styles.flex}>
+                            <AppText variant="bodySemiBold" numberOfLines={1}>
+                              {rec.summary}
+                            </AppText>
+                            <View style={styles.rowCenterGap}>
+                              <View
+                                style={[
+                                  styles.statusDot,
+                                  {
+                                    backgroundColor:
+                                      rec.status === 'executed' ? theme.success : theme.textMuted,
+                                  },
+                                ]}
+                              />
+                              <AppText variant="caption" color={theme.textSecondary}>
+                                {`${rec.status === 'executed' ? 'Applied' : 'Reversed'} · ${formatShortDate(rec.createdAt)}`}
+                              </AppText>
+                            </View>
+                          </View>
+                        </SpringPressable>
+                      ))}
+                      {digestUpdates.slice(0, 2).map((upd, idx) => (
+                        <SpringPressable
+                          key={upd.id}
+                          accessibilityRole="button"
+                          onPress={() => setScope('digest')}
+                          style={[
+                            styles.recentRow,
+                            receipts.length > 0 || idx > 0
+                              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.border }
+                              : null,
+                          ]}
+                        >
+                          <View style={[styles.recentIconCircle, { backgroundColor: theme.bgSurfaceAlt }]}>
+                            <AppSymbol name="mic" size={16} color={theme.textSecondary} />
+                          </View>
+                          <View style={styles.flex}>
+                            <AppText variant="bodySemiBold" numberOfLines={1}>
+                              {`"${upd.title}"`}
+                            </AppText>
+                            <View style={styles.rowCenterGap}>
+                              <View
+                                style={[
+                                  styles.statusDot,
+                                  {
+                                    backgroundColor:
+                                      upd.status === 'done' ? theme.success : theme.warning,
+                                  },
+                                ]}
+                              />
+                              <AppText variant="caption" color={theme.textSecondary}>
+                                {`${upd.projectName} · ${upd.status.replace(/_/g, ' ')}`}
+                              </AppText>
+                            </View>
+                          </View>
+                        </SpringPressable>
+                      ))}
+                    </>
+                  )}
+                </AppCard>
+              </View>
+            ) : null}
 
             {/* Conversation Stream */}
             {turns.map((turn) => {
@@ -550,62 +777,39 @@ export default function CopilotTabScreen() {
             })}
           </LiquidScrollView>
 
-          {/* Sticky Bottom Composer */}
-          <View
-            style={[
-              styles.composerBar,
-              {
-                backgroundColor: theme.bgSurface,
-                borderTopColor: theme.border,
-              },
-            ]}
-          >
-            <TextInput
-              testID="copilot-prompt-input"
-              value={inputText}
-              onChangeText={setInputText}
-              placeholder="Ask Copilot (e.g. Check my leave balance)..."
-              placeholderTextColor={theme.textMuted}
-              returnKeyType="send"
-              onSubmitEditing={() => handleSendPrompt()}
-              style={[
-                styles.composerInput,
-                {
-                  backgroundColor: theme.bgCanvas,
-                  borderColor: theme.border,
-                  color: theme.textPrimary,
-                },
-              ]}
+          {/* Single Unified Bottom Floating Composer (Reference Project/AI — Main.png) */}
+          <View style={styles.floatingComposerHost}>
+            <VoiceTeammateComposer
+              autoFocusCapture={capture === 'voice'}
+              asking={queryMutation.isPending}
+              onAskCopilot={(prompt) => handleSendPrompt(prompt)}
+              onApplied={() => {
+                void queryClient.invalidateQueries({ queryKey: ['ai-daily-digest'] });
+                void queryClient.invalidateQueries({ queryKey: ['mobile-projects'] });
+              }}
             />
-            <SpringPressable
-              testID="copilot-send-btn"
-              accessibilityRole="button"
-              accessibilityLabel="Send prompt to HR Super Agent"
-              disabled={!inputText.trim() || queryMutation.isPending}
-              onPress={() => handleSendPrompt()}
-              style={[
-                styles.sendBtn,
-                {
-                  backgroundColor:
-                    inputText.trim() && !queryMutation.isPending
-                      ? PeekGlassTokens.cobalt
-                      : theme.bgSurfaceAlt,
-                },
-              ]}
-            >
-              <AppSymbol
-                name="paperplane"
-                size={18}
-                color={
-                  inputText.trim() && !queryMutation.isPending
-                    ? '#FFFFFF'
-                    : theme.textMuted
-                }
-                filled
-              />
-            </SpringPressable>
           </View>
         </>
+      ) : scope === 'digest' ? (
+        /* ── DAILY DIGEST & RISK TRIAGE ── */
+        <LiquidScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={styles.scrollHistory}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={digestQuery.isRefetching}
+              onRefresh={() => void digestQuery.refetch()}
+            />
+          }
+        >
+          <DailyDigestView
+            digest={digestQuery.data}
+            loading={digestQuery.isLoading}
+            onRefresh={() => void digestQuery.refetch()}
+            onSelectRisk={(risk) => setSelectedDigestRisk(risk)}
+          />
+        </LiquidScrollView>
       ) : (
         /* ── 7-DAY REVERSIBLE UNDO HISTORY LEDGER ── */
         <LiquidScrollView
@@ -685,6 +889,15 @@ export default function CopilotTabScreen() {
           )}
         </LiquidScrollView>
       )}
+      <RiskDetailAndTriageModal
+        risk={selectedDigestRisk}
+        visible={Boolean(selectedDigestRisk)}
+        onClose={() => setSelectedDigestRisk(null)}
+        onTriaged={() => {
+          void queryClient.invalidateQueries({ queryKey: ['ai-daily-digest'] });
+          void queryClient.invalidateQueries({ queryKey: ['mobile-projects'] });
+        }}
+      />
       <LiquidGlassBackdrop />
     </KeyboardAvoidingView>
   );
@@ -701,9 +914,113 @@ const styles = StyleSheet.create({
   },
   scrollAssistant: {
     paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 16,
-    gap: 14,
+    paddingTop: 12,
+    paddingBottom: 20,
+    gap: 16,
+  },
+  aiHeroHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  aiOrbHero: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 5,
+  },
+  aiOrbHeroInner: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyCircleBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  historyDot: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  digestSummaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  digestMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 6,
+  },
+  digestMetricItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  sectionBlock: {
+    gap: 10,
+  },
+  countPill: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recentFeedCard: {
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  recentIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  floatingComposerHost: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 14,
   },
   scrollHistory: {
     paddingHorizontal: 16,

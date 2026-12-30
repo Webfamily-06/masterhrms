@@ -54,11 +54,22 @@ class StatutoryPdfExporterService {
                 doc.text("Statutory Parameters / Daily Rota", 415, tableTop + 5, { width: 220 });
                 doc.text("Digital Acknowledgment", 640, tableTop + 5, { width: 165 });
                 let currentY = tableTop + 20;
-                // Render Rows (top 20 on first page)
-                rows.slice(0, 20).forEach((r, idx) => {
+                // FIX-020: Render ALL register rows across paginated PDF pages (removed 20-row truncation)
+                const drawTableHeader = (yPos) => {
+                    doc.rect(30, yPos, 782, 18).fill("#F1F5F9");
+                    doc.fillColor("#0F172A").fontSize(8).font("Helvetica-Bold");
+                    doc.text("Sl", 35, yPos + 5, { width: 25 });
+                    doc.text("Emp Code", 65, yPos + 5, { width: 65 });
+                    doc.text("Employee Full Name", 135, yPos + 5, { width: 140 });
+                    doc.text("Designation / Dept", 280, yPos + 5, { width: 130 });
+                    doc.text("Statutory Parameters / Daily Rota", 415, yPos + 5, { width: 220 });
+                    doc.text("Digital Acknowledgment", 640, yPos + 5, { width: 165 });
+                    return yPos + 20;
+                };
+                rows.forEach((r, idx) => {
                     if (currentY > 520) {
                         doc.addPage({ layout: "landscape", size: "A4", margin: 30 });
-                        currentY = 40;
+                        currentY = drawTableHeader(35);
                     }
                     doc.fillColor(idx % 2 === 0 ? "#FFFFFF" : "#F8FAFC").rect(30, currentY, 782, 16).fill();
                     doc.fillColor("#1E293B").fontSize(7).font("Helvetica");

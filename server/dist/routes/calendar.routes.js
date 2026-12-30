@@ -26,6 +26,7 @@ const booking_conferencing_service_1 = require("../services/booking-conferencing
 const ics_import_service_1 = require("../services/calendar/ics-import.service");
 const external_calendar_sync_service_1 = require("../services/calendar/external-calendar-sync.service");
 const todos_routes_1 = require("./todos.routes");
+const pagination_1 = require("../lib/pagination");
 exports.calendarRouter = (0, express_1.Router)();
 const icsMemoryUpload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
@@ -654,6 +655,8 @@ exports.calendarRouter.get("/eligible-recipients", async (req, res) => {
                     position: true,
                     department: { select: { name: true } },
                 },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             });
             for (const e of emps) {
                 extraEmployees[e.email.toLowerCase()] = {
@@ -1011,6 +1014,7 @@ exports.calendarRouter.get("/events", async (req, res) => {
             : [];
         const seriesIds = recurringSeries.map((s) => s.id);
         const exceptions = windowStart && windowEnd && seriesIds.length > 0
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for calendarEvent in GET /events is bounded by parent ID set
             ? await prisma_1.prisma.calendarEvent.findMany({
                 where: {
                     tenantId,
@@ -3816,6 +3820,7 @@ exports.calendarRouter.get("/rooms", async (req, res) => {
         let rooms = await prisma_1.prisma.meetingRoom.findMany({
             where: { tenantId, isActive: true },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (rooms.length === 0) {
             // Seed initial default rooms if none exist
@@ -3845,6 +3850,7 @@ exports.calendarRouter.get("/rooms", async (req, res) => {
             rooms = await prisma_1.prisma.meetingRoom.findMany({
                 where: { tenantId, isActive: true },
                 orderBy: { name: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             });
         }
         return res.json({ success: true, data: rooms });

@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SmartReportsService = void 0;
 exports.sanitizeCsvValue = sanitizeCsvValue;
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 /**
  * Sanitizes a cell value to prevent CSV / Spreadsheet formula injection in Excel, Calc, etc.
  * Prepends a single quote if the string begins with =, +, -, @, tab, or carriage return.

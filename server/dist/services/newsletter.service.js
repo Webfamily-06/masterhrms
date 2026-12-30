@@ -8,7 +8,7 @@ const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
 const email_outbox_service_1 = require("./email-outbox.service");
 const email_deliverability_1 = require("../lib/email-deliverability");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 class NewsletterService {
     static async getSubscribers(tenantId) {
         const setting = await db.setting.findFirst({

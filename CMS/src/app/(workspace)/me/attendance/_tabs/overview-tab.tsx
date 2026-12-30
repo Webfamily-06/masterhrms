@@ -34,6 +34,7 @@ import {
   type HzTone,
 } from "@/components/humanizen/hz-ui";
 import { ExcelIcon } from "@/components/ui/document-export-icons";
+import { MeAttendanceStreakSection } from "@/components/trophy/hrms-trophy-widgets";
 import {
   Clock,
   CalendarCheck,
@@ -590,6 +591,12 @@ export default function MeAttendanceOverviewPage() {
           isLoading={loadingRecords}
         />
       </HzKpiStrip>
+
+      {/* Trophy UI Attendance Streak Summary & Calendar */}
+      <MeAttendanceStreakSection
+        records={records}
+        onViewCalendar={() => setActiveTab("calendar")}
+      />
 
       {/* HumaniZen Module 14 Tabs */}
       <HzTabBar

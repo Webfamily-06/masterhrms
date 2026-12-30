@@ -7,7 +7,7 @@ const auth_1 = require("../../middleware/auth");
 const tenant_context_middleware_1 = require("../../middleware/tenant-context.middleware");
 const domain_rbac_middleware_1 = require("../../middleware/domain-rbac.middleware");
 const prisma_1 = require("../../prisma");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.noticeBoardRouter = (0, express_1.Router)();
 const requireNoticeManager = (0, domain_rbac_middleware_1.requireHrAdminGuard)({
     allowedRoles: ["manager"],

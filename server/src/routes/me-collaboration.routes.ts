@@ -339,3 +339,55 @@ meCollaborationRouter.get("/notifications", requireAuth, async (req: AuthRequest
     return res.status(500).json({ error: err.message || "Failed to fetch employee notifications" });
   }
 });
+
+// GET /api/v1/me/notifications/:id — tenant & user-isolated notification detail with optional markRead
+meCollaborationRouter.get("/notifications/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    const id = String(req.params.id || "").trim();
+    if (!tenantId || !userId || !id) {
+      return res.status(400).json({ error: "Invalid notification identifier." });
+    }
+
+    const db = getTenantDb();
+    const notification = await db.notification.findFirst({
+      where: { id, tenantId, userId },
+    });
+    if (!notification) {
+      return res.status(404).json({ error: "Notification not found." });
+    }
+
+    let readAt = notification.readAt;
+    if (String(req.query.markRead || "").toLowerCase() === "true" && !readAt) {
+      readAt = new Date();
+      await db.notification.updateMany({
+        where: { id, tenantId, userId, readAt: null },
+        data: { readAt },
+      });
+    }
+
+    const meta =
+      notification.metadataJson && typeof notification.metadataJson === "object"
+        ? (notification.metadataJson as Record<string, unknown>)
+        : null;
+    const attachmentUrl =
+      typeof meta?.attachmentUrl === "string"
+        ? meta.attachmentUrl
+        : typeof meta?.pdfUrl === "string"
+          ? meta.pdfUrl
+          : null;
+
+    return res.json({
+      success: true,
+      data: {
+        ...notification,
+        readAt,
+        read: Boolean(readAt),
+        attachmentUrl,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to fetch notification details" });
+  }
+});

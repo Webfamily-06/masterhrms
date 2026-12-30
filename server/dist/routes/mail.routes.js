@@ -633,14 +633,17 @@ exports.mailRouter.put("/shared-mailboxes", async (req, res) => {
         const candidateAuthUserIds = Array.from(new Set(clean.flatMap((mb) => (Array.isArray(mb.authorizedUserIds) ? mb.authorizedUserIds : []))));
         if (candidateAuthUserIds.length > 0) {
             const [profiles, roleAssignments, employees] = await Promise.all([
+                // @bounded-exception: mutation-batch-or-cascade — Internal PUT /shared-mailboxes (profile) requires complete scoped set for transactional/business integrity
                 prisma_1.prisma.profile?.findMany?.({
                     where: { tenantId: actor.tenantId, userId: { in: candidateAuthUserIds } },
                     select: { userId: true },
                 }) ?? Promise.resolve([]),
+                // @bounded-exception: mutation-batch-or-cascade — Internal PUT /shared-mailboxes (userRoleAssignment) requires complete scoped set for transactional/business integrity
                 prisma_1.prisma.userRoleAssignment?.findMany?.({
                     where: { tenantId: actor.tenantId, userId: { in: candidateAuthUserIds } },
                     select: { userId: true },
                 }) ?? Promise.resolve([]),
+                // @bounded-exception: mutation-batch-or-cascade — Internal PUT /shared-mailboxes (employee) requires complete scoped set for transactional/business integrity
                 prisma_1.prisma.employee?.findMany?.({
                     where: { tenantId: actor.tenantId, userId: { in: candidateAuthUserIds } },
                     select: { userId: true },

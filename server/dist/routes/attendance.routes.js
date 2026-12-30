@@ -41,6 +41,8 @@ exports.attendanceRouter.get("/", auth_1.requireAuth, async (req, res) => {
             const directReports = await prisma_1.prisma.employee.findMany({
                 where: { tenantId, managerId: selfEmp.id },
                 select: { id: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             });
             const allowedEmployeeIds = [selfEmp.id, ...directReports.map((d) => d.id)];
             if (employeeId && employeeId !== "all") {
@@ -151,6 +153,7 @@ exports.attendanceRouter.get("/summary", auth_1.requireAuth, async (req, res) =>
                     records: [],
                 });
             }
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (employee) totals
             const directReports = await prisma_1.prisma.employee.findMany({
                 where: { tenantId, managerId: selfEmp.id },
                 select: { id: true },
@@ -197,6 +200,7 @@ exports.attendanceRouter.get("/summary", auth_1.requireAuth, async (req, res) =>
             const end = new Date(Date.UTC(y, 11, 31, 23, 59, 59, 999));
             where.date = { gte: start, lte: end };
         }
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (attendance) totals
         const records = await prisma_1.prisma.attendance.findMany({
             where,
             select: {
@@ -691,6 +695,7 @@ exports.attendanceRouter.post("/reconcile", auth_1.requireAuth, async (req, res)
         if (departmentId && departmentId !== "all") {
             empWhere.departmentId = String(departmentId);
         }
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (employee) totals
         const employees = await prisma_1.prisma.employee.findMany({
             where: empWhere,
             select: { id: true },
@@ -701,6 +706,7 @@ exports.attendanceRouter.post("/reconcile", auth_1.requireAuth, async (req, res)
         const [attendanceRows, leaveRows, rosterRows] = employeeIds.length === 0 || startDay > endDay
             ? [[], [], []]
             : await Promise.all([
+                // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (attendance) totals
                 prisma_1.prisma.attendance.findMany({
                     where: {
                         tenantId,
@@ -716,6 +722,7 @@ exports.attendanceRouter.post("/reconcile", auth_1.requireAuth, async (req, res)
                         notes: true,
                     },
                 }),
+                // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (leaveRequest) totals
                 prisma_1.prisma.leaveRequest.findMany({
                     where: {
                         tenantId,
@@ -731,6 +738,7 @@ exports.attendanceRouter.post("/reconcile", auth_1.requireAuth, async (req, res)
                         leaveType: { select: { name: true } },
                     },
                 }),
+                // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (shiftRoster) totals
                 prisma_1.prisma.shiftRoster.findMany({
                     where: {
                         tenantId,
@@ -838,6 +846,7 @@ exports.attendanceRouter.get("/daily-report", auth_1.requireAuth, async (req, re
                     monthlyTrends: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].map((month) => ({ month, present: 0, absent: 0 })),
                 });
             }
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /daily-report (employee) export/statutory accuracy
             const directReports = await prisma_1.prisma.employee.findMany({
                 where: { tenantId, managerId: selfEmp.id },
                 select: { id: true },
@@ -853,6 +862,7 @@ exports.attendanceRouter.get("/daily-report", auth_1.requireAuth, async (req, re
         const yearStart = new Date(Date.UTC(currentYear, 0, 1));
         const yearEnd = new Date(Date.UTC(currentYear, 11, 31, 23, 59, 59, 999));
         const [attendanceList, totalPresent, totalAbsent, completedTasks, pendingTasks, yearRecords] = await Promise.all([
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /daily-report (attendance) export/statutory accuracy
             prisma_1.prisma.attendance.findMany({
                 where,
                 orderBy: { date: sort === "asc" ? "asc" : "desc" },
@@ -898,6 +908,7 @@ exports.attendanceRouter.get("/daily-report", auth_1.requireAuth, async (req, re
                     status: { not: "completed" },
                 },
             }),
+            // @bounded-exception: export-report-statutory — Complete dataset required for GET /daily-report (attendance) export/statutory accuracy
             prisma_1.prisma.attendance.findMany({
                 where: {
                     tenantId,

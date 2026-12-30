@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.meAttendanceRouter = void 0;
+exports.parseMeWallClockTime = parseMeWallClockTime;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
@@ -9,6 +10,8 @@ const attendance_service_1 = require("../services/attendance.service");
 const audit_service_1 = require("../services/audit.service");
 const idempotency_middleware_1 = require("../middleware/idempotency.middleware");
 const alumni_lms_routes_1 = require("./alumni-lms.routes");
+const pagination_1 = require("../lib/pagination");
+const attendance_request_helpers_1 = require("../lib/attendance-request-helpers");
 exports.meAttendanceRouter = (0, express_1.Router)();
 exports.meAttendanceRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 async function resolveMeTenantTimeZone(tenantId) {
@@ -36,7 +39,18 @@ function parseMeWallClockTime(dateYmd, timeVal, timeZone = "Asia/Kolkata") {
     const trimmed = String(timeVal).trim();
     if (!trimmed)
         return null;
+    // FIX-084: Only trust `new Date(trimmed)` directly when an explicit ISO-8601 timezone offset
+    // (`Z` or `±HH:MM`) is present. Legacy naive `YYYY-MM-DDTHH:mm:ss` strings without an offset
+    // fall through to tenant-timezone wall-clock resolution instead of assuming UTC server time.
     if (trimmed.includes("T")) {
+        if (/(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed)) {
+            const dt = new Date(trimmed);
+            return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        const naiveMatch = /^(\d{4}-\d{2}-\d{2})T(\d{1,2}:\d{2})(?::(\d{2}))?/.exec(trimmed);
+        if (naiveMatch) {
+            return parseMeWallClockTime(naiveMatch[1], naiveMatch[2], timeZone);
+        }
         const dt = new Date(trimmed);
         return Number.isNaN(dt.getTime()) ? null : dt;
     }
@@ -183,24 +197,14 @@ exports.meAttendanceRouter.get("/records", async (req, res) => {
             orderBy: [{ date: "desc" }, { checkIn: "desc" }],
             take,
         });
-        // Summary calculation
-        const presentCount = records.filter((r) => r.status === "present").length;
-        const halfDayCount = records.filter((r) => r.status === "half_day").length;
-        const lateCount = records.filter((r) => r.status === "late").length;
-        const leaveCount = records.filter((r) => r.status === "on_leave").length;
+        const summary = (0, attendance_request_helpers_1.computeMonthlyAttendanceSummary)(records);
         const availableYears = Array.from(new Set(records
             .map((r) => (r.date instanceof Date ? r.date.getUTCFullYear() : new Date(r.date).getUTCFullYear()))
             .filter((y) => !Number.isNaN(y)))).sort((a, b) => b - a);
         return res.json({
             records,
             availableYears,
-            summary: {
-                totalRecords: records.length,
-                present: presentCount,
-                halfDay: halfDayCount,
-                late: lateCount,
-                leave: leaveCount,
-            },
+            summary,
         });
     }
     catch (err) {
@@ -215,6 +219,8 @@ exports.meAttendanceRouter.get("/regularizations", async (req, res) => {
         const items = await prisma_1.rawPrisma.attendanceRegularization.findMany({
             where: { tenantId, employeeId: employee.id },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(items);
     }
@@ -228,21 +234,34 @@ exports.meAttendanceRouter.post("/regularizations", alumni_lms_routes_1.requireN
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
         const { attendanceDate, proposedIn, proposedOut, reason } = req.body;
-        if (!attendanceDate || !reason) {
-            return res.status(400).json({ error: "attendanceDate and reason are required" });
+        const cleanDate = String(attendanceDate || "").trim().slice(0, 10);
+        const cleanReason = String(reason || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+            return res.status(400).json({ error: "attendanceDate must be in YYYY-MM-DD format." });
         }
-        const dateStr = String(attendanceDate).slice(0, 10);
-        const date = new Date(`${dateStr}T00:00:00.000Z`);
+        if (cleanReason.length < 3 || cleanReason.length > 300) {
+            return res.status(400).json({ error: "Reason must be between 3 and 300 characters." });
+        }
+        const date = new Date(`${cleanDate}T00:00:00.000Z`);
+        if (Number.isNaN(date.getTime())) {
+            return res.status(400).json({ error: "Invalid attendance date." });
+        }
         const tenantTz = await resolveMeTenantTimeZone(tenantId);
+        const parsedIn = parseMeWallClockTime(cleanDate, proposedIn, tenantTz);
+        const parsedOut = parseMeWallClockTime(cleanDate, proposedOut, tenantTz);
+        const windowCheck = (0, attendance_request_helpers_1.validateRegularizationWindow)(parsedIn, parsedOut);
+        if (windowCheck.ok === false) {
+            return res.status(400).json({ error: windowCheck.error });
+        }
         await attendance_service_1.AttendanceService.assertMonthUnlocked(tenantId, date);
         const reg = await prisma_1.rawPrisma.attendanceRegularization.create({
             data: {
                 tenantId,
                 employeeId: employee.id,
                 attendanceDate: date,
-                proposedIn: parseMeWallClockTime(dateStr, proposedIn, tenantTz),
-                proposedOut: parseMeWallClockTime(dateStr, proposedOut, tenantTz),
-                reason,
+                proposedIn: parsedIn,
+                proposedOut: parsedOut,
+                reason: cleanReason,
                 status: "PENDING",
             },
         });
@@ -251,6 +270,34 @@ exports.meAttendanceRouter.post("/regularizations", alumni_lms_routes_1.requireN
     catch (err) {
         if (err.code === "PERIOD_LOCKED")
             return res.status(423).json({ error: err.message });
+        return res.status(500).json({ error: err.message });
+    }
+});
+// POST /api/v1/me/attendance/regularizations/:id/withdraw
+exports.meAttendanceRouter.post("/regularizations/:id/withdraw", alumni_lms_routes_1.requireNonAlumniActiveEmployee, async (req, res) => {
+    try {
+        const tenantId = req.tenantId;
+        const employee = await getSelfEmployee(req);
+        const id = String(req.params.id || "").trim();
+        const existing = await prisma_1.rawPrisma.attendanceRegularization.findFirst({
+            where: { id, tenantId, employeeId: employee.id },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Regularization request not found." });
+        }
+        if (String(existing.status || "").toUpperCase() !== "PENDING") {
+            return res.status(400).json({ error: "Only pending regularization requests can be withdrawn." });
+        }
+        const updated = await prisma_1.rawPrisma.attendanceRegularization.update({
+            where: { id: existing.id },
+            data: {
+                status: "WITHDRAWN",
+                reviewComments: "Withdrawn by employee",
+            },
+        });
+        return res.json({ success: true, data: updated });
+    }
+    catch (err) {
         return res.status(500).json({ error: err.message });
     }
 });
@@ -271,6 +318,7 @@ exports.meAttendanceRouter.get("/shifts", async (req, res) => {
                 },
                 include: { shift: true },
                 orderBy: { rosterDate: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.rawPrisma.shiftSwapRequest.findMany({
                 where: {
@@ -279,6 +327,7 @@ exports.meAttendanceRouter.get("/shifts", async (req, res) => {
                 },
                 include: { requesterEmployee: true, targetEmployee: true },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         return res.json({ rosters, swaps });
@@ -318,10 +367,12 @@ exports.meAttendanceRouter.get("/requests", async (req, res) => {
             prisma_1.rawPrisma.overtimeRequest.findMany({
                 where: { tenantId, employeeId: employee.id },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             prisma_1.rawPrisma.wfhRequest.findMany({
                 where: { tenantId, employeeId: employee.id },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         return res.json({ overtime, wfh });
@@ -335,28 +386,69 @@ exports.meAttendanceRouter.post("/requests", alumni_lms_routes_1.requireNonAlumn
     try {
         const tenantId = req.tenantId;
         const employee = await getSelfEmployee(req);
-        const { type, date, fromDate, toDate, hours, reason } = req.body;
+        const { type, date, fromDate, toDate, hours, startTime, endTime, reason } = req.body;
+        const cleanReason = String(reason || "").trim();
+        if (cleanReason.length < 3 || cleanReason.length > 300) {
+            return res.status(400).json({ error: "Reason must be between 3 and 300 characters." });
+        }
         if (type === "OVERTIME") {
+            const cleanDate = String(date || "").trim().slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+                return res.status(400).json({ error: "Overtime date must be in YYYY-MM-DD format." });
+            }
+            const otDate = new Date(`${cleanDate}T00:00:00.000Z`);
+            if (Number.isNaN(otDate.getTime())) {
+                return res.status(400).json({ error: "Invalid overtime date." });
+            }
+            let resolvedHours = null;
+            if (startTime || endTime) {
+                resolvedHours = (0, attendance_request_helpers_1.computeOvertimeHoursFromWindow)(startTime, endTime);
+                if (resolvedHours === null) {
+                    return res.status(400).json({
+                        error: "Overtime end time must be strictly later than start time (HH:MM).",
+                    });
+                }
+            }
+            else {
+                const parsed = Number(hours);
+                resolvedHours = Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
+            }
+            if (resolvedHours === null || resolvedHours < 0.25 || resolvedHours > 16) {
+                return res.status(400).json({
+                    error: "Overtime hours must be between 0.25 and 16 hours.",
+                });
+            }
+            const windowNote = startTime && endTime ? `[${String(startTime).trim()}–${String(endTime).trim()}] ` : "";
             const ot = await prisma_1.rawPrisma.overtimeRequest.create({
                 data: {
                     tenantId,
                     employeeId: employee.id,
-                    overtimeDate: new Date(date),
-                    hoursRequested: Number(hours),
-                    reason,
+                    overtimeDate: otDate,
+                    hoursRequested: resolvedHours,
+                    reason: `${windowNote}${cleanReason}`.slice(0, 300),
                     status: "pending",
                 },
             });
             return res.status(201).json(ot);
         }
         else if (type === "WFH") {
+            const cleanFrom = String(fromDate || date || "").trim().slice(0, 10);
+            const cleanTo = String(toDate || fromDate || date || "").trim().slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(cleanTo)) {
+                return res.status(400).json({ error: "WFH dates must be in YYYY-MM-DD format." });
+            }
+            const startDt = new Date(`${cleanFrom}T00:00:00.000Z`);
+            const endDt = new Date(`${cleanTo}T00:00:00.000Z`);
+            if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt < startDt) {
+                return res.status(400).json({ error: "WFH end date must be on or after start date." });
+            }
             const wfh = await prisma_1.rawPrisma.wfhRequest.create({
                 data: {
                     tenantId,
                     employeeId: employee.id,
-                    fromDate: new Date(fromDate || date),
-                    toDate: new Date(toDate || date),
-                    reason,
+                    fromDate: startDt,
+                    toDate: endDt,
+                    reason: cleanReason,
                     status: "pending",
                 },
             });
@@ -377,6 +469,8 @@ exports.meAttendanceRouter.get("/timesheets", async (req, res) => {
             where: { tenantId, employeeId: employee.id },
             include: { project: true },
             orderBy: { date: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(timesheets);
     }

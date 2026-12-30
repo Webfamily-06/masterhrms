@@ -7,7 +7,7 @@ exports.TimeTrackerService = void 0;
 const prisma_1 = require("../prisma");
 const client_1 = require("@prisma/client");
 const crypto_1 = __importDefault(require("crypto"));
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 class TimeTrackerService {
     static async getTimers(tenantId) {
         const setting = await db.setting.findFirst({

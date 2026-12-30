@@ -18,6 +18,7 @@ const store_scope_middleware_1 = require("../middleware/store-scope.middleware")
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
+const pagination_1 = require("../lib/pagination");
 exports.quotationsRouter = (0, express_1.Router)();
 exports.quotationsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // GET /api/quotations - List quotations with KPI summary
@@ -40,6 +41,8 @@ exports.quotationsRouter.get("/", (0, auth_1.requirePermission)("crm.quotations.
                 details: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         const formatted = quotes.map((q) => ({
             id: q.id,

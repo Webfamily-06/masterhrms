@@ -55,6 +55,7 @@ const subscription_schedule_service_1 = require("../services/subscription-schedu
 const razorpay_sandbox_service_1 = require("../services/razorpay-sandbox.service");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
+const pagination_1 = require("../lib/pagination");
 function isUserSuperAdmin(authReq) {
     return (authReq.user?.roles?.includes("super_admin") ||
         authReq.user?.roles?.includes("SUPER_ADMIN") ||
@@ -560,6 +561,8 @@ exports.commerceRouter.get("/invoices", auth_1.requireAuth, async (req, res) => 
         const invoices = await db.billingInvoice.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,
@@ -944,6 +947,8 @@ exports.commerceRouter.get("/admin/pricing/schedules", auth_1.requireAuth, async
         const schedules = await db.commercialPriceSchedule.findMany({
             where: productSlug ? { productSlug: productSlug.toLowerCase() } : undefined,
             orderBy: [{ productSlug: "asc" }, { version: "desc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,

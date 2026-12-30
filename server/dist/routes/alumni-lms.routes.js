@@ -12,6 +12,10 @@ const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const alumni_lms_service_1 = require("../services/alumni-lms.service");
 Object.defineProperty(exports, "requireNonAlumniActiveEmployee", { enumerable: true, get: function () { return alumni_lms_service_1.requireNonAlumniActiveEmployee; } });
 Object.defineProperty(exports, "isAlumniOnlySession", { enumerable: true, get: function () { return alumni_lms_service_1.isAlumniOnlySession; } });
+const scorm_package_service_1 = require("../services/lms/scorm-package.service");
+const audit_service_1 = require("../services/audit.service");
+const tenant_context_1 = require("../context/tenant-context");
+const pdfkit_1 = __importDefault(require("pdfkit"));
 const scormManifestUpload = (0, multer_1.default)({
     storage: multer_1.default.memoryStorage(),
     limits: { fileSize: 25 * 1024 * 1024 },
@@ -347,6 +351,123 @@ exports.hrLmsRouter.post("/scorm/parse-manifest", optionalScormMultipart, async 
     }
     catch (err) {
         return handleRouteError(res, err, "Failed to parse SCORM manifest.");
+    }
+});
+// FIX-059: Isolated SCORM ZIP validation + safe R2 extraction
+exports.hrLmsRouter.post("/scorm/upload-package", optionalScormMultipart, async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required." });
+        const uploadedFile = req.file;
+        const zipBuffer = uploadedFile?.buffer ||
+            (req.body?.zipBase64 ? Buffer.from(String(req.body.zipBase64), "base64") : null);
+        if (!zipBuffer || zipBuffer.length === 0) {
+            return res.status(400).json({ error: "A SCORM .zip package file is required.", code: "SCORM_FILE_REQUIRED" });
+        }
+        const metadata = await (0, scorm_package_service_1.extractAndStoreScormPackage)({
+            tenantId,
+            zipBuffer,
+            packageId: req.body?.packageId ? String(req.body.packageId) : undefined,
+        });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || "hr_admin",
+            actorEmail: req.user?.email,
+            action: "LMS_SCORM_PACKAGE_UPLOADED",
+            entityType: "ScormPackage",
+            entityId: metadata.packageId,
+            newState: {
+                title: metadata.title,
+                scormVersion: metadata.scormVersion,
+                fileCount: metadata.fileCount,
+                storagePrefix: metadata.storagePrefix,
+                manifestSha256: metadata.manifestSha256,
+            },
+        }).catch(() => { });
+        return res.status(201).json({ success: true, package: metadata });
+    }
+    catch (err) {
+        if (err instanceof scorm_package_service_1.ScormSecurityError) {
+            return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
+        return handleRouteError(res, err, "Failed to validate and store SCORM package.");
+    }
+});
+// FIX-059: Real DB-backed LMS analytics export (CSV / PDF)
+exports.hrLmsRouter.get("/analytics/export", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required." });
+        const format = String(req.query.format || "csv").toLowerCase();
+        const db = (0, tenant_context_1.getTenantDb)();
+        const enrollments = await db.courseEnrollment.findMany({
+            where: { tenantId },
+            include: {
+                course: { select: { title: true, category: true } },
+                employee: { select: { employeeCode: true, firstName: true, lastName: true, position: true } },
+            },
+            orderBy: { createdAt: "desc" },
+            take: 2000,
+        });
+        const rows = enrollments.map((en) => ({
+            employeeCode: en.employee?.employeeCode || "",
+            employeeName: `${en.employee?.firstName || ""} ${en.employee?.lastName || ""}`.trim(),
+            designation: en.employee?.position || "",
+            courseTitle: en.course?.title || "",
+            category: en.course?.category || "",
+            status: en.status || "",
+            progressPercent: Number(en.progressPercent ?? 0),
+            score: en.score ?? "",
+            certificateId: en.certificateId || "",
+        }));
+        if (format === "pdf") {
+            const pdfBuf = await new Promise((resolve, reject) => {
+                const doc = new pdfkit_1.default({ margin: 36, size: "A4", layout: "landscape" });
+                const chunks = [];
+                doc.on("data", (c) => chunks.push(c));
+                doc.on("end", () => resolve(Buffer.concat(chunks)));
+                doc.on("error", reject);
+                doc.fontSize(15).font("Helvetica-Bold").text("MasterHRMS Learning Analytics Report");
+                doc.fontSize(9).font("Helvetica").text(`Generated: ${new Date().toISOString()} | Total Enrollments: ${rows.length}`);
+                doc.moveDown(0.8);
+                const headers = ["Emp Code", "Employee", "Course", "Category", "Status", "Progress%", "Certificate"];
+                const colW = 105;
+                let y = doc.y;
+                doc.font("Helvetica-Bold").fontSize(8.5);
+                headers.forEach((h, i) => doc.text(h, 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+                y += 16;
+                doc.font("Helvetica").fontSize(8);
+                for (const r of rows) {
+                    if (y > doc.page.height - 50) {
+                        doc.addPage();
+                        y = 36;
+                    }
+                    const vals = [r.employeeCode, r.employeeName, r.courseTitle, r.category, r.status, `${r.progressPercent}%`, r.certificateId];
+                    vals.forEach((v, i) => doc.text(String(v ?? "").slice(0, 22), 36 + i * colW, y, { width: colW - 4, lineBreak: false }));
+                    y += 14;
+                }
+                doc.end();
+            });
+            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.pdf"`);
+            return res.send(pdfBuf);
+        }
+        const esc = (v) => {
+            let s = v === null || v === undefined ? "" : String(v);
+            if (/^[=+\-@\t\r]/.test(s))
+                s = `'${s}`;
+            return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const header = ["Employee Code", "Employee", "Designation", "Course", "Category", "Status", "Progress %", "Score", "Certificate ID"].join(",");
+        const body = rows.map((r) => [r.employeeCode, r.employeeName, r.designation, r.courseTitle, r.category, r.status, r.progressPercent, r.score, r.certificateId].map(esc).join(","));
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader("Content-Disposition", `attachment; filename="learning-analytics-${new Date().toISOString().slice(0, 10)}.csv"`);
+        return res.send([header, ...body].join("\r\n"));
+    }
+    catch (err) {
+        return handleRouteError(res, err, "Failed to export LMS analytics.");
     }
 });
 exports.hrLmsRouter.get("/certificates", async (req, res) => {

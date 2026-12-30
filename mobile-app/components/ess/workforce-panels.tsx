@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -345,18 +346,19 @@ export function EssTimesheetPanel() {
             <AppText variant="cardTitle">Log Daily Work Hours</AppText>
             <View style={styles.rowGap}>
               <DatePickerField label="Work Date" value={tsDate} onChange={setTsDate} style={styles.flex} />
-              <TextInput
-                value={tsHours}
-                onChangeText={setTsHours}
-                placeholder="Hours"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="decimal-pad"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, { width: 88, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
+              <View style={{ width: 108 }}>
+                <AppInput
+                  label="Hours"
+                  value={tsHours}
+                  onChangeText={setTsHours}
+                  placeholder="8"
+                  autoComplete="off"
+                  textContentType="none"
+                  keyboardType="decimal-pad"
+                  autoCapitalize="none"
+                  returnKeyType="next"
+                />
+              </View>
             </View>
 
             {(projectsPickerQuery.data || []).length > 0 ? (
@@ -456,17 +458,16 @@ export function EssTimesheetPanel() {
               <SpringToggle value={tsBillable} onValueChange={setTsBillable} accessibilityLabel="Billable Hours" />
             </View>
 
-            <TextInput
+            <AppInput
+              label="Work Summary"
+              variant="multiline"
               value={tsNotes}
               onChangeText={setTsNotes}
               placeholder="Tasks completed or project work summary..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {tsError ? (
               <AppText variant="caption" color={theme.danger}>
@@ -569,17 +570,17 @@ export function EssTimesheetPanel() {
                 <TimePickerField label="Check-Out" value={regOut} onChange={setRegOut} style={styles.flex} />
               ) : null}
             </View>
-            <TextInput
+            <AppInput
+              label="Reason"
+              required
+              variant="multiline"
               value={regReason}
               onChangeText={setRegReason}
               placeholder="Reason for missed punch or correction..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {regError ? (
               <AppText variant="caption" color={theme.danger}>
@@ -649,31 +650,32 @@ export function EssTimesheetPanel() {
             <View style={styles.rowGap}>
               <DatePickerField label="Date" value={reqDate} onChange={setReqDate} style={styles.flex} />
               {reqType === 'OVERTIME' ? (
-                <TextInput
-                  value={reqHours}
-                  onChangeText={setReqHours}
-                  placeholder="Hours"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="decimal-pad"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, { width: 92, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
+                <View style={{ width: 108 }}>
+                  <AppInput
+                    label="Hours"
+                    value={reqHours}
+                    onChangeText={setReqHours}
+                    placeholder="2"
+                    autoComplete="off"
+                    textContentType="none"
+                    keyboardType="decimal-pad"
+                    autoCapitalize="none"
+                    returnKeyType="next"
+                  />
+                </View>
               ) : null}
             </View>
-            <TextInput
+            <AppInput
+              label="Reason"
+              required
+              variant="multiline"
               value={reqReason}
               onChangeText={setReqReason}
               placeholder="Reason or shift preference..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="done"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
             {reqError ? (
               <AppText variant="caption" color={theme.danger}>
@@ -1108,17 +1110,17 @@ export function EssLeavePanel() {
               </View>
             ) : null}
 
-            <TextInput
+            <AppInput
+              label="Reason for Leave"
+              required
+              variant="multiline"
               value={leaveReason}
               onChangeText={setLeaveReason}
               placeholder="Reason for leave request..."
-              placeholderTextColor={theme.textMuted}
               autoComplete="off"
               textContentType="none"
               autoCapitalize="sentences"
               returnKeyType="next"
-              multiline
-              style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
             />
 
             <AnimatedMobileFileUpload
@@ -1151,42 +1153,43 @@ export function EssLeavePanel() {
             </View>
 
             {travellingAbroad ? (
-              <TextInput
+              <AppInput
+                label="Destination"
                 value={abroadLocation}
                 onChangeText={setAbroadLocation}
                 placeholder="Destination country / city"
-                placeholderTextColor={theme.textMuted}
                 autoComplete="off"
                 textContentType="addressCity"
                 autoCapitalize="words"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
             ) : null}
 
             <View style={styles.rowGap}>
-              <TextInput
-                value={emergencyContact}
-                onChangeText={setEmergencyContact}
-                placeholder="Emergency contact (optional)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="name"
-                textContentType="name"
-                autoCapitalize="words"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-              <TextInput
-                value={emergencyPhone}
-                onChangeText={setEmergencyPhone}
-                placeholder="Phone"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="tel"
-                textContentType="telephoneNumber"
-                keyboardType="phone-pad"
-                returnKeyType="done"
-                style={[styles.input, { width: 120, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
+              <View style={styles.flex}>
+                <AppInput
+                  label="Emergency Contact"
+                  value={emergencyContact}
+                  onChangeText={setEmergencyContact}
+                  placeholder="Optional"
+                  autoComplete="name"
+                  textContentType="name"
+                  autoCapitalize="words"
+                  returnKeyType="next"
+                />
+              </View>
+              <View style={{ width: 132 }}>
+                <AppInput
+                  label="Phone"
+                  value={emergencyPhone}
+                  onChangeText={setEmergencyPhone}
+                  placeholder="+91..."
+                  autoComplete="tel"
+                  textContentType="telephoneNumber"
+                  keyboardType="phone-pad"
+                  returnKeyType="done"
+                />
+              </View>
             </View>
 
             {leaveError ? (
@@ -1313,18 +1316,19 @@ export function EssLeavePanel() {
               />
               <View style={styles.rowGap}>
                 <DatePickerField label="Date Worked" value={compWorkDate} onChange={setCompWorkDate} style={styles.flex} />
-                <TextInput
-                  value={compHours}
-                  onChangeText={setCompHours}
-                  placeholder="Hours (4–24)"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="decimal-pad"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, { width: 100, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
+                <View style={{ width: 112 }}>
+                  <AppInput
+                    label="Hours (4–24)"
+                    value={compHours}
+                    onChangeText={setCompHours}
+                    placeholder="8"
+                    autoComplete="off"
+                    textContentType="none"
+                    keyboardType="decimal-pad"
+                    autoCapitalize="none"
+                    returnKeyType="next"
+                  />
+                </View>
               </View>
               <View style={[styles.infoPill, { backgroundColor: theme.bgBrandSoft }]}>
                 <AppSymbol name="clock" size={14} color={theme.brandPrimary} weight="semibold" />
@@ -1332,17 +1336,17 @@ export function EssLeavePanel() {
                   Auto-Calculated Credit: {computedCompOffDays} {computedCompOffDays === 1 ? 'Full Day' : 'Half Day'} (4h = 0.5d, 8h+ = 1d)
                 </AppText>
               </View>
-              <TextInput
+              <AppInput
+                label="Reason for Extra Hours"
+                required
+                variant="multiline"
                 value={compReason}
                 onChangeText={setCompReason}
                 placeholder="Reason for extra hours worked..."
-                placeholderTextColor={theme.textMuted}
                 autoComplete="off"
                 textContentType="none"
                 autoCapitalize="sentences"
                 returnKeyType="done"
-                multiline
-                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
               {compErr ? (
                 <AppText variant="caption" color={theme.danger}>

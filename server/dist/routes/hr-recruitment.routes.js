@@ -14,6 +14,9 @@ const conferencing_orchestrator_service_1 = require("../services/video-conferenc
 const conferencing_rbac_service_1 = require("../services/video-conferencing/conferencing-rbac.service");
 const conferencing_sync_service_1 = require("../services/video-conferencing/conferencing-sync.service");
 const types_1 = require("../services/video-conferencing/types");
+const ats_wave4_extensions_routes_1 = require("./ats-wave4-extensions.routes");
+const recruitment_lifecycle_notifications_service_1 = require("../services/recruitment-lifecycle-notifications.service");
+const rehire_check_1 = require("../lib/rehire-check");
 exports.hrRecruitmentRouter = (0, express_1.Router)();
 // DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on recruitment endpoints while preserving employee self-service referrals, scorecards/feedback, non-PII interview rounds lookup, and assigned onboarding task updates
 exports.hrRecruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
@@ -28,6 +31,8 @@ exports.hrRecruitmentRouter.use(auth_1.requireAuth, tenant_context_middleware_1.
     ],
     deniedMessage: "Access denied: HR Administrator, Recruiter, or Manager privileges are required for recruitment management.",
 }));
+// FIX-057: Secure PDF/DOCX Resume Parser, Offer CTC PDF Generator & Manpower Requisition Approvals
+exports.hrRecruitmentRouter.use(ats_wave4_extensions_routes_1.atsWave4ExtensionsRouter);
 // =========================================================================
 // 1. RECRUITMENT MASTERS
 // =========================================================================
@@ -39,6 +44,7 @@ exports.hrRecruitmentRouter.get("/job-categories", auth_1.requireAuth, async (re
         const categories = await db.jobCategory.findMany({
             where: { tenantId },
             orderBy: { name: "asc" },
+            take: 500,
         });
         return res.json(categories);
     }
@@ -131,6 +137,7 @@ async function getTenantMetaMap(db, tenantId, group, keys) {
         return new Map();
     const rows = await db.setting.findMany({
         where: { scope: "TENANT", scopeId: tenantId, group, key: { in: keys } },
+        take: 500,
     });
     return new Map(rows.map((r) => [r.key, r.valueJson]));
 }
@@ -149,7 +156,9 @@ exports.hrRecruitmentRouter.get("/job-types", auth_1.requireAuth, async (req, re
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const items = await db.jobType.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const items = await db.jobType.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" },
+            take: 500,
+        });
         return res.json(items);
     }
     catch (err) {
@@ -216,7 +225,9 @@ exports.hrRecruitmentRouter.get("/job-locations", auth_1.requireAuth, async (req
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const items = await db.jobLocation.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const items = await db.jobLocation.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" },
+            take: 500,
+        });
         const metaMap = await getTenantMetaMap(db, tenantId, "job_location_meta", items.map((i) => i.id));
         return res.json(items.map((i) => ({
             ...i,
@@ -317,7 +328,9 @@ exports.hrRecruitmentRouter.get("/candidate-sources", auth_1.requireAuth, async 
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const items = await db.candidateSource.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const items = await db.candidateSource.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" },
+            take: 500,
+        });
         const metaMap = await getTenantMetaMap(db, tenantId, "candidate_source_meta", items.map((i) => i.id));
         return res.json(items.map((i) => ({ ...i, description: metaMap.get(i.id)?.description || "" })));
     }
@@ -400,7 +413,9 @@ exports.hrRecruitmentRouter.get("/interview-types", auth_1.requireAuth, async (r
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const items = await db.interviewTypeMaster.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const items = await db.interviewTypeMaster.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" },
+            take: 500,
+        });
         return res.json(items);
     }
     catch (err) {
@@ -472,6 +487,7 @@ exports.hrRecruitmentRouter.get("/interview-rounds", auth_1.requireAuth, async (
         const items = await db.interviewRoundMaster.findMany({
             where: { tenantId },
             orderBy: [{ createdAt: "desc" }, { sequence: "asc" }],
+            take: 500,
         });
         const metaMap = await getTenantMetaMap(db, tenantId, "interview_round_meta", items.map((i) => i.id));
         const jobIds = Array.from(new Set(items.map((i) => metaMap.get(i.id)?.jobPostingId).filter(Boolean)));
@@ -479,6 +495,7 @@ exports.hrRecruitmentRouter.get("/interview-rounds", auth_1.requireAuth, async (
             ? await db.jobPosting.findMany({
                 where: { tenantId, id: { in: jobIds } },
                 select: { id: true, title: true, jobCode: true },
+                take: 500,
             })
             : [];
         const jobMap = new Map(jobs.map((j) => [j.id, j]));
@@ -581,6 +598,7 @@ exports.hrRecruitmentRouter.get("/check-items/document-types", auth_1.requireAut
         const docTypes = await db.documentType.findMany({
             where: { tenantId, isActive: true },
             orderBy: [{ isRequired: "desc" }, { name: "asc" }],
+            take: 500,
         });
         return res.json(docTypes);
     }
@@ -596,6 +614,7 @@ exports.hrRecruitmentRouter.get("/check-items", auth_1.requireAuth, async (req, 
             where: { tenantId },
             include: { template: { select: { id: true, name: true } } },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(items);
     }
@@ -684,6 +703,7 @@ exports.hrRecruitmentRouter.get("/onboarding-checklists", auth_1.requireAuth, as
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         const defaultRow = await db.setting.findFirst({
             where: { scope: "TENANT", scopeId: tenantId, group: "onboarding_checklist_meta", key: "default_id" },
@@ -787,7 +807,9 @@ exports.hrRecruitmentRouter.get("/offer-templates", auth_1.requireAuth, async (r
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const templates = await db.offerTemplate.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } });
+        const templates = await db.offerTemplate.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" },
+            take: 500,
+        });
         const metaMap = await getTenantMetaMap(db, tenantId, "offer_template_meta", templates.map((t) => t.id));
         return res.json(templates.map((t) => ({
             ...t,
@@ -993,6 +1015,7 @@ exports.hrRecruitmentRouter.get("/job-postings", auth_1.requireAuth, async (req,
         const metaRows = jobIds.length
             ? await db.setting.findMany({
                 where: { scope: "TENANT", scopeId: tenantId, group: JOB_META_GROUP, key: { in: jobIds } },
+                take: 500,
             })
             : [];
         const metaMap = new Map(metaRows.map((r) => [r.key, r.valueJson]));
@@ -1017,11 +1040,13 @@ exports.hrRecruitmentRouter.post("/job-postings", auth_1.requireAuth, async (req
         }
         const baseSlug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
         const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
-        const resolvedStatus = status
+        const requestedStatus = status
             ? String(status).toLowerCase()
             : requiresApproval
                 ? "pending_approval"
                 : "draft";
+        // FIX-077: New job postings cannot skip approval straight to 'published'
+        const resolvedStatus = requestedStatus === "published" ? "pending_approval" : requestedStatus;
         const existingCount = await db.jobPosting.count({ where: { tenantId } });
         const monthStr = String(new Date().getMonth() + 1).padStart(2, "0");
         const generatedCode = jobCode?.trim() || `JOB-${monthStr}-${String(existingCount + 1).padStart(5, "0")}`;
@@ -1153,6 +1178,13 @@ exports.hrRecruitmentRouter.put("/job-postings/:id", auth_1.requireAuth, async (
             updateData.closingDate = b.closingDate ? new Date(b.closingDate) : null;
         if (b.status !== undefined) {
             const nextStatus = String(b.status).toLowerCase();
+            // FIX-077: Block publishing an unapproved job posting
+            if (nextStatus === "published" && !existing.isApproved) {
+                return res.status(409).json({
+                    error: "Job posting must be approved (isApproved=true) before it can be published.",
+                    code: "JOB_APPROVAL_REQUIRED",
+                });
+            }
             updateData.status = nextStatus;
             if (nextStatus === "published" && !existing.publishedAt) {
                 updateData.publishedAt = new Date();
@@ -1259,7 +1291,7 @@ exports.hrRecruitmentRouter.post("/job-postings/:id/approve", auth_1.requireAuth
         return res.status(500).json({ error: err.message });
     }
 });
-// Publish Job Posting
+// Publish Job Posting (FIX-077: Require isApproved === true before publishing)
 exports.hrRecruitmentRouter.post("/job-postings/:id/publish", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
@@ -1268,6 +1300,12 @@ exports.hrRecruitmentRouter.post("/job-postings/:id/publish", auth_1.requireAuth
         const existing = await db.jobPosting.findFirst({ where: { id: req.params.id, tenantId } });
         if (!existing)
             return res.status(404).json({ error: "Job posting not found." });
+        if (!existing.isApproved) {
+            return res.status(409).json({
+                error: "Job posting must be approved before publishing.",
+                code: "JOB_APPROVAL_REQUIRED",
+            });
+        }
         const updated = await db.jobPosting.update({
             where: { id: req.params.id },
             data: {
@@ -1275,12 +1313,29 @@ exports.hrRecruitmentRouter.post("/job-postings/:id/publish", auth_1.requireAuth
                 publishedAt: new Date(),
             },
         });
+        await audit_service_1.AuditService.logMutation({
+            tenantId,
+            actorId,
+            action: "JOB_POSTING_PUBLISHED",
+            entityType: "JobPosting",
+            entityId: updated.id,
+            oldState: { status: existing.status, isApproved: existing.isApproved },
+            newState: { status: "published", publishedAt: updated.publishedAt },
+        }).catch(() => { });
         await outbox_service_1.OutboxService.publish({
             tenantId,
             eventType: "JOB_POSTING_PUBLISHED",
             entityId: updated.id,
             payload: { jobPostingId: updated.id, title: updated.title, actorId },
         });
+        (0, recruitment_lifecycle_notifications_service_1.dispatchLifecycleNotification)({
+            tenantId,
+            event: "job.published",
+            entityId: updated.id,
+            recipientEmail: req.user?.email,
+            recipientUserId: actorId,
+            context: { jobTitle: updated.title },
+        }, { db }).catch(() => { });
         return res.json(updated);
     }
     catch (err) {
@@ -1363,10 +1418,18 @@ exports.hrRecruitmentRouter.get("/candidates", auth_1.requireAuth, async (req, r
                 ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
             }),
         ]);
+        const canSeeRehire = (0, rehire_check_1.hasRehireScreeningVisibility)(req.user);
+        const rehireHistory = canSeeRehire ? await (0, rehire_check_1.loadTenantRehireHistory)(db, tenantId) : [];
+        const enrichedCandidates = canSeeRehire
+            ? candidates.map((cand) => ({
+                ...cand,
+                rehireScreening: (0, rehire_check_1.evaluateCandidateRehireScreening)({ tenantId, email: cand.email, phone: cand.phone }, rehireHistory),
+            }))
+            : candidates;
         if (pagination.isPaginated) {
-            return res.json((0, pagination_1.formatPaginatedResponse)(candidates, total, pagination));
+            return res.json((0, pagination_1.formatPaginatedResponse)(enrichedCandidates, total, pagination));
         }
-        return res.json(candidates);
+        return res.json(enrichedCandidates);
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -1450,7 +1513,15 @@ exports.hrRecruitmentRouter.get("/candidates/:id", auth_1.requireAuth, async (re
         if (!candidate)
             return res.status(404).json({ error: "Candidate not found." });
         const metaMap = await getTenantMetaMap(db, tenantId, "candidate_profile_meta", [candidate.id]);
-        return res.json({ ...candidate, ...(metaMap.get(candidate.id) || {}) });
+        const canSeeRehire = (0, rehire_check_1.hasRehireScreeningVisibility)(req.user);
+        const rehireScreening = canSeeRehire
+            ? (0, rehire_check_1.evaluateCandidateRehireScreening)({ tenantId, email: candidate.email, phone: candidate.phone }, await (0, rehire_check_1.loadTenantRehireHistory)(db, tenantId))
+            : undefined;
+        return res.json({
+            ...candidate,
+            ...(metaMap.get(candidate.id) || {}),
+            ...(rehireScreening ? { rehireScreening } : {}),
+        });
     }
     catch (err) {
         return res.status(500).json({ error: err.message });
@@ -1559,7 +1630,14 @@ exports.hrRecruitmentRouter.delete("/candidates/:id", auth_1.requireAuth, async 
 exports.hrRecruitmentRouter.get("/candidates/:id/360", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
         const candidate360 = await recruitment_service_1.RecruitmentService.getCandidate360(tenantId, req.params.id);
+        if ((0, rehire_check_1.hasRehireScreeningVisibility)(req.user) && candidate360) {
+            const target = candidate360.candidate || candidate360;
+            const rehireHistory = await (0, rehire_check_1.loadTenantRehireHistory)(db, tenantId);
+            const rehireScreening = (0, rehire_check_1.evaluateCandidateRehireScreening)({ tenantId, email: target?.email, phone: target?.phone }, rehireHistory);
+            return res.json({ ...candidate360, rehireScreening });
+        }
         return res.json(candidate360);
     }
     catch (err) {
@@ -1612,6 +1690,7 @@ exports.hrRecruitmentRouter.get("/pipeline", auth_1.requireAuth, async (req, res
                 interviews: { select: { id: true, scheduledAt: true, status: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         const stages = ["applied", "screening", "assessment", "interview", "offered", "hired", "rejected"];
         const kanban = {};
@@ -1651,6 +1730,7 @@ exports.hrRecruitmentRouter.get("/assessments/templates", auth_1.requireAuth, as
         const templates = await db.assessmentTemplate.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(templates);
     }
@@ -1694,6 +1774,7 @@ exports.hrRecruitmentRouter.get("/assessments", auth_1.requireAuth, async (req, 
                 template: true,
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(items);
     }
@@ -1897,6 +1978,7 @@ exports.hrRecruitmentRouter.get("/interviews", auth_1.requireAuth, async (req, r
                 interviewer: { select: { id: true, firstName: true, lastName: true, email: true } },
             },
             orderBy: { scheduledAt: "asc" },
+            take: 500,
         });
         const metaMap = await getTenantMetaMap(db, tenantId, "interview_meta", interviews.map((i) => i.id));
         const allEmpIds = Array.from(new Set(interviews.flatMap((i) => {
@@ -1907,6 +1989,7 @@ exports.hrRecruitmentRouter.get("/interviews", auth_1.requireAuth, async (req, r
             ? await db.employee.findMany({
                 where: { tenantId, id: { in: allEmpIds } },
                 select: { id: true, firstName: true, lastName: true, email: true, position: true },
+                take: 500,
             })
             : [];
         const empMap = new Map(empList.map((e) => [e.id, e]));
@@ -1961,6 +2044,7 @@ exports.hrRecruitmentRouter.get("/interviews/:id", auth_1.requireAuth, async (re
             ? await db.employee.findMany({
                 where: { tenantId, id: { in: ids } },
                 select: { id: true, firstName: true, lastName: true, email: true, position: true },
+                take: 500,
             })
             : [];
         const assignedInterviewers = empList.length > 0 ? empList : interview.interviewer ? [interview.interviewer] : [];
@@ -2007,6 +2091,7 @@ exports.hrRecruitmentRouter.post("/interviews", auth_1.requireAuth, async (req, 
                 .findMany({
                 where: { tenantId, id: { in: resolvedIds } },
                 select: { id: true, userId: true, email: true, firstName: true, lastName: true },
+                take: 500,
             })
                 .catch(() => [])
             : [];
@@ -2374,6 +2459,7 @@ exports.hrRecruitmentRouter.get("/offers", auth_1.requireAuth, async (req, res) 
                 department: true,
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(offers);
     }
@@ -2491,7 +2577,14 @@ exports.hrRecruitmentRouter.put("/offers/:id", auth_1.requireAuth, async (req, r
         if (resolvedBenefits !== undefined)
             updateData.comments = resolvedBenefits || null;
         if (status !== undefined) {
-            updateData.status = String(status).toLowerCase();
+            const normalizedStatus = String(status).toLowerCase();
+            if (normalizedStatus === "approved") {
+                return res.status(403).json({
+                    error: "Offers must be approved through POST /offers/:id/approve with proper approval authorization.",
+                    code: "OFFER_APPROVAL_ENDPOINT_REQUIRED",
+                });
+            }
+            updateData.status = normalizedStatus;
             if (updateData.status === "sent" && !existing.sentAt)
                 updateData.sentAt = new Date();
         }
@@ -2525,9 +2618,47 @@ exports.hrRecruitmentRouter.post("/offers/:id/approve", auth_1.requireAuth, asyn
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || req.user?.id || "system";
+        if (!tenantId)
+            return res.status(403).json({ error: "Tenant context required." });
+        // FIX-006: Enforce HR / Finance / Admin approval authorization + strict tenant isolation
+        const roles = (req.user?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+        const perms = (req.user?.permissions || []).map((p) => String(p || "").toLowerCase().trim());
+        const canApproveOffer = roles.some((r) => [
+            "super_admin",
+            "tenant_admin",
+            "workspace_admin",
+            "admin",
+            "owner",
+            "company_admin",
+            "hr_admin",
+            "hr_manager",
+            "hr",
+            "finance_admin",
+            "finance_manager",
+            "cfo",
+        ].includes(r)) ||
+            perms.some((p) => ["*", "hrm.*", "hrm.recruitment.manage", "hrm.offers.approve", "hrm.approvals.manage"].includes(p));
+        if (!canApproveOffer) {
+            return res.status(403).json({
+                error: "Forbidden: HR, Finance, or Administrator authorization is required to approve offers.",
+                code: "OFFER_APPROVAL_FORBIDDEN",
+            });
+        }
         const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.candidateOffer.findFirst({
+            where: { id: req.params.id, tenantId },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Offer not found in current workspace." });
+        }
+        if (!["draft", "pending_approval", "pending"].includes(String(existing.status || "").toLowerCase())) {
+            return res.status(409).json({
+                error: `Offer cannot be approved from status '${existing.status}'.`,
+                code: "INVALID_OFFER_STATE",
+            });
+        }
         const updated = await db.candidateOffer.update({
-            where: { id: req.params.id },
+            where: { id: existing.id },
             data: {
                 status: "approved",
                 approvedAt: new Date(),
@@ -2545,10 +2676,25 @@ exports.hrRecruitmentRouter.post("/offers/:id/accept", auth_1.requireAuth, async
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || req.user?.id || "system";
         const result = await recruitment_service_1.RecruitmentService.acceptOfferAndInitOnboarding(tenantId, actorId, req.params.id);
+        // FIX-076: Post-commit durable lifecycle notification
+        (0, recruitment_lifecycle_notifications_service_1.dispatchLifecycleNotification)({
+            tenantId,
+            event: "offer.accepted",
+            entityId: req.params.id,
+            recipientEmail: req.user?.email,
+            recipientUserId: actorId,
+            context: {
+                offerCode: req.params.id,
+                candidateName: result?.candidateName || "Candidate",
+            },
+        }).catch(() => { });
         return res.json(result);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(err?.statusCode || 500).json({
+            error: err.message,
+            ...(err?.code ? { code: err.code } : {}),
+        });
     }
 });
 // =========================================================================
@@ -2591,6 +2737,7 @@ exports.hrRecruitmentRouter.get("/candidate-onboarding", auth_1.requireAuth, asy
                 tasks: { orderBy: { sequence: "asc" } },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(onboardings.map((o) => {
             const progress = computeOnboardingProgress(o.tasks || []);
@@ -2830,6 +2977,7 @@ exports.hrRecruitmentRouter.put("/candidate-onboarding/:id/tasks/:taskId", auth_
             const allTasks = await db.candidateOnboardingTask.findMany({
                 where: { onboardingId: onboarding.id, tenantId },
                 select: { id: true, status: true, isMandatory: true },
+                take: 500,
             });
             if (allTasks.length > 0) {
                 // Ensure the just-updated task reflects its latest status even in mocked/eventual-consistency stores
@@ -2875,6 +3023,7 @@ exports.hrRecruitmentRouter.get("/referrals", auth_1.requireAuth, async (req, re
                 referrer: { select: { id: true, firstName: true, lastName: true, email: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: 500,
         });
         return res.json(referrals);
     }

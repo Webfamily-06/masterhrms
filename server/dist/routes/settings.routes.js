@@ -45,7 +45,7 @@ const sms_factory_1 = require("../services/factories/sms.factory");
 const oauth_factory_1 = require("../services/factories/oauth.factory");
 const whatsapp_platform_service_1 = require("../services/whatsapp-platform.service");
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.settingsRouter = (0, express_1.Router)();
 const requireSettingsAdminGuard = (0, domain_rbac_middleware_1.requireWorkspaceAdminRoleGuard)({
     allowedPermissions: ["tenant.settings.manage", "settings.manage"],

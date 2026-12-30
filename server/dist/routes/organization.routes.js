@@ -23,6 +23,9 @@ const prisma_1 = require("../prisma");
 const media_service_1 = require("../services/media/media.service");
 const integrity_hasher_1 = require("../services/storage/integrity-hasher");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const branch_geofence_validation_1 = require("../lib/branch-geofence-validation");
+const org_hierarchy_validation_1 = require("../lib/org-hierarchy-validation");
+const pagination_1 = require("../lib/pagination");
 exports.organizationRouter = (0, express_1.Router)();
 exports.organizationRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // M-P0-04: Enforce HR/Admin write RBAC on ALL mutating organization master-data routes
@@ -58,6 +61,9 @@ exports.BRANCH_PHYSICAL_COLUMNS_SELECT = {
     address: true,
     phone: true,
     email: true,
+    latitude: true,
+    longitude: true,
+    geofenceRadius: true,
     status: true,
     createdAt: true,
     updatedAt: true,
@@ -65,7 +71,7 @@ exports.BRANCH_PHYSICAL_COLUMNS_SELECT = {
 // =========================================================================
 // 1. BRANCHES MASTER (/branches)
 // =========================================================================
-exports.organizationRouter.use("/branches", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/branches", requireOrgMutationGuard, branch_geofence_validation_1.validateBranchGeofenceMiddleware, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "branch",
     entityName: "Branch",
     permissionPrefix: "hrm.branches",
@@ -89,7 +95,7 @@ exports.organizationRouter.use("/branches", requireOrgMutationGuard, (0, master_
 // =========================================================================
 // 2. DEPARTMENTS MASTER (/departments)
 // =========================================================================
-exports.organizationRouter.use("/departments", requireOrgMutationGuard, (0, master_data_blueprint_1.createMasterDataRouter)({
+exports.organizationRouter.use("/departments", requireOrgMutationGuard, org_hierarchy_validation_1.validateDepartmentHierarchyMiddleware, (0, master_data_blueprint_1.createMasterDataRouter)({
     modelName: "department",
     entityName: "Department",
     permissionPrefix: "hrm.departments",
@@ -409,6 +415,8 @@ exports.organizationRouter.get("/holidays", auth_1.requireAuth, async (req, res)
             db.branch.findMany({
                 where: { tenantId },
                 select: { id: true, name: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
         ]);
         const branchMap = new Map(branches.map((b) => [b.id, { id: b.id, name: b.name }]));
@@ -585,9 +593,9 @@ exports.organizationRouter.get("/structure", auth_1.requireAuth, async (req, res
         ]);
         const db = (0, tenant_context_1.getTenantDb)();
         const [branches, departments, designations] = await Promise.all([
-            db.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-            db.department.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
-            db.designation.findMany({ where: { tenantId }, orderBy: { name: "asc" } }),
+            db.branch.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) }),
+            db.department.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) }),
+            db.designation.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: (0, pagination_1.resolveSafeTake)(req) }),
         ]);
         return res.json({
             branches,

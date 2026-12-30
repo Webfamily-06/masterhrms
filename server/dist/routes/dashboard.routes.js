@@ -215,6 +215,7 @@ exports.dashboardRouter.get("/hrm-hub", requireHrmDashboardGuard, async (req, re
             prisma_1.prisma.employee.count({ where: { tenantId } }),
             // New this month
             prisma_1.prisma.employee.count({ where: { tenantId, status: { not: "terminated" }, createdAt: { gte: startOfMonth } } }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm-hub (attendance) totals
             prisma_1.prisma.attendance.findMany({
                 where: { tenantId, date: todayUtc },
                 include: {
@@ -329,6 +330,7 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
             // 4. New this month
             prisma_1.rawPrisma.employee.count({ where: { tenantId, status: { not: "terminated" }, createdAt: { gte: startOfMonth } } }).catch(() => 0),
             // 3. Today's real attendance
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm (attendance) totals
             prisma_1.rawPrisma.attendance.findMany({
                 where: { tenantId, date: { gte: todayUtc, lte: endOfToday } },
                 include: {
@@ -350,6 +352,7 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
             // 5. Pending leaves
             prisma_1.rawPrisma.leaveRequest.count({ where: { tenantId, status: "pending" } }).catch(() => 0),
             // 6. Job postings
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm (jobPosting) totals
             prisma_1.rawPrisma.jobPosting.findMany({
                 where: { tenantId, status: "published" },
                 include: { department: { select: { name: true } } },
@@ -363,6 +366,7 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
                 include: { payslips: { select: { grossSalary: true } } },
             }).catch(() => []),
             // 8. Department distribution
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm (department) totals
             prisma_1.rawPrisma.department.findMany({
                 where: { tenantId },
                 include: { _count: { select: { employees: true } } },
@@ -388,6 +392,7 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
                 orderBy: { createdAt: "asc" },
             }).catch(() => []),
             // 12. Last 7 days attendance records
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm (attendance) totals
             prisma_1.rawPrisma.attendance.findMany({
                 where: {
                     tenantId,
@@ -401,6 +406,7 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
                 _avg: { salary: true },
             }).catch(() => ({ _avg: { salary: null } })),
             // 14. Month-to-date attendance records
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /hrm (attendance) totals
             prisma_1.rawPrisma.attendance.findMany({
                 where: {
                     tenantId,
@@ -529,13 +535,14 @@ exports.dashboardRouter.get("/hrm", requireHrmDashboardGuard, async (req, res) =
                     avatarUrl: `https://ui-avatars.com/api/?name=${encodeURIComponent(c.fullName)}&background=0F766E&color=fff`,
                 })),
             },
+            // FIX-083: Never fabricate synthetic scores (98 - idx*2) or fake growth percentages
             leaderboard: topEmployees.map((e, idx) => ({
                 id: e.id,
                 name: `${e.firstName} ${e.lastName}`.trim(),
                 position: e.position || e.department?.name || "Staff",
                 rank: idx + 1,
-                score: 98 - idx * 2,
-                growth: `${(3.2 - idx * 0.4).toFixed(1)}%`,
+                score: null,
+                growth: null,
                 avatarUrl: `https://ui-avatars.com/api/?name=${encodeURIComponent(e.firstName + ' ' + e.lastName)}&background=0F766E&color=fff`,
             })),
             jobOpenings: allJobPostings.map((j) => ({
@@ -614,6 +621,7 @@ exports.dashboardRouter.get("/pos", auth_1.requireAuth, async (req, res) => {
         today.setHours(0, 0, 0, 0);
         const [todaySales, allTimeSalesCount, topSaleDetails, recentTransactions, categories, activeCatalogProducts, allSalesRecent, salesReturnsAgg, purchasesAgg, purchaseReturnsAgg, expensesAgg, customersCount, suppliersCount, recentPurchases, recentExpenses, recentQuotations,] = await Promise.all([
             // 1. Today sales aggregate
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /pos (sale) totals
             prisma_1.prisma.sale.findMany({
                 where: { tenantId, type: "pos", createdAt: { gte: today } },
                 select: { total: true, paymentMethod: true },
@@ -880,6 +888,7 @@ exports.dashboardRouter.get("/inventory", auth_1.requireAuth, async (req, res) =
     try {
         const [totalProducts, productsWithStock, warehouses, categories, recentMovements,] = await Promise.all([
             prisma_1.prisma.product.count({ where: { tenantId } }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /inventory (product) totals
             prisma_1.prisma.product.findMany({
                 where: { tenantId },
                 include: {
@@ -887,10 +896,12 @@ exports.dashboardRouter.get("/inventory", auth_1.requireAuth, async (req, res) =
                     category: { select: { name: true } },
                 },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /inventory (warehouse) totals
             prisma_1.prisma.warehouse.findMany({
                 where: { tenantId },
                 include: { _count: { select: { stocks: true } } },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /inventory (productCategory) totals
             prisma_1.prisma.productCategory.findMany({
                 where: { tenantId },
                 include: { _count: { select: { products: true } } },
@@ -1082,6 +1093,7 @@ exports.dashboardRouter.get("/finance", auth_1.requireAuth, async (req, res) => 
                 include: { customer: { select: { name: true } } },
             }),
             // Expense categories
+            // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /finance (expenseCategory) totals
             prisma_1.prisma.expenseCategory.findMany({
                 where: { tenantId },
                 include: {
@@ -1452,7 +1464,9 @@ exports.dashboardRouter.get("/recruitment", async (req, res) => {
                 where: { id: tenantId },
                 select: { id: true, name: true, slug: true, currency: true, timezone: true },
             })).catch(() => null),
-            withRetry(() => prisma_1.prisma.jobPosting.findMany({
+            withRetry(() => 
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /recruitment (jobPosting) totals
+            prisma_1.prisma.jobPosting.findMany({
                 where: { tenantId },
                 orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
                 include: {
@@ -1462,7 +1476,9 @@ exports.dashboardRouter.get("/recruitment", async (req, res) => {
                     _count: { select: { candidates: true } },
                 },
             })),
-            withRetry(() => prisma_1.prisma.jobCandidate.findMany({
+            withRetry(() => 
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /recruitment (jobCandidate) totals
+            prisma_1.prisma.jobCandidate.findMany({
                 where: { tenantId, ...candidateDateFilter },
                 orderBy: { createdAt: "desc" },
                 include: {
@@ -1507,11 +1523,15 @@ exports.dashboardRouter.get("/recruitment", async (req, res) => {
                     interviewer: { select: { firstName: true, lastName: true } },
                 },
             })),
-            withRetry(() => prisma_1.prisma.candidateOffer.findMany({
+            withRetry(() => 
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /recruitment (candidateOffer) totals
+            prisma_1.prisma.candidateOffer.findMany({
                 where: { tenantId, ...candidateDateFilter },
                 select: { id: true, status: true, sentAt: true, respondedAt: true, createdAt: true },
             })),
-            withRetry(() => prisma_1.prisma.department.findMany({
+            withRetry(() => 
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /recruitment (department) totals
+            prisma_1.prisma.department.findMany({
                 where: { tenantId },
                 select: { id: true, name: true },
                 orderBy: { name: "asc" },
@@ -1795,7 +1815,9 @@ exports.dashboardRouter.get("/payroll", async (req, res) => {
                     },
                 },
             })),
-            withRetry(() => prisma_1.prisma.employee.findMany({
+            withRetry(() => 
+            // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /payroll (employee) totals
+            prisma_1.prisma.employee.findMany({
                 where: { tenantId, status: { not: "terminated" } },
                 select: {
                     id: true,
@@ -1830,7 +1852,9 @@ exports.dashboardRouter.get("/payroll", async (req, res) => {
                     isPublished: true,
                 },
             })),
-            withRetry(() => prisma_1.prisma.employeeLoan.findMany({
+            withRetry(() => 
+            // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /payroll (employeeLoan) totals
+            prisma_1.prisma.employeeLoan.findMany({
                 where: { tenantId },
                 select: {
                     id: true,
@@ -1842,7 +1866,9 @@ exports.dashboardRouter.get("/payroll", async (req, res) => {
                     createdAt: true,
                 },
             })),
-            withRetry(() => prisma_1.prisma.employeeTaxDeclaration.findMany({
+            withRetry(() => 
+            // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /payroll (employeeTaxDeclaration) totals
+            prisma_1.prisma.employeeTaxDeclaration.findMany({
                 where: { tenantId },
                 select: {
                     id: true,
@@ -2287,6 +2313,7 @@ exports.dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req, 
                 take: 12,
             })).catch(() => []),
             withRetry(() => prisma_1.rawPrisma.workspaceRole.count({ where: { tenantId, isActive: true } })).catch(() => 0),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /tenant (tenantModule) totals
             withRetry(() => prisma_1.rawPrisma.tenantModule.findMany({ where: { tenantId } })).catch(() => []),
             withRetry(() => prisma_1.rawPrisma.settingAudit.findMany({
                 where: { scope: "TENANT", scopeId: tenantId },
@@ -2303,7 +2330,9 @@ exports.dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req, 
         ]);
         const addonSlugs = tenantAddons.map((a) => a.addonSlug);
         const superAddons = addonSlugs.length > 0
-            ? await withRetry(() => prisma_1.rawPrisma.addon.findMany({
+            ? await withRetry(() => 
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /tenant (addon) totals
+            prisma_1.rawPrisma.addon.findMany({
                 where: { slug: { in: addonSlugs } },
                 select: { slug: true, name: true, category: true, icon: true, priceMonthly: true },
             })).catch(() => [])

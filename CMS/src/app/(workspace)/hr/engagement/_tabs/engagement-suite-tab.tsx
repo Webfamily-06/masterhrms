@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
+import { HrKudosLeaderboardSection } from "@/components/trophy/hrms-trophy-widgets";
 
 
 export type EngagementSectionId = "enps" | "polls" | "kudos" | "social" | "rewards";
@@ -537,7 +538,12 @@ export default function EngagementSuiteTab({
               )}
 
               {activeTab === "kudos" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="space-y-4">
+                  <HrKudosLeaderboardSection
+                    kudos={kudos}
+                    totalKudosPoints={stats.totalKudosPoints || 0}
+                  />
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <Card className="lg:col-span-7 border border-border/80 rounded-xl bg-card shadow-xs">
                     <CardHeader>
                       <CardTitle className="text-base font-semibold">Recent Peer Kudos Recognitions</CardTitle>
@@ -591,6 +597,7 @@ export default function EngagementSuiteTab({
                       )}
                     </CardContent>
                   </Card>
+                  </div>
                 </div>
               )}
 

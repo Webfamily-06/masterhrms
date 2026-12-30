@@ -5,7 +5,7 @@ exports.registerDailyAdvisorSchedule = registerDailyAdvisorSchedule;
 const prisma_1 = require("../prisma");
 const ai_gateway_service_1 = require("./ai-gateway.service");
 const managed_scheduler_service_1 = require("./scheduler/managed-scheduler.service");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.AI_ADVISOR_DAILY_JOB_KEY = "ai.business_advisor.daily";
 class AiBusinessAdvisorService {
     /**

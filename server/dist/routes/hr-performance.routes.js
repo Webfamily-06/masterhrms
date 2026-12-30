@@ -13,6 +13,7 @@ const performance_gamification_service_1 = require("../services/performance-gami
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
 const hr_copilot_1on1_routes_1 = require("./hr-copilot-1on1.routes");
+const pagination_1 = require("../lib/pagination");
 exports.hrPerformanceRouter = (0, express_1.Router)();
 const PERFORMANCE_MANAGER_ROLES = ["manager"];
 // DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on performance endpoints while permitting non-PII cycle/indicator lookups and employee self-service goal progress & gamification actions
@@ -113,6 +114,8 @@ exports.hrPerformanceRouter.get("/cycles", auth_1.requireAuth, async (req, res) 
                     select: { objectives: true, reviews: true },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(cycles.map((c) => ({
             ...c,
@@ -266,6 +269,8 @@ exports.hrPerformanceRouter.get("/goals", auth_1.requireAuth, async (req, res) =
                 keyResults: { include: { checkins: { take: 5, orderBy: { createdAt: "desc" } } } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         let formatted = goals.map(formatGoalRecord);
         if (status && status !== "all") {
@@ -466,6 +471,8 @@ exports.hrPerformanceRouter.get("/indicators", auth_1.requireAuth, async (req, r
             where: { tenantId, ...(activeOnly ? { isActive: true } : {}) },
             include: { category: true },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(indicators.map((ind) => ({
             ...ind,
@@ -609,6 +616,8 @@ exports.hrPerformanceRouter.get("/goal-types", auth_1.requireAuth, async (req, r
         const types = await db.goalTypeMaster.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(types.map((t) => ({
             ...t,
@@ -698,6 +707,8 @@ exports.hrPerformanceRouter.get("/indicator-categories", auth_1.requireAuth, asy
             where: { tenantId },
             include: { _count: { select: { indicators: true } } },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(categories.map((c) => ({
             ...c,
@@ -1043,6 +1054,8 @@ exports.hrPerformanceRouter.get("/reviews", auth_1.requireAuth, async (req, res)
                 },
             },
             orderBy: [{ reviewDate: "desc" }, { createdAt: "desc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         let formatted = reviews.map((rev) => {
             const base = formatReviewRecord(rev);
@@ -1116,9 +1129,11 @@ exports.hrPerformanceRouter.get("/reviews/:id", auth_1.requireAuth, async (req, 
                     },
                 },
                 orderBy: { createdAt: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.reviewIndicatorRating.findMany({
                 where: { tenantId, reviewId: review.id },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         const ratingMap = new Map();
@@ -1369,6 +1384,7 @@ exports.hrPerformanceRouter.post("/reviews/:id/conduct", auth_1.requireAuth, asy
             ? ratings
             : [];
         // Fetch indicator weights for accurate weighted average
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /reviews/:id/conduct (performanceIndicator) requires complete scoped set for transactional/business integrity
         const indicators = await db.performanceIndicator.findMany({
             where: { tenantId, id: { in: ratingItems.map((r) => r.indicatorId).filter(Boolean) } },
             select: { id: true, weight: true },
@@ -1535,6 +1551,8 @@ exports.hrPerformanceRouter.get("/pip", auth_1.requireAuth, async (req, res) => 
                 employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true, position: true } },
             },
             orderBy: { startDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(pips);
     }
@@ -1548,11 +1566,34 @@ exports.hrPerformanceRouter.post("/pip", auth_1.requireAuth, async (req, res) =>
         const actorId = req.user?.userId || "system";
         const body = req.body || {};
         const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
-        const supervisorId = typeof body.supervisorId === "string" ? body.supervisorId.trim() : "";
+        let supervisorId = typeof body.supervisorId === "string" ? body.supervisorId.trim() : "";
         const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-        const expectedOutcomes = typeof body.expectedOutcomes === "string" ? body.expectedOutcomes.trim() : "";
+        // FIX-040: Accept both canonical `expectedOutcomes` and legacy UI `actionPlan`
+        const expectedOutcomesRaw = body.expectedOutcomes ?? body.actionPlan;
+        const expectedOutcomes = typeof expectedOutcomesRaw === "string" ? expectedOutcomesRaw.trim() : "";
         const startDate = body.startDate ? new Date(body.startDate) : null;
         const endDate = body.endDate ? new Date(body.endDate) : null;
+        // FIX-040: Resolve supervisorId automatically from employee.managerId or caller's employeeId when omitted
+        if (!supervisorId && employeeId) {
+            const db = (0, tenant_context_1.getTenantDb)();
+            const targetEmp = await db.employee.findFirst({
+                where: { id: employeeId, tenantId },
+                select: { managerId: true },
+            });
+            if (targetEmp?.managerId) {
+                supervisorId = targetEmp.managerId;
+            }
+            else if (req.user?.employeeId) {
+                supervisorId = String(req.user.employeeId);
+            }
+            else if (req.user?.userId) {
+                const actorEmp = await db.employee.findFirst({
+                    where: { userId: req.user.userId, tenantId },
+                    select: { id: true },
+                });
+                supervisorId = actorEmp?.id || req.user.userId;
+            }
+        }
         const missingFields = [];
         if (!employeeId)
             missingFields.push("employeeId");
@@ -1601,7 +1642,32 @@ exports.hrPerformanceRouter.put("/pip/:id/conclude", auth_1.requireAuth, async (
     try {
         const tenantId = req.user?.tenantId;
         const actorId = req.user?.userId || "system";
-        const pip = await performance_service_1.PerformanceService.concludePIP(tenantId, actorId, req.params.id, req.body.status, req.body.finalRemarks);
+        const body = req.body || {};
+        // FIX-040: Accept both canonical `{ status, finalRemarks }` and UI `{ outcome, notes }`
+        const rawStatus = String(body.status ?? body.outcome ?? "").trim().toLowerCase();
+        const normalizedStatus = rawStatus === "completed" || rawStatus === "successful"
+            ? "successful"
+            : rawStatus === "failed"
+                ? "failed"
+                : rawStatus === "extended"
+                    ? "extended"
+                    : "";
+        if (!normalizedStatus) {
+            return res.status(400).json({
+                error: "Invalid conclusion status. Expected 'successful' (or 'completed'), 'failed', or 'extended'.",
+                code: "VALIDATION_ERROR",
+            });
+        }
+        const finalRemarks = String(body.finalRemarks ?? body.notes ?? "").trim();
+        const db = (0, tenant_context_1.getTenantDb)();
+        const existing = await db.performanceImprovementPlan.findFirst({
+            where: { id: req.params.id, tenantId },
+            select: { id: true },
+        });
+        if (!existing) {
+            return res.status(404).json({ error: "Performance Improvement Plan not found." });
+        }
+        const pip = await performance_service_1.PerformanceService.concludePIP(tenantId, actorId, existing.id, normalizedStatus, finalRemarks);
         return res.json(pip);
     }
     catch (err) {

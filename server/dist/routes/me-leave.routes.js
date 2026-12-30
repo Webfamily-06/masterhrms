@@ -8,6 +8,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const leave_service_1 = require("../services/leave.service");
 const leave_encashment_compoff_service_1 = require("../services/leave-encashment-compoff.service");
 const alumni_lms_routes_1 = require("./alumni-lms.routes");
+const pagination_1 = require("../lib/pagination");
 exports.meLeaveRouter = (0, express_1.Router)();
 exports.meLeaveRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function sendMeLeaveError(res, err, defaultStatus = 500) {
@@ -91,16 +92,26 @@ exports.meLeaveRouter.get("/applications", async (req, res) => {
                 where.endDate = { gte: new Date(Date.UTC(y, 0, 1, 0, 0, 0)) };
             }
         }
-        const applications = await prisma_1.rawPrisma.leaveRequest.findMany({
-            where,
-            include: { leaveType: true },
-            orderBy: [{ createdAt: "desc" }],
-        });
+        const { skip, limit, page } = (0, pagination_1.parsePaginationParams)(req, "createdAt", 100);
+        const [totalCount, applications] = await Promise.all([
+            prisma_1.rawPrisma.leaveRequest.count({ where }),
+            prisma_1.rawPrisma.leaveRequest.findMany({
+                where,
+                include: { leaveType: true },
+                orderBy: [{ createdAt: "desc" }],
+                skip,
+                take: limit,
+            }),
+        ]);
+        res.setHeader("X-Total-Count", String(totalCount));
+        res.setHeader("X-Page", String(page));
+        res.setHeader("X-Page-Size", String(limit));
         const approverIds = Array.from(new Set(applications.map((a) => a.approverId).filter((x) => Boolean(x))));
         const approverUsers = approverIds.length > 0
             ? await prisma_1.rawPrisma.user.findMany({
                 where: { id: { in: approverIds } },
                 select: { id: true, email: true, profile: { select: { fullName: true } } },
+                take: 500,
             })
             : [];
         const approverMap = new Map(approverUsers.map((u) => [u.id, u.profile?.fullName || u.email || "Reviewer"]));
@@ -144,6 +155,7 @@ exports.meLeaveRouter.get("/applications/:id", async (req, res) => {
             prisma_1.rawPrisma.leaveLedgerEntry.findMany({
                 where: { tenantId, referenceId: id },
                 orderBy: { createdAt: "asc" },
+                take: 500,
             }),
         ]);
         return res.json({
@@ -307,6 +319,7 @@ exports.meLeaveRouter.get("/policies", async (req, res) => {
                 where: { tenantId, status: "active" },
                 include: { leaveType: true },
                 orderBy: [{ isDefault: "desc" }, { name: "asc" }],
+                take: 500,
             }),
         ]);
         const refDate = new Date();
@@ -392,6 +405,7 @@ exports.meLeaveRouter.get("/team-calendar", async (req, res) => {
                     },
                 },
                 orderBy: { startDate: "asc" },
+                take: 500,
             }),
             prisma_1.rawPrisma.holiday.findMany({
                 where: {
@@ -401,6 +415,7 @@ exports.meLeaveRouter.get("/team-calendar", async (req, res) => {
                 },
                 select: { id: true, name: true, date: true, type: true },
                 orderBy: { date: "asc" },
+                take: 500,
             }),
         ]);
         if (String(req.query.includeMeta) === "true") {
@@ -446,10 +461,12 @@ exports.meLeaveRouter.get("/encashment-compoff/overview", async (req, res) => {
             prisma_1.rawPrisma.leaveEncashmentConfig.findMany({
                 where: { tenantId, status: "active", enabled: true },
                 select: { allowEssSubmission: true },
+                take: 500,
             }),
             prisma_1.rawPrisma.compOffConfig.findMany({
                 where: { tenantId, status: "active", enabled: true },
                 select: { allowEssSubmission: true },
+                take: 500,
             }),
         ]);
         const encashmentAllowed = activeEncashCfgs.length === 0 || activeEncashCfgs.some((c) => c.allowEssSubmission);

@@ -6,8 +6,24 @@ import CTA from '@/src/components/shared/cta';
 import { BadgePrimary } from '@/src/components/shared/ui/badge';
 import { ButtonPrimary, ButtonWhite } from '@/src/components/shared/ui/button';
 import { cn } from '@/src/utils/cn';
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from '@/components/coss';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+
+const INR_CURRENCY_FORMAT: Intl.NumberFormatOptions = {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+};
 
 type CalcTab = 'epf' | 'esic' | 'gratuity';
 
@@ -125,21 +141,29 @@ export default function PfEsiGratuityCalculatorPage() {
               <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
                 <div className="space-y-5">
                   <h2 className="text-heading-4 text-secondary">Monthly EPF &amp; EPS Split</h2>
-                  <div className="space-y-2">
-                    <label htmlFor="epf-basic" className="text-tagline-2 text-secondary font-medium">
+                  <Field className="w-full">
+                    <FieldLabel htmlFor="epf-basic" className="text-tagline-2 text-secondary font-medium">
                       Monthly Basic + DA (₹)
-                    </label>
-                    <input
+                    </FieldLabel>
+                    <NumberField
                       id="epf-basic"
-                      type="number"
+                      locale="en-IN"
+                      format={INR_CURRENCY_FORMAT}
                       min={1000}
                       max={500000}
                       step={500}
                       value={epfBasic}
-                      onChange={(e) => setEpfBasic(Math.max(0, Number(e.target.value) || 0))}
-                      className="border-stroke-1 text-tagline-1 text-secondary w-full rounded-xl border bg-background-4 px-4 py-3"
-                    />
-                  </div>
+                      onValueChange={(val) => {
+                        if (val !== null) setEpfBasic(Math.max(0, Math.round(val)));
+                      }}
+                    >
+                      <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                        <NumberFieldDecrement aria-label="Decrease Monthly Basic + DA" />
+                        <NumberFieldInput aria-label="Monthly Basic + DA amount" />
+                        <NumberFieldIncrement aria-label="Increase Monthly Basic + DA" />
+                      </NumberFieldGroup>
+                    </NumberField>
+                  </Field>
                   <div className="flex items-center justify-between rounded-xl bg-background-4 p-4">
                     <div>
                       <p className="text-tagline-2 text-secondary font-medium">
@@ -197,21 +221,29 @@ export default function PfEsiGratuityCalculatorPage() {
               <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
                 <div className="space-y-5">
                   <h2 className="text-heading-4 text-secondary">ESIC Statutory Contributions</h2>
-                  <div className="space-y-2">
-                    <label htmlFor="esic-gross" className="text-tagline-2 text-secondary font-medium">
+                  <Field className="w-full">
+                    <FieldLabel htmlFor="esic-gross" className="text-tagline-2 text-secondary font-medium">
                       Monthly Gross Wages (₹)
-                    </label>
-                    <input
+                    </FieldLabel>
+                    <NumberField
                       id="esic-gross"
-                      type="number"
+                      locale="en-IN"
+                      format={INR_CURRENCY_FORMAT}
                       min={1000}
                       max={100000}
                       step={500}
                       value={esicGross}
-                      onChange={(e) => setEsicGross(Math.max(0, Number(e.target.value) || 0))}
-                      className="border-stroke-1 text-tagline-1 text-secondary w-full rounded-xl border bg-background-4 px-4 py-3"
-                    />
-                  </div>
+                      onValueChange={(val) => {
+                        if (val !== null) setEsicGross(Math.max(0, Math.round(val)));
+                      }}
+                    >
+                      <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                        <NumberFieldDecrement aria-label="Decrease Monthly Gross Wages" />
+                        <NumberFieldInput aria-label="Monthly Gross Wages amount" />
+                        <NumberFieldIncrement aria-label="Increase Monthly Gross Wages" />
+                      </NumberFieldGroup>
+                    </NumberField>
+                  </Field>
                   <div className="flex items-center justify-between rounded-xl bg-background-4 p-4">
                     <div>
                       <p className="text-tagline-2 text-secondary font-medium">
@@ -275,49 +307,63 @@ export default function PfEsiGratuityCalculatorPage() {
                   <h2 className="text-heading-4 text-secondary">
                     Payment of Gratuity Act Calculator
                   </h2>
-                  <div className="space-y-2">
-                    <label
+                  <Field className="w-full">
+                    <FieldLabel
                       htmlFor="grat-basic"
                       className="text-tagline-2 text-secondary font-medium"
                     >
                       Last Drawn Monthly Basic + DA (₹)
-                    </label>
-                    <input
+                    </FieldLabel>
+                    <NumberField
                       id="grat-basic"
-                      type="number"
+                      locale="en-IN"
+                      format={INR_CURRENCY_FORMAT}
                       min={5000}
                       max={1000000}
                       step={1000}
                       value={gratuityBasic}
-                      onChange={(e) => setGratuityBasic(Math.max(0, Number(e.target.value) || 0))}
-                      className="border-stroke-1 text-tagline-1 text-secondary w-full rounded-xl border bg-background-4 px-4 py-3"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="grat-yrs" className="text-tagline-2 text-secondary font-medium">
+                      onValueChange={(val) => {
+                        if (val !== null) setGratuityBasic(Math.max(0, Math.round(val)));
+                      }}
+                    >
+                      <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                        <NumberFieldDecrement aria-label="Decrease Last Drawn Basic + DA" />
+                        <NumberFieldInput aria-label="Last Drawn Basic + DA amount" />
+                        <NumberFieldIncrement aria-label="Increase Last Drawn Basic + DA" />
+                      </NumberFieldGroup>
+                    </NumberField>
+                  </Field>
+                  <Field className="w-full space-y-2">
+                    <div className="flex w-full items-center justify-between">
+                      <FieldLabel htmlFor="grat-yrs" className="text-tagline-2 text-secondary font-medium">
                         Completed Years of Service
-                      </label>
-                      <span className="text-tagline-2 text-primary-700 font-semibold">
+                      </FieldLabel>
+                      <span className="text-tagline-2 text-primary-700 font-semibold tabular-nums">
                         {yearsOfService} years
                       </span>
                     </div>
-                    <input
+                    <NumberField
                       id="grat-yrs"
-                      type="range"
                       min={1}
                       max={35}
                       step={1}
                       value={yearsOfService}
-                      onChange={(e) => setYearsOfService(Number(e.target.value))}
-                      className="accent-primary-500 w-full cursor-pointer"
-                    />
-                    <p className="text-tagline-3 text-background-14/65">
+                      onValueChange={(val) => {
+                        if (val !== null) setYearsOfService(Math.min(35, Math.max(1, Math.round(val))));
+                      }}
+                    >
+                      <NumberFieldGroup className="bg-background-4 border-stroke-1 rounded-xl">
+                        <NumberFieldDecrement aria-label="Decrease years of service" />
+                        <NumberFieldInput aria-label="Completed years of service" />
+                        <NumberFieldIncrement aria-label="Increase years of service" />
+                      </NumberFieldGroup>
+                    </NumberField>
+                    <FieldDescription className="text-tagline-3 text-background-14/65">
                       Formula: (15 × Last Drawn Basic+DA × Completed Years) ÷ 26. Fixed-Term
                       Employment (FTE) rules under India’s Social Security Code allow pro-rata
                       eligibility after 1 year.
-                    </p>
-                  </div>
+                    </FieldDescription>
+                  </Field>
                 </div>
 
                 <div className="space-y-4 rounded-2xl bg-background-4 p-6">

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Href, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -32,6 +33,13 @@ import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { downloadAuthenticatedPdf } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatCurrency, formatShortDate, statusTone, todayIsoDate } from './helpers';
+import {
+  ExpenseClaimDetailModal,
+  ExpenseDonutAndPayoutCard,
+  IndianTaxDeclarationWizard,
+  type ExpenseSummaryData,
+  type TaxProofRow,
+} from './payroll-expense-widgets';
 
 const EXPENSE_CATEGORIES = ['Travel', 'Meals', 'Accommodation', 'Client Meeting', 'Office Supplies', 'Other'] as const;
 
@@ -342,16 +350,12 @@ export function EssPayrollPanel() {
                 <StaggerReveal index={0}>
                   <AppCard padding={14} style={styles.formCard}>
                     <AppText variant="cardTitle">Ask Payroll</AppText>
-                    <TextInput
+                    <AppInput
                       value={askPayrollInput}
                       onChangeText={setAskPayrollInput}
                       placeholder="Why did my tax deduction change?"
-                      placeholderTextColor={theme.textMuted}
-                      autoComplete="off"
-                      textContentType="none"
                       autoCapitalize="sentences"
                       returnKeyType="send"
-                      style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
                     />
                     <MotionPresence visible={Boolean(askPayrollStatus)}>
                       {askPayrollStatus ? (
@@ -546,146 +550,41 @@ export function EssPayrollPanel() {
         taxQuery.isLoading ? (
           <PayrollSkeleton />
         ) : (
-          <AppCard padding={16} style={styles.formCard}>
-            <View style={styles.rowBetween}>
-              <AppText variant="cardTitle">Investment & Tax Declaration</AppText>
-              <AppBadge
-                label={asStr(existingDeclaration.status, 'DRAFT').toUpperCase()}
-                tone={statusTone(existingDeclaration.status)}
-              />
-            </View>
-            <AppText variant="caption" color={theme.textSecondary}>
-              FY {asStr(taxQuery.data?.financialYear, `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`)}
-            </AppText>
-            <SegmentedControl
-              value={taxRegime}
-              onChange={setTaxRegime}
-              options={[
-                { key: 'new', label: 'New Regime' },
-                { key: 'old', label: 'Old Regime' },
-              ]}
-            />
-            <View style={styles.rowGap}>
-              <TextInput
-                value={sec80C}
-                onChangeText={setSec80C}
-                placeholder="Sec 80C (PF/ELSS)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-              <TextInput
-                value={sec80D}
-                onChangeText={setSec80D}
-                placeholder="Sec 80D (Health)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-            </View>
-            <View style={styles.rowGap}>
-              <TextInput
-                value={sec80G}
-                onChangeText={setSec80G}
-                placeholder="Sec 80G (Donations)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-              <TextInput
-                value={homeLoanInterest}
-                onChangeText={setHomeLoanInterest}
-                placeholder="Home Loan Interest"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-            </View>
-            <View style={styles.rowGap}>
-              <TextInput
-                value={hraRent}
-                onChangeText={setHraRent}
-                placeholder="Annual House Rent (HRA)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-              <TextInput
-                value={otherIncome}
-                onChangeText={setOtherIncome}
-                placeholder="Other Income"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                keyboardType="numeric"
-                autoCapitalize="none"
-                returnKeyType="next"
-                style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-              />
-            </View>
-            {Number(hraRent) > 0 ? (
-              <View style={styles.rowGap}>
-                <TextInput
-                  value={landlordName}
-                  onChangeText={setLandlordName}
-                  placeholder="Landlord Name"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="name"
-                  textContentType="name"
-                  autoCapitalize="words"
-                  returnKeyType="next"
-                  style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
-                <TextInput
-                  value={landlordPan}
-                  onChangeText={setLandlordPan}
-                  placeholder="Landlord PAN"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  autoCapitalize="characters"
-                  returnKeyType="done"
-                  style={[styles.input, { width: 130, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
-              </View>
-            ) : null}
-            {taxError ? (
-              <AppText variant="caption" color={theme.danger}>
-                {taxError}
-              </AppText>
-            ) : null}
-            {taxSavedNote ? (
-              <AppText variant="captionSemiBold" color={theme.success}>
-                {taxSavedNote}
-              </AppText>
-            ) : null}
-            <AppButton
-              label={taxMutation.isPending ? 'Saving...' : 'Save Tax Declaration'}
-              variant="primary"
-              loading={taxMutation.isPending}
-              onPress={() => taxMutation.mutate()}
-            />
-          </AppCard>
+          <IndianTaxDeclarationWizard
+            financialYear={asStr(
+              taxQuery.data?.financialYear,
+              `${new Date().getFullYear()}-${String((new Date().getFullYear() + 1) % 100).padStart(2, '0')}`
+            )}
+            declarationStatus={asStr(existingDeclaration.status, 'DRAFT')}
+            taxRegime={taxRegime}
+            onChangeTaxRegime={setTaxRegime}
+            sec80C={sec80C}
+            onChangeSec80C={setSec80C}
+            sec80D={sec80D}
+            onChangeSec80D={setSec80D}
+            sec80G={sec80G}
+            onChangeSec80G={setSec80G}
+            homeLoanInterest={homeLoanInterest}
+            onChangeHomeLoanInterest={setHomeLoanInterest}
+            hraRent={hraRent}
+            onChangeHraRent={setHraRent}
+            otherIncome={otherIncome}
+            onChangeOtherIncome={setOtherIncome}
+            landlordName={landlordName}
+            onChangeLandlordName={setLandlordName}
+            landlordPan={landlordPan}
+            onChangeLandlordPan={setLandlordPan}
+            proofs={
+              Array.isArray(existingDeclaration.proofs)
+                ? (existingDeclaration.proofs as TaxProofRow[])
+                : []
+            }
+            submitting={taxMutation.isPending}
+            errorText={taxError}
+            savedNote={taxSavedNote}
+            onSubmit={() => taxMutation.mutate()}
+            onProofChanged={() => void queryClient.invalidateQueries({ queryKey: ['ess-tax-declaration'] })}
+          />
         )
       ) : null}
 
@@ -780,6 +679,7 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
   const [tab, setTab] = useState<'claims' | 'loans' | 'submit'>(resolvedInitTab);
   const [submitKind, setSubmitKind] = useState<'reimbursement' | 'loan'>('reimbursement');
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
+  const [selectedClaim, setSelectedClaim] = useState<Record<string, unknown> | null>(null);
 
   // Claim fields
   const [claimCategory, setClaimCategory] = useState<(typeof EXPENSE_CATEGORIES)[number]>('Travel');
@@ -811,6 +711,60 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
     const list = raw?.claims ?? raw?.reimbursements;
     return Array.isArray(list) ? (list as Record<string, unknown>[]) : [];
   }, [dataQuery.data]);
+
+  const expenseSummary = useMemo<ExpenseSummaryData>(() => {
+    const fromServer = dataQuery.data?.expenseSummary as ExpenseSummaryData | undefined;
+    if (fromServer && typeof fromServer.totalClaimed === 'number' && Array.isArray(fromServer.byCategory)) {
+      return fromServer;
+    }
+    let totalClaimed = 0;
+    let approvedAmount = 0;
+    let pendingAmount = 0;
+    let paidAmount = 0;
+    let rejectedAmount = 0;
+    const catMap = new Map<string, { amount: number; count: number }>();
+    for (const c of reimbursements) {
+      const amt = asNum(c.amount, 0);
+      const st = asStr(c.status, 'pending').toLowerCase();
+      totalClaimed += amt;
+      if (st === 'paid' || st === 'settled' || st === 'reimbursed') {
+        paidAmount += amt;
+        approvedAmount += amt;
+      } else if (st === 'approved') {
+        approvedAmount += amt;
+      } else if (st === 'rejected' || st === 'cancelled') {
+        rejectedAmount += amt;
+      } else {
+        pendingAmount += amt;
+      }
+      const catObj = c.category as Record<string, unknown> | string | undefined;
+      const catName =
+        typeof catObj === 'string'
+          ? catObj
+          : asStr(catObj?.name, 'General');
+      const cur = catMap.get(catName) || { amount: 0, count: 0 };
+      cur.amount += amt;
+      cur.count += 1;
+      catMap.set(catName, cur);
+    }
+    const byCategory = Array.from(catMap.entries())
+      .sort((a, b) => b[1].amount - a[1].amount)
+      .map(([category, agg]) => ({
+        category,
+        amount: Math.round(agg.amount * 100) / 100,
+        count: agg.count,
+        pct: totalClaimed > 0 ? Math.round((agg.amount / totalClaimed) * 100) : 0,
+      }));
+    return {
+      totalClaimed,
+      approvedAmount,
+      pendingAmount,
+      paidAmount,
+      rejectedAmount,
+      claimCount: reimbursements.length,
+      byCategory,
+    };
+  }, [dataQuery.data, reimbursements]);
 
   const loans = useMemo(() => {
     const list = dataQuery.data?.loans;
@@ -923,26 +877,34 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
         ) : reimbursements.length === 0 ? (
           <EmptyState illustration="expenses" title="No Expense Claims" message="Tap New Request to submit a reimbursement claim." />
         ) : (
-          <GroupedSection header="Expense Reimbursements">
-            {reimbursements.map((item, idx) => (
-              <GroupedRow
-                key={asStr(item.id) || String(idx)}
-                title={asStr(item.title, 'Expense Claim')}
-                subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}${item.merchant ? ` · ${asStr(item.merchant)}` : ''}`}
-                leading={
-                  <MasterHrmsAssetIcon
-                    name="expense"
-                    size={22}
-                    containerSize={38}
-                    backgroundColor={theme.bgWarningSoft}
-                    radius={Radius.sm}
-                  />
-                }
-                trailing={<AppBadge label={asStr(item.status, 'PENDING').toUpperCase()} tone={statusTone(item.status)} />}
-                isLast={idx === reimbursements.length - 1}
-              />
-            ))}
-          </GroupedSection>
+          <>
+            <ExpenseDonutAndPayoutCard summary={expenseSummary} />
+            <GroupedSection header="Expense Reimbursements">
+              {reimbursements.map((item, idx) => (
+                <GroupedRow
+                  key={asStr(item.id) || String(idx)}
+                  title={asStr(item.title, 'Expense Claim')}
+                  subtitle={`${formatShortDate(item.expenseDate || item.createdAt)} · ${formatCurrency(asNum(item.amount, 0))}${item.merchant ? ` · ${asStr(item.merchant)}` : ''}`}
+                  leading={
+                    <MasterHrmsAssetIcon
+                      name="expense"
+                      size={22}
+                      containerSize={38}
+                      backgroundColor={theme.bgWarningSoft}
+                      radius={Radius.sm}
+                    />
+                  }
+                  trailing={<AppBadge label={asStr(item.status, 'PENDING').toUpperCase()} tone={statusTone(item.status)} />}
+                  onPress={() => {
+                    impactLight();
+                    setSelectedClaim(item);
+                  }}
+                  showChevron
+                  isLast={idx === reimbursements.length - 1}
+                />
+              ))}
+            </GroupedSection>
+          </>
         )
       ) : null}
 
@@ -1104,41 +1066,39 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
               {mileageMode ? (
                 <View style={[styles.emiCard, { backgroundColor: theme.bgCanvas, borderColor: theme.border }]}>
                   <View style={styles.rowGap}>
-                    <TextInput
-                      value={mileageKm}
-                      onChangeText={(val) => {
-                        setMileageKm(val);
-                        const km = Number(val) || 0;
-                        const rate = Number(mileageRate) || 0;
-                        if (km > 0 && rate > 0) {
-                          setAmount(String(Math.round(km * rate * 100) / 100));
-                          if (!title.trim()) setTitle(`Travel Mileage (${km} km)`);
-                        }
-                      }}
-                      placeholder="Distance (km)"
-                      placeholderTextColor={theme.textMuted}
-                      autoComplete="off"
-                      textContentType="none"
-                      keyboardType="decimal-pad"
-                      style={[styles.input, styles.flex, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-                    />
-                    <TextInput
-                      value={mileageRate}
-                      onChangeText={(val) => {
-                        setMileageRate(val);
-                        const km = Number(mileageKm) || 0;
-                        const rate = Number(val) || 0;
-                        if (km > 0 && rate > 0) {
-                          setAmount(String(Math.round(km * rate * 100) / 100));
-                        }
-                      }}
-                      placeholder="Rate/km"
-                      placeholderTextColor={theme.textMuted}
-                      autoComplete="off"
-                      textContentType="none"
-                      keyboardType="decimal-pad"
-                      style={[styles.input, { width: 96, backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-                    />
+                    <View style={styles.flex}>
+                      <AppInput
+                        label="Distance (km)"
+                        value={mileageKm}
+                        onChangeText={(val) => {
+                          setMileageKm(val);
+                          const km = Number(val) || 0;
+                          const rate = Number(mileageRate) || 0;
+                          if (km > 0 && rate > 0) {
+                            setAmount(String(Math.round(km * rate * 100) / 100));
+                            if (!title.trim()) setTitle(`Travel Mileage (${km} km)`);
+                          }
+                        }}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
+                    </View>
+                    <View style={{ width: 112 }}>
+                      <AppInput
+                        variant="currency"
+                        label="Rate / km"
+                        value={mileageRate}
+                        onChangeText={(val) => {
+                          setMileageRate(val);
+                          const km = Number(mileageKm) || 0;
+                          const rate = Number(val) || 0;
+                          if (km > 0 && rate > 0) {
+                            setAmount(String(Math.round(km * rate * 100) / 100));
+                          }
+                        }}
+                        placeholder="12"
+                      />
+                    </View>
                   </View>
                   <AppText variant="micro" color={theme.textSecondary} tabular>
                     Calculated: {(Number(mileageKm) || 0)} km × {formatCurrency(Number(mileageRate) || 0)}/km ={' '}
@@ -1146,30 +1106,27 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                   </AppText>
                 </View>
               ) : null}
-              <TextInput
+              <AppInput
+                label="Claim Title"
+                required
                 value={title}
                 onChangeText={setTitle}
-                placeholder="Claim title (e.g. Client Travel Cab)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
+                placeholder="e.g. Client Travel Cab"
                 autoCapitalize="sentences"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
               <View style={styles.rowGap}>
-                <TextInput
-                  value={amount}
-                  onChangeText={setAmount}
-                  placeholder="Amount (INR)"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="decimal-pad"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
+                <View style={styles.flex}>
+                  <AppInput
+                    variant="currency"
+                    label="Amount (INR)"
+                    required
+                    value={amount}
+                    onChangeText={setAmount}
+                    placeholder="1,250"
+                    returnKeyType="next"
+                  />
+                </View>
                 <DatePickerField
                   label="Expense Date"
                   value={expenseDate}
@@ -1177,28 +1134,23 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                   style={styles.flex}
                 />
               </View>
-              <TextInput
+              <AppInput
+                label="Merchant / Vendor (Optional)"
                 value={merchant}
                 onChangeText={setMerchant}
-                placeholder="Merchant / Vendor (optional)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
+                placeholder="Uber / IndiGo / Hotel"
                 autoCapitalize="words"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
-              <TextInput
+              <AppInput
+                variant="multiline"
+                label="Notes / Receipt Reference"
                 value={desc}
                 onChangeText={setDesc}
                 placeholder="Notes or receipt reference..."
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
                 autoCapitalize="sentences"
-                returnKeyType="done"
-                multiline
-                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                maxLength={200}
+                showCounter
               />
               <AnimatedMobileFileUpload
                 compact
@@ -1251,41 +1203,36 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                 })}
               </ScrollView>
               <View style={styles.rowGap}>
-                <TextInput
-                  value={loanPrincipal}
-                  onChangeText={setLoanPrincipal}
-                  placeholder="Loan Amount (INR)"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="numeric"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, styles.flex, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
-                <TextInput
-                  value={loanTenure}
-                  onChangeText={setLoanTenure}
-                  placeholder="Months"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
-                  keyboardType="numeric"
-                  autoCapitalize="none"
-                  returnKeyType="next"
-                  style={[styles.input, { width: 92, backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
-                />
+                <View style={styles.flex}>
+                  <AppInput
+                    variant="currency"
+                    label="Loan Amount (INR)"
+                    required
+                    value={loanPrincipal}
+                    onChangeText={setLoanPrincipal}
+                    placeholder="50,000"
+                    returnKeyType="next"
+                  />
+                </View>
+                <View style={{ width: 108 }}>
+                  <AppInput
+                    label="Months"
+                    required
+                    value={loanTenure}
+                    onChangeText={setLoanTenure}
+                    placeholder="12"
+                    keyboardType="numeric"
+                    returnKeyType="next"
+                  />
+                </View>
               </View>
-              <TextInput
+              <AppInput
+                label="Deduction Start Month (YYYY-MM)"
                 value={deductionStartMonth}
                 onChangeText={setDeductionStartMonth}
-                placeholder="Deduction Start Month (YYYY-MM)"
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
+                placeholder="YYYY-MM"
                 autoCapitalize="none"
                 returnKeyType="next"
-                style={[styles.input, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
               />
 
               {/* Live EMI Calculator Card */}
@@ -1317,17 +1264,16 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
                 </View>
               ) : null}
 
-              <TextInput
+              <AppInput
+                variant="multiline"
+                label="Purpose for Salary Advance / Loan"
+                required
                 value={loanReason}
                 onChangeText={setLoanReason}
                 placeholder="Purpose for salary advance / loan..."
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
                 autoCapitalize="sentences"
-                returnKeyType="done"
-                multiline
-                style={[styles.textArea, { backgroundColor: theme.bgCanvas, color: theme.textPrimary, borderColor: theme.border }]}
+                maxLength={200}
+                showCounter
               />
               {errMsg ? <AppText variant="caption" color={theme.danger}>{errMsg}</AppText> : null}
               <AppButton
@@ -1342,6 +1288,11 @@ export function EssExpensesPanel({ initialTab }: { initialTab?: string } = {}) {
         </AppCard>
       ) : null}
       </SwipeTabView>
+      <ExpenseClaimDetailModal
+        claim={selectedClaim}
+        visible={Boolean(selectedClaim)}
+        onClose={() => setSelectedClaim(null)}
+      />
     </View>
   );
 }

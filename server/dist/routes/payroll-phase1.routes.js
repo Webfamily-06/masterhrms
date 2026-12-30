@@ -43,6 +43,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const formula_engine_1 = require("../services/formula-engine");
 const payroll_batch_service_1 = require("../services/payroll-batch.service");
 const payroll_export_service_1 = require("../services/payroll-export.service");
+const pagination_1 = require("../lib/pagination");
 exports.payrollPhase1Router = (0, express_1.Router)();
 // Enforce authentication, tenant isolation & Payroll/HR RBAC (while preserving public/user GET /states master lookup)
 exports.payrollPhase1Router.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, hr_rbac_middleware_1.requireHrOrAdmin)({
@@ -59,6 +60,8 @@ exports.payrollPhase1Router.get('/states', async (req, res) => {
     try {
         const states = await prisma_1.prisma.stateUTMaster.findMany({
             orderBy: { name: 'asc' },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ states, count: states.length });
     }
@@ -86,6 +89,8 @@ exports.payrollPhase1Router.get('/rules', async (req, res) => {
         const rules = await prisma_1.prisma.statutoryRule.findMany({
             where,
             orderBy: [{ ruleType: 'asc' }, { effectiveFrom: 'desc' }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ rules, count: rules.length });
     }
@@ -148,6 +153,8 @@ exports.payrollPhase1Router.get('/formulas', async (req, res) => {
         const formulas = await prisma_1.prisma.payrollFormula.findMany({
             where,
             orderBy: [{ scope: 'asc' }, { componentCode: 'asc' }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ formulas, count: formulas.length });
     }
@@ -309,6 +316,8 @@ exports.payrollPhase1Router.get('/runs/:id/traces', async (req, res) => {
         const traces = await prisma_1.prisma.payrollExecutionTrace.findMany({
             where,
             orderBy: { createdAt: 'asc' },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ traces, count: traces.length });
     }
@@ -367,6 +376,8 @@ exports.payrollPhase1Router.get('/templates', async (req, res) => {
             return res.status(400).json({ error: 'Tenant context required' });
         const templates = await prisma_1.prisma.payrollExportTemplate.findMany({
             where: { tenantId },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ templates, count: templates.length });
     }
@@ -438,6 +449,8 @@ exports.payrollPhase1Router.get('/establishments', async (req, res) => {
                 _count: { select: { employees: true } },
             },
             orderBy: { name: 'asc' },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ establishments, count: establishments.length });
     }
@@ -556,6 +569,8 @@ exports.payrollPhase1Router.get('/clients', async (req, res) => {
                 _count: { select: { employees: true } },
             },
             orderBy: { name: 'asc' },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ clients, count: clients.length });
     }

@@ -9,6 +9,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TimeSelect12h } from "@/components/ui/time-select-12h";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
@@ -41,9 +42,22 @@ export default function MeAttendanceRequestsPage() {
     date: new Date().toISOString().slice(0, 10),
     fromDate: new Date().toISOString().slice(0, 10),
     toDate: new Date().toISOString().slice(0, 10),
+    startTime: "18:30",
+    endTime: "20:30",
     hours: 2,
     reason: "",
   });
+
+  const computeOtHours = (startHm: string, endHm: string): number | null => {
+    const m1 = /^(\d{1,2}):(\d{2})$/.exec(startHm.trim());
+    const m2 = /^(\d{1,2}):(\d{2})$/.exec(endHm.trim());
+    if (!m1 || !m2) return null;
+    const s = Number(m1[1]) * 60 + Number(m1[2]);
+    const e = Number(m2[1]) * 60 + Number(m2[2]);
+    if (e <= s) return null;
+    return Math.round(((e - s) / 60) * 100) / 100;
+  };
+  const autoOtHours = computeOtHours(form.startTime, form.endTime);
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ["me-attendance-requests"],
@@ -69,6 +83,8 @@ export default function MeAttendanceRequestsPage() {
         date: new Date().toISOString().slice(0, 10),
         fromDate: new Date().toISOString().slice(0, 10),
         toDate: new Date().toISOString().slice(0, 10),
+        startTime: "18:30",
+        endTime: "20:30",
         hours: 2,
         reason: "",
       });
@@ -82,13 +98,23 @@ export default function MeAttendanceRequestsPage() {
   };
 
   const handleSubmit = () => {
+    if (form.reason.trim().length < 3) {
+      toast.error("Please enter at least 3 characters explaining your request.");
+      return;
+    }
+    if (requestType === "OVERTIME" && autoOtHours === null) {
+      toast.error("Overtime end time must be later than start time.");
+      return;
+    }
     createMutation.mutate({
       type: requestType,
       date: form.date,
       fromDate: form.fromDate,
       toDate: form.toDate,
-      hours: form.hours,
-      reason: form.reason,
+      startTime: requestType === "OVERTIME" ? form.startTime : undefined,
+      endTime: requestType === "OVERTIME" ? form.endTime : undefined,
+      hours: requestType === "OVERTIME" ? (autoOtHours ?? form.hours) : form.hours,
+      reason: form.reason.trim(),
     });
   };
 
@@ -268,23 +294,36 @@ export default function MeAttendanceRequestsPage() {
           <div className="space-y-4 py-2">
             {requestType === "OVERTIME" ? (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold">Date</label>
-                    <DatePickerInput
-                      value={form.date}
-                      onChange={(e) => setForm({ ...form, date: e.target.value })}
+                <div>
+                  <label className="text-xs font-semibold">Overtime Date</label>
+                  <DatePickerInput
+                    value={form.date}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">Start Time</label>
+                    <TimeSelect12h
+                      value={form.startTime}
+                      onChange={(val) => setForm({ ...form, startTime: val })}
+                      aria-label="Overtime start time"
                     />
                   </div>
-                  <div>
-                    <label className="text-xs font-semibold">Hours</label>
-                    <Input
-                      type="number"
-                      step="0.5"
-                      value={form.hours}
-                      onChange={(e) => setForm({ ...form, hours: Number(e.target.value) })}
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">End Time</label>
+                    <TimeSelect12h
+                      value={form.endTime}
+                      onChange={(val) => setForm({ ...form, endTime: val })}
+                      aria-label="Overtime end time"
                     />
                   </div>
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs">
+                  <span className="font-medium text-muted-foreground">Total Overtime</span>
+                  <Badge variant={autoOtHours !== null ? "default" : "destructive"} className="tabular-nums">
+                    {autoOtHours !== null ? `${autoOtHours} hrs` : "Invalid time window"}
+                  </Badge>
                 </div>
               </>
             ) : (
@@ -306,8 +345,12 @@ export default function MeAttendanceRequestsPage() {
               </div>
             )}
             <div>
-              <label className="text-xs font-semibold">Reason</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold">Reason</label>
+                <span className="text-xs text-muted-foreground tabular-nums">{form.reason.length}/200</span>
+              </div>
               <Input
+                maxLength={200}
                 placeholder="State project requirement or personal need"
                 value={form.reason}
                 onChange={(e) => setForm({ ...form, reason: e.target.value })}

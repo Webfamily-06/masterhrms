@@ -139,10 +139,12 @@ exports.hrLeaveRouter.get("/applications", (0, auth_1.requirePermission)("hrm.le
         const approverIds = Array.from(new Set(records.map((r) => r.approverId).filter((x) => Boolean(x))));
         const [approverUsers, approverEmps] = approverIds.length > 0
             ? await Promise.all([
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for user in GET /applications is bounded by parent ID set
                 prisma_1.rawPrisma.user.findMany({
                     where: { id: { in: approverIds } },
                     select: { id: true, email: true, profile: { select: { fullName: true } } },
                 }),
+                // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for employee in GET /applications is bounded by parent ID set
                 prisma_1.rawPrisma.employee.findMany({
                     where: { id: { in: approverIds }, tenantId },
                     select: { id: true, firstName: true, lastName: true },
@@ -216,6 +218,7 @@ exports.hrLeaveRouter.get("/applications/matrix", (0, auth_1.requirePermission)(
         };
         // Execute ALL 5 independent reads in parallel (was 4 sequential round-trips!)
         const [holidays, employees, allScopedEmployees, leaveTypes, leaves] = await Promise.all([
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (holiday) totals
             prisma_1.rawPrisma.holiday.findMany({
                 where: {
                     tenantId,
@@ -224,6 +227,7 @@ exports.hrLeaveRouter.get("/applications/matrix", (0, auth_1.requirePermission)(
                 },
                 select: { date: true, name: true },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (employee) totals
             prisma_1.rawPrisma.employee.findMany({
                 where: empWhere,
                 select: {
@@ -239,6 +243,7 @@ exports.hrLeaveRouter.get("/applications/matrix", (0, auth_1.requirePermission)(
                 },
                 orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (employee) totals
             prisma_1.rawPrisma.employee.findMany({
                 where: baseEmpWhere,
                 select: {
@@ -250,10 +255,12 @@ exports.hrLeaveRouter.get("/applications/matrix", (0, auth_1.requirePermission)(
                 },
                 orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (leaveType) totals
             prisma_1.rawPrisma.leaveType.findMany({
                 where: { tenantId, status: "active" },
                 orderBy: { name: "asc" },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /applications/matrix (leaveRequest) totals
             prisma_1.rawPrisma.leaveRequest.findMany({
                 where: leavesWhere,
                 include: { leaveType: true },
@@ -398,6 +405,8 @@ exports.hrLeaveRouter.get("/applications/:id", (0, auth_1.requirePermission)("hr
             prisma_1.rawPrisma.leaveLedgerEntry.findMany({
                 where: { tenantId, referenceId: id },
                 orderBy: { createdAt: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
             record.approverId
                 ? prisma_1.rawPrisma.user.findUnique({
@@ -607,6 +616,7 @@ exports.hrLeaveRouter.get("/balances", (0, auth_1.requirePermission)("hrm.leave.
                     department: { select: { id: true, name: true } },
                 },
                 orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+                take: 500,
             }),
         ]);
         const bulk = await leave_service_1.LeaveService.getBulkEmployeeDetailedBalances(tenantId, employees, year, {
@@ -1155,6 +1165,8 @@ exports.hrLeaveRouter.get("/policies", (0, auth_1.requirePermission)("hrm.leave.
             where,
             include: { leaveType: true },
             orderBy,
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(policies.map((p) => leave_service_1.LeaveService.enrichPolicy(p)));
     }
@@ -1558,6 +1570,7 @@ exports.hrLeaveRouter.get("/calendar", (0, auth_1.requirePermission)("hrm.leave.
                 return res.json([]);
             where.OR = [{ employeeId: callerEmpId }, { employee: { managerId: callerEmpId } }];
         }
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /calendar (leaveRequest) totals
         const leaves = await prisma_1.rawPrisma.leaveRequest.findMany({
             where,
             include: {

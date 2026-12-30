@@ -12,7 +12,13 @@ export default defineConfig({
     jsx: "automatic",
   },
   test: {
-    include: ["src/tests/cb*.test.{ts,tsx}"],
+    include: [
+      "src/tests/cb*.test.{ts,tsx}",
+      "src/tests/mapcn-*.test.{ts,tsx}",
+      "src/tests/trophy-*.test.{ts,tsx}",
+      "src/tests/coss-*.test.{ts,tsx}",
+      "src/tests/mobile-topbar-*.test.{ts,tsx}",
+    ],
     environment: "node",
     globals: false,
   },

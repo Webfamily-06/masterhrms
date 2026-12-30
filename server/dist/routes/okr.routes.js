@@ -7,6 +7,7 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const addons_1 = require("../middleware/addons");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const pagination_1 = require("../lib/pagination");
 exports.okrRouter = (0, express_1.Router)();
 // Apply Auth and Add-on Entitlement requirement to all OKR endpoints
 exports.okrRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -27,6 +28,8 @@ exports.okrRouter.get("/cycles", async (req, res) => {
                     select: { objectives: true, reviews: true },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ cycles });
     }
@@ -113,6 +116,8 @@ exports.okrRouter.get("/objectives", async (req, res) => {
                     },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         // Aggregations
         const totalCount = objectives.length;
@@ -145,6 +150,7 @@ exports.okrRouter.get("/tree", async (req, res) => {
         const whereClause = { tenantId };
         if (cycleId && cycleId !== "all")
             whereClause.cycleId = String(cycleId);
+        // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped okrObjective set required for GET /tree integrity
         const allObjectives = await prisma_1.prisma.okrObjective.findMany({
             where: whereClause,
             include: {
@@ -406,6 +412,8 @@ exports.okrRouter.get("/reviews", async (req, res) => {
                 employee: { select: { firstName: true, lastName: true, position: true } },
                 reviewer: { select: { firstName: true, lastName: true } },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const totalReviews = reviews.length;
         const completedReviews = reviews.filter((r) => r.status === "approved" || r.status === "submitted");

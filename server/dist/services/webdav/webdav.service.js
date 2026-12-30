@@ -15,7 +15,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.WebdavService = void 0;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class WebdavService {
     /**
      * Generate a secure WebDAV access token.

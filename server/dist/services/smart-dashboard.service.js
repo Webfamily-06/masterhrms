@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SmartDashboardService = void 0;
 const prisma_1 = require("../prisma");
 const entitlements_1 = require("../middleware/entitlements");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class SmartDashboardService {
     /**
      * Authoritative central workspace capability resolver.

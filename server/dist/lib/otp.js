@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.OTP_EXPIRY_MINUTES = void 0;
 exports.generateSecureOtp = generateSecureOtp;
 exports.hashOtp = hashOtp;
 exports.maskEmail = maskEmail;
@@ -12,7 +13,7 @@ exports.verifyOtpCode = verifyOtpCode;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 const crypto_config_1 = require("./crypto-config");
-const OTP_EXPIRY_MINUTES = 5;
+exports.OTP_EXPIRY_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
 function otpPurposeWhere(purpose) {
@@ -90,7 +91,7 @@ async function createOrReplaceOtp(userId, purpose = "login_2fa") {
     const otp = generateSecureOtp();
     const digest = hashOtp(otp, purpose);
     const codeHash = `${purpose}:${digest}`;
-    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000);
+    const expiresAt = new Date(Date.now() + exports.OTP_EXPIRY_MINUTES * 60 * 1000);
     await prisma_1.prisma.twoFactorOtp.create({
         data: {
             userId,

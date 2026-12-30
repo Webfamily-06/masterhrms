@@ -8,6 +8,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const pagination_1 = require("../lib/pagination");
 exports.budgetsRouter = (0, express_1.Router)();
 exports.budgetsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("finance"), (0, domain_rbac_middleware_1.requireFinanceOrOpsGuard)({
     allowedPermissions: ["finance.budgets.view", "finance.budgets.manage"],
@@ -39,6 +40,8 @@ exports.budgetsRouter.get("/", async (req, res) => {
                 department: { select: { id: true, name: true } },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = budgets.map((b) => {
             const budgeted = Number(b.budgetedAmount || 0);
@@ -78,6 +81,7 @@ exports.budgetsRouter.get("/summary", async (req, res) => {
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (budgetPlan) totals
         const budgets = await prisma_1.prisma.budgetPlan.findMany({
             where: { tenantId },
             select: { budgetedAmount: true, spentAmount: true, status: true },

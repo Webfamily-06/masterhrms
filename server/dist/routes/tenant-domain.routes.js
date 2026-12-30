@@ -14,6 +14,7 @@ const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware")
 const domain_normalization_1 = require("../lib/domain-normalization");
 const domain_dns_service_1 = require("../services/domain-dns.service");
 const workspace_host_1 = require("../lib/workspace-host");
+const pagination_1 = require("../lib/pagination");
 exports.tenantDomainRouter = (0, express_1.Router)();
 // ─────────────────────────────────────────────
 // 1. GET /api/workspace/custom-domain
@@ -30,6 +31,8 @@ exports.tenantDomainRouter.get("/", auth_1.requireAuth, tenant_context_middlewar
         const domains = await prisma.tenantDomain.findMany({
             where: { tenantId },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const tenant = await prisma.tenant.findUnique({
             where: { id: tenantId },

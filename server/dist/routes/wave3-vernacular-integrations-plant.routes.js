@@ -12,6 +12,8 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const prisma_1 = require("../prisma");
 const wave3_enterprise_engine_service_1 = require("../services/wave3-enterprise-engine.service");
+const saml_sp_service_1 = require("../services/sso/saml-sp.service");
+const job_board_feed_service_1 = require("../services/integrations/job-board-feed.service");
 const HR_ADMIN_ROLES = [
     "super_admin",
     "tenant_admin",
@@ -46,6 +48,7 @@ exports.hrEnterpriseIntegrationsRouter.get("/overview", async (req, res) => {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
         const [configs, jobs] = await Promise.all([
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (enterpriseIntegrationConfig) totals
             db.enterpriseIntegrationConfig.findMany({ where: { tenantId } }),
             db.integrationExportJob.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 30 }),
         ]);
@@ -191,6 +194,68 @@ exports.hrEnterpriseIntegrationsRouter.post("/export", async (req, res) => {
         return res.status(500).json({ error: err.message || "Failed to generate integration export." });
     }
 });
+// FIX-051: SAML 2.0 SP Metadata XML & Fail-Closed ACS Verification Endpoint
+exports.hrEnterpriseIntegrationsRouter.get("/saml/metadata.xml", async (req, res) => {
+    const tenantId = req.user?.tenantId;
+    const baseUrl = String(process.env.APP_BASE_URL || process.env.FRONTEND_URL || "https://app.masterhrms.com").replace(/\/+$/, "");
+    const xml = (0, saml_sp_service_1.buildSamlSpMetadataXml)({
+        entityId: `${baseUrl}/saml/${tenantId}`,
+        acsUrl: `${baseUrl}/api/v1/hr/enterprise-integrations/saml/acs`,
+    });
+    res.setHeader("Content-Type", "application/samlmetadata+xml; charset=utf-8");
+    return res.send(xml);
+});
+exports.hrEnterpriseIntegrationsRouter.post("/saml/acs", async (req, res) => {
+    const tenantId = req.user?.tenantId;
+    const db = (0, tenant_context_1.getTenantDb)();
+    const cfg = await db.enterpriseIntegrationConfig.findFirst({
+        where: { tenantId, integrationKey: "saml_azure_ad" },
+    });
+    const certPem = cfg?.configJson?.idpCertificatePem || "";
+    const check = (0, saml_sp_service_1.validateSamlAcsResponseFailClosed)({
+        samlResponseBase64: req.body?.SAMLResponse,
+        idpCertificatePem: certPem,
+    });
+    return res.status(check.code === "XMLDSIG_VERIFIER_REQUIRED" ? 501 : 400).json(check);
+});
+// FIX-052: External Job Board XML Feed (Indeed / LinkedIn / Naukri compatible)
+exports.hrEnterpriseIntegrationsRouter.get("/job-board-feed.xml", async (req, res) => {
+    try {
+        const tenantId = req.user?.tenantId;
+        const db = (0, tenant_context_1.getTenantDb)();
+        const [tenant, jobs] = await Promise.all([
+            (prisma_1.rawPrisma || prisma_1.prisma).tenant.findUnique({ where: { id: tenantId }, select: { name: true, slug: true } }),
+            db.jobPosting.findMany({
+                where: { tenantId, status: { in: ["open", "published", "active"] } },
+                include: { department: { select: { name: true } } },
+                orderBy: { createdAt: "desc" },
+                take: 100,
+            }),
+        ]);
+        const baseUrl = String(process.env.FRONTEND_URL || "https://app.masterhrms.com").replace(/\/+$/, "");
+        const xml = (0, job_board_feed_service_1.buildJobBoardXmlFeed)({
+            publisherName: tenant?.name || "MasterHRMS",
+            publisherUrl: `${baseUrl}/careers`,
+            jobs: jobs.map((j) => ({
+                id: j.id,
+                title: j.title,
+                departmentName: j.department?.name || null,
+                location: j.location || "India",
+                employmentType: j.employmentType || "full_time",
+                description: j.description || "",
+                salaryMin: j.salaryMin ? Number(j.salaryMin) : null,
+                salaryMax: j.salaryMax ? Number(j.salaryMax) : null,
+                applyUrl: `${baseUrl}/careers/${j.id}`,
+                postedAt: j.createdAt,
+            })),
+        });
+        res.setHeader("Content-Type", "application/xml; charset=utf-8");
+        return res.send(xml);
+    }
+    catch (err) {
+        return res.status(500).json({ error: err.message || "Failed to generate XML job feed." });
+    }
+});
 // =========================================================================
 // A17: PLANT OPERATIONS (VISITOR GATE, CANTEEN & UNIFORM/PPE) (/api/hr/plant-ops)
 // =========================================================================
@@ -230,6 +295,7 @@ exports.hrPlantOpsRouter.get("/overview", async (req, res) => {
                 orderBy: { firstName: "asc" },
                 take: 250,
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (branch) totals
             db.branch.findMany({ where: { tenantId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
         ]);
         const canteenSummary = (0, wave3_enterprise_engine_service_1.aggregateCanteenDeductions)(meals.map((m) => ({

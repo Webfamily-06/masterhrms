@@ -231,6 +231,27 @@ export default function MeTaxPage() {
   };
 
   const proofs: any[] = Array.isArray(declaration?.proofs) ? declaration.proofs : [];
+  const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+  const cleanLandlordPan = String(formState.landlordPan || "").trim().toUpperCase();
+  const landlordPanRequired = Number(formState.houseRentPaid || 0) > 100000;
+  const landlordPanError =
+    landlordPanRequired && !cleanLandlordPan
+      ? "Landlord PAN is mandatory under the Indian Income Tax Act when annual house rent exceeds ₹1,00,000."
+      : cleanLandlordPan && !PAN_REGEX.test(cleanLandlordPan)
+        ? "Enter a valid 10-character Indian PAN (e.g., ABCDE1234F)."
+        : null;
+
+  const handleSaveDeclaration = () => {
+    if (landlordPanError) {
+      toast.error(landlordPanError);
+      return;
+    }
+    submitMutation.mutate({
+      ...formState,
+      landlordPan: cleanLandlordPan || undefined,
+      financialYear,
+    });
+  };
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter overflow-x-hidden">
@@ -258,13 +279,8 @@ export default function MeTaxPage() {
           </Button>
           <Button
             size="sm"
-            onClick={() =>
-              submitMutation.mutate({
-                ...formState,
-                financialYear,
-              })
-            }
-            disabled={submitMutation.isPending}
+            onClick={handleSaveDeclaration}
+            disabled={submitMutation.isPending || Boolean(landlordPanError)}
             className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
           >
             <Save className="h-4 w-4" /> Save Declaration
@@ -472,12 +488,25 @@ export default function MeTaxPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">Landlord PAN</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-sm font-medium">
+                  Landlord PAN {landlordPanRequired ? <span className="text-rose-600">*</span> : null}
+                </label>
+                {landlordPanRequired && (
+                  <Badge variant="outline" className="text-[10px] border-amber-500/40 text-amber-700 dark:text-amber-400">
+                    Mandatory &gt; ₹1L/yr
+                  </Badge>
+                )}
+              </div>
               <Input
                 value={formState.landlordPan}
+                maxLength={10}
                 onChange={(e) => setFormState({ ...formState, landlordPan: e.target.value.toUpperCase() })}
-                placeholder="Required if annual rent > ₹1,00,000"
+                placeholder="ABCDE1234F (Required if annual rent > ₹1,00,000)"
               />
+              {landlordPanError && (
+                <p className="text-xs font-medium text-rose-600">{landlordPanError}</p>
+              )}
             </div>
 
             <div className="p-3 bg-muted/20 border rounded-md text-xs space-y-1">

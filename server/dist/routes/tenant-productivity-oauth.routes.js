@@ -20,7 +20,7 @@ const digital_id_wallet_config_service_1 = require("../services/digital-id-walle
 const booking_conferencing_service_1 = require("../services/booking-conferencing.service");
 const meeting_oauth_bridge_service_1 = require("../services/meeting-oauth-bridge.service");
 const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const ZOHO_REGIONS = {
     com: { accountsBase: "https://accounts.zoho.com", apiBase: "https://meeting.zoho.com", label: "United States (.com)" },
     in: { accountsBase: "https://accounts.zoho.in", apiBase: "https://meeting.zoho.in", label: "India (.in)" },
@@ -521,6 +521,7 @@ const PROVIDER_REQUIRED_ADDON_SLUGS = {
 async function isTenantAddonEntitledForProvider(tenantId, provider) {
     const slugs = PROVIDER_REQUIRED_ADDON_SLUGS[provider] || [provider];
     // Enforce Super Admin platform-level kill switch if catalog row is explicitly disabled
+    // @bounded-exception: internal-service-helper — Internal FN isTenantAddonEntitledForProvider (addon) requires complete scoped set for transactional/business integrity
     const catalogRows = await prisma.addon.findMany({
         where: { slug: { in: slugs } },
         select: { slug: true, status: true },
@@ -529,6 +530,7 @@ async function isTenantAddonEntitledForProvider(tenantId, provider) {
         catalogRows.some((c) => String(c.status || "").toLowerCase() === "disabled")) {
         return false;
     }
+    // @bounded-exception: internal-service-helper — Internal FN isTenantAddonEntitledForProvider (tenantAddon) requires complete scoped set for transactional/business integrity
     const rows = await prisma.tenantAddon.findMany({
         where: {
             tenantId,
@@ -1606,6 +1608,7 @@ exports.tenantProductivityOAuthRouter.get("/", auth_1.requireAuth, requireTenant
     try {
         const tenantId = req.resolvedAdminTenantId;
         const [rows, platformReadyMap] = await Promise.all([
+            // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped setting set required for GET / integrity
             prisma.setting.findMany({
                 where: { scope: "TENANT", scopeId: tenantId, group: TENANT_SETTING_GROUP },
             }),

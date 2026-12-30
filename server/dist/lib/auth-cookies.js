@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.IMPERSONATION_BACKUP_COOKIE = exports.AUTH_SESSION_HINT_COOKIE = exports.AUTH_REFRESH_COOKIE = exports.AUTH_ACCESS_COOKIE = void 0;
+exports.EPHEMERAL_SESSION_TTL_MS = exports.REFRESH_COOKIE_MAX_AGE_MS = exports.IMPERSONATION_BACKUP_COOKIE = exports.AUTH_SESSION_HINT_COOKIE = exports.AUTH_REFRESH_COOKIE = exports.AUTH_ACCESS_COOKIE = void 0;
+exports.buildAuthCookieOptions = buildAuthCookieOptions;
 exports.resolveCookieDomain = resolveCookieDomain;
 exports.setAuthCookies = setAuthCookies;
 exports.clearAuthCookies = clearAuthCookies;
@@ -12,7 +13,34 @@ exports.AUTH_ACCESS_COOKIE = "hrms_auth_token";
 exports.AUTH_REFRESH_COOKIE = "hrms_refresh_token";
 exports.AUTH_SESSION_HINT_COOKIE = "hrms_session_present";
 exports.IMPERSONATION_BACKUP_COOKIE = "hrms_impersonation_backup";
-const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+exports.REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+exports.EPHEMERAL_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * FIX-082: Pure builder for auth cookie attributes.
+ * - Preserves HttpOnly (access & refresh), Secure, SameSite, Path, and Domain.
+ * - When `rememberMe === false`, omits `maxAge` so browsers create a session-scoped cookie
+ *   that expires on browser close (while JWT `exp` & 24h DB DeviceSession bound server lifetime).
+ * - When `rememberMe !== false` (default true), sets persistent `maxAge` (access JWT TTL / 30d refresh).
+ */
+function buildAuthCookieOptions(input) {
+    const isPersistent = input.rememberMe !== false;
+    const base = {
+        httpOnly: input.kind !== "session_hint",
+        secure: input.secure,
+        sameSite: input.sameSite,
+        path: input.kind === "refresh" ? "/api" : "/",
+    };
+    if (isPersistent) {
+        base.maxAge =
+            input.kind === "access"
+                ? Math.max(60_000, input.accessMaxAgeMs ?? (0, jwt_1.getJwtExpiresInMs)())
+                : exports.REFRESH_COOKIE_MAX_AGE_MS;
+    }
+    if (input.domain) {
+        base.domain = input.domain;
+    }
+    return base;
+}
 function shouldUseSecureCookie(req) {
     if (process.env.COOKIE_SECURE === "true")
         return true;
@@ -85,51 +113,30 @@ function resolveCookieDomain(req) {
  * so client shells know an active HttpOnly session exists after full-page reloads
  * and across tenant subdomains.
  */
-function setAuthCookies(res, accessToken, refreshToken, req) {
+function setAuthCookies(res, accessToken, refreshToken, req, options) {
     const secure = shouldUseSecureCookie(req);
     const sameSite = resolveSameSite();
     const domain = resolveCookieDomain(req);
-    const domainOpts = domain ? { domain } : {};
+    const rememberMe = options?.rememberMe !== false;
     if (accessToken) {
         // When issuing a domain-scoped cookie (e.g. .masterhrms.com), expire any legacy
         // host-only cookie on www.masterhrms.com so browsers never send conflicting duplicates.
         if (domain) {
             res.clearCookie(exports.AUTH_ACCESS_COOKIE, { path: "/", httpOnly: true, secure, sameSite });
         }
-        res.cookie(exports.AUTH_ACCESS_COOKIE, accessToken, {
-            httpOnly: true,
-            secure,
-            sameSite,
-            path: "/",
-            maxAge: Math.max(60_000, (0, jwt_1.getJwtExpiresInMs)()),
-            ...domainOpts,
-        });
+        res.cookie(exports.AUTH_ACCESS_COOKIE, accessToken, buildAuthCookieOptions({ kind: "access", rememberMe, secure, sameSite, domain }));
     }
     if (refreshToken) {
         if (domain) {
             res.clearCookie(exports.AUTH_REFRESH_COOKIE, { path: "/api", httpOnly: true, secure, sameSite });
         }
-        res.cookie(exports.AUTH_REFRESH_COOKIE, refreshToken, {
-            httpOnly: true,
-            secure,
-            sameSite,
-            path: "/api",
-            maxAge: REFRESH_COOKIE_MAX_AGE_MS,
-            ...domainOpts,
-        });
+        res.cookie(exports.AUTH_REFRESH_COOKIE, refreshToken, buildAuthCookieOptions({ kind: "refresh", rememberMe, secure, sameSite, domain }));
     }
     if (accessToken || refreshToken) {
         if (domain) {
             res.clearCookie(exports.AUTH_SESSION_HINT_COOKIE, { path: "/", httpOnly: false, secure, sameSite });
         }
-        res.cookie(exports.AUTH_SESSION_HINT_COOKIE, "1", {
-            httpOnly: false,
-            secure,
-            sameSite,
-            path: "/",
-            maxAge: REFRESH_COOKIE_MAX_AGE_MS,
-            ...domainOpts,
-        });
+        res.cookie(exports.AUTH_SESSION_HINT_COOKIE, "1", buildAuthCookieOptions({ kind: "session_hint", rememberMe, secure, sameSite, domain }));
     }
 }
 function clearAuthCookies(res, req) {

@@ -3,7 +3,6 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
@@ -11,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge, type BadgeTone } from '@/components/ui/badge';
@@ -405,31 +405,14 @@ export default function ProjectsPortfolioHubScreen() {
             </View>
 
             {/* Search */}
-            <View
-              style={[
-                styles.searchWrap,
-                { backgroundColor: theme.bgSurface, borderColor: theme.border },
-              ]}
-            >
-              <AppSymbol name="magnifyingglass" size={16} color={theme.textMuted} weight="medium" />
-              <TextInput
-                testID="projects-portfolio-search"
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search projects, clients or keys..."
-                placeholderTextColor={theme.textMuted}
-                autoComplete="off"
-                textContentType="none"
-                autoCapitalize="none"
-                returnKeyType="search"
-                style={[styles.searchInput, { color: theme.textPrimary }]}
-              />
-              {searchQuery ? (
-                <Pressable onPress={() => setSearchQuery('')}>
-                  <AppSymbol name="xmark.circle" size={16} color={theme.textMuted} weight="medium" />
-                </Pressable>
-              ) : null}
-            </View>
+            <AppInput
+              testID="projects-portfolio-search"
+              variant="search"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search projects, clients or keys..."
+              clearable
+            />
 
             <MorphSegmentedControl
               options={FILTER_OPTIONS}

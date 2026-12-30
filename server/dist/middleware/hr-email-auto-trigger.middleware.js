@@ -187,14 +187,17 @@ function matchHrEmailEvent(method, path, body) {
             }),
         };
     }
-    // 14. Offer Create
+    // 14. Offer Create (FIX-076: Fire ONLY when offer is actually sent, never on draft creation)
     if (isPost && /^\/hr\/recruitment\/offers$/i.test(path)) {
+        const offerStatus = String(body?.status || "").trim().toLowerCase();
+        if (offerStatus !== "sent")
+            return null;
         return {
             eventKey: "offerCreate",
             extractVars: (b, d) => ({
-                candidate_name: d?.candidate?.name || b?.candidateName || "Candidate",
-                job_title: d?.jobTitle || b?.jobTitle || "Role",
-                offered_salary: d?.salary || d?.offeredSalary || b?.salary || "",
+                candidate_name: d?.candidate?.fullName || d?.candidate?.name || b?.candidateName || "Candidate",
+                job_title: d?.jobTitle || d?.position || b?.jobTitle || "Role",
+                offered_salary: d?.annualCtc || d?.salary || d?.offeredSalary || b?.annualCtc || b?.salary || "",
                 joining_date: d?.joiningDate || b?.joiningDate || "",
             }),
         };

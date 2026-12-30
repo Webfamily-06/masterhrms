@@ -7,6 +7,7 @@ const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const socket_1 = require("../socket");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const pagination_1 = require("../lib/pagination");
 const requireFieldManager = (0, domain_rbac_middleware_1.requireManagerOrAboveGuard)({
     allowedPermissions: ["operations.manage", "hrm.field_ops.manage", "sales.targets.manage"],
     deniedMessage: "Forbidden: Manager, Operations, or Administrator privileges are required for field operations telemetry & management.",
@@ -15,7 +16,7 @@ const requireCollectionVerifier = (0, domain_rbac_middleware_1.requireFinanceOrO
     allowedPermissions: ["finance.payments.verify", "operations.manage"],
     deniedMessage: "Forbidden: Finance, Operations, or Administrator privileges are required to verify field collections.",
 });
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.fieldOperationsRouter = (0, express_1.Router)();
 exports.fieldOperationsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 function getTenantId(req, res) {
@@ -58,7 +59,7 @@ exports.fieldOperationsRouter.get("/monitoring/live", requireFieldManager, async
                 orderBy: { capturedAt: "desc" },
                 take: 500,
             }),
-            db.employeeDeviceBinding.findMany({ where: { tenantId } }),
+            db.employeeDeviceBinding.findMany({ where: { tenantId }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
             db.fieldVisitLog.findMany({
                 where: { tenantId },
                 orderBy: { createdAt: "desc" },
@@ -225,8 +226,8 @@ exports.fieldOperationsRouter.get("/devices", requireFieldManager, async (req, r
         return;
     try {
         const [devices, employees] = await Promise.all([
-            db.employeeDeviceBinding.findMany({ where: { tenantId }, orderBy: { updatedAt: "desc" } }),
-            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, employeeCode: true } }),
+            db.employeeDeviceBinding.findMany({ where: { tenantId }, orderBy: { updatedAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req) }),
+            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, employeeCode: true }, take: (0, pagination_1.resolveSafeTake)(req) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
         return res.json({
@@ -304,7 +305,7 @@ exports.fieldOperationsRouter.get("/sos", requireFieldManager, async (req, res) 
     try {
         const [alerts, employees] = await Promise.all([
             db.sosAlert.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 100 }),
-            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, phone: true } }),
+            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true, phone: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, { name: `${e.firstName} ${e.lastName}`.trim(), phone: e.phone }]));
         return res.json({
@@ -386,7 +387,7 @@ exports.fieldOperationsRouter.get("/tasks", async (req, res) => {
     try {
         const [tasks, employees] = await Promise.all([
             db.fieldTask.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 150 }),
-            db.employee.findMany({ where: { tenantId, status: "active" }, select: { id: true, firstName: true, lastName: true } }),
+            db.employee.findMany({ where: { tenantId, status: "active" }, select: { id: true, firstName: true, lastName: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
         return res.json({
@@ -474,7 +475,7 @@ exports.fieldOperationsRouter.get("/journey-plans", async (req, res) => {
     try {
         const [plans, employees] = await Promise.all([
             db.journeyPlan.findMany({ where: { tenantId }, orderBy: { planDate: "desc" }, take: 100 }),
-            db.employee.findMany({ where: { tenantId, status: "active" }, select: { id: true, firstName: true, lastName: true } }),
+            db.employee.findMany({ where: { tenantId, status: "active" }, select: { id: true, firstName: true, lastName: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
         return res.json({
@@ -533,7 +534,7 @@ exports.fieldOperationsRouter.get("/collections", async (req, res) => {
     try {
         const [collections, employees] = await Promise.all([
             db.fieldPaymentCollection.findMany({ where: { tenantId }, orderBy: { collectedAt: "desc" }, take: 150 }),
-            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true } }),
+            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
         return res.json({
@@ -622,7 +623,7 @@ exports.fieldOperationsRouter.get("/sales-targets", async (req, res) => {
     try {
         const [targets, employees] = await Promise.all([
             db.salesTarget.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 150 }),
-            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true } }),
+            db.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true, lastName: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }),
         ]);
         const empMap = new Map(employees.map((e) => [e.id, `${e.firstName} ${e.lastName}`.trim()]));
         return res.json({

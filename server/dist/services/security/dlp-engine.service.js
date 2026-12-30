@@ -9,7 +9,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DlpEngineService = void 0;
 const prisma_1 = require("../../prisma");
 const document_preview_service_1 = require("../files/document-preview.service");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class DlpEngineService {
     /**
      * Luhn Algorithm Check for Credit Card Number Validation

@@ -17,10 +17,10 @@ export function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "even
         </p>
       </div>
 
-      <div className="inline-flex items-center p-1 bg-muted/60 rounded-xl border border-border/50 text-xs font-semibold gap-1">
+      <div className="flex w-full sm:w-auto max-w-full overflow-x-auto items-center p-1 bg-muted/60 rounded-xl border border-border/50 text-xs font-semibold gap-1">
         <Link
           to="/addons/webhook/endpoints"
-          className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+          className={`min-h-11 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
             activeTab === "endpoints"
               ? "bg-background text-foreground shadow-xs font-bold"
               : "text-muted-foreground hover:text-foreground"
@@ -30,7 +30,7 @@ export function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "even
         </Link>
         <Link
           to="/addons/webhook/events"
-          className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+          className={`min-h-11 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
             activeTab === "events"
               ? "bg-background text-foreground shadow-xs font-bold"
               : "text-muted-foreground hover:text-foreground"
@@ -40,7 +40,7 @@ export function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "even
         </Link>
         <Link
           to="/addons/webhook/events"
-          className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+          className={`min-h-11 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
             activeTab === "logs" || activeTab === "events"
               ? "bg-background text-foreground shadow-xs font-bold"
               : "text-muted-foreground hover:text-foreground"
@@ -50,7 +50,7 @@ export function WebhookNavHeader({ activeTab }: { activeTab: "endpoints" | "even
         </Link>
         <Link
           to="/addons/webhook/settings"
-          className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 ${
+          className={`min-h-11 px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
             activeTab === "settings"
               ? "bg-background text-foreground shadow-xs font-bold"
               : "text-muted-foreground hover:text-foreground"

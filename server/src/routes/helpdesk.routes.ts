@@ -16,6 +16,10 @@ import { VideoConferenceError } from "../services/video-conferencing/types";
 import { sendMail } from "../services/email/mail-delivery.service";
 import { MailDeliveryError } from "../services/email/mail-hybrid.types";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  HELPDESK_TAXONOMY,
+  validateHelpdeskTicketInput,
+} from "../lib/ess-validation-helpers";
 
 export const helpdeskRouter = Router();
 helpdeskRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
@@ -316,6 +320,14 @@ function computeLiveHelpdeskStats(allTickets: any[]) {
   };
 }
 
+// GET /api/helpdesk/taxonomy (Shared cascading Category -> Sub-Category -> Priority metadata)
+helpdeskRouter.get("/taxonomy", requireAuth, (_req: AuthRequest, res: Response) => {
+  return res.json({
+    success: true,
+    ...HELPDESK_TAXONOMY,
+  });
+});
+
 // GET /api/helpdesk/tickets (List tenant internal tickets)
 helpdeskRouter.get("/tickets", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
@@ -384,13 +396,25 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const { employeeId, subject, category, priority, description, assignedAgent } = req.body;
+    const { employeeId, subject, category, subCategory, priority, description, assignedAgent, attachmentUrl } = req.body;
     const isAdmin = isHelpdeskAdmin(req);
     const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
     const targetEmployeeId = isAdmin ? String(employeeId || callerEmpId || "") : callerEmpId;
 
-    if (!targetEmployeeId || !subject || !description) {
-      return res.status(400).json({ error: "Employee, subject, and description are required." });
+    if (!targetEmployeeId) {
+      return res.status(400).json({ error: "Employee profile is required to raise a ticket." });
+    }
+
+    const validated = validateHelpdeskTicketInput({
+      subject,
+      category,
+      subCategory,
+      priority,
+      description,
+      attachmentUrl,
+    });
+    if (!validated.ok || !validated.data) {
+      return res.status(400).json({ error: validated.error || "Employee, subject, and description are required." });
     }
 
     const empExists = await prisma.employee.findFirst({
@@ -407,7 +431,7 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
       medium: 24,
       low: 48,
     };
-    const pri = (priority || "medium").toLowerCase();
+    const pri = validated.data.priority;
     let slaHours = slaMap[pri] || 24;
     try {
       const tenantPolicies = await loadTenantSlaPolicies(tenantId);
@@ -430,17 +454,18 @@ helpdeskRouter.post("/tickets", requireAuth, async (req: AuthRequest, res: Respo
       "Workplace & Facilities": "Admin & Facilities Team",
     };
 
-    const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[category] || "Helpdesk Support Agent";
+    const resolvedCategory = validated.data.category;
+    const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[resolvedCategory] || "Helpdesk Support Agent";
 
     const ticket = await prisma.helpdeskTicket.create({
       data: {
         tenantId,
         employeeId: targetEmployeeId,
         ticketCode,
-        subject,
-        category: category || "IT & Hardware",
+        subject: validated.data.subject,
+        category: resolvedCategory,
         priority: pri,
-        description,
+        description: validated.data.description,
         assignedAgent: agent,
         slaHours,
         status: "open",

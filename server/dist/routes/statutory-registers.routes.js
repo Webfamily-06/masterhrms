@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.statutoryRegistersRouter = void 0;
+const crypto_1 = __importDefault(require("crypto"));
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
@@ -8,7 +12,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const statutory_form_registry_service_1 = require("../services/statutory/statutory-form-registry.service");
 const statutory_excel_exporter_service_1 = require("../services/statutory/exporters/statutory-excel-exporter.service");
 const statutory_pdf_exporter_service_1 = require("../services/statutory/exporters/statutory-pdf-exporter.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.statutoryRegistersRouter = (0, express_1.Router)();
 // Apply Authentication and Tenant Context
 exports.statutoryRegistersRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
@@ -288,7 +292,8 @@ exports.statutoryRegistersRouter.post("/finalize/:formCode/:cycleId", (0, auth_1
                     columnCount: generated.metadata.columnCount,
                     governingRule: generated.metadata.governingRule,
                     version: "v1.0-TN",
-                    hash: `SHA256-${Buffer.from(JSON.stringify(generated.model)).length}`,
+                    // FIX-020: Compute genuine SHA-256 integrity digest instead of byte-length stub
+                    hash: `sha256:${crypto_1.default.createHash("sha256").update(JSON.stringify(generated.model)).digest("hex")}`,
                 };
                 await db.payrollRun.update({
                     where: { id: input.payrollRunId },

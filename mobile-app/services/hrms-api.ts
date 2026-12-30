@@ -440,10 +440,57 @@ export interface MobileProjectTask {
   updatedAt?: string;
 }
 
+export interface MobileProjectHealthVelocityPoint {
+  date: string;
+  label: string;
+  completed: number;
+  updated: number;
+}
+
+export interface MobileProjectMemberWorkload {
+  key: string;
+  name: string;
+  email: string;
+  openTasks: number;
+  overdueTasks: number;
+  overloaded: boolean;
+}
+
+export interface MobileProjectHealth {
+  score: number;
+  status: 'on_track' | 'at_risk' | 'off_track';
+  kpis: {
+    totalTasks: number;
+    completedTasks: number;
+    openTasks: number;
+    overdueTasks: number;
+    blockedTasks: number;
+    overloadedMembers: number;
+    openRisks: number;
+    highRisks: number;
+    completedMilestones: number;
+    totalMilestones: number;
+  };
+  dailyVelocity: MobileProjectHealthVelocityPoint[];
+  workloadByPerson: MobileProjectMemberWorkload[];
+}
+
+export interface MobileProjectActivityItem {
+  id: string;
+  kind: 'task' | 'comment' | 'discussion' | 'milestone' | 'risk';
+  actor: string;
+  message: string;
+  timestamp: string;
+  dateGroup: string;
+  entityId?: string;
+}
+
 export interface MobileProjectDetail {
   project: MobileProjectSummary | null;
   tasks: MobileProjectTask[];
   milestones: MobileProjectMilestone[];
+  risks?: MobileProjectRisk[];
+  health?: MobileProjectHealth;
   myAccessLevel?: string;
   orgUsers?: MobileProjectOrgUser[];
 }
@@ -677,9 +724,31 @@ export interface GetMobileTicketsParams {
 export interface CreateMobileTicketPayload {
   subject: string;
   category?: string;
+  subCategory?: string;
   priority?: 'low' | 'medium' | 'high' | 'urgent' | string;
   description: string;
+  attachmentUrl?: string;
   employeeId?: string;
+}
+
+export interface HelpdeskTaxonomyResponse {
+  categories: string[];
+  subCategoriesByCategory: Record<string, string[]>;
+  priorities: Array<{ key: string; label: string; slaHours: number }>;
+}
+
+export interface RevealedSensitiveProfile {
+  pan: string | null;
+  aadhaar: string | null;
+  uan: string | null;
+  esiNumber: string | null;
+  pfNumber: string | null;
+  bankAccount: string | null;
+  bankIfsc: string | null;
+  bankName: string | null;
+  bankBranch: string | null;
+  revealedAt?: string;
+  ttlSeconds?: number;
 }
 
 function buildQueryString(params?: Record<string, string | undefined>): string {
@@ -1005,12 +1074,28 @@ export const hrmsApi = {
     };
   },
 
-  async login(email: string, password: string, tenantSlug?: string) {
+  async login(
+    identifier: string,
+    password: string,
+    tenantSlug?: string,
+    opts?: { mode?: 'email' | 'phone'; dialCode?: string }
+  ) {
+    const isPhone = opts?.mode === 'phone';
+    const body = isPhone
+      ? {
+          phone: identifier.trim(),
+          dialCode: opts?.dialCode || '+91',
+          password,
+        }
+      : {
+          email: identifier.trim().toLowerCase(),
+          password,
+        };
     return apiRequest<Record<string, unknown>>('/api/v1/auth/login', {
       method: 'POST',
       skipAuth: true,
       tenantSlug: tenantSlug || undefined,
-      body: { email: email.trim().toLowerCase(), password },
+      body,
     });
   },
 
@@ -1898,16 +1983,143 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, res);
   },
 
-  async getTasks(opts?: { scope?: 'mine' | 'team' | 'all' }) {
-    const suffix = opts?.scope ? `?scope=${encodeURIComponent(opts.scope)}` : '';
-    const res = await apiRequest<unknown>(`/api/todos${suffix}`);
+  async getTasks(opts?: {
+    scope?: 'mine' | 'team' | 'all';
+    tag?: string;
+    dueBucket?: string;
+    search?: string;
+  }) {
+    const qs = buildQueryString(
+      opts
+        ? {
+            scope: opts.scope,
+            tag: opts.tag,
+            dueBucket: opts.dueBucket,
+            search: opts.search,
+          }
+        : undefined
+    );
+    const res = await apiRequest<unknown>(`/api/todos${qs}`);
     return asArray<Record<string, unknown>>(res, ['todos', 'tasks', 'items']);
   },
 
-  async createTask(payload: { title: string; priority?: string }) {
+  async getTasksWithMeta(opts?: {
+    scope?: 'mine' | 'team' | 'all';
+    tag?: string;
+    dueBucket?: string;
+    search?: string;
+  }): Promise<{
+    items: Record<string, unknown>[];
+    bucketCounts: { all: number; dueSoon: number; upcoming: number; overdue: number; completed: number };
+    folderCounts: Record<string, { total: number; open: number; overdue: number; completed: number }>;
+  }> {
+    const qs = buildQueryString(
+      opts
+        ? {
+            scope: opts.scope,
+            tag: opts.tag,
+            dueBucket: opts.dueBucket,
+            search: opts.search,
+          }
+        : undefined
+    );
+    const res = await apiRequest<Record<string, unknown>>(`/api/todos${qs}`);
+    const items = asArray<Record<string, unknown>>(res, ['todos', 'tasks', 'items']);
+    const meta = (res && typeof res === 'object' ? (res.meta as Record<string, unknown> | undefined) : undefined) || {};
+    const bucketCounts = (meta.bucketCounts as {
+      all: number;
+      dueSoon: number;
+      upcoming: number;
+      overdue: number;
+      completed: number;
+    } | undefined) || {
+      all: items.length,
+      dueSoon: 0,
+      upcoming: items.filter((i) => !i.completed).length,
+      overdue: 0,
+      completed: items.filter((i) => Boolean(i.completed)).length,
+    };
+    const folderCounts =
+      (meta.folderCounts as Record<string, { total: number; open: number; overdue: number; completed: number }> | undefined) ||
+      {};
+    return { items, bucketCounts, folderCounts };
+  },
+
+  async getTaskDetail(id: string): Promise<Record<string, unknown> | null> {
+    const res = await apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`);
+    if (!res || typeof res !== 'object') return null;
+    return unwrapData<Record<string, unknown>>(res, res);
+  },
+
+  async getTaskCategories(): Promise<Array<{ id: string; name: string; color: string; isSystem?: boolean }>> {
+    try {
+      const res = await apiRequest<unknown>('/api/todos/categories');
+      return asArray<{ id: string; name: string; color: string; isSystem?: boolean }>(res, ['categories']);
+    } catch {
+      return [
+        { id: 'internal', name: 'Work', color: '#059669', isSystem: true },
+        { id: 'projects', name: 'Projects', color: '#0284C7', isSystem: true },
+        { id: 'meetings', name: 'Meetings', color: '#7C3AED', isSystem: true },
+        { id: 'operations', name: 'HR & Team', color: '#D97706', isSystem: true },
+      ];
+    }
+  },
+
+  async createTaskCategory(payload: { name: string; color?: string }) {
+    const res = await apiRequest<Record<string, unknown>>('/api/todos/categories', {
+      method: 'POST',
+      body: payload,
+    });
+    return unwrapData<{ id: string; name: string; color: string }>(res, {
+      id: payload.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: payload.name,
+      color: payload.color || '#059669',
+    });
+  },
+
+  async getTaskAssignees(): Promise<Array<{ id: string; name: string; email?: string; role?: string; avatar?: string | null }>> {
+    try {
+      const res = await apiRequest<unknown>('/api/todos/assignees');
+      return asArray<{ id: string; name: string; email?: string; role?: string; avatar?: string | null }>(res, ['assignees']);
+    } catch {
+      return [];
+    }
+  },
+
+  async createTask(payload: {
+    title: string;
+    description?: string;
+    priority?: string;
+    tag?: string;
+    dueDate?: string;
+    startDate?: string;
+    assignees?: string[];
+    checklist?: Array<{ id?: string; text: string; done?: boolean }>;
+  }) {
     return apiRequest<Record<string, unknown>>('/api/todos', {
       method: 'POST',
       body: payload,
+    });
+  },
+
+  async updateTask(
+    id: string,
+    patch: {
+      title?: string;
+      description?: string;
+      priority?: string;
+      tag?: string;
+      dueDate?: string | null;
+      completed?: boolean;
+      assignees?: string[];
+      checklist?: Array<{ id: string; text: string; done: boolean }>;
+      progress?: number;
+      starred?: boolean;
+    }
+  ) {
+    return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: patch,
     });
   },
 
@@ -1915,6 +2127,45 @@ export const hrmsApi = {
     return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { completed },
+    });
+  },
+
+  async deleteTask(id: string) {
+    return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async addTaskSubtask(taskId: string, text: string) {
+    return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(taskId)}/checklist`, {
+      method: 'POST',
+      body: { text },
+    });
+  },
+
+  async toggleTaskSubtask(taskId: string, itemId: string, done: boolean) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/todos/${encodeURIComponent(taskId)}/checklist/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        body: { done },
+      }
+    );
+  },
+
+  async deleteTaskSubtask(taskId: string, itemId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/todos/${encodeURIComponent(taskId)}/checklist/${encodeURIComponent(itemId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
+  async addTaskComment(taskId: string, text: string) {
+    return apiRequest<Record<string, unknown>>(`/api/todos/${encodeURIComponent(taskId)}/comments`, {
+      method: 'POST',
+      body: { text },
     });
   },
 
@@ -2062,6 +2313,18 @@ export const hrmsApi = {
         attachmentUrl: payload.attachmentUrl || undefined,
       },
     });
+  },
+
+  async cancelLeaveApplication(id: string, reason?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/leave/applications/${encodeURIComponent(id)}/cancel`,
+      {
+        method: 'POST',
+        body: {
+          reason: reason?.trim() || 'Cancelled by employee',
+        },
+      }
+    );
   },
 
   async dryRunLeaveApplication(payload: {
@@ -2660,6 +2923,11 @@ export const hrmsApi = {
         milestones: Array.isArray(data.milestones)
           ? (data.milestones as MobileProjectMilestone[])
           : [],
+        risks: Array.isArray(data.risks) ? (data.risks as MobileProjectRisk[]) : [],
+        health:
+          data.health && typeof data.health === 'object'
+            ? (data.health as MobileProjectHealth)
+            : undefined,
         myAccessLevel:
           typeof data.myAccessLevel === 'string' ? data.myAccessLevel : undefined,
         orgUsers: Array.isArray(data.orgUsers)
@@ -2671,6 +2939,38 @@ export const hrmsApi = {
         return loadPersonalTasksFallback('Workspace Project');
       }
       throw err;
+    }
+  },
+
+  async getProjectHealth(projectId: string): Promise<MobileProjectHealth | null> {
+    if (projectId === 'my-workspace-tasks') return null;
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/projects/${encodeURIComponent(projectId)}/health`
+      );
+      if (!res || typeof res !== 'object') return null;
+      return unwrapData<MobileProjectHealth>(res, res as unknown as MobileProjectHealth);
+    } catch {
+      return null;
+    }
+  },
+
+  async getProjectActivity(
+    projectId: string,
+    person?: string
+  ): Promise<{ items: MobileProjectActivityItem[]; actors: string[] }> {
+    if (projectId === 'my-workspace-tasks') return { items: [], actors: [] };
+    try {
+      const qs = person && person !== 'all' ? `?person=${encodeURIComponent(person)}` : '';
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/projects/${encodeURIComponent(projectId)}/activity${qs}`
+      );
+      return {
+        items: Array.isArray(res?.items) ? (res.items as MobileProjectActivityItem[]) : [],
+        actors: Array.isArray(res?.actors) ? (res.actors as string[]) : [],
+      };
+    } catch {
+      return { items: [], actors: [] };
     }
   },
 
@@ -2884,6 +3184,190 @@ export const hrmsApi = {
     return asArray<MobileProjectRisk>(res, ['risks', 'items']);
   },
 
+  // ── Wave FS-6: Voice AI Teammate, Diff Review, Daily Digest, Risk Triage & 4-Week Planner ──
+  async parseAiCaptureDiff(payload: { transcript: string; projectId?: string }): Promise<{
+    ok: boolean;
+    providerMode: string;
+    transcript: string;
+    spans: Array<{
+      id: string;
+      text: string;
+      startChar: number;
+      endChar: number;
+      intent: 'create_task' | 'update_status' | 'log_risk' | 'move_deadline' | 'clarify_needed';
+    }>;
+    proposedDiffs: Array<{
+      id: string;
+      kind: 'create_task' | 'update_status' | 'log_risk' | 'move_deadline';
+      title: string;
+      summary: string;
+      sourceSpanId: string;
+      targetTaskId?: string | null;
+      proposedStatus?: string;
+      proposedPriority?: 'low' | 'medium' | 'high' | 'critical';
+      proposedDueDate?: string | null;
+      severity?: 'low' | 'medium' | 'high';
+      confidence: number;
+      conflictHint?: string | null;
+    }>;
+    clarifications: Array<{
+      id: string;
+      question: string;
+      options: string[];
+      sourceSpanId: string;
+    }>;
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/projects/ai/capture-diff', {
+      method: 'POST',
+      body: payload,
+    });
+    return {
+      ok: Boolean(res.ok ?? res.success ?? true),
+      providerMode: String(res.providerMode || 'deterministic_parser'),
+      transcript: String(res.transcript || payload.transcript),
+      spans: Array.isArray(res.spans) ? (res.spans as never[]) : [],
+      proposedDiffs: Array.isArray(res.proposedDiffs) ? (res.proposedDiffs as never[]) : [],
+      clarifications: Array.isArray(res.clarifications) ? (res.clarifications as never[]) : [],
+    };
+  },
+
+  async applyAiCaptureDiffs(payload: {
+    projectId?: string;
+    diffs: Array<Record<string, unknown>>;
+  }): Promise<{
+    success: boolean;
+    projectId: string;
+    appliedCount: number;
+    createdTaskIds: string[];
+    updatedTaskIds: string[];
+    createdRiskIds: string[];
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/projects/ai/apply-diffs', {
+      method: 'POST',
+      body: payload,
+    });
+    return {
+      success: Boolean(res.success ?? true),
+      projectId: String(res.projectId || payload.projectId || ''),
+      appliedCount: Number(res.appliedCount || 0),
+      createdTaskIds: Array.isArray(res.createdTaskIds) ? (res.createdTaskIds as string[]) : [],
+      updatedTaskIds: Array.isArray(res.updatedTaskIds) ? (res.updatedTaskIds as string[]) : [],
+      createdRiskIds: Array.isArray(res.createdRiskIds) ? (res.createdRiskIds as string[]) : [],
+    };
+  },
+
+  async getAiDailyDigest(): Promise<{
+    generatedAt: string;
+    providerMode: string;
+    summary: string;
+    counts: {
+      activeProjects: number;
+      dueSoonTasks: number;
+      overdueTasks: number;
+      highRisks: number;
+    };
+    risks: Array<{
+      id: string;
+      projectId: string;
+      projectName: string;
+      title: string;
+      severity: string;
+      type: string;
+      ownerName: string;
+      status: string;
+      dueDate: string | null;
+    }>;
+    updates: Array<{
+      id: string;
+      projectId: string;
+      projectName: string;
+      title: string;
+      status: string;
+      updatedAt: string;
+    }>;
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/projects/ai/daily-digest');
+    const counts = (res.counts as Record<string, unknown> | undefined) || {};
+    return {
+      generatedAt: String(res.generatedAt || new Date().toISOString()),
+      providerMode: String(res.providerMode || 'deterministic_parser'),
+      summary: String(res.summary || ''),
+      counts: {
+        activeProjects: Number(counts.activeProjects || 0),
+        dueSoonTasks: Number(counts.dueSoonTasks || 0),
+        overdueTasks: Number(counts.overdueTasks || 0),
+        highRisks: Number(counts.highRisks || 0),
+      },
+      risks: Array.isArray(res.risks) ? (res.risks as never[]) : [],
+      updates: Array.isArray(res.updates) ? (res.updates as never[]) : [],
+    };
+  },
+
+  async draftAiProjectPlan(payload: {
+    goal: string;
+    template?: 'hrms_rollout' | 'product_launch' | 'compliance_audit' | 'client_delivery';
+    startDate?: string;
+    teamSize?: number;
+  }): Promise<{
+    providerMode: string;
+    plan: {
+      projectName: string;
+      description: string;
+      template: 'hrms_rollout' | 'product_launch' | 'compliance_audit' | 'client_delivery';
+      startDate: string;
+      dueDate: string;
+      weeks: Array<{
+        weekNumber: number;
+        title: string;
+        tasks: Array<{
+          id: string;
+          title: string;
+          priority: 'low' | 'medium' | 'high' | 'critical';
+          estimatedHours: number;
+          dueDate: string;
+          conflictWarning?: string | null;
+        }>;
+      }>;
+      milestones: Array<{
+        title: string;
+        weekNumber: number;
+        dueDate: string;
+      }>;
+    };
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/projects/ai/draft-plan', {
+      method: 'POST',
+      body: payload,
+    });
+    return {
+      providerMode: String(res.providerMode || 'deterministic_parser'),
+      plan: res.plan as never,
+    };
+  },
+
+  async triageProjectRisk(
+    projectId: string,
+    riskId: string,
+    payload: {
+      action: 'reassign' | 'move_deadline' | 'nudge' | 'dismiss' | 'blocked_reason';
+      ownerName?: string;
+      ownerId?: string;
+      dueDate?: string;
+      message?: string;
+      reason?: string;
+    }
+  ): Promise<{ success: boolean; action: string; risk: Record<string, unknown> }> {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/projects/${encodeURIComponent(projectId)}/risks/${encodeURIComponent(riskId)}/triage`,
+      { method: 'POST', body: payload }
+    );
+    return {
+      success: Boolean(res.success ?? true),
+      action: String(res.action || payload.action),
+      risk: (res.risk as Record<string, unknown>) || {},
+    };
+  },
+
   async createProjectRisk(
     projectId: string,
     payload: {
@@ -3091,6 +3575,46 @@ export const hrmsApi = {
   },
 
   // ── WorkDo Super-App Vertical 5: Support Tickets & Helpdesk ────
+  async getHelpdeskTaxonomy(): Promise<HelpdeskTaxonomyResponse> {
+    const fallback: HelpdeskTaxonomyResponse = {
+      categories: [
+        'IT & Hardware',
+        'Payroll & Salary',
+        'Leave & Attendance',
+        'HR Policies',
+        'Workplace & Facilities',
+      ],
+      subCategoriesByCategory: {
+        'IT & Hardware': ['Laptop / Desktop', 'VPN & Remote Access', 'Email & Account Access', 'Software License', 'Other IT'],
+        'Payroll & Salary': ['Payslip Discrepancy', 'TDS / Tax Deduction', 'EPF / UAN / ESIC', 'Reimbursement Payout', 'Bank Account Update'],
+        'Leave & Attendance': ['Leave Balance Correction', 'Biometric / Punch Issue', 'Shift / Roster Change', 'Regularization Query'],
+        'HR Policies': ['HR Letter / NOC', 'Benefits & Insurance', 'Onboarding / Probation', 'Policy Clarification'],
+        'Workplace & Facilities': ['ID Card / Access Badge', 'Seating & Desk', 'Transport & Parking', 'Office Maintenance'],
+      },
+      priorities: [
+        { key: 'low', label: 'Low', slaHours: 48 },
+        { key: 'medium', label: 'Medium', slaHours: 24 },
+        { key: 'high', label: 'High', slaHours: 12 },
+        { key: 'urgent', label: 'Urgent', slaHours: 4 },
+      ],
+    };
+    try {
+      const res = await apiRequest<Record<string, unknown>>('/api/helpdesk/taxonomy');
+      if (res && Array.isArray(res.categories)) {
+        return {
+          categories: res.categories as string[],
+          subCategoriesByCategory: (res.subCategoriesByCategory as Record<string, string[]>) || fallback.subCategoriesByCategory,
+          priorities: Array.isArray(res.priorities)
+            ? (res.priorities as Array<{ key: string; label: string; slaHours: number }>)
+            : fallback.priorities,
+        };
+      }
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  },
+
   async getMobileTickets(params?: GetMobileTicketsParams): Promise<MobileSupportTicket[]> {
     const qs = buildQueryString(
       params
@@ -3216,15 +3740,47 @@ export const hrmsApi = {
   },
 
   async withdrawMyRegularization(id: string) {
-    return apiRequest<Record<string, unknown>>(
-      `/api/v1/me/regularizations/${encodeURIComponent(id)}/withdraw`,
-      { method: 'POST', body: {} }
-    );
+    try {
+      return await apiRequest<Record<string, unknown>>(
+        `/api/v1/me/attendance/regularizations/${encodeURIComponent(id)}/withdraw`,
+        { method: 'POST', body: {} }
+      );
+    } catch {
+      return apiRequest<Record<string, unknown>>(
+        `/api/v1/me/regularizations/${encodeURIComponent(id)}/withdraw`,
+        { method: 'POST', body: {} }
+      );
+    }
   },
 
   async getMyProfile() {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/profile');
     return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async revealSensitiveProfile(params?: {
+    reason?: string;
+    biometricVerified?: boolean;
+  }): Promise<RevealedSensitiveProfile> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/profile/reveal-sensitive', {
+      method: 'POST',
+      body: {
+        reason: params?.reason || 'self_service_mobile_unmask',
+        biometricVerified: Boolean(params?.biometricVerified),
+      },
+    });
+    return unwrapData<RevealedSensitiveProfile>(res, {
+      pan: null,
+      aadhaar: null,
+      uan: null,
+      esiNumber: null,
+      pfNumber: null,
+      bankAccount: null,
+      bankIfsc: null,
+      bankName: null,
+      bankBranch: null,
+      ttlSeconds: 30,
+    });
   },
 
   async updateMyProfile(payload: {
@@ -3271,6 +3827,8 @@ export const hrmsApi = {
     fromDate?: string;
     toDate?: string;
     hours?: number;
+    startTime?: string;
+    endTime?: string;
     reason: string;
   }) {
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/requests', {
@@ -3410,8 +3968,9 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async getMyTaxDeclaration() {
-    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/payroll/tax');
+  async getMyTaxDeclaration(financialYear?: string) {
+    const qs = financialYear ? `?financialYear=${encodeURIComponent(financialYear)}` : '';
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/me/payroll/tax${qs}`);
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
@@ -3431,6 +3990,27 @@ export const hrmsApi = {
       method: 'POST',
       body: payload,
     });
+  },
+
+  async uploadMyTaxProof(payload: {
+    financialYear?: string;
+    section: string;
+    fileName: string;
+    fileUrl: string;
+    fileType?: string;
+    declaredAmount?: number;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/payroll/tax-declaration/proofs', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async deleteMyTaxProof(proofId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/payroll/tax-declaration/proofs/${encodeURIComponent(proofId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   async getMyReimbursementsAndLoans() {
@@ -3800,21 +4380,98 @@ export const hrmsApi = {
   },
 
   // Organization, Engagement, Profile Requests & POSH
-  async getOrgAnnouncements() {
-    const res = await apiRequest<unknown>('/api/v1/me/organization/announcements');
+  async getOrgAnnouncements(params?: { tab?: string; search?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.tab && params.tab !== 'all') qs.set('tab', params.tab);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<unknown>(`/api/v1/me/organization/announcements${suffix}`);
     return asArray<Record<string, unknown>>(res, ['announcements', 'items']);
   },
 
-  async acknowledgeAnnouncement(id: string) {
+  async getOrgAnnouncementDetail(id: string) {
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/me/organization/announcements/${encodeURIComponent(id)}`
+    );
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async recordAnnouncementView(id: string) {
     return apiRequest<Record<string, unknown>>(
-      `/api/v1/me/organization/announcements/${encodeURIComponent(id)}/acknowledge`,
+      `/api/v1/me/organization/announcements/${encodeURIComponent(id)}/view`,
       { method: 'POST', body: {} }
     );
   },
 
-  async getOrgHolidays() {
-    const res = await apiRequest<unknown>('/api/v1/me/organization/holidays');
-    return asArray<Record<string, unknown>>(res, ['holidays', 'items']);
+  async acknowledgeAnnouncement(id: string, comments?: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/me/organization/announcements/${encodeURIComponent(id)}/acknowledge`,
+      {
+        method: 'POST',
+        body: comments?.trim() ? { comments: comments.trim() } : {},
+      }
+    );
+  },
+
+  async getOrgHolidays(params?: {
+    year?: number | 'all';
+    month?: number | 'all';
+    type?: string;
+    search?: string;
+  }) {
+    const meta = await this.getOrgHolidaysWithMeta(params);
+    return meta.data;
+  },
+
+  async getOrgHolidaysWithMeta(params?: {
+    year?: number | 'all';
+    month?: number | 'all';
+    type?: string;
+    search?: string;
+    includeEvents?: boolean;
+  }): Promise<{
+    data: Record<string, unknown>[];
+    total: number;
+    monthCounts: Record<string, number>;
+    upcomingCount: number;
+    upcomingEvents: Record<string, unknown>[];
+  }> {
+    const qs = new URLSearchParams();
+    if (params?.year !== undefined) qs.set('year', String(params.year));
+    if (params?.month !== undefined && params.month !== 'all') qs.set('month', String(params.month));
+    if (params?.type && params.type !== 'all') qs.set('type', params.type);
+    if (params?.search?.trim()) qs.set('search', params.search.trim());
+    if (params?.includeEvents) qs.set('includeEvents', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/me/organization/holidays${suffix}`
+    );
+    const data = asArray<Record<string, unknown>>(res, ['holidays', 'items']);
+    const monthCounts =
+      res && typeof res.monthCounts === 'object' && res.monthCounts
+        ? (res.monthCounts as Record<string, number>)
+        : {};
+    const upcomingEvents = Array.isArray(res?.upcomingEvents)
+      ? (res.upcomingEvents as Record<string, unknown>[])
+      : [];
+    return {
+      data,
+      total: typeof res?.total === 'number' ? res.total : data.length,
+      monthCounts,
+      upcomingCount: typeof res?.upcomingCount === 'number' ? res.upcomingCount : data.length,
+      upcomingEvents,
+    };
+  },
+
+  async getNotificationDetail(id: string, markRead = true): Promise<Record<string, unknown>> {
+    try {
+      const res = await apiRequest<Record<string, unknown>>(
+        `/api/v1/me/notifications/${encodeURIComponent(id)}?markRead=${markRead ? 'true' : 'false'}`
+      );
+      return unwrapData<Record<string, unknown>>(res, {});
+    } catch {
+      return (await this.getPlatformNotificationDetail(id)) as unknown as Record<string, unknown>;
+    }
   },
 
   async getOrgStructure() {

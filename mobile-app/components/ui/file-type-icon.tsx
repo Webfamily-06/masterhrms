@@ -1,5 +1,6 @@
 import React from 'react';
-import { Image, ImageStyle, StyleProp, ViewStyle } from 'react-native';
+import { Image, type ImageStyle } from 'expo-image';
+import { StyleProp, ViewStyle } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 export type CanonicalFileIconKind = 'excel' | 'pdf' | 'folder' | 'doc';
@@ -75,7 +76,7 @@ export function ExcelFileIcon({ size = 20, style, accessibilityLabel = 'Excel' }
     <Image
       source={EXCEL_ICON_ASSET}
       style={[{ width: size, height: size }, style]}
-      resizeMode="contain"
+      contentFit="contain"
       accessibilityLabel={accessibilityLabel}
     />
   );
@@ -89,7 +90,7 @@ export function PdfFileIcon({ size = 20, style, accessibilityLabel = 'PDF' }: Fi
     <Image
       source={PDF_ICON_ASSET}
       style={[{ width: size, height: size }, style]}
-      resizeMode="contain"
+      contentFit="contain"
       accessibilityLabel={accessibilityLabel}
     />
   );
@@ -103,7 +104,7 @@ export function FolderFileIcon({ size = 20, style, accessibilityLabel = 'Folder'
     <Image
       source={FOLDER_OPEN_ICON_ASSET}
       style={[{ width: size, height: size }, style]}
-      resizeMode="contain"
+      contentFit="contain"
       accessibilityLabel={accessibilityLabel}
     />
   );

@@ -157,6 +157,9 @@ export default function RootLayout() {
 
     if (!isProtectedPrefix) return;
 
+    // Pre-login Workspace Settings sheet must remain accessible from /auth/login
+    if (pathname === '/sheets/workspace-config') return;
+
     if (!token) {
       if (
         pathname.startsWith('/apps/calendar') ||
@@ -495,7 +498,7 @@ export default function RootLayout() {
               }}
             />
             <Stack.Screen name="apps/calendar" options={{ title: 'Calendar & Meetings' }} />
-            <Stack.Screen name="apps/tasks" options={{ title: 'Quick Checklist' }} />
+            <Stack.Screen name="apps/tasks" options={{ title: 'Tasks' }} />
             <Stack.Screen name="apps/reminders" options={{ title: 'My Reminders' }} />
             <Stack.Screen name="apps/todo" options={{ title: 'Personal To-Do' }} />
             <Stack.Screen name="apps/projects" options={{ title: 'Projects Portfolio' }} />

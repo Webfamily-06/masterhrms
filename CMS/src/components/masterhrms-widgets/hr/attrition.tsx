@@ -1,8 +1,10 @@
-﻿'use client';
+'use client';
 
 import { useMemo, useState } from "react";
 import { TrendingDown } from "lucide-react";
-import { Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart } from "@/components/charts/area-chart";
+import { Grid } from "@/components/charts/grid";
+import { ChartTooltip } from "@/components/charts/tooltip";
 import { cn } from "@/lib/utils";
 import { AnimatedNumber, MasterHrmsWidget, MasterHrmsWidgetHeader } from "../primitives";
 import type { MasterHrmsAttritionData } from "../types";
@@ -10,7 +12,13 @@ import type { MasterHrmsAttritionData } from "../types";
 type Mode = "All" | "Voluntary";
 const PCT = { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
 
-/** MasterHrms HR Â· medium. Live rolling 12-month attrition chart with All/Voluntary switch, red over-target segment overlay & interactive pointer scrub. */
+type AttritionChartPoint = {
+  date: Date;
+  m: string;
+  v: number;
+};
+
+/** MasterHrms HR · medium. Live rolling 12-month attrition chart powered by Bklit AreaChart with All/Voluntary switch & interactive pointer scrub. */
 export function AttritionWidget({
   data,
   index = 0,
@@ -27,27 +35,33 @@ export function AttritionWidget({
   const rawMonths = Array.isArray(data?.months) ? data.months : [];
   const months = rawMonths.length > 0 ? rawMonths : ["Now"];
 
-  const chartData = useMemo(() => {
-    const over = (i: number) => i >= 0 && i < values.length && values[i] > s.target;
-    return values.map((v, i) => ({
-      m: months[i] || `M${i + 1}`,
-      v,
-      over: over(i) || over(i - 1) || over(i + 1) ? v : null,
-    }));
-  }, [values, months, s.target]);
-
-  const domain = useMemo<[number, number]>(() => {
-    const minV = Math.min(...values, s.target);
-    const maxV = Math.max(...values, s.target);
-    const pad = Math.max(1.5, (maxV - minV) * 0.25);
-    return [Math.max(0, Math.floor((minV - pad) * 10) / 10), Math.ceil((maxV + pad) * 10) / 10];
-  }, [values, s.target]);
+  const chartData = useMemo<AttritionChartPoint[]>(() => {
+    const now = new Date();
+    const mapped = values.map((v, i) => {
+      const m = months[i] || `M${i + 1}`;
+      const offset = Math.max(0, values.length - 1 - i);
+      const parsed = new Date(`${m} 15, 12:00:00 UTC`);
+      const date = Number.isNaN(parsed.getTime())
+        ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1, 12, 0, 0))
+        : parsed;
+      return { date, m, v: Number(v || 0) };
+    });
+    if (mapped.length === 1) {
+      const only = mapped[0];
+      const prevDate = new Date(
+        Date.UTC(only.date.getUTCFullYear(), only.date.getUTCMonth() - 1, 1, 12, 0, 0)
+      );
+      return [{ date: prevDate, m: "Prior", v: only.v }, only];
+    }
+    return mapped;
+  }, [values, months]);
 
   const idx = hover ?? chartData.length - 1;
   const point = chartData[idx] || { m: "", v: 0 };
   const change = point.v - (chartData[0]?.v ?? 0);
   const above = point.v > s.target;
   const firstMonthLabel = months[0]?.split(" ")[0] || "start";
+  const seriesColor = above ? "var(--ios-red)" : "var(--ios-purple)";
 
   return (
     <MasterHrmsWidget size="medium" index={index} label="Attrition trend">
@@ -130,58 +144,38 @@ export function AttritionWidget({
         }}
         onPointerLeave={() => setHover(null)}
       >
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
-            <defs>
-              <linearGradient id="MasterHrms-hr-attrition-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--ios-purple)" stopOpacity={0.35} />
-                <stop offset="100%" stopColor="var(--ios-purple)" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <XAxis dataKey="m" hide />
-            <YAxis hide domain={domain} />
-            <Tooltip
-              content={() => null}
-              cursor={{ stroke: "var(--widget-tertiary)", strokeDasharray: "3 3" }}
-            />
-            <Area
-              key={`a-${mode}`}
-              type="monotone"
-              dataKey="v"
-              stroke="var(--ios-purple)"
-              strokeWidth={2}
-              fill="url(#MasterHrms-hr-attrition-fill)"
-              animationDuration={1100}
-              animationBegin={300 + index * 60}
-              activeDot={{ r: 4, fill: "var(--ios-purple)", stroke: "var(--widget-surface)", strokeWidth: 2 }}
-            />
-            <Line
-              key={`o-${mode}`}
-              type="monotone"
-              dataKey="over"
-              stroke="var(--ios-red)"
-              strokeWidth={2.5}
-              dot={false}
-              activeDot={false}
-              connectNulls={false}
-              animationDuration={1100}
-              animationBegin={300 + index * 60}
-            />
-            <ReferenceLine
-              y={s.target}
-              stroke="var(--widget-tertiary)"
-              strokeDasharray="4 3"
-              label={{
-                value: `Target ${s.target}%`,
-                position: "insideTopRight",
-                fill: "var(--widget-tertiary)",
-                fontSize: 10,
-                offset: 6,
-                dx: -10,
-              }}
-            />
-          </ComposedChart>
-        </ResponsiveContainer>
+        <AreaChart
+          key={mode}
+          data={chartData}
+          xDataKey="date"
+          style={{ height: 98 }}
+          margin={{ top: 8, right: 4, bottom: 4, left: 4 }}
+        >
+          <Grid
+            horizontal
+            numTicksRows={2}
+            highlightRowValues={[s.target]}
+            highlightRowStroke="var(--widget-tertiary)"
+            highlightRowStrokeDasharray="4,3"
+          />
+          <Area
+            dataKey="v"
+            fill={seriesColor}
+            stroke={seriesColor}
+            fillOpacity={0.32}
+            strokeWidth={2}
+          />
+          <ChartTooltip
+            showDatePill={false}
+            rows={(row) => [
+              {
+                color: seriesColor,
+                label: `${mode} Attrition`,
+                value: `${Number(row.v || 0).toFixed(1)}% (Target ${s.target}%)`,
+              },
+            ]}
+          />
+        </AreaChart>
       </div>
     </MasterHrmsWidget>
   );

@@ -34,10 +34,19 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 const client_1 = require("@prisma/client");
+const db_url_1 = require("../lib/db-url");
+const db_safety_guard_1 = require("../lib/db-safety-guard");
 const state_master_seed_1 = require("./state-master.seed");
 const statutory_rules_seed_1 = require("./statutory-rules.seed");
+(0, db_url_1.ensureLocalEnvLoaded)();
 const prisma = new client_1.PrismaClient();
 async function main() {
+    const decision = (0, db_safety_guard_1.assertDatabaseOperationAllowed)({
+        operation: 'seed_reference_data',
+        scriptName: 'server/src/seeds/run-phase1-seeds.ts',
+        cliArgs: process.argv.slice(2),
+    });
+    (0, db_safety_guard_1.emitDatabaseSafetyAuditLog)(decision);
     console.log('Seeding State/UT Master (all 36 States/UTs)...');
     await (0, state_master_seed_1.seedStateUTMaster)(prisma);
     // Discover all tenants in the system

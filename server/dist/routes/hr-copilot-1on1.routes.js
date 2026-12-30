@@ -7,6 +7,7 @@ const hr_rbac_middleware_1 = require("../middleware/hr-rbac.middleware");
 const tenant_1 = require("../lib/tenant");
 const prisma_1 = require("../prisma");
 const hr_copilot_agent_service_1 = require("../services/hr-copilot-agent.service");
+const pagination_1 = require("../lib/pagination");
 // ============================================================================
 // SHARED HELPERS
 // ============================================================================
@@ -397,6 +398,8 @@ function createOneOnOneRouter(options) {
                     where: { tenantId, managerId: viewer.employeeId, status: "active" },
                     select: { id: true, firstName: true, lastName: true, employeeCode: true, position: true },
                     orderBy: { firstName: "asc" },
+                    take: (0, pagination_1.resolveSafeTake)(req),
+                    skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
                 }),
             ]);
             const myManager = selfEmp?.managerId

@@ -14,7 +14,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.RetailReportsService = exports.RETAIL_REPORT_IDS = exports.RETAIL_REPORT_CATALOGUE = void 0;
 const prisma_1 = require("../prisma");
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.RETAIL_REPORT_CATALOGUE = [
     {
         id: "best-sellers",

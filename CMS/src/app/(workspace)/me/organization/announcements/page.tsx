@@ -20,7 +20,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Megaphone, Search, Eye, CheckCircle2, Pin, Clock, RefreshCw } from "lucide-react";
+import { Megaphone, Search, Eye, CheckCircle2, Pin, Clock, RefreshCw, Paperclip } from "lucide-react";
 
 type AnnouncementTab = "all" | "high_priority" | "featured" | "upcoming";
 
@@ -229,8 +229,10 @@ export default function MeAnnouncementsPage() {
           <DialogHeader>
             <DialogTitle>{selectedNotice?.title}</DialogTitle>
             <DialogDescription>
-              Published {formatDate(selectedNotice?.publishDate || selectedNotice?.createdAt)} ·{" "}
-              <span className="capitalize">{selectedNotice?.priority || "normal"} priority</span>
+              By {selectedNotice?.authorName || "Management / HR"} · Published{" "}
+              {formatDate(selectedNotice?.publishDate || selectedNotice?.createdAt)} ·{" "}
+              <span className="capitalize">{selectedNotice?.priority || "normal"} priority</span> ·{" "}
+              {Number(selectedNotice?.viewCount || 0)} views
             </DialogDescription>
           </DialogHeader>
 
@@ -239,6 +241,18 @@ export default function MeAnnouncementsPage() {
               <div className="rounded-xl border border-border/70 bg-muted/20 p-4 text-sm leading-relaxed whitespace-pre-wrap text-foreground max-h-72 overflow-y-auto">
                 {selectedNotice.content || selectedNotice.summary || "No announcement body provided."}
               </div>
+
+              {selectedNotice.attachmentUrl && (
+                <a
+                  href={selectedNotice.attachmentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border px-3.5 py-2 text-sm font-medium text-primary hover:bg-muted/40 transition-colors"
+                >
+                  <Paperclip className="size-4" />
+                  Open Attached Document / PDF
+                </a>
+              )}
 
               {selectedNotice.hasAcknowledged ? (
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-800 p-3 flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-200">
@@ -250,13 +264,19 @@ export default function MeAnnouncementsPage() {
                 </div>
               ) : (
                 <div className="space-y-2 pt-2 border-t border-border/60">
-                  <Label className="text-xs font-semibold">Acknowledgement Note (Optional)</Label>
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold">Acknowledgement Note (Optional)</Label>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {ackComment.length}/200
+                    </span>
+                  </div>
                   <Textarea
                     rows={2}
+                    maxLength={200}
                     value={ackComment}
                     onChange={(e) => setAckComment(e.target.value)}
                     placeholder="Add an optional comment or confirmation note..."
-                    className="text-xs"
+                    className="text-base"
                   />
                 </div>
               )}

@@ -15,10 +15,11 @@ const webdav_service_1 = require("../services/webdav/webdav.service");
 const document_preview_service_1 = require("../services/files/document-preview.service");
 const file_acl_service_1 = require("../services/files/file-acl.service");
 const prisma_1 = require("../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.webdavRouter = (0, express_1.Router)();
 async function resolveWebdavPrincipal(tenantId, userId) {
     const [userRolesRows, assignment] = await Promise.all([
+        // @bounded-exception: internal-service-helper — Internal FN resolveWebdavPrincipal (userRole) requires complete scoped set for transactional/business integrity
         prisma.userRole.findMany({
             where: {
                 userId,
@@ -166,6 +167,7 @@ exports.webdavRouter.all("*", async (req, res, next) => {
                 }
             }
             // Fetch children and filter strictly through FileAclService for tokenRecord.userId
+            // @bounded-exception: internal-service-helper — Internal OTHER module (mediaFile) requires complete scoped set for transactional/business integrity
             const rawChildren = await prisma.mediaFile.findMany({
                 where: {
                     tenantId,

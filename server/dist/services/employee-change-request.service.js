@@ -8,6 +8,7 @@ const notification_service_1 = require("./notification.service");
 const outbox_service_1 = require("./outbox.service");
 const audit_service_1 = require("./audit.service");
 const field_security_1 = require("../lib/field-security");
+const pii_encryption_1 = require("../lib/pii-encryption");
 exports.ALLOWED_FIELDS_BY_CATEGORY = {
     personal: [
         "firstName",
@@ -867,10 +868,13 @@ class EmployeeChangeRequestService {
                         // We proceed with updating with authorized approved values while recording conflict note
                     }
                 }
-                // Apply authoritative update to Employee table
+                // Apply authoritative update to Employee table (including FIX-017 PII dual-write)
                 const updatedEmployee = await tx.employee.update({
                     where: { id: changeReq.employeeId },
-                    data: safeUpdateData,
+                    data: {
+                        ...safeUpdateData,
+                        ...(0, pii_encryption_1.buildEmployeePiiDualWriteData)(input.tenantId, safeUpdateData),
+                    },
                 });
                 // Mark Change Request APPROVED
                 const approvedReq = await tx.employeeChangeRequest.update({

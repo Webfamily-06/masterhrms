@@ -4,7 +4,7 @@ exports.NoticeBoardService = void 0;
 const prisma_1 = require("../../prisma");
 const audit_service_1 = require("../../services/audit.service");
 const outbox_service_1 = require("../../services/outbox.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 class NoticeBoardService {
     /**
      * Create a new announcement/notice.

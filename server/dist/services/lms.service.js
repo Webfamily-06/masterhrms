@@ -8,7 +8,7 @@ exports.signCertificateCode = signCertificateCode;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 const crypto_config_1 = require("../lib/crypto-config");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.LMS_ASSESSMENT_SETTING_GROUP = "lms_assessments";
 const CERTIFICATE_CODE_REGEX = /^MH-CERT-(\d{4})-([0-9A-F]{8})-([0-9A-F]{8})$/;
 class LmsServiceError extends Error {

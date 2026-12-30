@@ -10,6 +10,7 @@ const contract_lifecycle_service_js_1 = require("../services/contract-lifecycle.
 const audit_service_js_1 = require("../services/audit.service.js");
 const outbox_service_js_1 = require("../services/outbox.service.js");
 const notification_service_js_1 = require("../services/notification.service.js");
+const pagination_1 = require("../lib/pagination");
 exports.meDocumentsRouter = (0, express_1.Router)();
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
@@ -54,6 +55,8 @@ exports.meDocumentsRouter.get("/", auth_js_1.requireAuth, async (req, res) => {
                 ],
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = docs.map((d) => ({
             ...d,

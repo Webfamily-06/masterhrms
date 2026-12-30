@@ -2,7 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CertificateFolderService = void 0;
 const prisma_1 = require("../../prisma");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 class CertificateFolderService {
     /**
      * Protected subfolder names under Certificates/

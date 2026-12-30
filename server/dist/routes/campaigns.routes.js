@@ -46,6 +46,8 @@ exports.campaignsRouter.get("/", async (req, res) => {
             prisma_1.prisma.marketingCampaign.findMany({
                 where: { tenantId },
                 select: { status: true, budget: true, spent: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
         ]);
         // Aggregate stats

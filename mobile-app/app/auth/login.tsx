@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Keyboard,
-  Linking,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   TextInput,
   useWindowDimensions,
@@ -21,11 +22,14 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import Svg, { Path, Rect } from 'react-native-svg';
+import { AppInput, COUNTRY_DIAL_CODES } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AnimatedCtaButton } from '@/components/ui/animated-cta-button';
 import { AppText } from '@/components/ui/app-text';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
+import { MorphSegmentedControl } from '@/components/ui/motion-primitives';
+import { RadioCardGroup } from '@/components/ui/radio-card';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import {
   BiometricCapability,
@@ -197,114 +201,6 @@ function LoginOrbitalHero({ scale }: { scale: number }) {
 
 type TextInputInstance = React.ComponentRef<typeof TextInput>;
 
-interface FloatingAuthInputProps {
-  label: string;
-  placeholderWhenFocused: string;
-  value: string;
-  onChangeText: (text: string) => void;
-  focused: boolean;
-  onFocus: () => void;
-  onBlur: () => void;
-  renderIcon: (isFocused: boolean) => React.ReactNode;
-  rightAccessory?: React.ReactNode;
-  secureTextEntry?: boolean;
-  keyboardType?: 'default' | 'email-address';
-  autoCapitalize?: 'none' | 'sentences';
-  autoComplete?: 'email' | 'password' | 'off';
-  returnKeyType?: 'next' | 'go' | 'done';
-  onSubmitEditing?: () => void;
-  inputRef?: React.RefObject<TextInputInstance | null>;
-  editable?: boolean;
-  testID?: string;
-}
-
-function FloatingAuthInput({
-  label,
-  placeholderWhenFocused,
-  value,
-  onChangeText,
-  focused,
-  onFocus,
-  onBlur,
-  renderIcon,
-  rightAccessory,
-  secureTextEntry = false,
-  keyboardType = 'default',
-  autoCapitalize = 'none',
-  autoComplete = 'off',
-  returnKeyType = 'done',
-  onSubmitEditing,
-  inputRef,
-  editable = true,
-  testID,
-}: FloatingAuthInputProps) {
-  const theme = useAppTheme();
-  const showFloatingLabel = focused || value.length > 0;
-
-  return (
-    <Pressable
-      onPress={() => inputRef?.current?.focus()}
-      style={[
-        styles.inputBox,
-        {
-          backgroundColor: theme.bgSurface,
-          borderColor: focused ? theme.accentInfo : theme.border,
-        },
-      ]}
-    >
-      <View style={styles.inputIconWrap}>{renderIcon(focused)}</View>
-
-      <View
-        style={[
-          styles.inputSep,
-          { backgroundColor: focused ? theme.accentInfo : theme.border },
-        ]}
-      />
-
-      <View style={styles.inputFieldCol}>
-        {showFloatingLabel ? (
-          <AppText
-            variant="micro"
-            color={focused ? theme.accentInfo : theme.textSecondary}
-            style={styles.floatingLabel}
-            numberOfLines={1}
-          >
-            {label}
-          </AppText>
-        ) : null}
-
-        <TextInput
-          ref={inputRef}
-          testID={testID}
-          value={value}
-          onChangeText={onChangeText}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          editable={editable}
-          placeholder={showFloatingLabel ? placeholderWhenFocused : label}
-          placeholderTextColor={theme.textMuted}
-          secureTextEntry={secureTextEntry}
-          keyboardType={keyboardType}
-          autoCapitalize={autoCapitalize}
-          autoCorrect={false}
-          autoComplete={autoComplete}
-          returnKeyType={returnKeyType}
-          onSubmitEditing={onSubmitEditing}
-          selectionColor={theme.accentInfo}
-          style={[
-            styles.textInput,
-            { color: theme.textPrimary },
-            showFloatingLabel ? styles.textInputWithLabel : styles.textInputCentered,
-            Platform.OS === 'web' ? (styles.textInputWebNoOutline as never) : undefined,
-          ]}
-        />
-      </View>
-
-      {rightAccessory ? <View style={styles.inputRightWrap}>{rightAccessory}</View> : null}
-    </Pressable>
-  );
-}
-
 export default function LoginScreen() {
   const theme = useAppTheme();
   const router = useRouter();
@@ -326,9 +222,16 @@ export default function LoginScreen() {
   const passwordRef = useRef<TextInputInstance>(null);
 
   const [emailFormOpen, setEmailFormOpen] = useState(false);
+  const [credentialMode, setCredentialMode] = useState<'email' | 'phone'>('email');
   const [lastUsedMethod, setLastUsedMethod] = useState<SignInMethod | null>(null);
   const [email, setEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [countryIso, setCountryIso] = useState('IN');
+  const [dialCode, setDialCode] = useState('+91');
+  const [dialPickerOpen, setDialPickerOpen] = useState(false);
   const [password, setPassword] = useState('');
+  const [identifierError, setIdentifierError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [rememberMe, setRememberMe] = useState(true);
   const [verifyCodeOpen, setVerifyCodeOpen] = useState(false);
   const [verifyEmailAddr, setVerifyEmailAddr] = useState('');
@@ -339,8 +242,6 @@ export default function LoginScreen() {
     google: boolean;
     microsoft: boolean;
   }>({ apple: true, google: true, microsoft: false });
-  const [showPassword, setShowPassword] = useState(false);
-  const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [loading, setLoading] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<'apple' | 'google' | 'microsoft' | null>(null);
   const [bioLoading, setBioLoading] = useState(false);
@@ -529,24 +430,49 @@ export default function LoginScreen() {
     Keyboard.dismiss();
     setErrorMsg(null);
     setInfoMsg(null);
+    setIdentifierError(null);
+    setPasswordError(null);
 
-    if (!email.trim() || !password) {
+    const identifier = credentialMode === 'phone' ? phoneNumber.trim() : email.trim();
+    const digitsOnly = phoneNumber.replace(/\D/g, '');
+    let hasErr = false;
+
+    if (credentialMode === 'phone') {
+      if (digitsOnly.length < 7 || digitsOnly.length > 15) {
+        setIdentifierError('Enter a valid mobile number (7–15 digits).');
+        hasErr = true;
+      }
+    } else if (!identifier || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)) {
+      setIdentifierError('Enter a valid work email address.');
+      hasErr = true;
+    }
+
+    if (!password) {
+      setPasswordError('Enter your account password.');
+      hasErr = true;
+    }
+
+    if (hasErr) {
       triggerErrorHaptic();
-      setErrorMsg('Please enter your work email and password.');
       return;
     }
 
     setLoading(true);
     try {
-      const res = await hrmsApi.login(email, password, tenant.slug || undefined);
+      const res = await hrmsApi.login(identifier, password, tenant.slug || undefined, {
+        mode: credentialMode,
+        dialCode,
+      });
       await persistLastMethod('email');
-      await setSecureItem(STORAGE_KEYS.REMEMBER_EMAIL, rememberMe ? email.trim() : '');
+      if (credentialMode === 'email') {
+        await setSecureItem(STORAGE_KEYS.REMEMBER_EMAIL, rememberMe ? email.trim() : '');
+      }
 
       if (res.requires2FA) {
         setMfaPending({
           mfaToken: String(res.mfaToken || ''),
           email: String(res.email || email),
-          maskedEmail: String(res.maskedEmail || email),
+          maskedEmail: String(res.maskedEmail || res.email || identifier),
           twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
           isSetup: Boolean(res.isSetup),
         });
@@ -559,7 +485,10 @@ export default function LoginScreen() {
         throw new Error('Authentication did not return a session token.');
       }
 
-      const mappedUser = hrmsApi.mapLoginUser(res, email);
+      const resolvedUserEmail = String(
+        (res.user as Record<string, unknown> | undefined)?.email || email || identifier
+      );
+      const mappedUser = hrmsApi.mapLoginUser(res, resolvedUserEmail);
       if (isSuperAdminUser(mappedUser)) {
         throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
       }
@@ -900,7 +829,7 @@ export default function LoginScreen() {
               >
                 <AppSymbol name="envelope" size={17} color={theme.textSecondary} weight="medium" />
                 <AppText variant="bodySemiBold" color={theme.textSecondary} style={styles.quietEmailLabel}>
-                  Continue with email
+                  Continue with email or mobile
                 </AppText>
                 {lastUsedMethod === 'email' ? (
                   <View style={styles.lastUsedRightWrap}>
@@ -944,78 +873,89 @@ export default function LoginScreen() {
                   </Pressable>
                 </View>
 
-                <FloatingAuthInput
-                  testID="login-email-input"
-                  inputRef={emailRef}
-                  label="Work email"
-                  placeholderWhenFocused="name@company.com"
-                  value={email}
-                  onChangeText={(txt) => {
-                    setEmail(txt);
-                    if (errorMsg) setErrorMsg(null);
+                <MorphSegmentedControl<'email' | 'phone'>
+                  value={credentialMode}
+                  onChange={(next) => {
+                    setCredentialMode(next);
+                    setIdentifierError(null);
+                    setErrorMsg(null);
                   }}
-                  focused={focusedField === 'email'}
-                  onFocus={() => setFocusedField('email')}
-                  onBlur={() => setFocusedField((prev) => (prev === 'email' ? null : prev))}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoComplete="email"
-                  returnKeyType="next"
-                  editable={!loading}
-                  onSubmitEditing={() => passwordRef.current?.focus()}
-                  renderIcon={(isFocused) => (
-                    <AppSymbol
-                      name="envelope"
-                      size={19}
-                      color={isFocused ? theme.accentInfo : theme.textMuted}
-                      weight="medium"
-                    />
-                  )}
+                  options={[
+                    { value: 'email', label: 'Work Email' },
+                    { value: 'phone', label: `Mobile (${dialCode})` },
+                  ]}
                 />
 
-                <FloatingAuthInput
+                {credentialMode === 'email' ? (
+                  <AppInput
+                    ref={emailRef}
+                    testID="login-email-input"
+                    label="Work Email"
+                    required
+                    leadingIcon="envelope"
+                    placeholder="name@company.com"
+                    value={email}
+                    onChangeText={(txt) => {
+                      setEmail(txt);
+                      if (identifierError) setIdentifierError(null);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    error={identifierError}
+                    clearable
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="email"
+                    returnKeyType="next"
+                    editable={!loading}
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                  />
+                ) : (
+                  <AppInput
+                    ref={emailRef}
+                    testID="login-phone-input"
+                    label="Mobile Number"
+                    required
+                    variant="phone"
+                    countryCode={countryIso}
+                    dialCode={dialCode}
+                    onPressDialCode={() => setDialPickerOpen(true)}
+                    placeholder="98765 43210"
+                    value={phoneNumber}
+                    onChangeText={(txt) => {
+                      setPhoneNumber(txt.replace(/[^\d\s-]/g, '').slice(0, 16));
+                      if (identifierError) setIdentifierError(null);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    error={identifierError}
+                    clearable
+                    returnKeyType="next"
+                    editable={!loading}
+                    onSubmitEditing={() => passwordRef.current?.focus()}
+                  />
+                )}
+
+                <AppInput
+                  ref={passwordRef}
                   testID="login-password-input"
-                  inputRef={passwordRef}
                   label="Password"
-                  placeholderWhenFocused="Enter your password"
+                  required
+                  variant="password"
+                  leadingIcon="lock"
+                  placeholder="Enter your password"
                   value={password}
                   onChangeText={(txt) => {
                     setPassword(txt);
+                    if (passwordError) setPasswordError(null);
                     if (errorMsg) setErrorMsg(null);
                   }}
-                  focused={focusedField === 'password'}
-                  onFocus={() => setFocusedField('password')}
-                  onBlur={() => setFocusedField((prev) => (prev === 'password' ? null : prev))}
-                  secureTextEntry={!showPassword}
+                  error={passwordError}
                   autoCapitalize="none"
+                  autoCorrect={false}
                   autoComplete="password"
                   returnKeyType="go"
                   editable={!loading}
                   onSubmitEditing={() => void handleSignIn()}
-                  renderIcon={(isFocused) => (
-                    <AppSymbol
-                      name="lock"
-                      size={19}
-                      color={isFocused ? theme.accentInfo : theme.textMuted}
-                      weight="medium"
-                    />
-                  )}
-                  rightAccessory={
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
-                      onPress={() => setShowPassword((prev) => !prev)}
-                      hitSlop={10}
-                      style={({ pressed }) => [styles.eyeBtn, pressed ? styles.pressedOpacity : undefined]}
-                    >
-                      <AppSymbol
-                        name={showPassword ? 'eye' : 'eye.slash'}
-                        size={19}
-                        color={showPassword ? '#475569' : theme.textMuted}
-                        weight="medium"
-                      />
-                    </Pressable>
-                  }
                 />
 
                 <View style={[styles.forgotRow, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}>
@@ -1080,41 +1020,23 @@ export default function LoginScreen() {
                     }}
                   >
                     <AppText variant="captionSemiBold">Activate Invited Account via Email Code</AppText>
-                    <TextInput
+                    <AppInput
+                      label="Work Email"
                       value={verifyEmailAddr}
                       onChangeText={setVerifyEmailAddr}
                       placeholder="Work email address"
-                      placeholderTextColor={theme.textMuted}
                       keyboardType="email-address"
                       autoCapitalize="none"
-                      style={{
-                        minHeight: 44,
-                        borderRadius: 10,
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: theme.border,
-                        backgroundColor: theme.bgCanvas,
-                        color: theme.textPrimary,
-                        paddingHorizontal: 12,
-                        fontSize: 16,
-                      }}
+                      clearable
                     />
-                    <TextInput
+                    <AppInput
+                      label="Verification Code"
                       value={verifyEmailToken}
                       onChangeText={(txt) => setVerifyEmailToken(txt.replace(/[^0-9]/g, '').slice(0, 6))}
                       placeholder="6-digit verification code"
-                      placeholderTextColor={theme.textMuted}
                       keyboardType="number-pad"
                       maxLength={6}
-                      style={{
-                        minHeight: 44,
-                        borderRadius: 10,
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderColor: theme.border,
-                        backgroundColor: theme.bgCanvas,
-                        color: theme.textPrimary,
-                        paddingHorizontal: 12,
-                        fontSize: 16,
-                      }}
+                      showCounter
                     />
                     <AnimatedCtaButton
                       label={verifyingEmail ? 'Verifying...' : 'Verify Email Code'}
@@ -1144,7 +1066,13 @@ export default function LoginScreen() {
 
                 <AnimatedCtaButton
                   testID="login-submit-btn"
-                  label={loading ? 'Signing In...' : 'Sign In with Email'}
+                  label={
+                    loading
+                      ? 'Signing In...'
+                      : credentialMode === 'phone'
+                        ? `Sign In with Mobile (${dialCode})`
+                        : 'Sign In with Email'
+                  }
                   variant="brand-tri"
                   centerLabel
                   loading={loading}
@@ -1152,6 +1080,46 @@ export default function LoginScreen() {
                   onPress={() => void handleSignIn()}
                   style={styles.signInBtn}
                 />
+
+                <Modal
+                  visible={dialPickerOpen}
+                  animationType="slide"
+                  presentationStyle="pageSheet"
+                  onRequestClose={() => setDialPickerOpen(false)}
+                >
+                  <View style={{ flex: 1, backgroundColor: theme.bgCanvas, padding: 16, gap: 12 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <AppText variant="h2">Select Country Code</AppText>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Close country code selector"
+                        onPress={() => setDialPickerOpen(false)}
+                        style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <AppSymbol name="xmark" size={18} color={theme.textPrimary} weight="semibold" />
+                      </Pressable>
+                    </View>
+                    <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+                      <RadioCardGroup
+                        value={`${countryIso}:${dialCode}`}
+                        onChange={(picked) => {
+                          const [iso, code] = picked.split(':');
+                          if (iso && code) {
+                            setCountryIso(iso);
+                            setDialCode(code);
+                          }
+                          setDialPickerOpen(false);
+                        }}
+                        options={COUNTRY_DIAL_CODES.map((c) => ({
+                          value: `${c.iso}:${c.dialCode}`,
+                          title: `${c.name} (${c.iso})`,
+                          subtitle: `Dial code ${c.dialCode}`,
+                          badgeText: c.dialCode,
+                        }))}
+                      />
+                    </ScrollView>
+                  </View>
+                </Modal>
               </View>
             )}
 

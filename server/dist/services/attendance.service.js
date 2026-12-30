@@ -6,6 +6,7 @@ const audit_service_1 = require("./audit.service");
 const outbox_service_1 = require("./outbox.service");
 const notification_service_1 = require("./notification.service");
 const socket_1 = require("../socket");
+const attendance_policy_enforcement_1 = require("../lib/attendance-policy-enforcement");
 class MonthLockedError extends Error {
     code = "PERIOD_LOCKED";
     status = 423;
@@ -585,6 +586,9 @@ class AttendanceService {
         let geoFenceNote = "";
         let locationLogNote = "";
         let isGeoValid = true;
+        let computedGeoDist = null;
+        let computedAllowedRadius = null;
+        const branchHasGeofence = employee.branch?.latitude != null && employee.branch?.longitude != null;
         const hasCoords = options.latitude !== undefined &&
             options.longitude !== undefined &&
             Number.isFinite(Number(options.latitude)) &&
@@ -595,11 +599,13 @@ class AttendanceService {
             locationLogNote = this.buildLocationLogNote(options.type === "check_out" ? "OUT" : "IN", lat, lng);
             // Dynamic branch geofencing: only evaluate perimeter when branch coordinates are explicitly configured
             // (M-P0-11: never silently fall back to hardcoded Mumbai coordinates)
-            if (employee.branch?.latitude != null && employee.branch?.longitude != null) {
+            if (branchHasGeofence) {
                 const officeLat = Number(employee.branch.latitude);
                 const officeLng = Number(employee.branch.longitude);
                 const allowedRadiusMeters = employee.branch?.geofenceRadius ?? 500;
                 const dist = this.calculateDistanceMeters(lat, lng, officeLat, officeLng);
+                computedGeoDist = dist;
+                computedAllowedRadius = allowedRadiusMeters;
                 const branchLabel = employee.branch?.name ? ` (${employee.branch.name})` : "";
                 if (dist > allowedRadiusMeters) {
                     isGeoValid = false;
@@ -607,6 +613,66 @@ class AttendanceService {
                 }
                 else {
                     geoFenceNote = `[Geo-Verified: ${Math.round(dist)}m${branchLabel}]`;
+                }
+            }
+        }
+        // FIX-054: Policy-driven runtime Geofence / IP / QR enforcement (WARN records violation; BLOCK rejects 403)
+        const policyFlags = policy;
+        const needsPolicyEval = Boolean(policyFlags &&
+            (policyFlags.geofenceRequired || policyFlags.ipRestrictionRequired || policyFlags.qrRequired));
+        if (needsPolicyEval) {
+            let allowedIps = [];
+            let expectedQrSecret = null;
+            if (policyFlags.ipRestrictionRequired) {
+                const ipRows = await prisma_1.rawPrisma.ipGroup
+                    ?.findMany?.({ where: { tenantId, status: "active" }, select: { ipAddresses: true } })
+                    .catch(() => []);
+                for (const r of ipRows || []) {
+                    if (Array.isArray(r.ipAddresses))
+                        allowedIps.push(...r.ipAddresses.map(String));
+                    else if (typeof r.ipAddresses === "string")
+                        allowedIps.push(...r.ipAddresses.split(/[\s,;]+/));
+                }
+            }
+            if (policyFlags.qrRequired) {
+                const qrRow = await prisma_1.rawPrisma.qrCodeGroup
+                    ?.findFirst?.({ where: { tenantId, status: "active" }, select: { secretKey: true, code: true } })
+                    .catch(() => null);
+                expectedQrSecret = qrRow?.secretKey || qrRow?.code || null;
+            }
+            const enforcement = (0, attendance_policy_enforcement_1.evaluateAttendancePolicyEnforcement)({
+                policy: policyFlags,
+                isGeoValid,
+                hasCoords,
+                branchHasGeofence,
+                geoDistanceMeters: computedGeoDist,
+                allowedRadiusMeters: computedAllowedRadius,
+                clientIp: options.ipAddress || null,
+                allowedIps,
+                qrToken: options.qrToken || null,
+                expectedQrSecret,
+            });
+            if (enforcement.violations.length > 0) {
+                geoFenceNote = `${geoFenceNote}${enforcement.noteSuffix}`.trim();
+                await audit_service_1.AuditService.logMutation({
+                    tenantId,
+                    actorId: employeeId,
+                    action: enforcement.allowed ? "ATTENDANCE_POLICY_WARN" : "ATTENDANCE_POLICY_BLOCKED",
+                    entityType: "Attendance",
+                    entityId: employeeId,
+                    newState: {
+                        punchType: options.type,
+                        mode: enforcement.mode,
+                        violations: enforcement.violations,
+                    },
+                }).catch(() => { });
+                if (!enforcement.allowed) {
+                    const primary = enforcement.violations[0];
+                    const err = new Error(primary.message);
+                    err.statusCode = 403;
+                    err.code = primary.code;
+                    err.violations = enforcement.violations;
+                    throw err;
                 }
             }
         }

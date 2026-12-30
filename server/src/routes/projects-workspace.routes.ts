@@ -24,6 +24,15 @@ import { VideoConferenceOrchestrator } from "../services/video-conferencing/conf
 import { ConferencingRbacService } from "../services/video-conferencing/conferencing-rbac.service";
 import { VideoConferenceError } from "../services/video-conferencing/types";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  buildProjectActivityFeed,
+  computeProjectHealthMetrics,
+} from "../lib/project-health-helpers";
+import {
+  buildDailyDigestPayload,
+  draftAiProjectPlan,
+  parseVoiceCaptureToDiffs,
+} from "../lib/ai-teammate-helpers";
 
 const db = proxiedPrisma as any;
 
@@ -715,6 +724,304 @@ projectsWorkspaceRouter.get(
   }
 );
 
+// ============================================================================
+// 1B. AI VOICE TEAMMATE, DIFF REVIEW, DAILY DIGEST & 4-WEEK PLANNER (WAVE FS-6)
+// ============================================================================
+
+projectsWorkspaceRouter.post(
+  "/ai/capture-diff",
+  requirePermission("project.dashboard.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const transcript = String(req.body?.transcript || "").trim();
+      const projectId = req.body?.projectId ? String(req.body.projectId).trim() : null;
+
+      if (projectId) {
+        const proj = await db.project.findFirst({
+          where: { id: projectId, tenantId },
+          select: { id: true },
+        });
+        if (!proj) return res.status(404).json({ error: "Project not found in workspace" });
+      }
+
+      const existingTasks = await db.projectTask.findMany({
+        where: {
+          tenantId,
+          ...(projectId ? { projectId } : {}),
+        },
+        select: { id: true, title: true, status: true, dueDate: true },
+        orderBy: { updatedAt: "desc" },
+        take: 80,
+      });
+
+      const parsed = parseVoiceCaptureToDiffs({
+        transcript,
+        existingTasks,
+      });
+
+      if (!parsed.ok) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error || "Capture is too short to extract updates.",
+          providerMode: parsed.providerMode,
+        });
+      }
+
+      return res.json({
+        success: true,
+        ...parsed,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to parse voice capture" });
+    }
+  }
+);
+
+projectsWorkspaceRouter.post(
+  "/ai/apply-diffs",
+  requirePermission("project.tasks.create"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const diffs = Array.isArray(req.body?.diffs) ? req.body.diffs : [];
+      if (diffs.length === 0) {
+        return res.status(400).json({ error: "At least one approved diff is required." });
+      }
+      if (diffs.length > 25) {
+        return res.status(400).json({ error: "Cannot apply more than 25 diffs in a single batch." });
+      }
+
+      let targetProjectId = req.body?.projectId ? String(req.body.projectId).trim() : "";
+      if (targetProjectId) {
+        const found = await db.project.findFirst({
+          where: { id: targetProjectId, tenantId, isDeleted: false },
+          select: { id: true },
+        });
+        if (!found) return res.status(404).json({ error: "Target project not found in workspace." });
+      } else {
+        const fallback = await db.project.findFirst({
+          where: { tenantId, isTemplate: false, isDeleted: false, isArchived: false },
+          orderBy: { updatedAt: "desc" },
+          select: { id: true },
+        });
+        if (!fallback) {
+          return res.status(400).json({
+            error: "Create an active project first before applying AI task diffs.",
+          });
+        }
+        targetProjectId = fallback.id;
+      }
+
+      const actorId = String(req.user?.userId || req.user?.id || "");
+      const actorEmail = req.user?.email || null;
+      const actorName = String(
+        (req.user as any)?.profile?.fullName || (req.user as any)?.name || actorEmail || "AI Teammate"
+      );
+
+      const createdTaskIds: string[] = [];
+      const updatedTaskIds: string[] = [];
+      const createdRiskIds: string[] = [];
+
+      for (const raw of diffs) {
+        const kind = String(raw?.kind || "").toLowerCase();
+        const title = String(raw?.title || "").trim().slice(0, 240);
+        if (!title && kind !== "update_status" && kind !== "move_deadline") continue;
+
+        if (kind === "create_task") {
+          const priorityRaw = String(raw?.proposedPriority || "medium").toLowerCase();
+          const priority = ["low", "medium", "high", "critical"].includes(priorityRaw)
+            ? priorityRaw
+            : "medium";
+          const parsedDue =
+            raw?.proposedDueDate && !Number.isNaN(new Date(raw.proposedDueDate).getTime())
+              ? new Date(raw.proposedDueDate)
+              : null;
+
+          const created = await db.projectTask.create({
+            data: {
+              tenantId,
+              projectId: targetProjectId,
+              title,
+              description: raw?.summary ? String(raw.summary).slice(0, 1000) : null,
+              status: "todo",
+              priority,
+              assignedTo: raw?.assignedTo ? String(raw.assignedTo).slice(0, 140) : actorName,
+              assignees: [],
+              viewers: [],
+              tags: ["ai-capture"],
+              subtasks: [],
+              attachments: [],
+              progress: 0,
+              createdBy: actorName,
+              comments: [],
+              activities: [
+                {
+                  id: `act-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  actor: actorName,
+                  action: "created task via AI Voice Teammate",
+                  createdAt: new Date().toISOString(),
+                },
+              ],
+              dueDate: parsedDue,
+            },
+          });
+          createdTaskIds.push(created.id);
+        } else if (kind === "update_status" && raw?.targetTaskId) {
+          const targetId = String(raw.targetTaskId).trim();
+          const nextStatusRaw = String(raw?.proposedStatus || "in_progress").toLowerCase();
+          const nextStatus = ["todo", "in_progress", "done", "blocked"].includes(nextStatusRaw)
+            ? nextStatusRaw
+            : "in_progress";
+          const updated = await db.projectTask.updateMany({
+            where: { id: targetId, tenantId },
+            data: {
+              status: nextStatus,
+              ...(nextStatus === "done" ? { progress: 100, closedAt: new Date() } : {}),
+            },
+          });
+          if (updated.count > 0) updatedTaskIds.push(targetId);
+        } else if (kind === "move_deadline" && raw?.targetTaskId && raw?.proposedDueDate) {
+          const targetId = String(raw.targetTaskId).trim();
+          const nextDue = new Date(raw.proposedDueDate);
+          if (!Number.isNaN(nextDue.getTime())) {
+            const updated = await db.projectTask.updateMany({
+              where: { id: targetId, tenantId },
+              data: { dueDate: nextDue },
+            });
+            if (updated.count > 0) updatedTaskIds.push(targetId);
+          }
+        } else if (kind === "log_risk") {
+          const sevRaw = String(raw?.severity || "medium").toLowerCase();
+          const severity = ["low", "medium", "high", "critical"].includes(sevRaw) ? sevRaw : "medium";
+          const risk = await db.projectRisk.create({
+            data: {
+              tenantId,
+              projectId: targetProjectId,
+              type: "risk",
+              title: title || "Captured project blocker",
+              description: raw?.summary ? String(raw.summary).slice(0, 1000) : null,
+              severity,
+              probability: "medium",
+              status: "open",
+              ownerName: actorName,
+              mitigation: raw?.conflictHint ? String(raw.conflictHint).slice(0, 500) : null,
+              createdBy: actorId || null,
+            },
+          });
+          createdRiskIds.push(risk.id);
+        }
+      }
+
+      const appliedCount = createdTaskIds.length + updatedTaskIds.length + createdRiskIds.length;
+      await AuditService.logMutation({
+        tenantId,
+        actorId: actorId || null,
+        actorEmail,
+        action: "AI_CAPTURE_DIFFS_APPLIED",
+        entityType: "project",
+        entityId: targetProjectId,
+        metadata: {
+          appliedCount,
+          createdTaskIds,
+          updatedTaskIds,
+          createdRiskIds,
+        },
+      }).catch(() => {});
+
+      return res.status(201).json({
+        success: true,
+        projectId: targetProjectId,
+        appliedCount,
+        createdTaskIds,
+        updatedTaskIds,
+        createdRiskIds,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to apply AI capture diffs" });
+    }
+  }
+);
+
+projectsWorkspaceRouter.get(
+  "/ai/daily-digest",
+  requirePermission("project.dashboard.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const [projects, tasks, risks] = await Promise.all([
+        db.project.findMany({
+          where: { tenantId, isTemplate: false, isDeleted: false },
+          select: { id: true, name: true, isArchived: true, isDeleted: true },
+          orderBy: { updatedAt: "desc" },
+          take: 50,
+        }),
+        db.projectTask.findMany({
+          where: { tenantId },
+          select: { id: true, projectId: true, title: true, status: true, dueDate: true, updatedAt: true },
+          orderBy: { updatedAt: "desc" },
+          take: 150,
+        }),
+        db.projectRisk.findMany({
+          where: { tenantId },
+          select: {
+            id: true,
+            projectId: true,
+            title: true,
+            severity: true,
+            type: true,
+            ownerName: true,
+            status: true,
+            dueDate: true,
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 80,
+        }),
+      ]);
+
+      const digest = buildDailyDigestPayload({ projects, tasks, risks });
+      return res.json({
+        success: true,
+        providerMode: "deterministic_parser",
+        ...digest,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to build daily digest" });
+    }
+  }
+);
+
+projectsWorkspaceRouter.post(
+  "/ai/draft-plan",
+  requirePermission("project.projects.create"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const draft = draftAiProjectPlan({
+        goal: String(req.body?.goal || ""),
+        template: req.body?.template ? String(req.body.template) : undefined,
+        startDate: req.body?.startDate ? String(req.body.startDate) : undefined,
+        teamSize: req.body?.teamSize !== undefined ? Number(req.body.teamSize) : undefined,
+      });
+
+      if (!draft.ok || !draft.plan) {
+        return res.status(400).json({
+          success: false,
+          error: draft.error || "Unable to draft project plan.",
+          providerMode: "deterministic_parser",
+        });
+      }
+
+      return res.json({
+        success: true,
+        providerMode: "deterministic_parser",
+        plan: draft.plan,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to draft AI project plan" });
+    }
+  }
+);
+
 projectsWorkspaceRouter.post(
   "/",
   requirePermission("project.projects.create"),
@@ -896,6 +1203,7 @@ projectsWorkspaceRouter.get(
           tasks: { orderBy: { createdAt: "desc" } },
           members: { orderBy: { createdAt: "asc" } },
           milestones: { orderBy: { dueDate: "asc" } },
+          risks: { orderBy: { createdAt: "desc" } },
         },
       });
       if (!project) return res.status(404).json({ error: "Project not found" });
@@ -915,15 +1223,215 @@ projectsWorkspaceRouter.get(
         ),
       };
 
+      const health = computeProjectHealthMetrics({
+        tasks: project.tasks || [],
+        milestones: project.milestones || [],
+        risks: project.risks || [],
+        members: filteredProject.members || [],
+      });
+
       return res.json({
         project: formatProjectSummary(filteredProject),
         tasks: (project.tasks || []).map(formatTask),
         milestones: project.milestones || [],
+        risks: project.risks || [],
+        health,
         myAccessLevel: (req as any).projectAccessLevel || "can_edit",
         orgUsers,
       });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || "Failed to fetch workspace detail" });
+    }
+  }
+);
+
+// GET /api/projects/:id/health - Deterministic real-data Project Health Score, 7-bar sparkline & workload hints
+projectsWorkspaceRouter.get(
+  "/:id/health",
+  requireProjectPerm("project.projects.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const { id } = req.params;
+      const project = await db.project.findFirst({
+        where: { id, tenantId },
+        include: {
+          tasks: true,
+          milestones: true,
+          risks: true,
+          members: true,
+        },
+      });
+      if (!project) return res.status(404).json({ error: "Project not found" });
+
+      const health = computeProjectHealthMetrics({
+        tasks: project.tasks || [],
+        milestones: project.milestones || [],
+        risks: project.risks || [],
+        members: project.members || [],
+      });
+
+      return res.json({
+        success: true,
+        projectId: project.id,
+        ...health,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to compute project health" });
+    }
+  }
+);
+
+// GET /api/projects/:id/activity - Date-grouped Project Activity feed with optional ?person= filter
+projectsWorkspaceRouter.get(
+  "/:id/activity",
+  requireProjectPerm("project.projects.view"),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const { id } = req.params;
+      const person = typeof req.query.person === "string" ? req.query.person : undefined;
+
+      const project = await db.project.findFirst({
+        where: { id, tenantId },
+        include: {
+          tasks: { orderBy: { updatedAt: "desc" }, take: 80 },
+          discussions: { orderBy: { createdAt: "desc" }, take: 50 },
+          milestones: { orderBy: { updatedAt: "desc" }, take: 30 },
+          risks: { orderBy: { updatedAt: "desc" }, take: 30 },
+        },
+      });
+      if (!project) return res.status(404).json({ error: "Project not found" });
+
+      const feed = buildProjectActivityFeed({
+        tasks: project.tasks || [],
+        discussions: project.discussions || [],
+        milestones: project.milestones || [],
+        risks: project.risks || [],
+        personFilter: person,
+      });
+
+      return res.json({
+        success: true,
+        projectId: project.id,
+        ...feed,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to fetch project activity" });
+    }
+  }
+);
+
+// POST /api/projects/:id/risks/:riskId/triage - Reassign, Move Deadline, Nudge Owner, Dismiss, or Blocked Reason
+projectsWorkspaceRouter.post(
+  "/:id/risks/:riskId/triage",
+  requireProjectPerm("project.projects.edit", true),
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const tenantId = req.user!.tenantId!;
+      const { id: projectId, riskId } = req.params;
+      const action = String(req.body?.action || "").toLowerCase().trim();
+      const allowedActions = ["reassign", "move_deadline", "nudge", "dismiss", "blocked_reason"];
+      if (!allowedActions.includes(action)) {
+        return res.status(400).json({
+          error: `Unsupported triage action. Expected one of: ${allowedActions.join(", ")}`,
+        });
+      }
+
+      const existing = await db.projectRisk.findFirst({
+        where: { id: riskId, projectId, tenantId },
+      });
+      if (!existing) {
+        return res.status(404).json({ error: "Project risk not found" });
+      }
+
+      const actorId = String(req.user?.userId || req.user?.id || "");
+      const actorEmail = req.user?.email || null;
+      const actorName = String(
+        (req.user as any)?.profile?.fullName || (req.user as any)?.name || actorEmail || "Manager"
+      );
+      const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+      const prevMitigation = existing.mitigation ? `${existing.mitigation}\n` : "";
+
+      const updateData: Record<string, any> = {};
+
+      if (action === "reassign") {
+        const ownerName = String(req.body?.ownerName || "").trim();
+        if (!ownerName) {
+          return res.status(400).json({ error: "New owner name is required to reassign risk." });
+        }
+        updateData.ownerName = ownerName.slice(0, 150);
+        if (req.body?.ownerId) updateData.ownerId = String(req.body.ownerId).slice(0, 36);
+        updateData.mitigation = `${prevMitigation}[${stamp}] Reassigned to ${ownerName} by ${actorName}.`;
+      } else if (action === "move_deadline") {
+        const rawDate = String(req.body?.dueDate || "").trim();
+        const nextDue = new Date(rawDate);
+        if (!rawDate || Number.isNaN(nextDue.getTime())) {
+          return res.status(400).json({ error: "A valid ISO dueDate is required to move deadline." });
+        }
+        updateData.dueDate = nextDue;
+        const note = req.body?.reason ? ` (${String(req.body.reason).trim().slice(0, 200)})` : "";
+        updateData.mitigation = `${prevMitigation}[${stamp}] Due date moved to ${nextDue.toISOString().slice(0, 10)} by ${actorName}${note}.`;
+      } else if (action === "nudge") {
+        const nudgeMessage =
+          String(req.body?.message || "").trim().slice(0, 400) ||
+          `Please share a status update on risk "${existing.title}".`;
+        updateData.mitigation = `${prevMitigation}[${stamp}] Nudge sent to ${existing.ownerName || "Owner"}: ${nudgeMessage}`;
+        await NotificationService.createNotification({
+          tenantId,
+          title: `Risk Check-in: ${existing.title}`,
+          message: nudgeMessage,
+          type: "PROJECTS",
+          actionUrl: `/projects?project=${encodeURIComponent(projectId)}&tab=risks`,
+          metadata: { projectId, riskId, eventType: "RISK_NUDGE", actorName },
+        }).catch(() => {});
+      } else if (action === "dismiss") {
+        const reason = String(req.body?.reason || "Resolved / accepted by owner").trim().slice(0, 300);
+        updateData.status = "mitigated";
+        updateData.mitigation = `${prevMitigation}[${stamp}] Dismissed/mitigated by ${actorName}: ${reason}`;
+      } else if (action === "blocked_reason") {
+        const reason = String(req.body?.reason || "").trim();
+        if (reason.length < 3) {
+          return res.status(400).json({ error: "Please provide a brief blocked reason (at least 3 characters)." });
+        }
+        updateData.status = "open";
+        updateData.severity = "high";
+        updateData.mitigation = `${prevMitigation}[${stamp}] [BLOCKED] ${reason.slice(0, 400)} (logged by ${actorName})`;
+      }
+
+      const updated = await db.projectRisk.update({
+        where: { id: existing.id },
+        data: updateData,
+      });
+
+      await AuditService.logMutation({
+        tenantId,
+        actorId: actorId || null,
+        actorEmail,
+        action: `PROJECT_RISK_TRIAGE_${action.toUpperCase()}`,
+        entityType: "project_risk",
+        entityId: existing.id,
+        oldState: {
+          status: existing.status,
+          severity: existing.severity,
+          ownerName: existing.ownerName,
+          dueDate: existing.dueDate,
+        },
+        newState: {
+          status: updated.status,
+          severity: updated.severity,
+          ownerName: updated.ownerName,
+          dueDate: updated.dueDate,
+        },
+      }).catch(() => {});
+
+      return res.json({
+        success: true,
+        action,
+        risk: updated,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || "Failed to triage project risk" });
     }
   }
 );

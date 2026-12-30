@@ -10,6 +10,7 @@ import {
 import { EmailOutboxService } from "../services/email-outbox.service";
 import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail, OTP_EXPIRY_MINUTES } from "../lib/otp";
 import { STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE } from "../lib/password-policy";
+import { buildPhoneLookupCandidates } from "../lib/auth-identifier";
 import { SETTING_GROUP_ALUMNI_ACCESS, buildAlumniAccessKey } from "../services/alumni-lms.service";
 
 async function hasActiveAlumniPortalAccess(tenantId: string | null | undefined, userId: string | null | undefined): Promise<boolean> {
@@ -301,10 +302,16 @@ const registerSchema = z.object({
   termsAccepted: z.boolean().optional(),
 });
 
-const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string(),
-});
+const loginSchema = z
+  .object({
+    email: z.string().email().optional(),
+    phone: z.string().min(7).max(30).optional(),
+    dialCode: z.string().max(8).optional(),
+    password: z.string().min(1),
+  })
+  .refine((data) => Boolean(data.email || data.phone), {
+    message: "Please provide a valid work email or mobile number.",
+  });
 
 const forgotPasswordSchema = z.object({
   email: z.string().email(),
@@ -527,15 +534,20 @@ authRouter.post(
 
 const loginHandler = async (req: any, res: Response) => {
   try {
-    const { email, password } = loginSchema.parse(req.body);
-    let normalizedEmail = email.toLowerCase().trim();
+    const { email, phone, dialCode, password } = loginSchema.parse(req.body);
+    let normalizedEmail = email ? email.toLowerCase().trim() : "";
     if (normalizedEmail === "tenentadmin@masterhrms.com") {
       normalizedEmail = "tenantadmin@masterhrms.com";
     }
+    const phoneLookup = !normalizedEmail && phone ? buildPhoneLookupCandidates(phone, dialCode) : null;
+    if (!normalizedEmail && !phoneLookup) {
+      return res.status(400).json({ error: "Please enter a valid work email or mobile number." });
+    }
+    const lockoutKey = normalizedEmail || `phone:${phoneLookup!.canonicalE164}`;
 
     // PENTEST-005 (PT-AUTH-03): Check per-account progressive brute-force lockout BEFORE DB/CPU work
     // Isolates brute-force attacks strictly to the targeted account without affecting other employees on the same NAT IP.
-    const lockout = checkAccountLockout(normalizedEmail);
+    const lockout = checkAccountLockout(lockoutKey);
     if (lockout.locked) {
       res.setHeader("Retry-After", String(lockout.retryAfterSeconds));
       return res.status(423).json({
@@ -562,10 +574,71 @@ const loginHandler = async (req: any, res: Response) => {
     }
 
     // PERF-002: Lightweight indexed lookup first (avoid 4-way JOINs until password succeeds)
-    const authCandidate = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true, email: true, passwordHash: true },
-    });
+    let authCandidate: { id: string; email: string; passwordHash: string } | null = null;
+    let ambiguousPhoneMatch = false;
+
+    if (normalizedEmail) {
+      authCandidate = await prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: { id: true, email: true, passwordHash: true },
+      });
+    } else if (phoneLookup) {
+      const requestedSlug = String(
+        req.headers["x-tenant-slug"] ||
+          req.body?.tenantSlug ||
+          (hostContext.type === "tenant" ? hostContext.slug : "") ||
+          ""
+      )
+        .trim()
+        .toLowerCase();
+
+      let scopedTenantId: string | undefined;
+      if (requestedSlug) {
+        const tenantRow = await prisma.tenant.findFirst({
+          where: { slug: requestedSlug },
+          select: { id: true },
+        });
+        scopedTenantId = tenantRow?.id;
+      }
+
+      const [profileMatches, employeeMatches] = await Promise.all([
+        prisma.profile.findMany({
+          where: {
+            phone: { in: phoneLookup.candidates },
+            ...(scopedTenantId ? { tenantId: scopedTenantId } : {}),
+          },
+          select: {
+            user: { select: { id: true, email: true, passwordHash: true } },
+          },
+          take: 3,
+        }),
+        prisma.employee.findMany({
+          where: {
+            phone: { in: phoneLookup.candidates },
+            userId: { not: null },
+            ...(scopedTenantId ? { tenantId: scopedTenantId } : {}),
+          },
+          select: {
+            user: { select: { id: true, email: true, passwordHash: true } },
+          },
+          take: 3,
+        }),
+      ]);
+
+      const distinctUsers = new Map<string, { id: string; email: string; passwordHash: string }>();
+      for (const p of profileMatches) {
+        if (p.user?.id) distinctUsers.set(p.user.id, p.user);
+      }
+      for (const e of employeeMatches) {
+        if (e.user?.id) distinctUsers.set(e.user.id, e.user);
+      }
+
+      if (distinctUsers.size === 1) {
+        authCandidate = Array.from(distinctUsers.values())[0];
+      } else if (distinctUsers.size > 1) {
+        ambiguousPhoneMatch = true;
+      }
+    }
 
     // PENTEST-005 (PT-AUTH-02) + PERF-002:
     // Always execute queued worker-thread bcrypt verification (against DUMMY_BCRYPT_HASH when user doesn't exist)
@@ -573,7 +646,7 @@ const loginHandler = async (req: any, res: Response) => {
     let isValid = false;
     try {
       const compareResult = await verifyPasswordQueued(password, authCandidate?.passwordHash);
-      isValid = Boolean(authCandidate) && compareResult;
+      isValid = Boolean(authCandidate) && !ambiguousPhoneMatch && compareResult;
     } catch (qErr: any) {
       if (qErr instanceof PasswordQueueOverloadedError || qErr?.code === "LOGIN_QUEUE_OVERLOADED") {
         const retryAfter = qErr.retryAfterSeconds || 5;
@@ -587,8 +660,15 @@ const loginHandler = async (req: any, res: Response) => {
       throw qErr;
     }
 
+    if (ambiguousPhoneMatch) {
+      return res.status(409).json({
+        error: "Multiple accounts share this mobile number. Please sign in with your work email or select your workspace first.",
+        code: "AMBIGUOUS_PHONE_IDENTIFIER",
+      });
+    }
+
     if (!authCandidate || !isValid) {
-      const updatedLockout = recordFailedLogin(normalizedEmail);
+      const updatedLockout = recordFailedLogin(lockoutKey);
       if (updatedLockout.locked) {
         res.setHeader("Retry-After", String(updatedLockout.retryAfterSeconds));
         return res.status(423).json({
@@ -597,10 +677,12 @@ const loginHandler = async (req: any, res: Response) => {
           retryAfter: updatedLockout.retryAfterSeconds,
         });
       }
-      return res.status(401).json({ error: "Invalid email or password." });
+      return res.status(401).json({
+        error: phoneLookup ? "Invalid mobile number or password." : "Invalid email or password.",
+      });
     }
 
-    clearFailedLogins(normalizedEmail);
+    clearFailedLogins(lockoutKey);
 
     // Progressive Memory-Hard Password Upgrade: transparently re-hash legacy bcrypt passwords to Argon2id on login
     let passwordKdf: string = isLegacyBcryptHash(authCandidate.passwordHash) ? "bcrypt->Argon2id" : PQC_KDF_ALGORITHM;

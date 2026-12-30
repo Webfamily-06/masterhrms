@@ -51,7 +51,7 @@ const SHIPMENT_STATUS_ORDER = [
     "delivered",
 ];
 function getDb() {
-    return (prisma_1.rawPrisma || prisma_1.prisma);
+    return prisma_1.prisma;
 }
 function deepClone(value) {
     return JSON.parse(JSON.stringify(value));

@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const statutory_rule_registry_service_1 = require("../services/statutory-rule-registry.service");
 const payroll_engine_service_1 = require("../services/payroll-engine.service");
+const pagination_1 = require("../lib/pagination");
 exports.complianceControlRouter = (0, express_1.Router)();
 // Middleware: all compliance control routes require Super Admin authorization
 exports.complianceControlRouter.use(auth_1.requireAuth, auth_1.requireSuperAdmin);
@@ -310,6 +311,7 @@ exports.complianceControlRouter.post("/simulate", async (req, res) => {
             return res.status(400).json({ error: "candidateRule with configJson is required for simulation." });
         }
         // Resolve currently active rules
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /simulate (statutoryRule) requires complete scoped set for transactional/business integrity
         const activeRules = await prisma_1.rawPrisma.statutoryRule.findMany({
             where: {
                 publicationStatus: "published",
@@ -504,6 +506,8 @@ exports.complianceControlRouter.get("/affected-tenants", async (req, res) => {
                     select: { employees: true },
                 },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             success: true,

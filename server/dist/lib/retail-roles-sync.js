@@ -35,7 +35,7 @@ function getStoreManagerPermissionCodes(allDbPerms) {
         ...allDbPerms
             .filter((p) => p.module.toLowerCase() === "hrm" && p.code.endsWith(".view"))
             .map((p) => p.code),
-        "hr:employees:read",
+        "hrm.employees.view",
     ]));
 }
 exports.CASHIER_DEFAULT_PERMISSION_CODES = [

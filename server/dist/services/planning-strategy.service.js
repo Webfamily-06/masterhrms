@@ -8,7 +8,7 @@ const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
 const audit_service_1 = require("./audit.service");
 const outbox_service_1 = require("./outbox.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 // Neutral default seeds for Stages & Statuses
 const DEFAULT_STAGES = [
     { name: "Draft", sortOrder: 1, color: "#94a3b8", isActive: true },

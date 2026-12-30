@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const tenant_1 = require("../lib/tenant");
+const pagination_1 = require("../lib/pagination");
 exports.customFieldsRouter = (0, express_1.Router)();
 exports.customFieldsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // GET /api/custom-fields - List custom fields (filtered by module if provided)
@@ -25,6 +26,8 @@ exports.customFieldsRouter.get("/", async (req, res) => {
         const fields = await prisma_1.prisma.customField.findMany({
             where,
             orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         res.json({
             success: true,
@@ -149,6 +152,8 @@ exports.customFieldsRouter.get("/values/:entityId", async (req, res) => {
             include: {
                 customField: true,
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         res.json({
             success: true,

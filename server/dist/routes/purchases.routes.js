@@ -494,6 +494,8 @@ exports.purchasesRouter.get("/:id/payments", (0, retail_schema_guard_1.requireRe
         const payments = await prisma_1.prisma.purchasePayment.findMany({
             where: { purchaseId: id, tenantId },
             orderBy: { paidAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ data: payments });
     }
@@ -534,6 +536,8 @@ exports.purchasesRouter.get("/:id/returns", (0, retail_schema_guard_1.requireRet
                 debitNote: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({ data: returns });
     }

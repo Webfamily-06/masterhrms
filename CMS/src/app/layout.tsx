@@ -184,7 +184,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: safeJsonLd(structuredData).replace(/</g, "\\u003c") }}
         />
       </head>
-      <body className="antialiased font-sans" suppressHydrationWarning>
+      <body className="isolate antialiased font-sans" suppressHydrationWarning>
         <noscript>
           <div className="bg-slate-900 px-4 py-2 text-center text-xs text-white">
             MasterHRMS works best with JavaScript enabled for interactive calculators, dashboards, and live workforce workflows.

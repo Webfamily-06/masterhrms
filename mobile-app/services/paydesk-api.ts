@@ -72,6 +72,16 @@ export interface GlobalSearchAction {
   category: string;
 }
 
+export interface GlobalSearchTask {
+  id: string;
+  title: string;
+  subtitle: string;
+  status: string;
+  tag?: string;
+  dueDate?: string | null;
+  href?: string;
+}
+
 export interface GlobalSearchResponse {
   query: string;
   counts: {
@@ -80,6 +90,7 @@ export interface GlobalSearchResponse {
     payslips: number;
     runs: number;
     actions: number;
+    tasks?: number;
   };
   totals: {
     employees: number;
@@ -89,6 +100,7 @@ export interface GlobalSearchResponse {
   payslips: GlobalSearchPayslip[];
   runs: GlobalSearchRun[];
   actions: GlobalSearchAction[];
+  tasks?: GlobalSearchTask[];
 }
 
 export interface OnboardingChecklistItem {

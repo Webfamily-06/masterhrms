@@ -4,7 +4,7 @@ exports.ZoomMeetingApiService = exports.ZoomApiError = void 0;
 const prisma_1 = require("../prisma");
 const settings_service_1 = require("./settings/settings.service");
 const adapter_utils_1 = require("./video-conferencing/adapters/adapter-utils");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const PLATFORM_SETTING_GROUP = "platform_productivity_oauth";
 const TENANT_SETTING_GROUP = "tenant_productivity_oauth";
 const ZOOM_TENANT_KEY = "zoom-meeting";

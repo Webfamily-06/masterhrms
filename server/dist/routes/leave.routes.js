@@ -36,6 +36,8 @@ exports.leaveRouter.get("/types", auth_1.requireAuth, async (req, res) => {
                 ...(status && status !== "all" ? { status } : {}),
             },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(types);
     }

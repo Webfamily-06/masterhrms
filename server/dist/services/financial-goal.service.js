@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.FinancialGoalService = void 0;
 const prisma_1 = require("../prisma");
 const client_1 = require("@prisma/client");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 class FinancialGoalService {
     /**
      * Helper to format a FinancialGoal Prisma entity with calculated metrics

@@ -6,6 +6,7 @@ const prisma_1 = require("../prisma");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const idempotency_middleware_1 = require("../middleware/idempotency.middleware");
+const pagination_1 = require("../lib/pagination");
 exports.notesRouter = (0, express_1.Router)();
 exports.notesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // GET /api/notes - List notes for current tenant/user (including shared project/entity notes)
@@ -32,6 +33,7 @@ exports.notesRouter.get("/", async (req, res) => {
                 .findMany({
                 where: { tenantId, userId, accessLevel: { not: "no_access" } },
                 select: { projectId: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
             })
                 .catch(() => []);
             const projectIds = memberships.map((m) => m.projectId).filter(Boolean);
@@ -77,6 +79,7 @@ exports.notesRouter.get("/", async (req, res) => {
                 { isPinned: "desc" },
                 { updatedAt: "desc" },
             ],
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         res.json({ success: true, data: notes });
     }

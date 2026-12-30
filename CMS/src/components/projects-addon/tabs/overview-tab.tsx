@@ -126,6 +126,21 @@ export function OverviewTab({
     enabled: Boolean(project.id),
   });
 
+  // Wave FS-5: Deterministic real-data Project Health Score, 7-day sparkline & workload hints
+  const { data: healthMetrics } = useQuery<any>({
+    queryKey: ["project-health-metrics", project.id],
+    queryFn: async () => {
+      try {
+        const res: any = await api.get(`/projects/${project.id}/health`);
+        return res?.data ?? res ?? null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(project.id),
+    staleTime: 30_000,
+  });
+
   const updateProjectMutation = useMutation({
     mutationFn: async () => {
       await api.patch(`/projects/${project.id}/meta`, {
@@ -326,6 +341,68 @@ export function OverviewTab({
           </CardContent>
         </Card>
       </div>
+
+      {/* Wave FS-5: Deterministic Project Health & 7-Bar Delivery Pulse */}
+      {healthMetrics && typeof healthMetrics.score === "number" && (
+        <Card className="border-border/80 rounded-2xl shadow-2xs" data-testid="project-health-score-card">
+          <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div
+                className={`size-14 rounded-2xl flex flex-col items-center justify-center font-bold tabular-nums border ${
+                  healthMetrics.status === "off_track"
+                    ? "bg-rose-500/10 text-rose-600 border-rose-500/30"
+                    : healthMetrics.status === "at_risk"
+                      ? "bg-amber-500/10 text-amber-600 border-amber-500/30"
+                      : "bg-emerald-500/10 text-emerald-600 border-emerald-500/30"
+                }`}
+              >
+                <span className="text-lg leading-none">{healthMetrics.score}</span>
+                <span className="text-[10px] font-medium opacity-75">/100</span>
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-semibold text-foreground">Live Project Health Score</p>
+                  <Badge variant="outline" className="text-[10px] uppercase">
+                    {String(healthMetrics.status || "on_track").replace("_", " ")}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Overdue: <strong className="tabular-nums">{healthMetrics.kpis?.overdueTasks ?? 0}</strong> ·
+                  Blocked: <strong className="tabular-nums">{healthMetrics.kpis?.blockedTasks ?? 0}</strong> ·
+                  Overloaded: <strong className="tabular-nums">{healthMetrics.kpis?.overloadedMembers ?? 0}</strong> ·
+                  Open Risks: <strong className="tabular-nums">{healthMetrics.kpis?.openRisks ?? 0}</strong>
+                </p>
+              </div>
+            </div>
+
+            {Array.isArray(healthMetrics.dailyVelocity) && healthMetrics.dailyVelocity.length > 0 && (
+              <div className="flex items-end gap-2 h-14 px-2">
+                {(() => {
+                  const maxVal = Math.max(
+                    1,
+                    ...healthMetrics.dailyVelocity.map((d: any) => Math.max(d.completed || 0, d.updated || 0))
+                  );
+                  return healthMetrics.dailyVelocity.map((d: any) => {
+                    const count = Math.max(d.completed || 0, d.updated || 0);
+                    const pct = Math.max(16, Math.round((count / maxVal) * 100));
+                    return (
+                      <div key={d.date} className="flex flex-col items-center gap-1 w-7" title={`${d.date}: ${d.completed} completed, ${d.updated} updated`}>
+                        <div className="w-4 h-9 bg-muted/60 rounded-sm flex items-end overflow-hidden">
+                          <div
+                            className={`w-full rounded-sm ${d.completed > 0 ? "bg-emerald-600" : "bg-primary/50"}`}
+                            style={{ height: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-muted-foreground">{d.label}</span>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Main Split: Summary & Milestones */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

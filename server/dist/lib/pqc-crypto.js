@@ -5,8 +5,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PQC_ENVELOPE_CIPHER = exports.PQC_KDF_ALGORITHM = exports.PQC_SIG_ALGORITHM = exports.PQC_KEM_ALGORITHM = exports.PQC_PROTOCOL_VERSION = void 0;
 exports.ensurePqcReady = ensurePqcReady;
+exports.resetPqcReplayCacheForTest = resetPqcReplayCacheForTest;
+exports.getPqcSecurityCacheStats = getPqcSecurityCacheStats;
 exports.getActivePqcKeyRing = getActivePqcKeyRing;
 exports.getPqcHandshakeDescriptor = getPqcHandshakeDescriptor;
+exports.recordAndCheckReplay = recordAndCheckReplay;
+exports.recordAndCheckReplayAsync = recordAndCheckReplayAsync;
 exports.isPqcEnvelopeShape = isPqcEnvelopeShape;
 exports.decryptPqcLoginEnvelope = decryptPqcLoginEnvelope;
 exports.computePqcSignatureHash = computePqcSignatureHash;
@@ -16,6 +20,7 @@ exports.signMonolithicHybridJwt = signMonolithicHybridJwt;
 exports.verifyMonolithicHybridJwt = verifyMonolithicHybridJwt;
 const crypto_1 = __importDefault(require("crypto"));
 const crypto_config_1 = require("./crypto-config");
+const security_cache_1 = require("./security-cache");
 // Native ESM dynamic import preserved across CommonJS tsc compilation.
 const nativeDynamicImport = new Function("specifier", "return import(specifier);");
 let mlKem768Impl = null;
@@ -82,8 +87,49 @@ exports.PQC_KDF_ALGORITHM = "Argon2id";
 exports.PQC_ENVELOPE_CIPHER = "AES-256-GCM";
 const PQC_ENVELOPE_MAX_SKEW_MS = 10 * 60 * 1000;
 const PQC_REPLAY_CACHE_MAX = 10_000;
-const keyRingCache = new Map();
-const seenEnvelopeReplayCache = new Map();
+const PQC_KEY_RING_CACHE_MAX = 64;
+const PQC_KEY_RING_TTL_MS = 24 * 60 * 60 * 1000;
+const keyRingCache = (0, security_cache_1.createBoundedSecurityCache)({
+    namespace: "pqc:keyring",
+    maxKeys: PQC_KEY_RING_CACHE_MAX,
+    defaultTtlMs: PQC_KEY_RING_TTL_MS,
+});
+const seenEnvelopeReplayCache = (0, security_cache_1.createBoundedSecurityCache)({
+    namespace: "pqc:replay",
+    maxKeys: PQC_REPLAY_CACHE_MAX,
+    defaultTtlMs: PQC_ENVELOPE_MAX_SKEW_MS,
+    serialize: (expiresAt) => String(expiresAt),
+    deserialize: (raw) => {
+        const num = Number(raw);
+        return Number.isFinite(num) ? num : null;
+    },
+});
+function resetPqcReplayCacheForTest() {
+    seenEnvelopeReplayCache.clear();
+}
+function getPqcSecurityCacheStats() {
+    const replayStats = seenEnvelopeReplayCache.getStats();
+    const keyRingStats = keyRingCache.getStats();
+    const store = (0, security_cache_1.getDefaultSecurityCacheStore)();
+    return {
+        replayCache: {
+            size: replayStats.currentKeys,
+            maxKeys: replayStats.maxKeys,
+            backend: replayStats.backend,
+            isDistributed: Boolean(store.isDistributed && replayStats.isDistributed),
+            scope: replayStats.scope,
+            evictions: replayStats.evictions,
+        },
+        keyRingCache: {
+            size: keyRingStats.currentKeys,
+            maxKeys: keyRingStats.maxKeys,
+            backend: keyRingStats.backend,
+            isDistributed: false,
+            scope: "process_local_bounded",
+            evictions: keyRingStats.evictions,
+        },
+    };
+}
 function deriveKeyRingEntry(seedMaterial) {
     const cached = keyRingCache.get(seedMaterial);
     if (cached)
@@ -139,23 +185,20 @@ function getPqcHandshakeDescriptor() {
         issuedAt: new Date().toISOString(),
     };
 }
-function recordAndCheckReplay(replayDigest, nowMs) {
-    if (seenEnvelopeReplayCache.has(replayDigest)) {
-        const expiresAt = seenEnvelopeReplayCache.get(replayDigest);
-        if (expiresAt > nowMs) {
-            return false;
-        }
+function recordAndCheckReplay(replayDigest, nowMs = Date.now()) {
+    const existingExp = seenEnvelopeReplayCache.get(replayDigest, nowMs);
+    if (existingExp !== undefined && existingExp > nowMs) {
+        return false;
     }
-    if (seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
-        for (const [k, exp] of seenEnvelopeReplayCache.entries()) {
-            if (exp <= nowMs || seenEnvelopeReplayCache.size >= PQC_REPLAY_CACHE_MAX) {
-                seenEnvelopeReplayCache.delete(k);
-            }
-            if (seenEnvelopeReplayCache.size < PQC_REPLAY_CACHE_MAX * 0.8)
-                break;
-        }
+    seenEnvelopeReplayCache.set(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS, PQC_ENVELOPE_MAX_SKEW_MS, nowMs);
+    return true;
+}
+async function recordAndCheckReplayAsync(replayDigest, nowMs = Date.now()) {
+    const existingExp = await seenEnvelopeReplayCache.getAsync(replayDigest, nowMs);
+    if (existingExp !== undefined && existingExp > nowMs) {
+        return false;
     }
-    seenEnvelopeReplayCache.set(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS);
+    await seenEnvelopeReplayCache.setAsync(replayDigest, nowMs + PQC_ENVELOPE_MAX_SKEW_MS, PQC_ENVELOPE_MAX_SKEW_MS, nowMs);
     return true;
 }
 function isPqcEnvelopeShape(value) {

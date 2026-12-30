@@ -17,6 +17,7 @@ const tenant_1 = require("../lib/tenant");
 const store_scope_middleware_1 = require("../middleware/store-scope.middleware");
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const settings_service_1 = require("../services/settings/settings.service");
+const pagination_1 = require("../lib/pagination");
 exports.batchesRouter = (0, express_1.Router)();
 exports.batchesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 /**
@@ -28,7 +29,9 @@ async function deductFromFefoBatches(params) {
     let remaining = Number(params.quantity || 0);
     if (remaining <= 0)
         return [];
-    const batches = await (0, retail_schema_guard_1.safeRetailQuery)(() => tx.productBatch.findMany({
+    const batches = await (0, retail_schema_guard_1.safeRetailQuery)(() => 
+    // @bounded-exception: internal-service-helper — Internal FN deductFromFefoBatches (productBatch) requires complete scoped set for transactional/business integrity
+    tx.productBatch.findMany({
         where: {
             tenantId,
             productId,
@@ -99,7 +102,7 @@ exports.batchesRouter.get("/counts", (0, auth_1.requirePermission)("inventory.ba
         if (scopeCheck.forbidden)
             return res.status(403).json({ error: "Forbidden warehouse scope" });
         const [batches, soonDays] = await Promise.all([
-            (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productBatch.findMany({ where }), []),
+            (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.productBatch.findMany({ where, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }), []),
             getExpiringSoonDays(tenantId),
         ]);
         const now = new Date();
@@ -161,6 +164,8 @@ exports.batchesRouter.get("/", (0, auth_1.requirePermission)("inventory.batches.
                     store: { select: { id: true, name: true, code: true } },
                 },
                 orderBy: [{ expiresAt: "asc" }, { createdAt: "desc" }],
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }), []),
             getExpiringSoonDays(tenantId),
         ]);

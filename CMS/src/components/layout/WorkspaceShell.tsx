@@ -1343,28 +1343,28 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       />
 
       {/* Topbar Header */}
-      <header className="navbar-header flex items-center max-lg:w-full h-16 border-b border-border/50 bg-card/95 backdrop-blur-md transition-colors">
-        <div className="topbar-menu flex items-center justify-between w-full gap-2 px-1 sm:px-2 flex-nowrap">
+      <header className="navbar-header flex items-center max-lg:w-full h-15 lg:h-16 border-b border-border/50 bg-card/95 backdrop-blur-md transition-colors overflow-hidden">
+        <div className="topbar-menu flex items-center justify-between w-full min-w-0 gap-1.5 sm:gap-2 px-0.5 sm:px-2 flex-nowrap">
           {/* Left section: mobile hamburger + mobile brand logo + desktop collapse toggle + workspace */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial overflow-hidden">
             {/* Mobile Sidenav Hamburger Button */}
             <button
               type="button"
               id="mobile_btn"
-              className="mobile-btn lg:hidden flex items-center justify-center size-9 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+              className="mobile-btn lg:hidden flex items-center justify-center size-11 shrink-0 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
               onClick={() => setMobileOpen((m) => !m)}
               aria-label="Toggle Navigation Menu"
             >
               <i className="ph-duotone ph-list text-xl"></i>
             </button>
 
-            {/* Mobile Brand Logo (Visible only on mobile / tablet < 992px) */}
-            <Link to={homeRoute} className="logo lg:hidden flex items-center gap-1.5 shrink-0">
+            {/* Mobile Brand Logo (Visible only on mobile / tablet < 1024px) */}
+            <Link to={homeRoute} className="logo lg:hidden flex items-center gap-1.5 min-w-0 max-w-[118px] sm:max-w-[152px] overflow-hidden">
               <WorkspaceBrandLogo
                 primarySrc={branding.activeLogo || (isDark ? branding.logoDark : branding.logoUrl)}
                 isDark={isDark}
                 alt={branding.name || "Master Platform"}
-                className="h-7 max-h-7 w-auto object-contain"
+                className="h-7 max-h-7 max-w-full w-auto object-contain object-left"
               />
             </Link>
 
@@ -1474,10 +1474,10 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* FIX-043: Tenant Top-Bar Suite Switcher (separates HRMS, Projects, CRM, POS, Finance, Admin) */}
+          {/* FIX-043: Tenant Top-Bar Suite Switcher (desktop/tablet in topbar; mobile in profile menu to prevent 360px overflow) */}
           {isTenantAdmin && profileMode === "tenant" && (
             <TenantSuiteSwitcher
-              className="mx-2"
+              className="hidden md:flex mx-1 lg:mx-2 shrink-0"
               availableSuites={
                 [
                   "all",
@@ -1493,9 +1493,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           )}
 
           {/* Right section items */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ml-auto">
             {/* FIX-047: English / Tamil / Hindi Locale Switcher */}
-            <IndianLocaleSwitcher className="hidden md:inline-flex" />
+            <IndianLocaleSwitcher className="hidden xl:inline-flex" />
 
             {/* Global Store Switcher & 9-Action Add New Popover */}
             {canAccessPos && <RetailHeaderTools />}
@@ -1541,13 +1541,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setCopilotOpen(true)}
                 data-testid="topbar-hr-copilot-btn"
-                className="header-item flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 h-8.5 rounded-xl border border-primary/25 bg-primary/10 hover:bg-primary/15 text-primary text-xs font-semibold transition-colors shadow-2xs cursor-pointer shrink-0"
+                className="header-item flex items-center justify-center gap-1.5 size-11 xl:w-auto xl:px-3 rounded-xl border border-primary/25 bg-primary/10 hover:bg-primary/15 text-primary text-xs font-semibold transition-colors shadow-2xs cursor-pointer shrink-0"
                 aria-label="HR Copilot"
                 title="Open HR Copilot Super Agent (Ctrl+J / ⌘J)"
               >
-                <Sparkles className="size-3.5 shrink-0" />
-                <span className="hidden sm:inline">HR Copilot</span>
-                <kbd className="hidden xl:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-primary/20 bg-background/80 px-1.5 font-mono text-[9px] font-semibold text-primary/80 shadow-2xs">⌘J</kbd>
+                <Sparkles className="size-4 shrink-0" />
+                <span className="hidden xl:inline">HR Copilot</span>
+                <kbd className="hidden 2xl:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-primary/20 bg-background/80 px-1.5 font-mono text-[9px] font-semibold text-primary/80 shadow-2xs">⌘J</kbd>
               </button>
             )}
 
@@ -1555,25 +1555,25 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="header-item flex items-center gap-2 px-3 py-1.5 h-8.5 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-colors shadow-2xs cursor-pointer"
+              className="header-item flex items-center justify-center gap-2 size-11 xl:w-auto xl:px-3 rounded-xl border border-border/70 bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground text-xs transition-colors shadow-2xs cursor-pointer shrink-0"
               aria-label="Global Search"
             >
-              <i className="ph-duotone ph-magnifying-glass text-sm"></i>
-              <span className="hidden md:inline font-medium">Search...</span>
-              <kbd className="hidden sm:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-border/60 bg-background px-1.5 font-mono text-[9px] font-semibold text-muted-foreground shadow-2xs">⌘K</kbd>
+              <i className="ph-duotone ph-magnifying-glass text-base"></i>
+              <span className="hidden xl:inline font-medium">Search...</span>
+              <kbd className="hidden 2xl:inline-flex pointer-events-none h-4.5 items-center gap-0.5 rounded-md border border-border/60 bg-background px-1.5 font-mono text-[9px] font-semibold text-muted-foreground shadow-2xs">⌘K</kbd>
             </button>
 
             {/* Realtime Notification Drawer */}
-            <div className="header-item">
+            <div className="header-item shrink-0">
               <RealtimeNotificationDrawer />
             </div>
 
-            {/* M-P1-17: Common Apps Quick Access (Calendar, To-Do, Chat, Mail) — strictly portal-scoped */}
+            {/* M-P1-17: Common Apps Quick Access (Calendar, To-Do, Chat, Mail) — wide desktop only so tablet/mobile never overflow */}
             {!isClientOnly && !isVendorOnly && Boolean(profile?.tenant_id) && (
-              <div className="header-item hidden sm:flex items-center gap-1" data-testid="topbar-common-apps">
+              <div className="header-item hidden 2xl:flex items-center gap-1" data-testid="topbar-common-apps">
                 <Link
                   to={isEmployeeViewMode ? "/me/calendar" : isTenantAdmin ? "/tenant/calendar" : isAdminOrSuper ? "/hr/calendar" : "/me/calendar"}
-                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
+                  className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
                   title="Calendar"
                   aria-label="Calendar"
                 >
@@ -1581,7 +1581,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 </Link>
                 <Link
                   to={isEmployeeViewMode ? "/me/todo" : isTenantAdmin ? "/tenant/todo" : isAdminOrSuper ? "/hr/todo" : "/me/todo"}
-                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
+                  className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
                   title="Tasks & To-Do"
                   aria-label="Tasks and To-Do"
                 >
@@ -1589,7 +1589,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 </Link>
                 <Link
                   to={isEmployeeViewMode ? "/me/chat" : isTenantAdmin ? "/tenant/chat" : isAdminOrSuper ? "/hr/chat" : "/me/chat"}
-                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
+                  className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
                   title="Team Chat"
                   aria-label="Team Chat"
                 >
@@ -1597,7 +1597,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                 </Link>
                 <Link
                   to="/email"
-                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
+                  className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs transition-colors"
                   title="Mail Inbox"
                   aria-label="Mail Inbox"
                 >
@@ -1607,13 +1607,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             )}
 
             {/* Full View Canvas Toggle (Hide / Show Sidebar) */}
-            <div className="header-item hidden lg:flex">
+            <div className="header-item hidden xl:flex">
               <button
                 type="button"
                 id="btn_full_view"
                 onClick={() => setFullView((v) => !v)}
                 className={cn(
-                  "topbar-link flex items-center justify-center size-8.5 rounded-xl border transition-all cursor-pointer shadow-2xs",
+                  "topbar-link flex items-center justify-center size-10 rounded-xl border transition-all cursor-pointer shadow-2xs",
                   fullView
                     ? "bg-primary text-white border-primary hover:bg-primary/90"
                     : "bg-card border-border/70 hover:bg-muted/70 text-foreground"
@@ -1626,12 +1626,12 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Native Fullscreen / Full View Screen Toggle */}
-            <div className="header-item hidden lg:flex">
+            <div className="header-item hidden xl:flex">
               <button
                 type="button"
                 id="btn_fullscreen"
                 onClick={toggleBrowserFullscreen}
-                className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+                className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
                 title={isFullscreen ? "Exit Fullscreen (Esc)" : "Full View Screen (Fullscreen)"}
                 aria-label="Toggle Fullscreen"
               >
@@ -1641,12 +1641,12 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
             {/* Help & Guided Tour Trigger */}
             {!isSuperAdmin && profile?.tenant_id && (
-              <div className="header-item hidden md:flex">
+              <div className="header-item hidden xl:flex">
                 <button
                   type="button"
                   data-testid="topbar-guided-tour-btn"
                   onClick={() => launchGuidedProductTour()}
-                  className="topbar-link flex items-center justify-center size-8.5 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
+                  className="topbar-link flex items-center justify-center size-10 rounded-xl border border-border/70 bg-card hover:bg-muted/70 text-foreground shadow-2xs cursor-pointer transition-colors"
                   title="Help & Guided Product Tour"
                   aria-label="Start Guided Product Tour"
                 >
@@ -1655,21 +1655,21 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            {/* Light / Dark Mode Toggle */}
-            <div className="header-item">
+            {/* Light / Dark Mode Toggle (also accessible inside Profile menu on < 640px mobile phones) */}
+            <div className="header-item hidden sm:flex shrink-0">
               <ThemeToggle />
             </div>
 
             {/* User Profile Dropdown */}
-            <div className="profile-dropdown">
+            <div className="profile-dropdown shrink-0">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="flex items-center justify-center rounded-full ring-2 ring-primary/20 hover:ring-primary/40 transition-all p-0.5 cursor-pointer"
+                    className="flex items-center justify-center size-11 rounded-full hover:bg-muted/60 transition-all cursor-pointer"
                     aria-label="User Profile"
                   >
-                    <Avatar className="size-8">
+                    <Avatar className="size-8 ring-2 ring-primary/20 hover:ring-primary/40">
                       <AvatarImage src={profile.avatar_url || "/favicon.webp"} alt={profile.full_name || "User"} />
                       <AvatarFallback className="bg-primary/10 text-primary text-xs font-bold">{initials}</AvatarFallback>
                     </Avatar>
@@ -1707,6 +1707,34 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
                       variant="dropdown"
                     />
                   )}
+
+                  {/* Mobile Suite Switcher (kept off cramped <768px topbar) */}
+                  {isTenantAdmin && profileMode === "tenant" && (
+                    <TenantSuiteSwitcher
+                      variant="dropdown"
+                      className="md:hidden mb-2"
+                      availableSuites={
+                        [
+                          "all",
+                          "hrms",
+                          "projects",
+                          "crm",
+                          canAccessPos ? "pos" : null,
+                          "finance",
+                          "admin",
+                        ].filter(Boolean) as TenantSuiteKey[]
+                      }
+                    />
+                  )}
+
+                  {/* Mobile Appearance & Locale Quick Controls */}
+                  <div className="xl:hidden mb-2 flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-2.5 py-1.5">
+                    <div className="sm:hidden flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-muted-foreground">Theme</span>
+                      <ThemeToggle showLabel size="sm" variant="outline" />
+                    </div>
+                    <IndianLocaleSwitcher className="inline-flex" />
+                  </div>
 
                   {/* 2FA Security Status Indicator */}
                   <div className="px-2.5 py-1.5 rounded-xl bg-muted/40 border border-border/60 text-[11px] flex items-center justify-between mb-1">

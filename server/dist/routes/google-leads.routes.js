@@ -13,7 +13,7 @@ const entitlements_1 = require("../middleware/entitlements");
 const tenant_1 = require("../lib/tenant");
 const prisma_1 = require("../prisma");
 const settings_service_1 = require("../services/settings/settings.service");
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 exports.googleLeadsRouter = (0, express_1.Router)();
 function timingSafeEqualKey(a, b) {
     if (!a || !b)

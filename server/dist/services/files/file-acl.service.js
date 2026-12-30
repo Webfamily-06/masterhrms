@@ -43,7 +43,7 @@ const prisma_1 = require("../../prisma");
 const outbox_service_1 = require("../outbox.service");
 const notification_service_1 = require("../notification.service");
 const socket_1 = require("../../socket");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 const PERMISSION_HIERARCHY = {
     VIEWER: 1,
     EDITOR: 2,

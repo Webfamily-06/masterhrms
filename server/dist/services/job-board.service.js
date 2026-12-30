@@ -14,7 +14,7 @@ exports.buildOfferBuddyOnboardingHandoff = buildOfferBuddyOnboardingHandoff;
 const crypto_1 = __importDefault(require("crypto"));
 const prisma_1 = require("../prisma");
 function getDb() {
-    return prisma_1.rawPrisma || prisma_1.prisma;
+    return prisma_1.prisma;
 }
 const TRACKING_ID_REGEX = /^TRK-(\d{4})-([A-Z0-9]{6})$/;
 const TRACKING_BASE36_MODULUS = BigInt(36 ** 6); // 2,176,782,336 deterministic codes per year

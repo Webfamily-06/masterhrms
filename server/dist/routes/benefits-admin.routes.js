@@ -12,6 +12,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const wave2_enterprise_engine_service_1 = require("../services/wave2-enterprise-engine.service");
+const pagination_1 = require("../lib/pagination");
 const HR_BENEFITS_ROLES = [
     "super_admin",
     "tenant_admin",
@@ -338,20 +339,23 @@ exports.meBenefitsRouter.get("/my-benefits", async (req, res) => {
             return res.json({ employee: null, availablePlans: [], enrollments: [], claims: [], esopGrants: [] });
         }
         const [availablePlans, enrollments, claims, esopGrants] = await Promise.all([
-            db.benefitPlan.findMany({ where: { tenantId, status: "active" }, orderBy: { createdAt: "desc" } }),
+            db.benefitPlan.findMany({ where: { tenantId, status: "active" }, orderBy: { createdAt: "desc" }, take: (0, pagination_1.resolveSafeTake)(req) }),
             db.employeeBenefitEnrollment.findMany({
                 where: { tenantId, employeeId: emp.id },
                 include: { benefitPlan: true },
                 orderBy: { enrolledAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.benefitClaim.findMany({
                 where: { tenantId, employeeId: emp.id },
                 include: { enrollment: { include: { benefitPlan: { select: { name: true } } } } },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
             db.esopGrant.findMany({
                 where: { tenantId, employeeId: emp.id },
                 orderBy: { grantDate: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
         ]);
         const annualBasic = Number(emp.salary || 0) * 12 * 0.5;

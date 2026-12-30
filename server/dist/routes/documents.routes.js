@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.documentsRouter = void 0;
 const express_1 = require("express");
 const prisma_1 = require("../prisma");
+const permission_matcher_1 = require("../lib/permission-matcher");
 const auth_1 = require("../middleware/auth");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const pagination_1 = require("../lib/pagination");
@@ -11,6 +12,7 @@ const audit_service_1 = require("../services/audit.service");
 const document_compliance_service_js_1 = require("../services/document-compliance.service.js");
 const outbox_service_js_1 = require("../services/outbox.service.js");
 const notification_service_js_1 = require("../services/notification.service.js");
+const document_upload_validation_1 = require("../lib/document-upload-validation");
 exports.documentsRouter = (0, express_1.Router)();
 exports.documentsRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 // Standard default company document templates
@@ -184,9 +186,48 @@ exports.documentsRouter.post("/", auth_1.requireAuth, async (req, res) => {
         const { title, category, employeeId, fileName, fileSize, fileType, fileUrl, requiresSignature, expiryDate, notes, } = req.body;
         if (!title)
             return res.status(400).json({ error: "Document title is required." });
+        // FIX-039: Validate category-specific extension, MIME consistency & binary magic bytes
+        const uploadValidation = (0, document_upload_validation_1.validateDocumentUploadPayload)({
+            category: category || "Employment Contract",
+            fileName: fileName || undefined,
+            fileType: fileType || (fileName ? undefined : "application/pdf"),
+            fileUrl: typeof fileUrl === "string" ? fileUrl : undefined,
+        });
+        if (!uploadValidation.valid) {
+            const rejectionCode = uploadValidation.code || "INVALID_DOCUMENT_SIGNATURE";
+            const statusCode = rejectionCode === "DOCUMENT_TOO_LARGE"
+                ? 413
+                : rejectionCode === "UNSAFE_DOCUMENT_EXTENSION" ||
+                    rejectionCode === "UNSUPPORTED_DOCUMENT_MIME" ||
+                    rejectionCode === "INVALID_DOCUMENT_SIGNATURE"
+                    ? 400
+                    : uploadValidation.statusCode || 400;
+            return res.status(statusCode).json({
+                error: uploadValidation.error,
+                code: rejectionCode,
+            });
+        }
         let resolvedEmployeeId = employeeId || null;
         if (!isSuperAdmin && !isTenantAdmin && !isHr) {
+            if (employeeId && employeeId !== currentEmpId) {
+                return res.status(403).json({
+                    error: "Access denied: Cannot upload documents for another employee.",
+                    code: "DOCUMENT_ACCESS_DENIED",
+                });
+            }
             resolvedEmployeeId = currentEmpId || null;
+        }
+        else if (resolvedEmployeeId) {
+            const targetEmployee = await prisma_1.prisma.employee.findFirst({
+                where: { id: String(resolvedEmployeeId), tenantId },
+                select: { id: true },
+            });
+            if (!targetEmployee) {
+                return res.status(404).json({
+                    error: "Target employee does not exist in your organization.",
+                    code: "CROSS_TENANT_EMPLOYEE_FORBIDDEN",
+                });
+            }
         }
         // Embed owner tag and private flag in notes for persistent tracking
         let enrichedNotes = notes || "";
@@ -479,8 +520,7 @@ async function handleVerifyDocument(req, res) {
         const userRoles = req.user?.roles || [];
         const userPerms = req.user?.permissions || [];
         const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-        const canVerify = userPerms.includes("hr:documents:verify") ||
-            userPerms.includes("documents:verify") ||
+        const canVerify = (0, permission_matcher_1.matchesPermissionCode)("hrm.documents.verify", userPerms) ||
             userRoles.includes("super_admin") ||
             userRoles.includes("hr_admin") ||
             userRoles.includes("admin");
@@ -530,8 +570,7 @@ exports.documentsRouter.post("/:id/reject", auth_1.requireAuth, async (req, res)
         const userRoles = req.user?.roles || [];
         const userPerms = req.user?.permissions || [];
         const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-        const canVerify = userPerms.includes("hr:documents:verify") ||
-            userPerms.includes("documents:verify") ||
+        const canVerify = (0, permission_matcher_1.matchesPermissionCode)("hrm.documents.verify", userPerms) ||
             userRoles.includes("super_admin") ||
             userRoles.includes("hr_admin") ||
             userRoles.includes("admin");
@@ -756,8 +795,7 @@ exports.documentsRouter.delete("/:id", auth_1.requireAuth, async (req, res) => {
         const userRoles = req.user?.roles || [];
         const userPerms = req.user?.permissions || [];
         const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-        const canDelete = userPerms.includes("hr:documents:delete") ||
-            userPerms.includes("documents:delete") ||
+        const canDelete = (0, permission_matcher_1.matchesPermissionCode)("hrm.documents.delete", userPerms) ||
             userRoles.includes("super_admin") ||
             userRoles.includes("hr_admin") ||
             userRoles.includes("admin");
@@ -783,6 +821,7 @@ exports.documentsRouter.get("/summary/stats", auth_1.requireAuth, async (req, re
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (companyDocument) totals
         const allDocs = await prisma_1.prisma.companyDocument.findMany({ where: { tenantId } });
         const totalDocs = allDocs.length;
         const pendingSignatures = allDocs.filter((d) => d.status === "pending_signature").length;
@@ -852,11 +891,14 @@ exports.documentsRouter.get("/:id/stream", auth_1.requireAuth, async (req, res) 
             const isShared = companyDoc.notes && ((currentUserId && companyDoc.notes.includes(`[SharedWith:${currentUserId}]`)) ||
                 (currentEmpId && companyDoc.notes.includes(`[SharedWith:${currentEmpId}]`)) ||
                 companyDoc.notes.includes("[SharedWith:all]"));
-            const isPrivate = (companyDoc.category === "Compensation" || companyDoc.category === "Personal" || companyDoc.notes?.includes("[Private]"));
-            if (!isSuperAdmin && !isTenantAdmin) {
-                if (isPrivate && !isOwner && !isShared) {
+            // FIX-005 (P3-06): Fail closed for ALL employee-attached / statutory documents (PAN, Aadhaar, Bank Proof, Contracts, etc.)
+            const isPublicCompanyPolicy = !companyDoc.employeeId &&
+                !companyDoc.notes?.includes("[Private]") &&
+                ["policy", "policies", "handbook", "template", "announcement", "public"].includes(String(companyDoc.category || "").toLowerCase().trim());
+            if (!isSuperAdmin && !isTenantAdmin && !isHr) {
+                if (!isPublicCompanyPolicy && !isOwner && !isShared) {
                     return res.status(403).json({
-                        error: "Forbidden: You do not have permission to access this private document.",
+                        error: "Forbidden: You do not have permission to access this document.",
                         code: "DOCUMENT_ACCESS_DENIED"
                     });
                 }

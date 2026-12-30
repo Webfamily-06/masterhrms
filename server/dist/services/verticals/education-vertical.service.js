@@ -56,7 +56,7 @@ const DAY_NAMES = {
 };
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 function getDb() {
-    return (prisma_1.rawPrisma || prisma_1.prisma);
+    return prisma_1.prisma;
 }
 function deepClone(value) {
     return JSON.parse(JSON.stringify(value));

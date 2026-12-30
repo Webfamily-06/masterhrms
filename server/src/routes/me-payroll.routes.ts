@@ -15,6 +15,10 @@ import {
 } from "./hr-payroll.routes";
 import { mePayrollPhase3Router } from "./payroll-phase3.routes";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  computeExpenseCategorySummary,
+  validateIndianTaxDeclaration,
+} from "../lib/ess-validation-helpers";
 
 export const mePayrollRouter = Router();
 
@@ -291,13 +295,29 @@ mePayrollRouter.post("/tax/declare", async (req: AuthRequest, res: Response) => 
       otherIncome,
     } = req.body;
 
+    const validation = validateIndianTaxDeclaration({
+      taxRegime,
+      houseRentPaid,
+      landlordPan,
+      landlordName,
+      section80C,
+      section80D,
+      section80G,
+      homeLoanInterest,
+      otherIncome,
+    });
+    if (!validation.ok || !validation.data) {
+      return res.status(400).json({ error: validation.error || "Invalid tax declaration input." });
+    }
+    const clean = validation.data;
+
     const db = getTenantDb();
     const fy = normalizeFinancialYear(financialYear);
 
-    const totalDeductionClaimed = new Decimal(section80C || 0)
-      .plus(new Decimal(section80D || 0))
-      .plus(new Decimal(section80G || 0))
-      .plus(new Decimal(homeLoanInterest || 0));
+    const totalDeductionClaimed = new Decimal(clean.section80C)
+      .plus(new Decimal(clean.section80D))
+      .plus(new Decimal(clean.section80G))
+      .plus(new Decimal(clean.homeLoanInterest));
 
     const declaration = await db.employeeTaxDeclaration.upsert({
       where: {
@@ -308,15 +328,15 @@ mePayrollRouter.post("/tax/declare", async (req: AuthRequest, res: Response) => 
         },
       },
       update: {
-        taxRegime: taxRegime || "new",
-        houseRentPaid: new Decimal(houseRentPaid || 0),
-        landlordPan,
-        landlordName,
-        section80C: new Decimal(section80C || 0),
-        section80D: new Decimal(section80D || 0),
-        section80G: new Decimal(section80G || 0),
-        homeLoanInterest: new Decimal(homeLoanInterest || 0),
-        otherIncome: new Decimal(otherIncome || 0),
+        taxRegime: clean.taxRegime,
+        houseRentPaid: new Decimal(clean.houseRentPaid),
+        landlordPan: clean.landlordPan,
+        landlordName: clean.landlordName,
+        section80C: new Decimal(clean.section80C),
+        section80D: new Decimal(clean.section80D),
+        section80G: new Decimal(clean.section80G),
+        homeLoanInterest: new Decimal(clean.homeLoanInterest),
+        otherIncome: new Decimal(clean.otherIncome),
         totalDeductionClaimed,
         status: "submitted",
       },
@@ -324,15 +344,15 @@ mePayrollRouter.post("/tax/declare", async (req: AuthRequest, res: Response) => 
         tenantId,
         employeeId: employee.id,
         financialYear: fy,
-        taxRegime: taxRegime || "new",
-        houseRentPaid: new Decimal(houseRentPaid || 0),
-        landlordPan,
-        landlordName,
-        section80C: new Decimal(section80C || 0),
-        section80D: new Decimal(section80D || 0),
-        section80G: new Decimal(section80G || 0),
-        homeLoanInterest: new Decimal(homeLoanInterest || 0),
-        otherIncome: new Decimal(otherIncome || 0),
+        taxRegime: clean.taxRegime,
+        houseRentPaid: new Decimal(clean.houseRentPaid),
+        landlordPan: clean.landlordPan,
+        landlordName: clean.landlordName,
+        section80C: new Decimal(clean.section80C),
+        section80D: new Decimal(clean.section80D),
+        section80G: new Decimal(clean.section80G),
+        homeLoanInterest: new Decimal(clean.homeLoanInterest),
+        otherIncome: new Decimal(clean.otherIncome),
         totalDeductionClaimed,
         status: "submitted",
       },
@@ -344,10 +364,10 @@ mePayrollRouter.post("/tax/declare", async (req: AuthRequest, res: Response) => 
       action: "TAX_DECLARATION_SUBMITTED",
       resourceType: "EmployeeTaxDeclaration",
       resourceId: declaration.id,
-      details: { financialYear: fy, taxRegime },
+      details: { financialYear: fy, taxRegime: clean.taxRegime },
     });
 
-    return res.json({ declaration });
+    return res.json({ declaration, warnings: clean.warnings });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -481,7 +501,9 @@ mePayrollRouter.get("/reimbursements-loans", async (req: AuthRequest, res: Respo
       take: resolveSafeTake(req),
     });
 
-    return res.json({ claims, loans });
+    const expenseSummary = computeExpenseCategorySummary(claims as any);
+
+    return res.json({ claims, loans, expenseSummary });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
@@ -499,16 +521,25 @@ mePayrollRouter.post("/reimbursements", async (req: AuthRequest, res: Response) 
     const employee = await resolveCurrentEmployee(req);
     if (!employee) return res.status(404).json({ error: "Employee profile not found" });
 
-    const { title, merchant, amount, expenseDate, description, receiptUrl, categoryId } = req.body || {};
+    const { title, merchant, amount, expenseDate, description, receiptUrl, categoryId, category } = req.body || {};
     const numAmount = Number(amount);
     if (!title || !String(title).trim() || !Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ error: "Claim title and valid positive amount are required." });
+    }
+    const parsedDate = expenseDate ? new Date(expenseDate) : new Date();
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ error: "Expense date must be a valid ISO date." });
     }
 
     const db = getTenantDb();
     let cat = categoryId
       ? await db.expenseCategory.findFirst({ where: { id: String(categoryId), tenantId } })
       : null;
+    if (!cat && typeof category === "string" && category.trim()) {
+      cat = await db.expenseCategory.findFirst({
+        where: { tenantId, name: { equals: category.trim(), mode: "insensitive" } },
+      });
+    }
     if (!cat) {
       cat = await db.expenseCategory.findFirst({ where: { tenantId } });
     }
@@ -534,7 +565,7 @@ mePayrollRouter.post("/reimbursements", async (req: AuthRequest, res: Response) 
         merchant: String(merchant || title).trim().slice(0, 120),
         title: String(title).trim().slice(0, 150),
         amount: new Decimal(numAmount),
-        expenseDate: expenseDate ? new Date(expenseDate) : new Date(),
+        expenseDate: parsedDate,
         description: description ? String(description).trim() : null,
         receiptUrl: sanitizedReceiptUrl,
         status: "pending",

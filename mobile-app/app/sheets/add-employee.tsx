@@ -28,6 +28,7 @@ import {
   PaydeskStatusPill,
 } from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
@@ -831,84 +832,85 @@ export default function AddEmployeeSheet() {
             <PaydeskSectionCard title="Basic Information" subtitle="Identity, employee code & portal access" icon="person">
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>First Name *</AppText>
-                  <TextInput
+                  <AppInput
+                    label="First Name"
+                    required
                     value={firstName}
                     onChangeText={setFirstName}
                     placeholder="Aarav"
-                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="words"
                     returnKeyType="next"
                     onSubmitEditing={() => lastNameRef.current?.focus()}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Last Name *</AppText>
-                  <TextInput
+                  <AppInput
                     ref={lastNameRef}
+                    label="Last Name"
+                    required
                     value={lastName}
                     onChangeText={setLastName}
                     placeholder="Mehta"
-                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="words"
                     returnKeyType="next"
                     onSubmitEditing={() => emailRef.current?.focus()}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Work Email *</AppText>
-                <TextInput
+                <AppInput
                   ref={emailRef}
+                  label="Work Email"
+                  required
                   value={email}
                   onChangeText={setEmail}
                   placeholder="aarav.mehta@company.com"
-                  placeholderTextColor={theme.textMuted}
                   keyboardType="email-address"
                   autoCapitalize="none"
                   returnKeyType="next"
                   onSubmitEditing={() => phoneRef.current?.focus()}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={
+                    email.trim().length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+                      ? 'Enter a valid work email address.'
+                      : null
+                  }
                 />
               </View>
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Phone</AppText>
-                  <TextInput
+                  <AppInput
                     ref={phoneRef}
+                    label="Phone"
                     value={phone}
                     onChangeText={setPhone}
                     placeholder="+919876543210"
-                    placeholderTextColor={theme.textMuted}
                     keyboardType="phone-pad"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Employee ID (Auto)</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Employee ID (Auto)"
                     value={employeeCode}
                     onChangeText={setEmployeeCode}
                     placeholder="Auto-generated"
-                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="characters"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Date of Birth (YYYY-MM-DD)</AppText>
-                <TextInput
+                <AppInput
+                  label="Date of Birth (YYYY-MM-DD)"
                   value={dateOfBirth}
                   onChangeText={setDateOfBirth}
                   placeholder="1995-06-15"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={
+                    dateOfBirth.trim().length > 0 && !isValidIsoDate(dateOfBirth)
+                      ? 'Use YYYY-MM-DD format (e.g. 1995-06-15).'
+                      : null
+                  }
                 />
               </View>
 
@@ -947,15 +949,19 @@ export default function AddEmployeeSheet() {
                   {createLoginAccount ? (
                     <>
                       <View style={styles.fieldGroup}>
-                        <AppText variant="captionSemiBold" color={theme.textSecondary}>Initial Login Password *</AppText>
-                        <TextInput
+                        <AppInput
+                          label="Initial Login Password"
+                          required
+                          variant="password"
                           value={loginPassword}
                           onChangeText={setLoginPassword}
                           placeholder="Minimum 6 characters"
-                          placeholderTextColor={theme.textMuted}
-                          secureTextEntry
                           autoCapitalize="none"
-                          style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                          error={
+                            loginPassword.length > 0 && loginPassword.length < 6
+                              ? 'Password must be at least 6 characters.'
+                              : null
+                          }
                         />
                       </View>
                       <View style={styles.fieldGroup}>
@@ -1085,13 +1091,11 @@ export default function AddEmployeeSheet() {
               ) : null}
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Role / Position Title</AppText>
-                <TextInput
+                <AppInput
+                  label="Role / Position Title"
                   value={designation}
                   onChangeText={setDesignation}
                   placeholder="Senior Software Engineer"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
 
@@ -1198,13 +1202,17 @@ export default function AddEmployeeSheet() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Joining Date (YYYY-MM-DD) *</AppText>
-                <TextInput
+                <AppInput
+                  label="Joining Date (YYYY-MM-DD)"
+                  required
                   value={startDate}
                   onChangeText={setStartDate}
                   placeholder="YYYY-MM-DD"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={
+                    startDate.trim().length > 0 && !isValidIsoDate(startDate)
+                      ? 'Use YYYY-MM-DD format.'
+                      : null
+                  }
                 />
               </View>
             </PaydeskSectionCard>
@@ -1216,69 +1224,57 @@ export default function AddEmployeeSheet() {
           <Animated.View entering={reducedMotion ? undefined : FadeInDown.duration(200)} style={styles.stepStack}>
             <PaydeskSectionCard title="Address, Health & Emergency Contact" subtitle="Residential address and urgent contact details" icon="phone">
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Street Address</AppText>
-                <TextInput
+                <AppInput
+                  label="Street Address"
                   value={address}
                   onChangeText={setAddress}
                   placeholder="Flat / Street / Locality"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>City</AppText>
-                  <TextInput
+                  <AppInput
+                    label="City"
                     value={city}
                     onChangeText={setCity}
                     placeholder="Bengaluru"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>State</AppText>
-                  <TextInput
+                  <AppInput
+                    label="State"
                     value={stateName}
                     onChangeText={setStateName}
                     placeholder="Karnataka"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>District / Region</AppText>
-                  <TextInput
+                  <AppInput
+                    label="District / Region"
                     value={district}
                     onChangeText={setDistrict}
                     placeholder="Bengaluru Urban"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Postal / ZIP</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Postal / PIN"
                     value={zipCode}
                     onChangeText={setZipCode}
                     placeholder="560001"
-                    placeholderTextColor={theme.textMuted}
                     keyboardType="number-pad"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Country</AppText>
-                <TextInput
+                <AppInput
+                  label="Country"
                   value={country}
                   onChangeText={setCountry}
                   placeholder="India"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
 
@@ -1335,13 +1331,11 @@ export default function AddEmployeeSheet() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Emergency Contact Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Emergency Contact Name"
                   value={emergencyName}
                   onChangeText={setEmergencyName}
                   placeholder="Full contact name"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
 
@@ -1372,14 +1366,12 @@ export default function AddEmployeeSheet() {
               </View>
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>Emergency Phone</AppText>
-                <TextInput
+                <AppInput
+                  label="Emergency Phone"
                   value={emergencyPhone}
                   onChangeText={setEmergencyPhone}
                   placeholder="+91 98765 43210"
-                  placeholderTextColor={theme.textMuted}
                   keyboardType="phone-pad"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
             </PaydeskSectionCard>
@@ -1400,16 +1392,14 @@ export default function AddEmployeeSheet() {
               />
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                  {salaryBasis === 'annual' ? 'Annual CTC (₹) *' : 'Monthly Base CTC (₹) *'}
-                </AppText>
-                <TextInput
+                <AppInput
+                  label={salaryBasis === 'annual' ? 'Annual CTC' : 'Monthly Base CTC'}
+                  required
+                  variant="currency"
                   value={salaryInputText}
                   onChangeText={setSalaryInputText}
                   placeholder={salaryBasis === 'annual' ? '1020000' : '85000'}
-                  placeholderTextColor={theme.textMuted}
                   keyboardType="number-pad"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
                 {salaryBasis === 'monthly' ? (
                   <View style={styles.pillGrid}>
@@ -1485,108 +1475,109 @@ export default function AddEmployeeSheet() {
                     </Pressable>
                   ))}
                 </ScrollView>
-                <TextInput
+                <AppInput
                   value={bankName}
                   onChangeText={setBankName}
                   placeholder="Bank Name"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Bank Account #</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Bank Account #"
                     value={bankAccount}
                     onChangeText={setBankAccount}
                     placeholder="Account Number"
-                    placeholderTextColor={theme.textMuted}
                     keyboardType="number-pad"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Bank IFSC</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Bank IFSC"
                     value={bankIfsc}
-                    onChangeText={setBankIfsc}
+                    onChangeText={(txt) => setBankIfsc(txt.toUpperCase())}
                     placeholder="HDFC0001234"
-                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="characters"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                    maxLength={11}
+                    error={
+                      bankIfsc.trim().length > 0 && !IFSC_REGEX.test(bankIfsc.trim().toUpperCase())
+                        ? '11-char IFSC (e.g. HDFC0001234).'
+                        : null
+                    }
                   />
                 </View>
               </View>
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Bank Branch</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Bank Branch"
                     value={bankBranch}
                     onChangeText={setBankBranch}
                     placeholder="Indiranagar Branch"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>PAN Number</AppText>
-                  <TextInput
+                  <AppInput
+                    label="PAN Number"
                     value={pan}
-                    onChangeText={setPan}
+                    onChangeText={(txt) => setPan(txt.toUpperCase())}
                     placeholder="ABCDE1234F"
-                    placeholderTextColor={theme.textMuted}
                     autoCapitalize="characters"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                    maxLength={10}
+                    error={
+                      pan.trim().length > 0 && !PAN_REGEX.test(pan.trim().toUpperCase())
+                        ? 'Invalid PAN (ABCDE1234F).'
+                        : null
+                    }
                   />
                 </View>
               </View>
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Aadhaar Number</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Aadhaar Number"
                     value={aadhaar}
                     onChangeText={setAadhaar}
                     placeholder="12-digit Aadhaar"
-                    placeholderTextColor={theme.textMuted}
                     keyboardType="number-pad"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                    maxLength={12}
+                    error={
+                      aadhaar.trim().length > 0 && !/^\d{12}$/.test(aadhaar.replace(/\s+/g, ''))
+                        ? 'Aadhaar must be 12 digits.'
+                        : null
+                    }
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>UAN Number</AppText>
-                  <TextInput
+                  <AppInput
+                    label="UAN Number"
                     value={uan}
                     onChangeText={setUan}
                     placeholder="EPF UAN"
-                    placeholderTextColor={theme.textMuted}
                     keyboardType="number-pad"
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                    maxLength={12}
                   />
                 </View>
               </View>
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>PF Number</AppText>
-                  <TextInput
+                  <AppInput
+                    label="PF Number"
                     value={pfNumber}
                     onChangeText={setPfNumber}
                     placeholder="PF Account #"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>ESI Number</AppText>
-                  <TextInput
+                  <AppInput
+                    label="ESI Number"
                     value={esiNumber}
                     onChangeText={setEsiNumber}
                     placeholder="ESI IP #"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
@@ -1625,23 +1616,19 @@ export default function AddEmployeeSheet() {
 
               <View style={styles.twoColRow}>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Document Title</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Document Title"
                     value={docTitle}
                     onChangeText={setDocTitle}
                     placeholder="e.g. Signed Offer"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={[styles.fieldGroup, styles.flex]}>
-                  <AppText variant="captionSemiBold" color={theme.textSecondary}>Document #</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Document #"
                     value={docNumber}
                     onChangeText={setDocNumber}
                     placeholder="Reference ID"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
@@ -1662,14 +1649,12 @@ export default function AddEmployeeSheet() {
               />
 
               <View style={styles.fieldGroup}>
-                <AppText variant="captionSemiBold" color={theme.textSecondary}>HR Onboarding Notes</AppText>
-                <TextInput
+                <AppInput
+                  label="HR Onboarding Notes"
+                  variant="multiline"
                   value={onboardingNotes}
                   onChangeText={setOnboardingNotes}
                   placeholder="Equipment handover, probation terms, induction batch..."
-                  placeholderTextColor={theme.textMuted}
-                  multiline
-                  style={[styles.textarea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </View>
             </PaydeskSectionCard>

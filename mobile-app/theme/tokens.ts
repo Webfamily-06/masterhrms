@@ -9,8 +9,8 @@ export const BrandColors = {
   emeraldPressed: '#047857',
   emeraldSoftLight: '#ECFDF5',
   emeraldSoftDark: '#0D2920',
-  // Legacy aliases mapped cleanly onto the single Emerald accent (Rule 5: One Accent Colour, Rarely)
-  indigo: '#059669',
+  // Legacy aliases mapped cleanly onto WCAG AA >=4.5:1 Emerald ink (Rule 5 & Rule 6)
+  indigo: '#047857',
   indigoLight: '#10B981',
   indigoPressed: '#047857',
   indigoSoftLight: '#ECFDF5',
@@ -76,10 +76,13 @@ export interface StringThemePalette {
   bgWarningSoft: string;
   bgDangerSoft: string;
   bgVioletSoft: string;
+  bgAiSoft: string;
   brandPrimary: string;
   brandPressed: string;
   accentInfo: string;
   accentViolet: string;
+  aiAccent: string;
+  aiBorder: string;
   success: string;
   warning: string;
   danger: string;
@@ -106,10 +109,13 @@ export interface ThemePalette {
   bgWarningSoft: ColorValue;
   bgDangerSoft: ColorValue;
   bgVioletSoft: ColorValue;
+  bgAiSoft: ColorValue;
   brandPrimary: ColorValue;
   brandPressed: ColorValue;
   accentInfo: ColorValue;
   accentViolet: ColorValue;
+  aiAccent: ColorValue;
+  aiBorder: ColorValue;
   success: ColorValue;
   warning: ColorValue;
   danger: ColorValue;
@@ -136,10 +142,13 @@ export const LightTheme: StringThemePalette = {
   bgWarningSoft: '#FFF7E8',
   bgDangerSoft: '#FFF0F2',
   bgVioletSoft: '#F2EFE9',
+  bgAiSoft: '#F3F0FF',
   brandPrimary: '#059669',
   brandPressed: '#047857',
-  accentInfo: '#059669',
-  accentViolet: '#059669',
+  accentInfo: '#047857',
+  accentViolet: '#047857',
+  aiAccent: '#6D28D9',
+  aiBorder: '#DDD6FE',
   success: '#047857',
   warning: '#B45309',
   danger: '#BE123C',
@@ -190,10 +199,13 @@ export const DarkTheme: StringThemePalette = {
   bgWarningSoft: '#322410',
   bgDangerSoft: '#351920',
   bgVioletSoft: '#1E2430',
+  bgAiSoft: '#1F1A33',
   brandPrimary: '#10B981',
   brandPressed: '#059669',
   accentInfo: '#10B981',
   accentViolet: '#10B981',
+  aiAccent: '#A78BFA',
+  aiBorder: '#3B2F63',
   success: '#34D399',
   warning: '#FBBF24',
   danger: '#FB7185',
@@ -226,10 +238,13 @@ const IosDynamicBase: Omit<ThemePalette, 'mode'> = {
   bgWarningSoft: dyn(LightTheme.bgWarningSoft, DarkTheme.bgWarningSoft),
   bgDangerSoft: dyn(LightTheme.bgDangerSoft, DarkTheme.bgDangerSoft),
   bgVioletSoft: dyn(LightTheme.bgVioletSoft, DarkTheme.bgVioletSoft),
+  bgAiSoft: dyn(LightTheme.bgAiSoft, DarkTheme.bgAiSoft),
   brandPrimary: dyn(LightTheme.brandPrimary, DarkTheme.brandPrimary),
   brandPressed: dyn(LightTheme.brandPressed, DarkTheme.brandPressed),
   accentInfo: dyn(LightTheme.accentInfo, DarkTheme.accentInfo),
   accentViolet: dyn(LightTheme.accentViolet, DarkTheme.accentViolet),
+  aiAccent: dyn(LightTheme.aiAccent, DarkTheme.aiAccent),
+  aiBorder: dyn(LightTheme.aiBorder, DarkTheme.aiBorder),
   success: dyn(LightTheme.success, DarkTheme.success),
   warning: dyn(LightTheme.warning, DarkTheme.warning),
   danger: dyn(LightTheme.danger, DarkTheme.danger),

@@ -18,6 +18,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import {
+  MeKudosWalletTrophyBar,
+  MeRewardsTierTimelineSection,
+} from "@/components/trophy/hrms-trophy-widgets";
 
 type TabId = "wall" | "surveys" | "kudos" | "rewards";
 
@@ -382,7 +386,12 @@ export default function MeEngagementHubPage({
               )}
 
               {activeTab === "kudos" && (
-                <Card className="max-w-2xl border border-border/80 rounded-xl bg-card shadow-xs">
+                <div className="space-y-4">
+                  <MeKudosWalletTrophyBar
+                    availableBalance={wallet.availableBalance}
+                    totalEarned={wallet.totalEarned}
+                  />
+                  <Card className="max-w-2xl border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardHeader>
                     <CardTitle className="text-base font-semibold">Award Peer Kudos Points</CardTitle>
                     <CardDescription className="text-xs">
@@ -429,10 +438,17 @@ export default function MeEngagementHubPage({
                     </Button>
                   </CardContent>
                 </Card>
+                </div>
               )}
 
               {activeTab === "rewards" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div>
+                  <MeRewardsTierTimelineSection
+                    availableBalance={wallet.availableBalance}
+                    rewards={rewards}
+                    redemptions={myRedemptions}
+                  />
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                   <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {rewards.length === 0 ? (
                       <Card className="sm:col-span-2 border border-border/80 rounded-xl bg-card shadow-xs">
@@ -488,6 +504,7 @@ export default function MeEngagementHubPage({
                       )}
                     </CardContent>
                   </Card>
+                  </div>
                 </div>
               )}
             </>

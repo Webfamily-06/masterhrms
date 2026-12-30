@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SuggestionBoxService = void 0;
 const prisma_1 = require("../prisma");
 const crypto_1 = __importDefault(require("crypto"));
-const db = prisma_1.rawPrisma || prisma_1.prisma;
+const db = prisma_1.prisma;
 const DEFAULT_CATEGORIES = [
     { name: "Workplace & Facilities", color: "#10b981", displayOrder: 1, description: "Office amenities, environment & physical space", isActive: true },
     { name: "Process & Productivity", color: "#3b82f6", displayOrder: 2, description: "Streamlining workflows, operational efficiency & toolchains", isActive: true },

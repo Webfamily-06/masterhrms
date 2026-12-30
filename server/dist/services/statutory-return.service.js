@@ -250,13 +250,27 @@ class StatutoryReturnService {
             if (payableDays === 0) {
                 reasonCode = emp.status === 'terminated' ? '02' : '01'; // 01 on leave without pay, 02 left service
             }
+            let lastWorkingDay = '';
+            if (reasonCode === '02') {
+                const rawLwd = emp.lastWorkingDay || emp.exitDate || emp.updatedAt || null;
+                if (rawLwd) {
+                    const d = new Date(rawLwd);
+                    if (!Number.isNaN(d.getTime())) {
+                        const dd = String(d.getUTCDate()).padStart(2, '0');
+                        const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+                        const yyyy = d.getUTCFullYear();
+                        lastWorkingDay = `${dd}/${mm}/${yyyy}`;
+                    }
+                }
+            }
             rows.push({
                 ipNumber: cleanEsi || '0000000000',
                 ipName: `${emp.firstName} ${emp.lastName}`.trim(),
                 payableDays,
                 totalWages: Math.round(grossWages),
                 reasonCode,
-                lastWorkingDay: reasonCode === '02' ? '30/09/2026' : '',
+                // FIX-020: Compute dynamic LWD from employee exit/updated date instead of a static literal
+                lastWorkingDay,
             });
             totalWagesSum += grossWages;
             totalEeContribution += eeContr;

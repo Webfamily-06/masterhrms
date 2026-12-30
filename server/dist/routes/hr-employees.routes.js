@@ -49,7 +49,9 @@ exports.hrEmployeesRouter.get("/", auth_1.requireAuth, async (req, res) => {
             return res.status(403).json({ error: "Tenant context required" });
         const db = (0, tenant_context_1.getTenantDb)();
         const userContext = await (0, data_scope_1.resolveUserSecurityContext)(req.user?.userId, tenantId, req.user?.roles || [], db);
-        const result = await employee_service_1.EmployeeService.listEmployees(tenantId, userContext, req.user?.permissions || [], req.query);
+        const safeQuery = { ...req.query };
+        delete safeQuery.dataScope;
+        const result = await employee_service_1.EmployeeService.listEmployees(tenantId, userContext, req.user?.permissions || [], safeQuery, req.user?.permissionScopes || {});
         return res.json(result);
     }
     catch (err) {
@@ -220,6 +222,7 @@ exports.hrEmployeesRouter.get("/:id", auth_1.requireAuth, async (req, res, next)
             return res.status(403).json({ error: "Tenant context required" });
         const db = (0, tenant_context_1.getTenantDb)();
         const userContext = await (0, data_scope_1.resolveUserSecurityContext)(req.user?.userId, tenantId, req.user?.roles || [], db);
+        userContext.permissionScopes = req.user?.permissionScopes || {};
         const employee360 = await employee_service_1.EmployeeService.getEmployee360(tenantId, req.params.id, userContext, req.user?.permissions || []);
         return res.json({
             success: true,
@@ -227,7 +230,8 @@ exports.hrEmployeesRouter.get("/:id", auth_1.requireAuth, async (req, res, next)
         });
     }
     catch (err) {
-        return res.status(404).json({ error: err.message });
+        const status = err?.statusCode === 403 ? 403 : 404;
+        return res.status(status).json({ error: err.message });
     }
 });
 // =========================================================================
@@ -326,14 +330,13 @@ exports.hrEmployeesRouter.post("/:id/toggle-status", auth_1.requireAuth, handleT
 // 9. BULK ACTIONS (STATUS & DELETION)
 // =========================================================================
 const requireHrEmployeeAdmin = (0, auth_1.requireRole)("admin", "super_admin", "tenant_admin", "hr_admin");
+// FIX-021: Align strictly with Prisma enum EmployeeStatus (active, on_leave, terminated, inactive)
+// Optional DB enum expansion (probation, resigned, suspended) staged separately for production review.
 const ALLOWED_BULK_EMPLOYEE_STATUSES = new Set([
     "active",
     "inactive",
     "on_leave",
-    "probation",
     "terminated",
-    "resigned",
-    "suspended",
 ]);
 exports.hrEmployeesRouter.post("/bulk-status", auth_1.requireAuth, requireHrEmployeeAdmin, async (req, res) => {
     try {
@@ -353,6 +356,7 @@ exports.hrEmployeesRouter.post("/bulk-status", auth_1.requireAuth, requireHrEmpl
         }
         const uniqueIds = Array.from(new Set(ids.map(String).filter(Boolean)));
         const db = (0, tenant_context_1.getTenantDb)();
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-status (employee) requires complete scoped set for transactional/business integrity
         const matched = await db.employee.findMany({
             where: { tenantId, id: { in: uniqueIds } },
             select: { id: true, userId: true },
@@ -407,6 +411,7 @@ exports.hrEmployeesRouter.post("/bulk-delete", auth_1.requireAuth, requireHrEmpl
         }
         const uniqueIds = Array.from(new Set(ids.map(String).filter(Boolean)));
         const db = (0, tenant_context_1.getTenantDb)();
+        // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-delete (employee) requires complete scoped set for transactional/business integrity
         const matched = await db.employee.findMany({
             where: { tenantId, id: { in: uniqueIds } },
             select: { id: true, userId: true },

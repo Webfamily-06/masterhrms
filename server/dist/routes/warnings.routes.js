@@ -48,6 +48,8 @@ exports.warningsRouter.get("/types", async (req, res) => {
             include: {
                 _count: { select: { warnings: true } },
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(types);
     }

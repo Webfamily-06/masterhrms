@@ -60,7 +60,7 @@ export function AiDocumentNavHeader({ activeTab, active }: AiDocumentNavHeaderPr
       </div>
 
       {/* Segmented Control Bar (Routes, not internal tabs) */}
-      <div className="flex flex-wrap gap-1 p-1 bg-muted/60 rounded-lg border text-xs font-medium">
+      <div className="flex w-full overflow-x-auto sm:flex-wrap gap-1 p-1 bg-muted/60 rounded-lg border text-xs font-medium">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = currentTab === tab.id;
@@ -68,13 +68,13 @@ export function AiDocumentNavHeader({ activeTab, active }: AiDocumentNavHeaderPr
             <Link
               key={tab.id}
               to={tab.href}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md transition-all ${
+              className={`min-h-11 flex items-center space-x-1.5 px-3 py-1.5 rounded-md transition-all whitespace-nowrap shrink-0 ${
                 isActive
                   ? "bg-background text-foreground shadow-sm font-semibold"
                   : "text-muted-foreground hover:text-foreground hover:bg-background/50"
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 ${isActive ? "text-primary" : ""}`} />
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? "text-primary" : ""}`} />
               <span>{tab.label}</span>
             </Link>
           );

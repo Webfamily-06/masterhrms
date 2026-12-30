@@ -522,9 +522,83 @@ function isChatNotification(parsed: ParsedNotificationPayload): boolean {
 export const INCOMING_CALL_CATEGORY_ID = 'INCOMING_CALL';
 export const INCOMING_CALL_ACTION_ACCEPT = 'ACCEPT_CALL';
 export const INCOMING_CALL_ACTION_DECLINE = 'DECLINE_CALL';
+export const AI_TASK_CHECKIN_CATEGORY_ID = 'AI_TASK_CHECKIN';
+export const AI_CHECKIN_ACTION_ON_TRACK = 'AI_CHECKIN_ON_TRACK';
+export const AI_CHECKIN_ACTION_DONE = 'AI_CHECKIN_DONE';
+export const AI_CHECKIN_ACTION_BLOCKED = 'AI_CHECKIN_BLOCKED';
+export const AI_CHECKIN_ACTION_VOICE = 'AI_CHECKIN_VOICE';
 const ONGOING_CALL_NOTIFICATION_ID = 'mhrms_ongoing_active_call';
 
 let callCategoryRegistered = false;
+let aiCheckinCategoryRegistered = false;
+
+async function ensureAiTaskCheckinCategory(Notifications: ExpoNotificationsModule): Promise<void> {
+  if (aiCheckinCategoryRegistered || Platform.OS === 'web') return;
+  aiCheckinCategoryRegistered = true;
+  try {
+    await Notifications.setNotificationCategoryAsync(AI_TASK_CHECKIN_CATEGORY_ID, [
+      {
+        identifier: AI_CHECKIN_ACTION_ON_TRACK,
+        buttonTitle: 'On track',
+        options: { opensAppToForeground: false },
+      },
+      {
+        identifier: AI_CHECKIN_ACTION_DONE,
+        buttonTitle: 'Done',
+        options: { opensAppToForeground: false },
+      },
+      {
+        identifier: AI_CHECKIN_ACTION_BLOCKED,
+        buttonTitle: 'Still blocked',
+        options: { isDestructive: true, opensAppToForeground: true },
+      },
+      {
+        identifier: AI_CHECKIN_ACTION_VOICE,
+        buttonTitle: 'Reply by voice',
+        options: { opensAppToForeground: true },
+      },
+    ]);
+  } catch {
+    // ignore if unsupported on runtime
+  }
+}
+
+export async function presentAiTaskCheckinLocalNotification(payload: {
+  taskId: string;
+  projectId: string;
+  title: string;
+  dueLabel?: string;
+}): Promise<void> {
+  if (Platform.OS === 'web' || isExpoGo()) return;
+  try {
+    const Notifications = await import('expo-notifications');
+    if (Platform.OS === 'android') {
+      await ensureAndroidNotificationChannels();
+    }
+    await ensureAiTaskCheckinCategory(Notifications);
+    const perms = await Notifications.getPermissionsAsync();
+    if (!isPermissionGranted(perms)) return;
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `AI Check-in: ${payload.title}`,
+        body: payload.dueLabel
+          ? `Due ${payload.dueLabel} · Quick update without opening the app.`
+          : 'Tap an action to update progress or reply by voice.',
+        categoryIdentifier: AI_TASK_CHECKIN_CATEGORY_ID,
+        data: {
+          type: 'AI_TASK_CHECKIN',
+          taskId: payload.taskId,
+          projectId: payload.projectId,
+          actionUrl: `/projects?project=${encodeURIComponent(payload.projectId)}`,
+        },
+      },
+      trigger: null,
+    });
+  } catch {
+    // ignore on unsupported runtimes
+  }
+}
 
 async function ensureIncomingCallCategory(Notifications: ExpoNotificationsModule): Promise<void> {
   if (callCategoryRegistered || Platform.OS === 'web') return;
@@ -800,7 +874,47 @@ export function subscribePushNotificationTaps(
     handledResponseIds.add(dedupeKey);
 
     const parsed = parseNotificationData(response.notification.request.content.data);
+    const rawData = (response.notification.request.content.data || {}) as Record<string, unknown>;
     const upperType = parsed.type.toUpperCase();
+
+    if (
+      upperType === 'AI_TASK_CHECKIN' ||
+      actionId === AI_CHECKIN_ACTION_ON_TRACK ||
+      actionId === AI_CHECKIN_ACTION_DONE ||
+      actionId === AI_CHECKIN_ACTION_BLOCKED ||
+      actionId === AI_CHECKIN_ACTION_VOICE
+    ) {
+      const taskId = typeof rawData.taskId === 'string' ? rawData.taskId : '';
+      const projectId = typeof rawData.projectId === 'string' ? rawData.projectId : '';
+      if (actionId === AI_CHECKIN_ACTION_VOICE) {
+        router.push('/(tabs)/copilot?capture=voice' as never);
+        return;
+      }
+      if (taskId && projectId) {
+        try {
+          const { hrmsApi } = await import('./hrms-api');
+          if (actionId === AI_CHECKIN_ACTION_DONE) {
+            await hrmsApi.updateMobileProjectTask(projectId, taskId, { status: 'done' });
+            return;
+          }
+          if (actionId === AI_CHECKIN_ACTION_ON_TRACK) {
+            await hrmsApi.updateMobileProjectTask(projectId, taskId, { status: 'in_progress' });
+            return;
+          }
+          if (actionId === AI_CHECKIN_ACTION_BLOCKED) {
+            await hrmsApi.updateMobileProjectTask(projectId, taskId, { status: 'blocked' }).catch(() => {});
+            router.push(`/apps/projects/${encodeURIComponent(projectId)}` as never);
+            return;
+          }
+        } catch {
+          // Fall back to project or copilot screen cleanly
+        }
+      }
+      router.push(
+        (projectId ? `/apps/projects/${encodeURIComponent(projectId)}` : '/(tabs)/copilot?tab=digest') as never
+      );
+      return;
+    }
 
     if (upperType === 'CALL_CANCELLED') {
       await dismissCallNotifications(Notifications, parsed.callId, reqId);
@@ -907,6 +1021,7 @@ export function subscribePushNotificationTaps(
     try {
       const Notifications = await import('expo-notifications');
       if (disposed) return;
+      await ensureAiTaskCheckinCategory(Notifications);
 
       Notifications.setNotificationHandler({
         handleNotification: async (notification: Notification) => {

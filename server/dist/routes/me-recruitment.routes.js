@@ -4,6 +4,7 @@ exports.meRecruitmentRouter = void 0;
 const express_1 = require("express");
 const auth_1 = require("../middleware/auth");
 const tenant_context_1 = require("../context/tenant-context");
+const pagination_1 = require("../lib/pagination");
 exports.meRecruitmentRouter = (0, express_1.Router)();
 // =========================================================================
 // 1. INTERNAL JOB BOARD (/me/recruitment/job-postings)
@@ -23,6 +24,8 @@ exports.meRecruitmentRouter.get("/job-postings", auth_1.requireAuth, async (req,
                 branch: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(jobs);
     }
@@ -112,6 +115,8 @@ exports.meRecruitmentRouter.get("/interviews", auth_1.requireAuth, async (req, r
                 },
             },
             orderBy: { scheduledAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(interviews);
     }
@@ -229,6 +234,8 @@ exports.meRecruitmentRouter.get("/career", auth_1.requireAuth, async (req, res) 
             ? await db.employeeReferral.findMany({
                 where: { tenantId, referrerId: employee.id },
                 orderBy: { createdAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             })
             : [];
         return res.json({ employee, referrals });

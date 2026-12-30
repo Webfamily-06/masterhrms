@@ -11,6 +11,7 @@ const tenant_context_middleware_1 = require("../middleware/tenant-context.middle
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_1 = require("../context/tenant-context");
 const wave2_enterprise_engine_service_1 = require("../services/wave2-enterprise-engine.service");
+const pagination_1 = require("../lib/pagination");
 const HR_POSH_ROLES = [
     "super_admin",
     "tenant_admin",
@@ -38,6 +39,24 @@ async function resolveCurrentEmployee(db, tenantId, req) {
         select: { id: true, employeeCode: true, firstName: true, lastName: true },
     });
 }
+async function isActiveIccMember(db, tenantId, req) {
+    const email = String(req.user?.email || "").trim().toLowerCase();
+    const emp = await resolveCurrentEmployee(db, tenantId, req);
+    if (!emp?.id && !email)
+        return false;
+    const member = await db.poshIccMember.findFirst({
+        where: {
+            tenantId,
+            isActive: true,
+            OR: [
+                ...(emp?.id ? [{ employeeId: emp.id }] : []),
+                ...(email ? [{ email: { equals: email, mode: "insensitive" } }] : []),
+            ],
+        },
+        select: { id: true },
+    });
+    return Boolean(member);
+}
 // =========================================================================
 // HR POSH / ICC & STATUTORY COMPLIANCE CALENDAR (/api/hr/posh-compliance)
 // =========================================================================
@@ -47,18 +66,22 @@ exports.hrPoshComplianceRouter.get("/overview", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
-        const [iccMembers, cases, calendarTasks, establishments, employees] = await Promise.all([
+        const [iccMembers, cases, calendarTasks, establishments, employees, callerIsIccMember] = await Promise.all([
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (poshIccMember) totals
             db.poshIccMember.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" } }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (poshComplaintCase) totals
             db.poshComplaintCase.findMany({
                 where: { tenantId },
                 include: { complainant: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
                 orderBy: { reportedAt: "desc" },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (statutoryCalendarTask) totals
             db.statutoryCalendarTask.findMany({
                 where: { tenantId },
                 include: { establishment: { select: { id: true, name: true, stateCode: true } } },
                 orderBy: { dueDate: "asc" },
             }),
+            // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (establishment) totals
             db.establishment.findMany({
                 where: { tenantId },
                 select: { id: true, name: true, stateCode: true },
@@ -70,6 +93,7 @@ exports.hrPoshComplianceRouter.get("/overview", async (req, res) => {
                 orderBy: { firstName: "asc" },
                 take: 200,
             }),
+            isActiveIccMember(db, tenantId, req),
         ]);
         const quorum = (0, wave2_enterprise_engine_service_1.validateIccCommitteeQuorum)(iccMembers);
         const enrichedCases = cases.map((c) => ({
@@ -86,11 +110,14 @@ exports.hrPoshComplianceRouter.get("/overview", async (req, res) => {
             pendingBeyond90Days: yearCases.filter((c) => !["action_taken", "closed"].includes(c.status) && c.sla.isOverdue).length,
             iccQuorumCompliant: quorum.isCompliant,
         };
+        // FIX-008 (POSH Act 2013 Sec 16): Individual case details are STRICTLY restricted to active ICC members!
+        // Non-ICC HR/Tenant Admins receive committee quorum, calendar filings & anonymized aggregate Sec 21 counts only.
         return res.json({
             quorum,
             section21Report,
             iccMembers,
-            cases: enrichedCases,
+            cases: callerIsIccMember ? enrichedCases : [],
+            casesRedactedForConfidentiality: !callerIsIccMember,
             calendarTasks,
             establishments,
             employees,
@@ -159,6 +186,14 @@ exports.hrPoshComplianceRouter.patch("/cases/:id", async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
         const db = (0, tenant_context_1.getTenantDb)();
+        // FIX-008 (POSH Act 2013 Sec 16): Strictly restrict POSH case mutations to active ICC members
+        const callerIsIccMember = await isActiveIccMember(db, tenantId, req);
+        if (!callerIsIccMember) {
+            return res.status(403).json({
+                error: "Forbidden: Under POSH Act Section 16, only active Internal Committee (ICC) members may access or update POSH cases.",
+                code: "POSH_ICC_MEMBER_REQUIRED",
+            });
+        }
         const { status, findingsSummary, actionRecommended } = req.body;
         if (status && !VALID_POSH_CASE_STATUSES.includes(String(status))) {
             return res.status(400).json({ error: "Invalid POSH case status." });
@@ -263,11 +298,13 @@ exports.mePoshRouter.get("/my-cases", async (req, res) => {
         const iccMembers = await db.poshIccMember.findMany({
             where: { tenantId, isActive: true },
             select: { id: true, fullName: true, email: true, iccRole: true, organizationName: true },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         const myCases = emp
             ? await db.poshComplaintCase.findMany({
                 where: { tenantId, complainantEmployeeId: emp.id },
                 orderBy: { reportedAt: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             })
             : [];
         return res.json({

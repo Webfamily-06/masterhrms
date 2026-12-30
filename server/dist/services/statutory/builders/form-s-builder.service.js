@@ -149,7 +149,7 @@ class FormSRegisterBuilder {
         const estName = establishment?.name || companyProfile.legalName || "Enable India";
         const estAddr = establishment?.address || companyProfile.registeredAddress || "Address on Record";
         const regNo = establishment?.code || companyProfile.cin || "US74900TN2015PTC100900";
-        const employerFullName = companyProfile.tradeName || companyProfile.legalName || "Precede Workforce Solutions India Pvt Ltd";
+        const employerFullName = companyProfile.tradeName || companyProfile.legalName || "Establishment Name Not Configured";
         const model = {
             formCode: "FORM_S",
             title: "NOTICE OF DAILY HOURS OF WORK, REST INTERVAL, WEEKLY HOLIDAY [Rule 18(4)]",
@@ -157,7 +157,7 @@ class FormSRegisterBuilder {
                 name: estName,
                 address: estAddr,
                 employerName: employerFullName,
-                employerAddress: companyProfile.registeredAddress || "2/29, Vengaivasal Road, Santhoshapuram Chennai 600073",
+                employerAddress: companyProfile.registeredAddress || "Registered Address Not Configured",
                 dateOfPaymentOfWages: payoutDateFormatted,
                 registrationNumber: regNo,
                 period: periodLabel,

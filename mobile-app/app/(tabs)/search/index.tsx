@@ -3,7 +3,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  TextInput,
+  Text,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -18,10 +18,12 @@ import {
   PaydeskStatusPill,
   type PaydeskStatusTone,
 } from '@/components/payroll-ui';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { PdfFileIcon } from '@/components/ui/file-type-icon';
-import { getLiquidGlassStyle, LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
+import { splitPrefixHighlight } from '@/components/ui/search-experience-helpers';
 import {
   LiquidScrollView,
   MorphSegmentedControl,
@@ -45,7 +47,15 @@ import { impactLight, notifySuccess } from '@/utils/haptics';
 import { isCoreModuleEnabled } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
-type SearchCategoryKey = 'all' | 'people' | 'payslips' | 'actions';
+type SearchCategoryKey = 'all' | 'people' | 'tasks' | 'payslips' | 'actions';
+
+interface NormalizedTask {
+  id: string;
+  title: string;
+  subtitle: string;
+  status: string;
+  href: Href;
+}
 
 interface NormalizedPerson {
   id: string;
@@ -113,11 +123,21 @@ const SEARCH_DEBOUNCE_MS = 220;
 const CATEGORY_SEGMENTS: readonly MorphSegmentOption<SearchCategoryKey>[] = [
   { value: 'all', label: 'All', icon: 'square.grid.2x2' },
   { value: 'people', label: 'People', icon: 'person.2' },
+  { value: 'tasks', label: 'Tasks', icon: 'checkmark.square' },
   { value: 'payslips', label: 'Payslips', icon: 'doc' },
   { value: 'actions', label: 'Actions', icon: 'bolt' },
 ];
 
 const QUICK_ACTIONS: readonly QuickActionItem[] = [
+  {
+    id: 'my-tasks',
+    label: 'My Tasks & Folders',
+    subtitle: 'Open task folders, due soon checklist, subtasks & comments',
+    icon: 'checkmark.square',
+    iconTone: 'ready',
+    href: '/apps/tasks' as Href,
+    keywords: ['task', 'tasks', 'todo', 'checklist', 'folder', 'overdue', 'subtask'],
+  },
   {
     id: 'company-setup',
     label: 'Company Setup',
@@ -275,12 +295,13 @@ function normalizeSearchResponse(
   isHrMode: boolean
 ): {
   people: NormalizedPerson[];
+  tasks: NormalizedTask[];
   payslips: NormalizedPayslip[];
   runs: NormalizedPayRun[];
   serverActions: QuickActionItem[];
 } {
   if (!raw || typeof raw !== 'object') {
-    return { people: [], payslips: [], runs: [], serverActions: [] };
+    return { people: [], tasks: [], payslips: [], runs: [], serverActions: [] };
   }
   const rec = raw as Record<string, unknown>;
 
@@ -381,7 +402,19 @@ function normalizeSearchResponse(
     };
   });
 
-  return { people, payslips, runs, serverActions };
+  const rawTasks = (Array.isArray(rec.tasks) ? rec.tasks : []) as Record<string, unknown>[];
+  const tasks: NormalizedTask[] = rawTasks.map((item, idx) => {
+    const id = asStr(item.id, `tsk-${idx}`);
+    return {
+      id,
+      title: asStr(item.title, 'Workspace Task'),
+      subtitle: asStr(item.subtitle, 'Task'),
+      status: formatStatusLabel(asStr(item.status, 'Open')),
+      href: `/apps/tasks?taskId=${encodeURIComponent(id)}` as Href,
+    };
+  });
+
+  return { people, tasks, payslips, runs, serverActions };
 }
 
 export default function GlobalSearchScreen() {
@@ -395,7 +428,7 @@ export default function GlobalSearchScreen() {
   const currency = 'INR';
 
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
-  const webInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const webInputRef = useRef<{ focus?: () => void } | null>(null);
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -632,6 +665,7 @@ export default function GlobalSearchScreen() {
   }, [activeNormalized.serverActions, canAccessHr, debouncedQuery, user]);
 
   const visiblePeople = category === 'all' || category === 'people' ? activeNormalized.people : [];
+  const visibleTasks = category === 'all' || category === 'tasks' ? activeNormalized.tasks : [];
   const visiblePayslips = category === 'all' || category === 'payslips' ? activeNormalized.payslips : [];
   const visibleRuns = category === 'all' || category === 'payslips' ? activeNormalized.runs : [];
   const visibleSystemCommands =
@@ -640,10 +674,43 @@ export default function GlobalSearchScreen() {
 
   const totalVisibleMatches =
     visiblePeople.length +
+    visibleTasks.length +
     visiblePayslips.length +
     visibleRuns.length +
     visibleSystemCommands.length +
     visibleActions.length;
+
+  // Wave FS-4: Typing Mode live prefix-highlighted autocomplete suggestions
+  const liveTypingSuggestions = useMemo(() => {
+    const q = query.trim();
+    if (!q) return [];
+    const qLower = q.toLowerCase();
+    const candidates: Array<{ id: string; label: string; kind: string }> = [];
+    for (const term of recentSearches) {
+      if (term.toLowerCase().includes(qLower)) {
+        candidates.push({ id: `rec-${term}`, label: term, kind: 'Recent' });
+      }
+    }
+    for (const act of QUICK_ACTIONS) {
+      if (act.label.toLowerCase().includes(qLower)) {
+        candidates.push({ id: `qact-${act.id}`, label: act.label, kind: 'Shortcut' });
+      }
+    }
+    for (const tk of activeNormalized.tasks) {
+      if (tk.title.toLowerCase().includes(qLower)) {
+        candidates.push({ id: `tsk-${tk.id}`, label: tk.title, kind: 'Task' });
+      }
+    }
+    const seen = new Set<string>();
+    return candidates
+      .filter((c) => {
+        const key = c.label.toLowerCase();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 4);
+  }, [query, recentSearches, activeNormalized.tasks]);
 
   const isLoadingResults =
     hasQuery &&
@@ -697,7 +764,7 @@ export default function GlobalSearchScreen() {
     setQuery(term);
     setDebouncedQuery(term);
     if (Platform.OS === 'web') {
-      webInputRef.current?.focus();
+      webInputRef.current?.focus?.();
     }
   };
 
@@ -768,44 +835,69 @@ export default function GlobalSearchScreen() {
       >
         <OfflineBanner />
 
-        {/* Auto-focus Glass Command Bar on Web */}
+        {/* Auto-focus Standardized AppInput v2 Command Bar on Web */}
         {Platform.OS === 'web' ? (
-          <View style={[styles.webSearchBar, getLiquidGlassStyle(theme, 'pill')]}>
-            <AppSymbol name="magnifyingglass" size={18} color={theme.textMuted} weight="medium" />
-            <TextInput
-              ref={webInputRef}
-              testID="mobile-command-search-input"
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Type a command, employee, payslip, or theme..."
-              placeholderTextColor={theme.textMuted}
-              autoFocus
-              autoComplete="off"
-              textContentType="none"
-              keyboardType="default"
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-              onSubmitEditing={() => {
-                if (query.trim()) void persistRecentSearch(query.trim());
-              }}
-              style={[styles.webSearchInput, { color: theme.textPrimary }]}
-            />
-            <MotionPresence visible={query.length > 0}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Clear search query"
-                hitSlop={8}
-                onPress={() => {
-                  void impactLight();
-                  setQuery('');
-                  setDebouncedQuery('');
-                }}
-                style={styles.clearIconBtn}
-              >
-                <AppSymbol name="xmark.circle.fill" size={17} color={theme.textMuted} />
-              </Pressable>
-            </MotionPresence>
+          <AppInput
+            ref={webInputRef as never}
+            testID="mobile-command-search-input"
+            variant="search"
+            value={query}
+            onChangeText={setQuery}
+            onClear={() => {
+              setQuery('');
+              setDebouncedQuery('');
+            }}
+            placeholder="Type a command, task, employee, payslip, or theme..."
+            autoFocus
+            returnKeyType="search"
+            onSubmitEditing={() => {
+              if (query.trim()) void persistRecentSearch(query.trim());
+            }}
+          />
+        ) : null}
+
+        {/* Wave FS-4: Typing Mode Prefix-Highlighted Autocomplete Suggestions */}
+        {query.trim().length > 0 && liveTypingSuggestions.length > 0 ? (
+          <View
+            style={[
+              styles.matchSummaryRow,
+              {
+                flexDirection: 'column',
+                alignItems: 'stretch',
+                gap: 4,
+                backgroundColor: theme.bgSurface,
+                borderColor: theme.borderSubtle,
+              },
+            ]}
+          >
+            {liveTypingSuggestions.map((sug) => {
+              const parts = splitPrefixHighlight(sug.label, query);
+              return (
+                <Pressable
+                  key={sug.id}
+                  accessibilityRole="button"
+                  onPress={() => handleSelectRecent(sug.label)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    minHeight: 40,
+                    paddingHorizontal: 6,
+                  }}
+                >
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: theme.textSecondary }}>
+                    {parts.before}
+                    <Text style={{ fontFamily: FontFamily.bold, color: theme.textPrimary }}>
+                      {parts.match}
+                    </Text>
+                    {parts.after}
+                  </Text>
+                  <AppText variant="micro" color={theme.textMuted}>
+                    {sug.kind}
+                  </AppText>
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
 
@@ -1055,6 +1147,48 @@ export default function GlobalSearchScreen() {
               <MotionLayoutView style={styles.sectionsStack}>
                 {/* Matching System & Theme Commands */}
                 {renderSystemCommandsCard(visibleSystemCommands, 0)}
+
+                {/* Matching Workspace Tasks Section (Wave FS-4) */}
+                {visibleTasks.length > 0 ? (
+                  <StaggerReveal index={1} layout>
+                    <PaydeskSectionCard
+                      title="Tasks"
+                      icon="checkmark.square"
+                      statusPill={{ label: `${visibleTasks.length}`, tone: 'ready' }}
+                      noPadding
+                    >
+                      {visibleTasks.map((tk, idx) => (
+                        <StaggerReveal key={tk.id} index={Math.min(idx, 7)}>
+                          <SpringPressable
+                            onPress={() =>
+                              handleNavigate(tk.href, {
+                                id: `tsk-${tk.id}`,
+                                title: tk.title,
+                                subtitle: tk.subtitle,
+                                href: tk.href,
+                                kind: 'action',
+                              })
+                            }
+                            pressScale={0.985}
+                          >
+                            <PaydeskDetailRow
+                              icon="checkmark.square"
+                              iconTone={statusToPaydeskTone(tk.status)}
+                              title={tk.title}
+                              subtitle={tk.subtitle}
+                              statusPill={{
+                                label: tk.status,
+                                tone: statusToPaydeskTone(tk.status),
+                              }}
+                              showChevron
+                              showSeparator={idx < visibleTasks.length - 1}
+                            />
+                          </SpringPressable>
+                        </StaggerReveal>
+                      ))}
+                    </PaydeskSectionCard>
+                  </StaggerReveal>
+                ) : null}
 
                 {/* People Section with Shared Element Source */}
                 {visiblePeople.length > 0 ? (

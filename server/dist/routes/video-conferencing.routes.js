@@ -14,7 +14,7 @@ const conferencing_invitation_service_1 = require("../services/video-conferencin
 const conferencing_audit_service_1 = require("../services/video-conferencing/conferencing-audit.service");
 const conferencing_webhook_service_1 = require("../services/video-conferencing/conferencing-webhook.service");
 const types_1 = require("../services/video-conferencing/types");
-const prisma = prisma_1.rawPrisma || prisma_1.prisma;
+const prisma = prisma_1.prisma;
 exports.videoConferencingRouter = (0, express_1.Router)();
 async function buildActor(req) {
     const userId = req.user?.userId || req.user?.id;

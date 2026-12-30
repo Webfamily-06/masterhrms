@@ -102,6 +102,7 @@ exports.suppliersRouter.get("/ap-summary", (0, retail_schema_guard_1.requireReta
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /ap-summary (purchase) totals
         const purchases = await prisma_1.prisma.purchase.findMany({
             where: { tenantId, status: { not: "cancelled" } },
             select: { total: true, paidAmount: true, paymentStatus: true, supplierId: true },

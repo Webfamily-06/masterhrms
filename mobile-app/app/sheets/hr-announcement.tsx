@@ -3,15 +3,16 @@ import { Platform, StyleSheet, TextInput, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { EmptyState } from '@/components/ui/state-view';
+import { showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { isHrUser } from '@/utils/roles';
 
@@ -25,6 +26,8 @@ export default function HrAnnouncementSheet() {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [priority, setPriority] = useState<'normal' | 'high' | 'urgent'>('normal');
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const contentRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -36,7 +39,8 @@ export default function HrAnnouncementSheet() {
         priority,
       }),
     onSuccess: async () => {
-      void notifySuccess();
+      notifySuccess();
+      showSuccessToast('Announcement published', 'Employees in your organization have been notified.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['hr-announcements'] }),
         queryClient.invalidateQueries({ queryKey: ['ess-announcements'] }),
@@ -44,12 +48,39 @@ export default function HrAnnouncementSheet() {
       router.back();
     },
     onError: (err: unknown) => {
-      void notifyError();
+      notifyError();
       setErrorMsg(err instanceof Error ? err.message : 'Unable to publish announcement.');
     },
   });
 
-  const canSubmit = Boolean(allowed && title.trim() && content.trim() && !mutation.isPending);
+  const handlePublish = () => {
+    setErrorMsg(null);
+    const trimmedTitle = title.trim();
+    const trimmedContent = content.trim();
+    let valid = true;
+
+    if (trimmedTitle.length < 3) {
+      setTitleError('Enter a headline with at least 3 characters.');
+      valid = false;
+    } else {
+      setTitleError(null);
+    }
+
+    if (trimmedContent.length < 10) {
+      setContentError('Write a message of at least 10 characters.');
+      valid = false;
+    } else {
+      setContentError(null);
+    }
+
+    if (!valid) {
+      notifyError();
+      return;
+    }
+    mutation.mutate();
+  };
+
+  const canSubmit = Boolean(allowed && title.trim().length >= 3 && content.trim().length >= 10 && !mutation.isPending);
 
   if (!allowed) {
     return (
@@ -83,7 +114,7 @@ export default function HrAnnouncementSheet() {
             icon: 'paperplane.fill',
             accessibilityLabel: 'Publish Announcement',
             disabled: !canSubmit,
-            onPress: () => mutation.mutate(),
+            onPress: handlePublish,
           },
         ]}
       />
@@ -108,58 +139,59 @@ export default function HrAnnouncementSheet() {
           />
         </View>
 
-        <View style={styles.field}>
-          <AppText variant="captionSemiBold" color={theme.textSecondary}>
-            HEADLINE
-          </AppText>
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Announcement title"
-            placeholderTextColor={theme.textMuted}
-            autoComplete="off"
-            textContentType="none"
-            autoCapitalize="sentences"
-            returnKeyType="next"
-            onSubmitEditing={() => contentRef.current?.focus()}
-            style={[styles.input, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-          />
-        </View>
+        <AppInput
+          label="Headline"
+          required
+          value={title}
+          onChangeText={(txt) => {
+            setTitle(txt);
+            if (titleError) setTitleError(null);
+          }}
+          placeholder="Announcement title"
+          maxLength={120}
+          showCounter
+          clearable
+          error={titleError}
+          autoComplete="off"
+          textContentType="none"
+          autoCapitalize="sentences"
+          returnKeyType="next"
+          onSubmitEditing={() => contentRef.current?.focus()}
+        />
 
-        <View style={styles.field}>
-          <AppText variant="captionSemiBold" color={theme.textSecondary}>
-            MESSAGE
-          </AppText>
-          <TextInput
-            ref={contentRef}
-            value={content}
-            onChangeText={setContent}
-            placeholder="Write your company-wide message..."
-            placeholderTextColor={theme.textMuted}
-            autoComplete="off"
-            textContentType="none"
-            autoCapitalize="sentences"
-            returnKeyType="done"
-            multiline
-            style={[styles.textArea, { backgroundColor: theme.bgSurface, color: theme.textPrimary, borderColor: theme.border }]}
-          />
-        </View>
+        <AppInput
+          ref={contentRef}
+          label="Message"
+          required
+          variant="multiline"
+          value={content}
+          onChangeText={(txt) => {
+            setContent(txt);
+            if (contentError) setContentError(null);
+          }}
+          placeholder="Write your company-wide message..."
+          maxLength={2000}
+          showCounter
+          error={contentError}
+          autoComplete="off"
+          textContentType="none"
+          autoCapitalize="sentences"
+          returnKeyType="done"
+        />
 
         {errorMsg ? (
-          <AppText variant="caption" color={theme.danger}>
+          <AppText variant="captionSemiBold" color={theme.danger}>
             {errorMsg}
           </AppText>
         ) : null}
 
-        {Platform.OS === 'web' ? (
-          <AppButton
-            label={mutation.isPending ? 'Publishing...' : 'Publish Announcement'}
-            variant="primary"
-            loading={mutation.isPending}
-            disabled={!canSubmit}
-            onPress={() => mutation.mutate()}
-          />
-        ) : null}
+        <AppButton
+          label={mutation.isPending ? 'Publishing...' : 'Publish Announcement'}
+          variant="primary"
+          loading={mutation.isPending}
+          disabled={!canSubmit}
+          onPress={handlePublish}
+        />
       </KeyboardAwareScrollView>
     </View>
   );
@@ -167,24 +199,6 @@ export default function HrAnnouncementSheet() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { padding: 16, gap: 14 },
+  scroll: { padding: 16, gap: 18 },
   field: { gap: 6 },
-  input: {
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-  },
-  textArea: {
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    minHeight: 110,
-    textAlignVertical: 'top',
-    fontSize: 16,
-  },
 });

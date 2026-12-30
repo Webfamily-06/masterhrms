@@ -3,12 +3,12 @@ import {
   Platform,
   Pressable,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppText } from '@/components/ui/app-text';
 import { HeaderToolbar } from '@/components/ui/header-toolbar';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
@@ -147,8 +147,9 @@ export default function CreateOrderSheet() {
       >
           <GroupedSection title="Customer & Item">
             <GroupedRow>
-              <AppText variant="captionSemiBold">Customer Name *</AppText>
-              <TextInput
+              <AppInput
+                label="Customer Name"
+                required
                 value={customerName}
                 onChangeText={setCustomerName}
                 autoComplete="name"
@@ -156,46 +157,41 @@ export default function CreateOrderSheet() {
                 autoCapitalize="words"
                 returnKeyType="next"
                 placeholder="e.g. Acme Retail Pvt Ltd"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Line Item *</AppText>
-              <TextInput
+              <AppInput
+                label="Line Item"
+                required
                 value={itemName}
                 onChangeText={setItemName}
                 autoCapitalize="sentences"
                 returnKeyType="next"
                 placeholder="Product or service name"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
             <GroupedRow>
               <View style={styles.rowTwo}>
                 <View style={styles.flex}>
-                  <AppText variant="captionSemiBold">Quantity</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Quantity"
                     value={qty}
                     onChangeText={setQty}
                     keyboardType="number-pad"
                     returnKeyType="next"
                     placeholder="1"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
                 <View style={styles.flex}>
-                  <AppText variant="captionSemiBold">Unit Price (₹) *</AppText>
-                  <TextInput
+                  <AppInput
+                    label="Unit Price"
+                    required
+                    variant="currency"
                     value={price}
                     onChangeText={setPrice}
                     keyboardType="decimal-pad"
                     returnKeyType="next"
                     placeholder="1500"
-                    placeholderTextColor={theme.textMuted}
-                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                   />
                 </View>
               </View>
@@ -229,21 +225,14 @@ export default function CreateOrderSheet() {
             </GroupedRow>
             {paymentStatus === 'partial' ? (
               <GroupedRow>
-                <AppText variant="captionSemiBold">Amount Collected (₹) *</AppText>
-                <TextInput
+                <AppInput
+                  label="Amount Collected"
+                  required
+                  variant="currency"
                   value={partialPaidAmount}
                   onChangeText={setPartialPaidAmount}
                   keyboardType="decimal-pad"
                   placeholder={total > 0 ? `e.g. ${Math.round(total / 2)}` : 'Enter collected amount'}
-                  placeholderTextColor={theme.textMuted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bgCanvas,
-                      borderColor: theme.border,
-                      color: theme.textPrimary,
-                    },
-                  ]}
                 />
               </GroupedRow>
             ) : null}
@@ -272,16 +261,14 @@ export default function CreateOrderSheet() {
               </View>
             </GroupedRow>
             <GroupedRow>
-              <AppText variant="captionSemiBold">Order Notes</AppText>
-              <TextInput
+              <AppInput
+                label="Order Notes"
                 value={notes}
                 onChangeText={setNotes}
                 autoCapitalize="sentences"
                 returnKeyType="done"
                 onSubmitEditing={handleSubmit}
                 placeholder="Delivery or invoice reference..."
-                placeholderTextColor={theme.textMuted}
-                style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
               />
             </GroupedRow>
           </GroupedSection>

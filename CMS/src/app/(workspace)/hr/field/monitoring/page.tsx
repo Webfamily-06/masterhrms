@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states";
+import { FieldLiveMap, FieldRouteMap } from "@/components/maps/hrms-maps";
 
 type TabKey = "live" | "timeline" | "sos" | "devices";
 
@@ -187,7 +188,15 @@ export default function FieldMonitoringAndSosPage() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="space-y-4">
+              <FieldLiveMap
+                cards={cards}
+                onSelectEmployeeRoute={(employeeId) => {
+                  setSelectedEmpId(employeeId);
+                  setTab("timeline");
+                }}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {cards.map((c: any) => (
                 <Card key={c.employeeId} className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardContent className="p-4 space-y-3">
@@ -248,6 +257,7 @@ export default function FieldMonitoringAndSosPage() {
                   </CardContent>
                 </Card>
               ))}
+              </div>
             </div>
           )}
         </div>
@@ -288,7 +298,9 @@ export default function FieldMonitoringAndSosPage() {
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto border-t border-border/80">
+              <div>
+                <FieldRouteMap points={timelineQuery.data || []} />
+                <div className="overflow-x-auto border-t border-border/80">
                 <table className="w-full text-sm">
                   <thead>
                     <tr>
@@ -320,6 +332,7 @@ export default function FieldMonitoringAndSosPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </CardContent>

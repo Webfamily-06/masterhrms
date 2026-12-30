@@ -18,6 +18,8 @@ const conferencing_rbac_service_1 = require("../services/video-conferencing/conf
 const types_1 = require("../services/video-conferencing/types");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
+const pagination_1 = require("../lib/pagination");
+const ess_validation_helpers_1 = require("../lib/ess-validation-helpers");
 exports.helpdeskRouter = (0, express_1.Router)();
 exports.helpdeskRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("support"));
 const HELPDESK_ADMIN_PERMS = ["hrm.helpdesk", "helpdesk.manage", "support.manage"];
@@ -299,6 +301,13 @@ function computeLiveHelpdeskStats(allTickets) {
         agentWorkload,
     };
 }
+// GET /api/helpdesk/taxonomy (Shared cascading Category -> Sub-Category -> Priority metadata)
+exports.helpdeskRouter.get("/taxonomy", auth_1.requireAuth, (_req, res) => {
+    return res.json({
+        success: true,
+        ...ess_validation_helpers_1.HELPDESK_TAXONOMY,
+    });
+});
 // GET /api/helpdesk/tickets (List tenant internal tickets)
 exports.helpdeskRouter.get("/tickets", auth_1.requireAuth, async (req, res) => {
     try {
@@ -352,6 +361,8 @@ exports.helpdeskRouter.get("/tickets", auth_1.requireAuth, async (req, res) => {
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(tickets);
     }
@@ -365,12 +376,23 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
         const tenantId = req.user?.tenantId;
         if (!tenantId)
             return res.status(400).json({ error: "Tenant context is required." });
-        const { employeeId, subject, category, priority, description, assignedAgent } = req.body;
+        const { employeeId, subject, category, subCategory, priority, description, assignedAgent, attachmentUrl } = req.body;
         const isAdmin = isHelpdeskAdmin(req);
         const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
         const targetEmployeeId = isAdmin ? String(employeeId || callerEmpId || "") : callerEmpId;
-        if (!targetEmployeeId || !subject || !description) {
-            return res.status(400).json({ error: "Employee, subject, and description are required." });
+        if (!targetEmployeeId) {
+            return res.status(400).json({ error: "Employee profile is required to raise a ticket." });
+        }
+        const validated = (0, ess_validation_helpers_1.validateHelpdeskTicketInput)({
+            subject,
+            category,
+            subCategory,
+            priority,
+            description,
+            attachmentUrl,
+        });
+        if (!validated.ok || !validated.data) {
+            return res.status(400).json({ error: validated.error || "Employee, subject, and description are required." });
         }
         const empExists = await prisma_1.prisma.employee.findFirst({
             where: { id: targetEmployeeId, tenantId },
@@ -385,7 +407,7 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
             medium: 24,
             low: 48,
         };
-        const pri = (priority || "medium").toLowerCase();
+        const pri = validated.data.priority;
         let slaHours = slaMap[pri] || 24;
         try {
             const tenantPolicies = await loadTenantSlaPolicies(tenantId);
@@ -404,16 +426,17 @@ exports.helpdeskRouter.post("/tickets", auth_1.requireAuth, async (req, res) => 
             "HR Policies": "People Operations (HR)",
             "Workplace & Facilities": "Admin & Facilities Team",
         };
-        const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[category] || "Helpdesk Support Agent";
+        const resolvedCategory = validated.data.category;
+        const agent = (isAdmin ? assignedAgent : undefined) || defaultAgentMap[resolvedCategory] || "Helpdesk Support Agent";
         const ticket = await prisma_1.prisma.helpdeskTicket.create({
             data: {
                 tenantId,
                 employeeId: targetEmployeeId,
                 ticketCode,
-                subject,
-                category: category || "IT & Hardware",
+                subject: validated.data.subject,
+                category: resolvedCategory,
                 priority: pri,
-                description,
+                description: validated.data.description,
                 assignedAgent: agent,
                 slaHours,
                 status: "open",
@@ -859,6 +882,7 @@ const handleGetHelpdeskStats = async (req, res) => {
             }
             statsWhere.employeeId = callerEmpId;
         }
+        // @bounded-exception: internal-service-helper — Internal OTHER module (helpdeskTicket) requires complete scoped set for transactional/business integrity
         const allTickets = await prisma_1.prisma.helpdeskTicket.findMany({
             where: statsWhere,
             include: {
@@ -995,6 +1019,8 @@ exports.helpdeskRouter.get("/sla-policies", auth_1.requireAuth, async (req, res)
             prisma_1.prisma.helpdeskTicket.findMany({
                 where: statsWhere,
                 select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true, category: true, assignedAgent: true },
+                take: (0, pagination_1.resolveSafeTake)(req),
+                skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
             }),
         ]);
         const live = computeLiveHelpdeskStats(tickets);

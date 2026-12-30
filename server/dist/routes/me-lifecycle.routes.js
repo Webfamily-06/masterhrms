@@ -8,6 +8,7 @@ const tenant_context_1 = require("../context/tenant-context");
 const lifecycle_service_1 = require("../services/lifecycle.service");
 const probation_service_js_1 = require("../services/probation.service.js");
 const alumni_lms_routes_1 = require("./alumni-lms.routes");
+const pagination_1 = require("../lib/pagination");
 exports.meLifecycleRouter = (0, express_1.Router)();
 exports.meLifecycleRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext);
 exports.meLifecycleRouter.use("/alumni", alumni_lms_routes_1.meAlumniRouter);
@@ -51,6 +52,8 @@ exports.meLifecycleRouter.get("/awards", auth_1.requireAuth, async (req, res) =>
                 },
             },
             orderBy: { awardDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(awards);
     }
@@ -82,6 +85,8 @@ exports.meLifecycleRouter.get("/promotions", auth_1.requireAuth, async (req, res
                 },
             },
             orderBy: { promotionDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const employeeFullName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim();
         const formatted = promotions.map((p) => ({
@@ -110,10 +115,11 @@ exports.meLifecycleRouter.get("/transfers", auth_1.requireAuth, async (req, res)
             db.employeeTransfer.findMany({
                 where: { tenantId, employeeId: employee.id },
                 orderBy: { effectiveDate: "desc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             }),
-            db.branch.findMany({ where: { tenantId }, select: { id: true, name: true } }),
-            db.department.findMany({ where: { tenantId }, select: { id: true, name: true } }),
-            db.designation.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+            db.branch.findMany({ where: { tenantId }, select: { id: true, name: true }, take: (0, pagination_1.resolveSafeTake)(req) }),
+            db.department.findMany({ where: { tenantId }, select: { id: true, name: true }, take: (0, pagination_1.resolveSafeTake)(req) }),
+            db.designation.findMany({ where: { tenantId }, select: { id: true, name: true }, take: (0, pagination_1.resolveSafeTake)(req) }),
         ]);
         const branchMap = new Map(branches.map((b) => [b.id, b.name]));
         const deptMap = new Map(departments.map((d) => [d.id, d.name]));
@@ -251,6 +257,8 @@ exports.meLifecycleRouter.get("/warnings", auth_1.requireAuth, async (req, res) 
                 },
             },
             orderBy: { warningDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const fallbackName = `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.email || "Employee";
         const enriched = warnings.map((w) => {
@@ -433,6 +441,8 @@ exports.meLifecycleRouter.get("/trips", auth_1.requireAuth, async (req, res) => 
             where: { tenantId, employeeId: employee.id },
             include: { expenses: true },
             orderBy: { fromDate: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(trips);
     }
@@ -483,11 +493,35 @@ exports.meLifecycleRouter.post("/trips", auth_1.requireAuth, async (req, res) =>
 exports.meLifecycleRouter.post("/trips/:id/expenses", auth_1.requireAuth, async (req, res) => {
     try {
         const tenantId = req.user?.tenantId;
-        const expense = await lifecycle_service_1.LifecycleService.addTripExpense(tenantId, req.params.id, req.body);
+        const employee = await resolveEmployee(req);
+        if (!employee) {
+            return res.status(403).json({ error: "Employee profile required to attach trip expenses." });
+        }
+        // FIX-007: Enforce strict trip ownership before adding expense item
+        const db = (0, tenant_context_1.getTenantDb)();
+        const trip = await db.employeeTrip.findFirst({
+            where: { id: req.params.id, tenantId },
+            select: { id: true, employeeId: true },
+        });
+        if (!trip) {
+            return res.status(404).json({ error: "Trip request not found." });
+        }
+        if (trip.employeeId !== employee.id) {
+            return res.status(403).json({
+                error: "Forbidden: You can only add expenses to your own trips.",
+                code: "TRIP_EXPENSE_IDOR_FORBIDDEN",
+            });
+        }
+        const expense = await lifecycle_service_1.LifecycleService.addTripExpense(tenantId, trip.id, {
+            ...req.body,
+            ownerEmployeeId: employee.id,
+            requireApproval: true,
+        });
         return res.status(201).json(expense);
     }
     catch (err) {
-        return res.status(500).json({ error: err.message || "Failed to add trip expense." });
+        const status = err?.statusCode === 403 ? 403 : err?.statusCode === 404 ? 404 : 500;
+        return res.status(status).json({ error: err.message || "Failed to add trip expense." });
     }
 });
 // =========================================================================
@@ -523,9 +557,12 @@ exports.meLifecycleRouter.get("/complaints", auth_1.requireAuth, async (req, res
                 resolvedAt: true,
                 createdAt: true,
             },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const accusedIds = Array.from(new Set(complaints.map((c) => c.accusedEmployeeId).filter((id) => Boolean(id))));
         const accusedList = accusedIds.length
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for employee in GET /complaints is bounded by parent ID set
             ? await db.employee.findMany({
                 where: { tenantId, id: { in: accusedIds } },
                 select: { id: true, firstName: true, lastName: true, employeeCode: true },
@@ -630,6 +667,8 @@ exports.meLifecycleRouter.get("/team/probation", auth_1.requireAuth, async (req,
                 },
             },
             orderBy: { endDate: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const evaluated = teamProbations.map((p) => {
             const cls = probation_service_js_1.ProbationService.classifyProbation(p, now);

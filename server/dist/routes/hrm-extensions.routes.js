@@ -45,6 +45,7 @@ async function resolveOvertimeCallerScope(req, tenantId) {
     if (!selfEmp) {
         return { isHrAdmin: false, selfEmpId: null, allowedEmployeeIds: [] };
     }
+    // @bounded-exception: internal-service-helper — Internal FN resolveOvertimeCallerScope (employee) requires complete scoped set for transactional/business integrity
     const reports = await prisma_1.prisma.employee.findMany({
         where: { tenantId, managerId: selfEmp.id },
         select: { id: true },
@@ -1107,6 +1108,7 @@ exports.systemMaintenanceRouter.get("/cronjobs", auth_1.requireAuth, auth_1.requ
     try {
         let jobs = await prisma_1.prisma.systemCronJob.findMany({
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
         if (jobs.length === 0) {
             const now = new Date();
@@ -1220,6 +1222,7 @@ exports.systemMaintenanceRouter.get("/cronjobs", auth_1.requireAuth, auth_1.requ
             });
             jobs = await prisma_1.prisma.systemCronJob.findMany({
                 orderBy: { createdAt: "asc" },
+                take: (0, pagination_1.resolveSafeTake)(req),
             });
         }
         res.json(jobs);

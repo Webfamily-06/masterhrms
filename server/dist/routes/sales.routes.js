@@ -109,7 +109,9 @@ exports.salesRouter.get("/", (0, retail_schema_guard_1.requireRetailPermission)(
         ]);
         const saleIds = sales.map((s) => s.id);
         const metaRows = saleIds.length
-            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.saleRetailMeta.findMany({ where: { tenantId, saleId: { in: saleIds } } }), [])
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for saleRetailMeta in GET / is bounded by parent ID set
+            () => prisma_1.prisma.saleRetailMeta.findMany({ where: { tenantId, saleId: { in: saleIds } } }), [])
             : [];
         const metaBySaleId = new Map(metaRows.map((m) => [m.saleId, m]));
         const formatted = sales.map((s) => {
@@ -549,7 +551,9 @@ exports.salesRouter.post("/", (0, retail_schema_guard_1.requireRetailPermission)
             const itemProductIds = Array.from(new Set(items.map((it) => it.id).filter(Boolean)));
             if (itemProductIds.length && warehouseId) {
                 Promise.all([
+                    // @bounded-exception: mutation-batch-or-cascade — Internal POST / (product) requires complete scoped set for transactional/business integrity
                     prisma_1.prisma.product.findMany({ where: { id: { in: itemProductIds } } }),
+                    // @bounded-exception: mutation-batch-or-cascade — Internal POST / (productWarehouse) requires complete scoped set for transactional/business integrity
                     prisma_1.prisma.productWarehouse.findMany({ where: { productId: { in: itemProductIds }, warehouseId } }),
                 ]).then(([products, productWarehouses]) => {
                     const pwMap = new Map(productWarehouses.map((pw) => [pw.productId, pw.quantity]));
@@ -623,6 +627,8 @@ exports.salesRouter.get("/held", (0, retail_schema_guard_1.requireRetailPermissi
         const held = await prisma_1.prisma.heldOrder.findMany({
             where: { tenantId },
             orderBy: { heldAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = held.map((h) => ({
             id: h.id,
@@ -1077,6 +1083,7 @@ exports.salesRouter.get("/register/history/overview", (0, retail_schema_guard_1.
         const tenantId = (0, tenant_1.resolveTenantId)(req, res);
         if (!tenantId)
             return;
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /register/history/overview (registerShift) totals
         const shifts = await prisma_1.prisma.registerShift.findMany({
             where: { tenantId },
             select: { status: true, variance: true, cashSales: true, cardSales: true, upiSales: true },
@@ -1112,7 +1119,9 @@ exports.salesRouter.get("/register/history", (0, retail_schema_guard_1.requireRe
         });
         const shiftIds = shifts.map((s) => s.id);
         const metaRows = shiftIds.length
-            ? await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.shiftRetailMeta.findMany({ where: { tenantId, shiftId: { in: shiftIds } }, include: { store: true } }), [])
+            ? await (0, retail_schema_guard_1.safeRetailQuery)(
+            // @bounded-exception: relational-batch-hydration — Relational IN-clause hydration for shiftRetailMeta in GET /register/history is bounded by parent ID set
+            () => prisma_1.prisma.shiftRetailMeta.findMany({ where: { tenantId, shiftId: { in: shiftIds } }, include: { store: true } }), [])
             : [];
         const metaMap = new Map(metaRows.map((m) => [m.shiftId, m]));
         const q = search ? String(search).toLowerCase().trim() : "";
@@ -1174,8 +1183,9 @@ exports.salesRouter.get("/registers", (0, retail_schema_guard_1.requireRetailPer
                 shifts: { orderBy: { openedAt: "desc" }, take: 1 },
             },
             orderBy: { createdAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
         });
-        const links = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.storeRegisterLink.findMany({ where: { tenantId }, include: { store: true } }), []);
+        const links = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.storeRegisterLink.findMany({ where: { tenantId }, include: { store: true }, take: (0, pagination_1.resolveSafeTake)(req) }), []);
         const linkByReg = new Map(links.map((l) => [l.registerId, l]));
         let formatted = registers.map((r, idx) => {
             const link = linkByReg.get(r.id);
@@ -1372,7 +1382,9 @@ exports.salesRouter.post("/approvals/verify-override", (0, retail_schema_guard_1
         }
         else if (pin) {
             // Option 2: Verify fast PIN against any manager/admin PIN registered in this tenant
-            const pins = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.userPosPin.findMany({ where: { tenantId }, include: { user: { include: { profile: true } } } }), []);
+            const pins = await (0, retail_schema_guard_1.safeRetailQuery)(
+            // @bounded-exception: mutation-batch-or-cascade — Internal POST /approvals/verify-override (userPosPin) requires complete scoped set for transactional/business integrity
+            () => prisma_1.prisma.userPosPin.findMany({ where: { tenantId }, include: { user: { include: { profile: true } } } }), []);
             for (const rec of pins) {
                 const match = await (0, password_worker_pool_1.verifyPasswordQueued)(String(pin), rec.pinHash);
                 if (match) {
@@ -1497,6 +1509,7 @@ exports.salesRouter.get("/today-summary", (0, retail_schema_guard_1.requireRetai
         startOfDay.setHours(0, 0, 0, 0);
         const where = { tenantId, date: { gte: startOfDay } };
         (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(where, req);
+        // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /today-summary (sale) totals
         const sales = await prisma_1.prisma.sale.findMany({
             where,
             include: { payments: true },
@@ -1625,6 +1638,8 @@ exports.salesRouter.get("/customer-statements", (0, retail_schema_guard_1.requir
             where: saleWhere,
             include: { customer: true, payments: true },
             orderBy: { date: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const map = new Map();
         for (const s of sales) {
@@ -1895,6 +1910,8 @@ exports.salesRouter.get("/:id/payments", (0, retail_schema_guard_1.requireRetail
         const payments = await prisma_1.prisma.salePayment.findMany({
             where: { saleId: id },
             orderBy: { paidAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             saleId: sale.id,
@@ -1939,6 +1956,8 @@ exports.salesRouter.get("/:id/returns", (0, retail_schema_guard_1.requireRetailP
                 creditNote: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(returns);
     }

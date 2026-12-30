@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asStr, formatShortDate } from '@/components/ess/helpers';
@@ -7,6 +7,7 @@ import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -18,14 +19,18 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SwipeTabView } from '@/components/ui/swipe-tab-view';
 import { ProfileSkeleton } from '@/components/ui/skeletons';
 import { ErrorState } from '@/components/ui/state-view';
+import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { hrmsApi } from '@/services/hrms-api';
+import { promptBiometricUnlock } from '@/services/biometric';
+import { hrmsApi, type RevealedSensitiveProfile } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 
 const GENDERS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
+const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const BANK_ACCOUNT_REGEX = /^\d{9,18}$/;
 
 export default function MyProfileSheet() {
   const theme = useAppTheme();
@@ -46,7 +51,15 @@ export default function MyProfileSheet() {
   const [taxRegime, setTaxRegime] = useState<'new' | 'old'>('new');
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarAttachment, setAvatarAttachment] = useState<PickedProofAttachment | null>(null);
+  const [showPhotoUploader, setShowPhotoUploader] = useState(false);
   const [saveBanner, setSaveBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+
+  // Field-level inline validation errors
+  const [phoneErr, setPhoneErr] = useState<string | null>(null);
+  const [emergPhoneErr, setEmergPhoneErr] = useState<string | null>(null);
+  const [bankNameErr, setBankNameErr] = useState<string | null>(null);
+  const [acctErr, setAcctErr] = useState<string | null>(null);
+  const [ifscErr, setIfscErr] = useState<string | null>(null);
 
   // Sensitive bank update request fields
   const [bankName, setBankName] = useState('');
@@ -56,9 +69,20 @@ export default function MyProfileSheet() {
   const [accountHolder, setAccountHolder] = useState('');
   const [bankReason, setBankReason] = useState('');
 
+  // Biometric-gated sensitive unmask state (30s auto-relock)
+  const [revealed, setRevealed] = useState<RevealedSensitiveProfile | null>(null);
+  const [revealSecondsLeft, setRevealSecondsLeft] = useState(0);
+  const [revealing, setRevealing] = useState(false);
+
   const profileQuery = useQuery({
     queryKey: ['ess-my-profile'],
     queryFn: () => hrmsApi.getMyProfile(),
+  });
+
+  const dashboardSnapshot = useQuery({
+    queryKey: ['me-dashboard'],
+    queryFn: () => hrmsApi.getDashboard(),
+    staleTime: 60_000,
   });
 
   useEffect(() => {
@@ -80,6 +104,63 @@ export default function MyProfileSheet() {
     setAccountHolder(asStr(p.fullName));
   }, [profileQuery.data]);
 
+  // Auto-relock countdown for revealed PII
+  useEffect(() => {
+    if (revealSecondsLeft <= 0) {
+      if (revealed) setRevealed(null);
+      return;
+    }
+    const timer = setInterval(() => {
+      setRevealSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setRevealed(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [revealSecondsLeft, revealed]);
+
+  const handleToggleRevealSensitive = async () => {
+    if (revealed) {
+      impactLight();
+      setRevealed(null);
+      setRevealSecondsLeft(0);
+      return;
+    }
+    setRevealing(true);
+    try {
+      const bio = await promptBiometricUnlock('Verify identity to view bank & statutory IDs');
+      let biometricVerified = bio.success;
+      if (!bio.success) {
+        if (bio.errorCode === 'not_available' || bio.errorCode === 'not_enrolled') {
+          biometricVerified = false;
+        } else {
+          void notifyError();
+          showErrorToast('Verification cancelled', bio.error || 'Sensitive fields remain masked.');
+          return;
+        }
+      }
+      const data = await hrmsApi.revealSensitiveProfile({
+        reason: 'mobile_profile_unmask',
+        biometricVerified,
+      });
+      void notifySuccess();
+      setRevealed(data);
+      setRevealSecondsLeft(Number(data.ttlSeconds || 30));
+      showSuccessToast('Sensitive details unmasked', 'Auto-hides after 30 seconds for security.');
+    } catch (err: unknown) {
+      void notifyError();
+      showErrorToast(
+        'Unable to unmask',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setRevealing(false);
+    }
+  };
+
   const updateProfileMutation = useMutation({
     mutationFn: (overrideAvatar?: string) =>
       hrmsApi.updateMyProfile({
@@ -94,6 +175,7 @@ export default function MyProfileSheet() {
     onSuccess: async (updated) => {
       void notifySuccess();
       setSaveBanner({ tone: 'success', text: 'Profile details updated successfully.' });
+      showSuccessToast('Profile updated');
       if (typeof updated?.avatarUrl === 'string' && updated.avatarUrl) {
         setAvatarPreview(updated.avatarUrl);
         await mergeAuthMe({ avatarUrl: updated.avatarUrl });
@@ -105,12 +187,34 @@ export default function MyProfileSheet() {
     },
     onError: (err: unknown) => {
       void notifyError();
-      setSaveBanner({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Unable to save profile changes.',
-      });
+      const msg = err instanceof Error ? err.message : 'Unable to save profile changes.';
+      setSaveBanner({ tone: 'error', text: msg });
+      showErrorToast('Save failed', msg);
     },
   });
+
+  const handleSavePersonal = () => {
+    const cleanPhone = phone.replace(/\D/g, '');
+    const cleanEmerg = emergPhone.replace(/\D/g, '');
+    let valid = true;
+    if (phone.trim() && (cleanPhone.length < 7 || cleanPhone.length > 15)) {
+      setPhoneErr('Enter a valid 7 to 15 digit phone number.');
+      valid = false;
+    } else {
+      setPhoneErr(null);
+    }
+    if (emergPhone.trim() && (cleanEmerg.length < 7 || cleanEmerg.length > 15)) {
+      setEmergPhoneErr('Enter a valid 7 to 15 digit emergency phone number.');
+      valid = false;
+    } else {
+      setEmergPhoneErr(null);
+    }
+    if (!valid) {
+      void notifyError();
+      return;
+    }
+    updateProfileMutation.mutate(undefined);
+  };
 
   const bankRequestMutation = useMutation({
     mutationFn: () =>
@@ -119,7 +223,7 @@ export default function MyProfileSheet() {
         changes: {
           bankName: bankName.trim(),
           ...(bankBranch.trim() ? { bankBranch: bankBranch.trim() } : {}),
-          bankAccount: accountNumber.trim(),
+          bankAccount: accountNumber.replace(/\s+/g, '').trim(),
           bankIfsc: bankIfsc.trim().toUpperCase(),
         },
         reason: bankReason.trim() || 'Salary bank account update',
@@ -132,6 +236,7 @@ export default function MyProfileSheet() {
         tone: 'success',
         text: 'Bank account change submitted to HR for verification.',
       });
+      showSuccessToast('Bank update requested', 'HR will verify and approve your new payout account.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['ess-my-profile'] }),
         queryClient.invalidateQueries({ queryKey: ['ess-profile-requests'] }),
@@ -139,12 +244,40 @@ export default function MyProfileSheet() {
     },
     onError: (err: unknown) => {
       void notifyError();
-      setSaveBanner({
-        tone: 'error',
-        text: err instanceof Error ? err.message : 'Unable to submit bank details update.',
-      });
+      const msg = err instanceof Error ? err.message : 'Unable to submit bank details update.';
+      setSaveBanner({ tone: 'error', text: msg });
+      showErrorToast('Bank request failed', msg);
     },
   });
+
+  const handleSubmitBankRequest = () => {
+    const cleanAcct = accountNumber.replace(/\s+/g, '').trim();
+    const cleanIfsc = bankIfsc.trim().toUpperCase();
+    let valid = true;
+    if (!bankName.trim()) {
+      setBankNameErr('Bank name is required.');
+      valid = false;
+    } else {
+      setBankNameErr(null);
+    }
+    if (!BANK_ACCOUNT_REGEX.test(cleanAcct)) {
+      setAcctErr('Account number must be 9 to 18 digits.');
+      valid = false;
+    } else {
+      setAcctErr(null);
+    }
+    if (!IFSC_REGEX.test(cleanIfsc)) {
+      setIfscErr('Enter a valid 11-character Indian IFSC (e.g. HDFC0001234).');
+      valid = false;
+    } else {
+      setIfscErr(null);
+    }
+    if (!valid) {
+      void notifyError();
+      return;
+    }
+    bankRequestMutation.mutate();
+  };
 
   const handleAttachAvatar = async (picked: PickedProofAttachment) => {
     const previousPreview = avatarPreview;
@@ -181,7 +314,7 @@ export default function MyProfileSheet() {
               icon: 'checkmark',
               accessibilityLabel: 'Save Profile',
               disabled: updateProfileMutation.isPending,
-              onPress: () => updateProfileMutation.mutate(undefined),
+              onPress: handleSavePersonal,
             }
           : undefined
       }
@@ -195,7 +328,7 @@ export default function MyProfileSheet() {
           title={tab === 'bank' ? 'Bank & Statutory Info' : 'My Employee Profile'}
           subtitle={
             tab === 'bank'
-              ? 'Masked payout account & HR-verified bank changes'
+              ? 'Biometric-protected payout account & HR-verified bank changes'
               : 'Update photo, phone, address & emergency contacts'
           }
           badgeLabel={user?.employeeCode || 'ACTIVE'}
@@ -251,32 +384,91 @@ export default function MyProfileSheet() {
           <ErrorState message="Unable to load employee profile." onRetry={() => void profileQuery.refetch()} />
         ) : tab === 'personal' ? (
           <>
-            <AppCard padding={16} style={styles.photoCardWrap}>
+            {/* Reference 6.21.46 PM Compact Tinted Profile Identity Header + On-Demand Camera Picker */}
+            <View
+              style={[
+                styles.refProfileBanner,
+                { backgroundColor: theme.bgBrandSoft, borderColor: theme.border },
+              ]}
+            >
               <View style={styles.photoHeaderRow}>
-                <TalentoAvatar name={fullName} avatarUrl={avatarPreview} size={68} />
+                <View style={styles.avatarCameraWrap}>
+                  <TalentoAvatar name={fullName} avatarUrl={avatarPreview} size={72} />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Change profile photo"
+                    onPress={() => {
+                      impactLight();
+                      setShowPhotoUploader((v) => !v);
+                    }}
+                    style={[
+                      styles.cameraBadgeBtn,
+                      { backgroundColor: theme.bgSurface, borderColor: theme.border },
+                    ]}
+                  >
+                    <AppSymbol name="camera" size={14} color={theme.textPrimary} weight="semibold" />
+                  </Pressable>
+                </View>
                 <View style={styles.flex}>
-                  <AppText variant="h3">{fullName}</AppText>
-                  <AppText variant="caption" color={theme.textSecondary}>
-                    {desigName} · {deptName}
+                  <AppText variant="h2" numberOfLines={1}>{fullName}</AppText>
+                  <AppText variant="captionSemiBold" color={theme.textSecondary} numberOfLines={1}>
+                    {`${desigName} · ${deptName}`}
                   </AppText>
-                  <AppText variant="micro" color={theme.brandPrimary}>
-                    {updateProfileMutation.isPending
-                      ? 'Saving profile photo...'
-                      : 'Choose a photo or take a selfie below'}
-                  </AppText>
+                  <View style={styles.locationMiniRow}>
+                    <AppSymbol name="mappin.and.ellipse" size={13} color={theme.brandPrimary} />
+                    <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
+                      {branchName}
+                    </AppText>
+                  </View>
                 </View>
               </View>
-              <AnimatedMobileFileUpload
-                compact
-                title="Profile photo"
-                subtitle="Choose from library or take a selfie"
-                attachment={avatarAttachment}
-                onAttach={handleAttachAvatar}
-                onRemove={() => setAvatarAttachment(null)}
-                sources={['library', 'camera']}
-                disabled={updateProfileMutation.isPending}
-              />
-            </AppCard>
+
+              {showPhotoUploader ? (
+                <AnimatedMobileFileUpload
+                  compact
+                  title="Profile photo"
+                  subtitle="Choose from library or take a selfie"
+                  attachment={avatarAttachment}
+                  onAttach={handleAttachAvatar}
+                  onRemove={() => setAvatarAttachment(null)}
+                  sources={['library', 'camera']}
+                  disabled={updateProfileMutation.isPending}
+                />
+              ) : null}
+            </View>
+
+            {/* Reference 6.21.46 PM 3 Pastel KPI Stat Tiles */}
+            <View style={styles.profileStat3Row}>
+              <View style={[styles.profileStatTile, { backgroundColor: theme.bgWarningSoft }]}>
+                <AppSymbol name="calendar" size={18} color={theme.warning} />
+                <AppText variant="h3" color={theme.textPrimary} tabular>
+                  {String(dashboardSnapshot.data?.leaveSummary?.available ?? '—')}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                  Leave Balance
+                </AppText>
+              </View>
+              <View style={[styles.profileStatTile, { backgroundColor: theme.bgSuccessSoft }]}>
+                <AppSymbol name="chart.line.uptrend" size={18} color={theme.success} />
+                <AppText variant="h3" color={theme.textPrimary} tabular>
+                  {dashboardSnapshot.data?.attendanceSummary?.weekHours != null
+                    ? `${Number(dashboardSnapshot.data.attendanceSummary.weekHours).toFixed(0)}h`
+                    : 'Active'}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                  Week Hours
+                </AppText>
+              </View>
+              <View style={[styles.profileStatTile, { backgroundColor: theme.bgDangerSoft }]}>
+                <AppSymbol name="clock" size={18} color={theme.danger} />
+                <AppText variant="h3" color={theme.textPrimary} tabular>
+                  {String(dashboardSnapshot.data?.leaveSummary?.pendingRequests ?? 0)}
+                </AppText>
+                <AppText variant="micro" color={theme.textSecondary} numberOfLines={1}>
+                  Pending Req
+                </AppText>
+              </View>
+            </View>
 
             <GroupedSection header="Work Details (HR Managed)" disableViewToggle>
               <GroupedRow title="Employee Code" trailing={<AppText variant="captionSemiBold" selectable>{asStr(profile.employeeCode, '—')}</AppText>} />
@@ -297,17 +489,20 @@ export default function MyProfileSheet() {
 
             <GroupedSection header="Contact & Personal Details" disableViewToggle>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Phone Number</AppText>
-                <TextInput
+                <AppInput
+                  label="Phone Number"
+                  leadingIcon="phone"
                   value={phone}
-                  onChangeText={setPhone}
+                  onChangeText={(v) => {
+                    setPhone(v);
+                    if (phoneErr) setPhoneErr(null);
+                  }}
                   placeholder="+91 98765 43210"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="tel"
                   textContentType="telephoneNumber"
                   keyboardType="phone-pad"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={phoneErr}
                 />
               </GroupedRow>
               <GroupedRow>
@@ -318,6 +513,8 @@ export default function MyProfileSheet() {
                     return (
                       <Pressable
                         key={g}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         onPress={() => {
                           impactLight();
                           setGender(g);
@@ -339,63 +536,63 @@ export default function MyProfileSheet() {
                 </View>
               </GroupedRow>
               <GroupedRow isLast>
-                <AppText variant="captionSemiBold">Present Address</AppText>
-                <TextInput
+                <AppInput
+                  variant="multiline"
+                  label="Present Address"
                   value={address}
                   onChangeText={setAddress}
                   placeholder="Residential street, city, postal code"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="street-address"
                   textContentType="fullStreetAddress"
                   autoCapitalize="sentences"
-                  returnKeyType="next"
-                  multiline
-                  style={[styles.textarea, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  maxLength={240}
+                  showCounter
+                  helperText="Address updates may require HR verification."
                 />
               </GroupedRow>
             </GroupedSection>
 
             <GroupedSection header="Emergency Contact (Private)" disableViewToggle>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Contact Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Contact Name"
+                  leadingIcon="person"
                   value={emergName}
                   onChangeText={setEmergName}
                   placeholder="Full name"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="name"
                   textContentType="name"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Emergency Phone</AppText>
-                <TextInput
+                <AppInput
+                  label="Emergency Phone"
+                  leadingIcon="phone"
                   value={emergPhone}
-                  onChangeText={setEmergPhone}
+                  onChangeText={(v) => {
+                    setEmergPhone(v);
+                    if (emergPhoneErr) setEmergPhoneErr(null);
+                  }}
                   placeholder="+91 98765 43210"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="tel"
                   textContentType="telephoneNumber"
                   keyboardType="phone-pad"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={emergPhoneErr}
                 />
               </GroupedRow>
               <GroupedRow isLast>
-                <AppText variant="captionSemiBold">Relationship</AppText>
-                <TextInput
+                <AppInput
+                  label="Relationship"
                   value={emergRelation}
                   onChangeText={setEmergRelation}
                   placeholder="Spouse / Parent / Sibling"
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="off"
                   textContentType="none"
                   autoCapitalize="words"
                   returnKeyType="done"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
             </GroupedSection>
@@ -404,29 +601,112 @@ export default function MyProfileSheet() {
               label={updateProfileMutation.isPending ? 'Saving...' : 'Save Contact & Private Details'}
               variant="primary"
               loading={updateProfileMutation.isPending}
-              onPress={() => updateProfileMutation.mutate(undefined)}
+              onPress={handleSavePersonal}
             />
           </>
         ) : (
           <>
+            <AppCard padding={14} style={styles.unmaskCard}>
+              <View style={styles.unmaskHeader}>
+                <View style={styles.flex}>
+                  <AppText variant="bodySemiBold">Protected Statutory & Bank Vault</AppText>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    {revealed
+                      ? `Unmasked securely · auto-locks in ${revealSecondsLeft}s`
+                      : 'Masked by default · Verify biometrics to reveal full numbers'}
+                  </AppText>
+                </View>
+                <Pressable
+                  testID="profile-reveal-sensitive-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel={revealed ? 'Hide sensitive bank and statutory numbers' : 'Reveal sensitive bank and statutory numbers'}
+                  disabled={revealing}
+                  onPress={() => void handleToggleRevealSensitive()}
+                  style={[
+                    styles.revealBtn,
+                    {
+                      backgroundColor: revealed ? theme.bgWarningSoft : theme.bgBrandSoft,
+                      borderColor: revealed ? theme.warning : theme.brandPrimary,
+                    },
+                  ]}
+                >
+                  <AppSymbol
+                    name={revealed ? 'eye.slash' : 'eye'}
+                    size={16}
+                    color={revealed ? theme.warning : theme.brandPrimary}
+                    weight="semibold"
+                  />
+                  <AppText variant="captionSemiBold" color={revealed ? theme.warning : theme.brandPrimary}>
+                    {revealing ? 'Verifying...' : revealed ? `Hide (${revealSecondsLeft}s)` : 'Reveal'}
+                  </AppText>
+                </Pressable>
+              </View>
+            </AppCard>
+
             <GroupedSection header="Current Salary Bank & Statutory IDs" disableViewToggle>
               <GroupedRow
                 title="Bank Account"
                 subtitle={asStr(statutory.bankName, 'Not added yet')}
                 trailing={
                   <AppBadge
-                    label={asStr(statutory.bankAccountMasked, 'UNSET')}
-                    tone={statutory.bankAccountMasked ? 'success' : 'warning'}
+                    label={
+                      revealed?.bankAccount
+                        ? revealed.bankAccount
+                        : asStr(statutory.bankAccountMasked, 'UNSET')
+                    }
+                    tone={statutory.bankAccountMasked || revealed?.bankAccount ? 'success' : 'warning'}
                   />
                 }
               />
-              <GroupedRow title="IFSC / Bank Code" trailing={<AppText variant="captionSemiBold">{asStr(statutory.bankIfsc, '—')}</AppText>} />
-              <GroupedRow title="Branch" trailing={<AppText variant="caption">{asStr(statutory.bankBranch, '—')}</AppText>} />
-              <GroupedRow title="PAN" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.panMasked, '—')}</AppText>} />
-              <GroupedRow title="Aadhaar" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.aadhaarMasked, '—')}</AppText>} />
-              <GroupedRow title="UAN (EPF)" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.uanMasked, '—')}</AppText>} />
-              <GroupedRow title="PF Number" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.pfNumberMasked, '—')}</AppText>} />
-              <GroupedRow title="ESI Number" trailing={<AppText variant="captionSemiBold" tabular>{asStr(statutory.esiNumberMasked, '—')}</AppText>} />
+              <GroupedRow
+                title="IFSC / Bank Code"
+                trailing={
+                  <AppText variant="captionSemiBold" selectable={Boolean(revealed)}>
+                    {asStr(revealed?.bankIfsc || statutory.bankIfsc, '—')}
+                  </AppText>
+                }
+              />
+              <GroupedRow title="Branch" trailing={<AppText variant="caption">{asStr(revealed?.bankBranch || statutory.bankBranch, '—')}</AppText>} />
+              <GroupedRow
+                title="PAN"
+                trailing={
+                  <AppText variant="captionSemiBold" tabular selectable={Boolean(revealed)}>
+                    {asStr(revealed?.pan || statutory.panMasked, '—')}
+                  </AppText>
+                }
+              />
+              <GroupedRow
+                title="Aadhaar"
+                trailing={
+                  <AppText variant="captionSemiBold" tabular selectable={Boolean(revealed)}>
+                    {asStr(revealed?.aadhaar || statutory.aadhaarMasked, '—')}
+                  </AppText>
+                }
+              />
+              <GroupedRow
+                title="UAN (EPF)"
+                trailing={
+                  <AppText variant="captionSemiBold" tabular selectable={Boolean(revealed)}>
+                    {asStr(revealed?.uan || statutory.uanMasked, '—')}
+                  </AppText>
+                }
+              />
+              <GroupedRow
+                title="PF Number"
+                trailing={
+                  <AppText variant="captionSemiBold" tabular selectable={Boolean(revealed)}>
+                    {asStr(revealed?.pfNumber || statutory.pfNumberMasked, '—')}
+                  </AppText>
+                }
+              />
+              <GroupedRow
+                title="ESI Number"
+                trailing={
+                  <AppText variant="captionSemiBold" tabular selectable={Boolean(revealed)}>
+                    {asStr(revealed?.esiNumber || statutory.esiNumberMasked, '—')}
+                  </AppText>
+                }
+              />
               <GroupedRow
                 title="Income Tax Regime"
                 subtitle="Applies to TDS computation for current FY"
@@ -437,16 +717,18 @@ export default function MyProfileSheet() {
                       return (
                         <Pressable
                           key={reg}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
                           onPress={() => {
                             void impactLight();
                             setTaxRegime(reg);
                             void hrmsApi.updateTaxRegime(reg)
                               .then(() => {
                                 void notifySuccess();
-                                setSaveBanner({
-                                  tone: 'success',
-                                  text: `Switched tax declaration to ${reg.toUpperCase()} regime.`,
-                                });
+                                showSuccessToast(
+                                  'Tax regime updated',
+                                  `Switched to ${reg.toUpperCase()} Regime for current FY.`
+                                );
                               })
                               .catch((err: unknown) => {
                                 void notifyError();
@@ -459,8 +741,6 @@ export default function MyProfileSheet() {
                           style={[
                             styles.chip,
                             {
-                              minHeight: 44,
-                              justifyContent: 'center',
                               backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
                               borderColor: active ? theme.brandPrimary : theme.border,
                             },
@@ -486,87 +766,85 @@ export default function MyProfileSheet() {
 
             <GroupedSection header="Update Salary Bank Account (HR Verified)" disableViewToggle>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Bank Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Bank Name"
+                  required
                   value={bankName}
-                  onChangeText={setBankName}
+                  onChangeText={(v) => {
+                    setBankName(v);
+                    if (bankNameErr) setBankNameErr(null);
+                  }}
                   placeholder="e.g. HDFC Bank / ICICI / SBI"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={bankNameErr}
                 />
               </GroupedRow>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Account Number</AppText>
-                <TextInput
+                <AppInput
+                  label="Account Number"
+                  required
                   value={accountNumber}
-                  onChangeText={setAccountNumber}
-                  placeholder="Enter new salary account number"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
+                  onChangeText={(v) => {
+                    setAccountNumber(v.replace(/[^0-9\s]/g, ''));
+                    if (acctErr) setAcctErr(null);
+                  }}
+                  placeholder="Enter 9–18 digit salary account number"
                   keyboardType="number-pad"
+                  maxLength={18}
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  error={acctErr}
                 />
               </GroupedRow>
               <GroupedRow>
-                <AppText variant="captionSemiBold">IFSC / Bank Code / SWIFT</AppText>
-                <TextInput
+                <AppInput
+                  label="IFSC Code"
+                  required
                   value={bankIfsc}
-                  onChangeText={setBankIfsc}
+                  onChangeText={(v) => {
+                    setBankIfsc(v.toUpperCase());
+                    if (ifscErr) setIfscErr(null);
+                  }}
                   placeholder="e.g. HDFC0001234"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
                   autoCapitalize="characters"
+                  maxLength={11}
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  helperText="11-character RBI Indian Financial System Code"
+                  error={ifscErr}
                 />
               </GroupedRow>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Branch Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Branch Name"
                   value={bankBranch}
                   onChangeText={setBankBranch}
                   placeholder="Branch location"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
               <GroupedRow>
-                <AppText variant="captionSemiBold">Account Holder Name</AppText>
-                <TextInput
+                <AppInput
+                  label="Account Holder Name"
                   value={accountHolder}
                   onChangeText={setAccountHolder}
                   placeholder={fullName}
-                  placeholderTextColor={theme.textMuted}
                   autoComplete="name"
                   textContentType="name"
                   autoCapitalize="words"
                   returnKeyType="next"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
               <GroupedRow isLast>
-                <AppText variant="captionSemiBold">Reason / Note for HR</AppText>
-                <TextInput
+                <AppInput
+                  label="Reason / Note for HR"
                   value={bankReason}
                   onChangeText={setBankReason}
                   placeholder="e.g. Switched salary bank account"
-                  placeholderTextColor={theme.textMuted}
-                  autoComplete="off"
-                  textContentType="none"
                   autoCapitalize="sentences"
+                  maxLength={160}
+                  showCounter
                   returnKeyType="done"
-                  style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
                 />
               </GroupedRow>
             </GroupedSection>
@@ -576,7 +854,7 @@ export default function MyProfileSheet() {
               variant="primary"
               loading={bankRequestMutation.isPending}
               disabled={!bankName.trim() || !accountNumber.trim() || !bankIfsc.trim()}
-              onPress={() => bankRequestMutation.mutate()}
+              onPress={handleSubmitBankRequest}
             />
           </>
         )}
@@ -587,15 +865,71 @@ export default function MyProfileSheet() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, paddingBottom: 32, gap: 14 },
+  scroll: { padding: 16, paddingBottom: 32, gap: 16 },
   flex: { flex: 1 },
   photoCardWrap: {
     gap: 14,
+  },
+  refProfileBanner: {
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 16,
+    gap: 14,
+  },
+  avatarCameraWrap: {
+    position: 'relative',
+  },
+  cameraBadgeBtn: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locationMiniRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  profileStat3Row: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  profileStatTile: {
+    flex: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    borderRadius: 20,
+    alignItems: 'center',
+    gap: 4,
   },
   photoHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+  },
+  unmaskCard: {
+    gap: 10,
+  },
+  unmaskHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  revealBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: Radius.full,
+    borderWidth: 1,
   },
   banner: {
     flexDirection: 'row',
@@ -608,29 +942,11 @@ const styles = StyleSheet.create({
   },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   chip: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
-  },
-  input: {
-    height: 46,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    marginTop: 4,
-  },
-  textarea: {
-    minHeight: 76,
-    borderRadius: Radius.md,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    textAlignVertical: 'top',
-    marginTop: 4,
   },
 });

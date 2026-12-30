@@ -5,6 +5,7 @@ const express_1 = require("express");
 const auth_js_1 = require("../middleware/auth.js");
 const tenant_context_js_1 = require("../context/tenant-context.js");
 const asset_service_js_1 = require("../services/asset.service.js");
+const pagination_1 = require("../lib/pagination");
 exports.meAssetsRouter = (0, express_1.Router)();
 async function resolveEmployee(req) {
     const tenantId = req.user?.tenantId;
@@ -52,6 +53,8 @@ exports.meAssetsRouter.get("/types", auth_js_1.requireAuth, async (req, res) => 
         const categories = await db.assetCategory.findMany({
             where: { tenantId },
             orderBy: { name: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(categories);
     }

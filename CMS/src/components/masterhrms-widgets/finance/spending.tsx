@@ -3,7 +3,10 @@
 import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { Wallet } from "lucide-react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import { Bar } from "@/components/charts/bar";
+import { BarChart } from "@/components/charts/bar-chart";
+import { BarXAxis } from "@/components/charts/bar-x-axis";
+import { ChartTooltip } from "@/components/charts/tooltip";
 import { AnimatedNumber, MasterHrmsWidget, MasterHrmsWidgetHeader } from "../primitives";
 import type { FinanceMasterHrmsWidgetsPayload } from "../types";
 
@@ -15,6 +18,14 @@ const SERIES = {
 } as const;
 type CatKey = keyof typeof SERIES;
 const KEYS = Object.keys(SERIES) as CatKey[];
+
+type SpendingChartRow = {
+  d: string;
+  travel: number;
+  meals: number;
+  software: number;
+  office: number;
+};
 
 export function SpendingWidget({
   data,
@@ -30,7 +41,16 @@ export function SpendingWidget({
   const safeCur = /^[A-Z]{3}$/.test(currency) ? currency : "INR";
 
   const on = KEYS.filter((k) => !off.has(k));
-  const rows = period === "Week" ? data.week : data.month;
+  const rows: SpendingChartRow[] = useMemo(() => {
+    const src = period === "Week" ? data.week : data.month;
+    return src.map((r) => ({
+      d: r.d,
+      travel: Number(r.travel || 0),
+      meals: Number(r.meals || 0),
+      software: Number(r.software || 0),
+      office: Number(r.office || 0),
+    }));
+  }, [period, data.week, data.month]);
   const budget = period === "Week" ? data.budget.week : data.budget.month;
 
   const total = useMemo(
@@ -53,6 +73,16 @@ export function SpendingWidget({
     notation: total >= 100000 ? ("compact" as const) : ("standard" as const),
     maximumFractionDigits: 0,
   };
+
+  const tooltipMoney = useMemo(
+    () =>
+      new Intl.NumberFormat(safeCur === "INR" ? "en-IN" : "en-US", {
+        style: "currency",
+        currency: safeCur,
+        maximumFractionDigits: 0,
+      }),
+    [safeCur]
+  );
 
   return (
     <MasterHrmsWidget size="large" index={index} label="Expense spending">
@@ -120,32 +150,35 @@ export function SpendingWidget({
       </div>
 
       <div className="mt-2 min-h-[140px] flex-1">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows} margin={{ top: 8, right: 0, bottom: 0, left: 0 }} barCategoryGap="28%">
-            <XAxis dataKey="d" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: "var(--widget-tertiary)" }} />
-            <Tooltip
-              cursor={{ fill: "var(--widget-fill-quaternary)" }}
-              contentStyle={{
-                backgroundColor: "var(--widget-surface)",
-                border: "1px solid var(--widget-ring)",
-                borderRadius: 10,
-                fontSize: 11,
-              }}
+        <BarChart
+          data={rows}
+          xDataKey="d"
+          stacked
+          stackGap={2}
+          barGap={0.28}
+          aspectRatio="16 / 7"
+          margin={{ top: 8, right: 4, bottom: 24, left: 4 }}
+        >
+          {on.map((k) => (
+            <Bar
+              key={`${period}-${k}`}
+              dataKey={k}
+              fill={SERIES[k].color}
+              lineCap={4}
             />
-            {on.map((k) => (
-              <Bar
-                key={`${period}-${k}`}
-                dataKey={k}
-                stackId="s"
-                fill={SERIES[k].color}
-                stroke="var(--widget-surface)"
-                strokeWidth={2}
-                radius={4}
-                animationDuration={700}
-              />
-            ))}
-          </BarChart>
-        </ResponsiveContainer>
+          ))}
+          <BarXAxis showAllLabels />
+          <ChartTooltip
+            showDatePill={false}
+            rows={(point) =>
+              on.map((k) => ({
+                color: SERIES[k].color,
+                label: SERIES[k].label,
+                value: tooltipMoney.format(Number(point[k] || 0)),
+              }))
+            }
+          />
+        </BarChart>
       </div>
 
       <div className="mt-2">

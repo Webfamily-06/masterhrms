@@ -156,6 +156,8 @@ export interface TodoItem {
   sourceUrl?: string;
   badgeLabel?: string;
   badgeColor?: string;
+  dueBucket?: "due_soon" | "upcoming" | "overdue" | "completed";
+  daysUntilDue?: number | null;
 }
 
 export interface AssigneeOption {
@@ -767,7 +769,7 @@ export function UnifiedTodoApp({
 
   // Filter and search state
   const [search, setSearch] = useState("");
-  const [statusTab, setStatusTab] = useState<"all" | "pending" | "completed">("all");
+  const [statusTab, setStatusTab] = useState<"all" | "pending" | "due_soon" | "overdue" | "completed">("all");
   const [priorityFilter, setPriorityFilter] = useState<string>("all");
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"created" | "due" | "priority" | "progress">("created");
@@ -861,9 +863,20 @@ export function UnifiedTodoApp({
           t.sourceModule === "project_task"
             ? "bg-blue-500/10 text-blue-600 border-blue-500/20"
             : t.badgeColor,
+        dueBucket: t.dueBucket,
+        daysUntilDue: typeof t.daysUntilDue === "number" ? t.daysUntilDue : null,
       }));
     },
   });
+
+  // Wave FS-4: Deep-link ?taskId= auto-selection from Global Search
+  useEffect(() => {
+    if (typeof window === "undefined" || todosData.length === 0 || selectedTodo) return;
+    const taskIdParam = new URLSearchParams(window.location.search).get("taskId");
+    if (!taskIdParam) return;
+    const matched = todosData.find((t) => t.id === taskIdParam);
+    if (matched) setSelectedTodo(matched);
+  }, [todosData, selectedTodo]);
 
   // 2. Fetch assignees for the tenant
   const {
@@ -1296,6 +1309,21 @@ export function UnifiedTodoApp({
   const totalTasks = todosData.length;
   const pendingTasks = todosData.filter((t) => !t.completed).length;
   const completedTasks = todosData.filter((t) => t.completed).length;
+  const todayStart = startOfDay(new Date());
+  const dueSoonLimit = addDays(todayStart, 3);
+  const dueSoonTasks = todosData.filter((t) => {
+    if (t.completed) return false;
+    if (t.dueBucket) return t.dueBucket === "due_soon";
+    if (!t.dueDate) return false;
+    const d = startOfDay(new Date(t.dueDate));
+    return !isBefore(d, todayStart) && !isAfter(d, dueSoonLimit);
+  }).length;
+  const overdueTasks = todosData.filter((t) => {
+    if (t.completed) return false;
+    if (t.dueBucket) return t.dueBucket === "overdue";
+    if (!t.dueDate) return false;
+    return isBefore(startOfDay(new Date(t.dueDate)), todayStart);
+  }).length;
   const urgentTasks = todosData.filter(
     (t) => (t.priority === "urgent" || t.priority === "high") && !t.completed
   ).length;
@@ -1308,6 +1336,20 @@ export function UnifiedTodoApp({
       .filter((t) => {
         if (statusTab === "pending" && t.completed) return false;
         if (statusTab === "completed" && !t.completed) return false;
+        if (statusTab === "due_soon") {
+          if (t.completed) return false;
+          const isSoon = t.dueBucket
+            ? t.dueBucket === "due_soon"
+            : Boolean(t.dueDate && !isBefore(startOfDay(new Date(t.dueDate)), todayStart) && !isAfter(startOfDay(new Date(t.dueDate)), dueSoonLimit));
+          if (!isSoon) return false;
+        }
+        if (statusTab === "overdue") {
+          if (t.completed) return false;
+          const isLate = t.dueBucket
+            ? t.dueBucket === "overdue"
+            : Boolean(t.dueDate && isBefore(startOfDay(new Date(t.dueDate)), todayStart));
+          if (!isLate) return false;
+        }
         if (priorityFilter !== "all" && t.priority !== priorityFilter) return false;
         if (tagFilter !== "all" && t.tag !== tagFilter) return false;
 
@@ -1811,6 +1853,26 @@ export function UnifiedTodoApp({
                 )}
               >
                 Pending ({pendingTasks})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("due_soon")}
+                className={cn(
+                  "px-3 py-1 rounded-md transition-all font-medium",
+                  statusTab === "due_soon" ? "bg-background text-foreground shadow-xs font-semibold" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                Due Soon ({dueSoonTasks})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab("overdue")}
+                className={cn(
+                  "px-3 py-1 rounded-md transition-all font-medium",
+                  statusTab === "overdue" ? "bg-background text-rose-600 shadow-xs font-semibold" : "text-muted-foreground hover:text-rose-600"
+                )}
+              >
+                Overdue ({overdueTasks})
               </button>
               <button
                 type="button"

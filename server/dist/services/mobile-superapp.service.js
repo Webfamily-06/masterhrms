@@ -37,7 +37,7 @@ const MAX_OFFLINE_QUEUE_SIZE = 50;
 const MAX_FUTURE_PUNCH_SKEW_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MIN_VALID_PUNCH_TIMESTAMP_MS = Date.UTC(2000, 0, 1);
 function getDb() {
-    return (prisma_1.rawPrisma || prisma_1.prisma);
+    return prisma_1.prisma;
 }
 function deepClone(value) {
     return JSON.parse(JSON.stringify(value));

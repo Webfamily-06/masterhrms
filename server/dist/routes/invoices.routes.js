@@ -29,6 +29,7 @@ const fiscal_einvoice_service_1 = require("../services/fiscal-einvoice.service")
 const invoice_template_service_1 = require("../services/invoice-template.service");
 const mail_delivery_service_1 = require("../services/email/mail-delivery.service");
 const mail_hybrid_types_1 = require("../services/email/mail-hybrid.types");
+const pagination_1 = require("../lib/pagination");
 exports.invoicesRouter = (0, express_1.Router)();
 // Enforce requireAuth, resolveTenantContext, and product_finance entitlement on all non-public invoice routes
 exports.invoicesRouter.use((req, res, next) => {
@@ -195,6 +196,8 @@ exports.invoicesRouter.get("/", auth_1.requireAuth, (0, auth_1.requirePermission
                 payments: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         if (sales.length > 0) {
             const formatted = sales.map((s) => ({
@@ -519,6 +522,7 @@ exports.invoicesRouter.get("/recurring", auth_1.requireAuth, (0, auth_1.requireP
                 skip,
                 take,
             }),
+            // @bounded-exception: financial-summary-aggregation — Full tenant active recurring invoice totals needed alongside paginated list
             prisma_1.prisma.recurringInvoice.findMany({
                 where: { tenantId },
                 select: { status: true, totalAmount: true, cycle: true },
@@ -1636,6 +1640,8 @@ exports.invoicesRouter.get("/:id/payments", auth_1.requireAuth, (0, auth_1.requi
         const payments = await prisma_1.prisma.salePayment.findMany({
             where: { saleId: sale.id },
             orderBy: { paidAt: "asc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json({
             invoiceId: sale.id,
@@ -1833,6 +1839,8 @@ exports.invoicesRouter.get("/pos/sales", auth_1.requireAuth, (0, auth_1.requireP
                 payments: true,
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         const formatted = sales.map((s) => ({
             id: s.id,
@@ -2044,6 +2052,8 @@ exports.invoicesRouter.get("/pos/held", auth_1.requireAuth, (0, auth_1.requirePe
         const held = await prisma_1.prisma.heldOrder.findMany({
             where: { tenantId },
             orderBy: { heldAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(held.map((h) => ({
             id: h.id,

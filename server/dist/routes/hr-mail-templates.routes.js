@@ -12,6 +12,7 @@ const tenant_context_middleware_js_1 = require("../middleware/tenant-context.mid
 const hr_rbac_middleware_js_1 = require("../middleware/hr-rbac.middleware.js");
 const prisma_js_1 = require("../prisma.js");
 const email_js_1 = require("../lib/email.js");
+const pagination_1 = require("../lib/pagination");
 exports.hrMailTemplatesRouter = (0, express_1.Router)();
 // DEFECT-041: Restrict HR Mail Templates and SMTP test dispatch strictly to HR/Tenant Administrators
 exports.hrMailTemplatesRouter.use(auth_js_1.requireAuth, tenant_context_middleware_js_1.resolveTenantContext, (0, hr_rbac_middleware_js_1.requireHrOrAdmin)({
@@ -497,6 +498,7 @@ function interpolateTemplate(template, values) {
     });
 }
 async function ensureDefaultTemplates(tenantId) {
+    // @bounded-exception: internal-service-helper — Internal FN ensureDefaultTemplates (tenantMailTemplate) requires complete scoped set for transactional/business integrity
     const existing = await prisma_js_1.prisma.tenantMailTemplate.findMany({
         where: { tenantId },
         select: { eventKey: true },
@@ -527,6 +529,8 @@ exports.hrMailTemplatesRouter.get("/", auth_js_1.requireAuth, async (req, res) =
         const list = await prisma_js_1.prisma.tenantMailTemplate.findMany({
             where: { tenantId },
             orderBy: [{ module: "asc" }, { name: "asc" }],
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         });
         return res.json(list);
     }

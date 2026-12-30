@@ -8,6 +8,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const tenant_context_1 = require("../context/tenant-context");
 const socket_1 = require("../socket");
 const prisma_1 = require("../prisma");
+const workflow_outbox_consumer_service_1 = require("./workflow-outbox-consumer.service");
 const EXCLUDED_ENTITY_TYPES = ["EMAIL"];
 const EXCLUDED_EVENT_TYPES = ["COMMERCE_ORDER_PAID"];
 class OutboxService {
@@ -159,6 +160,12 @@ class OutboxService {
                             .update({ where: { id: event.id }, data: { status: "PENDING" } })
                             .catch(() => { });
                         continue;
+                    }
+                    // FIX-030: Execute transactional domain workflow synchronization BEFORE marking PROCESSED.
+                    // If domain sync fails transiently, the catch block retries cleanly without losing the event.
+                    if (evtTypeLower === "workflow.approved" ||
+                        evtTypeLower === "workflow.rejected") {
+                        await workflow_outbox_consumer_service_1.WorkflowOutboxConsumerService.consumeWorkflowEvent(event, db);
                     }
                     const metadata = event.payload?._metadata;
                     const envelope = {

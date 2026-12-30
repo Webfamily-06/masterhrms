@@ -18,6 +18,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { SmartAttendanceGeoMap } from "@/components/maps/hrms-maps";
 
 type TabId = "punches" | "flagged" | "field" | "kiosks" | "faces";
 
@@ -316,7 +317,16 @@ export default function HrSmartAttendancePage() {
           ) : (
             <>
               {(activeTab === "punches" || activeTab === "flagged") && (
-                <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+                <>
+                  <SmartAttendanceGeoMap
+                    mode={activeTab}
+                    punches={activeTab === "flagged" ? flaggedPunches : punches}
+                    fieldVisits={[]}
+                    branches={branches}
+                    onReviewPunch={(id, decision) => reviewPunchMut.mutate({ id, decision })}
+                    isReviewing={reviewPunchMut.isPending}
+                  />
+                  <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardHeader>
                     <CardTitle className="text-base font-semibold">
                       {activeTab === "flagged" ? "Flagged Anomaly Review Queue" : "Recent Smart Attendance Punches"}
@@ -432,11 +442,19 @@ export default function HrSmartAttendancePage() {
                       </div>
                     )}
                   </CardContent>
-                </Card>
+                  </Card>
+                </>
               )}
 
               {activeTab === "field" && (
-                <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+                <>
+                  <SmartAttendanceGeoMap
+                    mode="field"
+                    punches={[]}
+                    fieldVisits={fieldVisits}
+                    branches={branches}
+                  />
+                  <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
                   <CardHeader>
                     <CardTitle className="text-base font-semibold">Field Force Customer / Site Visit Logs</CardTitle>
                   </CardHeader>
@@ -484,7 +502,8 @@ export default function HrSmartAttendancePage() {
                       </div>
                     )}
                   </CardContent>
-                </Card>
+                  </Card>
+                </>
               )}
 
               {activeTab === "kiosks" && (

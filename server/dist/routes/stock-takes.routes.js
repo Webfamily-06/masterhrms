@@ -17,6 +17,7 @@ const store_scope_middleware_1 = require("../middleware/store-scope.middleware")
 const retail_schema_guard_1 = require("../lib/retail-schema-guard");
 const inventory_movement_service_1 = require("../services/inventory-movement.service");
 const inventory_movement_types_1 = require("../services/inventory-movement.types");
+const pagination_1 = require("../lib/pagination");
 exports.stockTakesRouter = (0, express_1.Router)();
 exports.stockTakesRouter.use(auth_1.requireAuth, tenant_context_middleware_1.resolveTenantContext, (0, entitlements_1.requireCoreModule)("commerce"), store_scope_middleware_1.resolveStoreScope);
 // GET /api/stock-takes/status-counts
@@ -27,7 +28,7 @@ exports.stockTakesRouter.get("/status-counts", (0, auth_1.requirePermission)("in
             return;
         const where = { tenantId };
         (0, store_scope_middleware_1.applyWarehouseScopeToWhere)(where, req, req.query.warehouseId ? String(req.query.warehouseId) : null);
-        const rows = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTake.findMany({ where, select: { status: true } }), []);
+        const rows = await (0, retail_schema_guard_1.safeRetailQuery)(() => prisma_1.prisma.stockTake.findMany({ where, select: { status: true }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) }), []);
         const counts = { total: rows.length, counting: 0, inReview: 0, posted: 0, cancelled: 0 };
         for (const r of rows) {
             if (r.status === "counting")
@@ -69,6 +70,8 @@ exports.stockTakesRouter.get("/", (0, auth_1.requirePermission)("inventory.stock
                 },
             },
             orderBy: { createdAt: "desc" },
+            take: (0, pagination_1.resolveSafeTake)(req),
+            skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)),
         }), []);
         const formatted = list.map((st) => {
             const totalLines = st.lines?.length || 0;

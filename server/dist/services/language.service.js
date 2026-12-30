@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.getBuiltinIndianLocaleDictionary = getBuiltinIndianLocaleDictionary;
 exports.getLanguagesList = getLanguagesList;
 exports.getLanguagePhrases = getLanguagePhrases;
 exports.saveLanguagePhrases = saveLanguagePhrases;
@@ -8,13 +9,75 @@ exports.deleteLanguagePack = deleteLanguagePack;
 exports.toggleLanguagePackStatus = toggleLanguagePackStatus;
 const prisma_1 = require("../prisma");
 const DEFAULT_LANGUAGES = [
-    { code: "en", name: "English (US)", flag: "🇺🇸", countryCode: "US", isDefault: true, enabled: true },
+    { code: "en", name: "English (India / Global)", flag: "🇮🇳", countryCode: "IN", isDefault: true, enabled: true },
+    { code: "ta", name: "தமிழ் (Tamil)", flag: "🇮🇳", countryCode: "IN", isDefault: false, enabled: true },
+    { code: "hi", name: "हिन्दी (Hindi)", flag: "🇮🇳", countryCode: "IN", isDefault: false, enabled: true },
     { code: "es", name: "Español", flag: "🇪🇸", countryCode: "ES", isDefault: false, enabled: true },
     { code: "fr", name: "Français", flag: "🇫🇷", countryCode: "FR", isDefault: false, enabled: true },
     { code: "de", name: "Deutsch", flag: "🇩🇪", countryCode: "DE", isDefault: false, enabled: true },
-    { code: "hi", name: "हिन्दी (Hindi)", flag: "🇮🇳", countryCode: "IN", isDefault: false, enabled: true },
     { code: "ar", name: "العربية (Arabic)", flag: "🇦🇪", countryCode: "AE", isDefault: false, enabled: true },
 ];
+// FIX-047 (GAP-037): Built-in Indian vernacular dictionaries (Tamil + Hindi) for ESS, Kiosk & Payslips
+const DEFAULT_TA_PHRASES = {
+    "app.title": "MasterHRMS மனிதவள மேலாண்மை",
+    "Dashboard": "முகப்புப் பலகை",
+    "Employees": "ஊழியர்கள்",
+    "Payroll": "சம்பளப் பட்டியல்",
+    "Attendance": "வருகைப் பதிவு",
+    "Leave": "விடுப்பு",
+    "Payslip": "சம்பளச் சீட்டு",
+    "Basic Salary": "அடிப்படைச் சம்பளம்",
+    "Gross Salary": "மொத்தச் சம்பளம்",
+    "Net Salary": "நிகரச் சம்பளம்",
+    "Deductions": "பிடித்தங்கள்",
+    "Check In": "வருகை பதிவு",
+    "Check Out": "வெளியேறு பதிவு",
+    "Apply Leave": "விடுப்பு விண்ணப்பம்",
+    "Expenses": "செலவுகள்",
+    "Profile": "சுயவிவரம்",
+    "Settings": "அமைப்புகள்",
+    "Save": "சேமி",
+    "Cancel": "ரத்து செய்",
+    "Download": "பதிவிறக்கம்",
+    "Status": "நிலை",
+    "Active": "செயலில்",
+    "Inactive": "செயலற்றது",
+    "Search": "தேடு",
+};
+const DEFAULT_HI_PHRASES = {
+    "app.title": "MasterHRMS मानव संसाधन प्रबंधन",
+    "Dashboard": "डैशबोर्ड",
+    "Employees": "कर्मचारी",
+    "Payroll": "वेतन प्रबंधन",
+    "Attendance": "उपस्थिति",
+    "Leave": "अवकाश",
+    "Payslip": "वेतन पर्ची",
+    "Basic Salary": "मूल वेतन",
+    "Gross Salary": "सकल वेतन",
+    "Net Salary": "शुद्ध वेतन",
+    "Deductions": "कटौतियाँ",
+    "Check In": "चेक-इन",
+    "Check Out": "चेक-आउट",
+    "Apply Leave": "अवकाश आवेदन",
+    "Expenses": "व्यय दावे",
+    "Profile": "प्रोफ़ाइल",
+    "Settings": "सेटिंग्स",
+    "Save": "सहेजें",
+    "Cancel": "रद्द करें",
+    "Download": "डाउनलोड",
+    "Status": "स्थिति",
+    "Active": "सक्रिय",
+    "Inactive": "निष्क्रिय",
+    "Search": "खोजें",
+};
+function getBuiltinIndianLocaleDictionary(code) {
+    const norm = String(code || "en").trim().toLowerCase();
+    if (norm === "ta")
+        return { ...DEFAULT_EN_PHRASES, ...DEFAULT_TA_PHRASES };
+    if (norm === "hi")
+        return { ...DEFAULT_EN_PHRASES, ...DEFAULT_HI_PHRASES };
+    return { ...DEFAULT_EN_PHRASES };
+}
 const DEFAULT_EN_PHRASES = {
     "app.title": "Master ERP & HRMS",
     "Dashboard": "Dashboard",
@@ -104,8 +167,8 @@ async function getLanguagePhrases(code) {
         });
         return DEFAULT_EN_PHRASES;
     }
-    // If another language has no custom translations yet, start with default English keys
-    return { ...DEFAULT_EN_PHRASES };
+    // Return built-in Tamil / Hindi / English locale bundle when no custom overrides exist
+    return getBuiltinIndianLocaleDictionary(code);
 }
 async function saveLanguagePhrases(code, phrases) {
     await prisma_1.rawPrisma.cmsPage.upsert({

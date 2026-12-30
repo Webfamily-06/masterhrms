@@ -3,7 +3,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   View,
 } from 'react-native';
 import { Stack } from 'expo-router';
@@ -23,6 +22,7 @@ import {
   PaydeskStatusPill,
 } from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
@@ -516,27 +516,17 @@ export default function ShiftAllowanceRulesScreen() {
                   }}
                 >
                   <View style={styles.fieldGroup}>
-                    <AppText variant="captionSemiBold" color={theme.textSecondary}>
-                      Rule Name
-                    </AppText>
-                    <TextInput
+                    <AppInput
+                      label="Rule Name"
+                      required
                       value={draft.name}
                       onChangeText={(text) => updateDraft((p) => ({ ...p, name: text }))}
                       placeholder="Night Shift Differential"
-                      placeholderTextColor={theme.textMuted}
                       autoComplete="off"
                       textContentType="none"
                       keyboardType="default"
                       autoCapitalize="words"
                       returnKeyType="done"
-                      style={[
-                        styles.input,
-                        {
-                          backgroundColor: theme.bgCanvas,
-                          borderColor: theme.border,
-                          color: theme.textPrimary,
-                        },
-                      ]}
                     />
                   </View>
 
@@ -676,75 +666,42 @@ export default function ShiftAllowanceRulesScreen() {
 
                     <View style={styles.threeColRow}>
                       <View style={[styles.fieldGroup, styles.flex]}>
-                        <AppText variant="micro" color={theme.textMuted}>
-                          START
-                        </AppText>
-                        <TextInput
+                        <AppInput
+                          label="START"
                           value={draft.shiftStart}
                           onChangeText={(t) => updateDraft((p) => ({ ...p, shiftStart: t }))}
                           placeholder="22:00"
-                          placeholderTextColor={theme.textMuted}
                           autoComplete="off"
                           textContentType="none"
                           keyboardType="numbers-and-punctuation"
                           autoCapitalize="none"
                           returnKeyType="next"
-                          style={[
-                            styles.compactInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
                         />
                       </View>
                       <View style={[styles.fieldGroup, styles.flex]}>
-                        <AppText variant="micro" color={theme.textMuted}>
-                          END
-                        </AppText>
-                        <TextInput
+                        <AppInput
+                          label="END"
                           value={draft.shiftEnd}
                           onChangeText={(t) => updateDraft((p) => ({ ...p, shiftEnd: t }))}
                           placeholder="06:00"
-                          placeholderTextColor={theme.textMuted}
                           autoComplete="off"
                           textContentType="none"
                           keyboardType="numbers-and-punctuation"
                           autoCapitalize="none"
                           returnKeyType="next"
-                          style={[
-                            styles.compactInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
                         />
                       </View>
                       <View style={[styles.fieldGroup, styles.flex]}>
-                        <AppText variant="micro" color={theme.textMuted}>
-                          MIN DAYS
-                        </AppText>
-                        <TextInput
+                        <AppInput
+                          label="MIN DAYS"
                           value={draft.minDaysWorked}
                           onChangeText={(t) => updateDraft((p) => ({ ...p, minDaysWorked: t }))}
                           placeholder="3"
-                          placeholderTextColor={theme.textMuted}
                           autoComplete="off"
                           textContentType="none"
                           keyboardType="number-pad"
                           autoCapitalize="none"
                           returnKeyType="done"
-                          style={[
-                            styles.compactInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
                         />
                       </View>
                     </View>
@@ -767,51 +724,31 @@ export default function ShiftAllowanceRulesScreen() {
 
                     <View style={styles.twoColRow}>
                       <View style={[styles.fieldGroup, styles.flex]}>
-                        <AppText variant="micro" color={theme.textMuted}>
-                          RATE PER SHIFT ({currency})
-                        </AppText>
-                        <TextInput
+                        <AppInput
+                          label={`RATE / SHIFT (${currency})`}
+                          variant="currency"
                           value={draft.ratePerShift}
                           onChangeText={(t) => updateDraft((p) => ({ ...p, ratePerShift: t }))}
                           placeholder="350"
-                          placeholderTextColor={theme.textMuted}
                           autoComplete="off"
                           textContentType="none"
                           keyboardType="number-pad"
                           autoCapitalize="none"
                           returnKeyType="next"
-                          style={[
-                            styles.compactInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
                         />
                       </View>
                       <View style={[styles.fieldGroup, styles.flex]}>
-                        <AppText variant="micro" color={theme.textMuted}>
-                          MONTHLY CAP ({currency})
-                        </AppText>
-                        <TextInput
+                        <AppInput
+                          label={`MONTHLY CAP (${currency})`}
+                          variant="currency"
                           value={draft.monthlyCap}
                           onChangeText={(t) => updateDraft((p) => ({ ...p, monthlyCap: t }))}
                           placeholder="No cap"
-                          placeholderTextColor={theme.textMuted}
                           autoComplete="off"
                           textContentType="none"
                           keyboardType="number-pad"
                           autoCapitalize="none"
                           returnKeyType="done"
-                          style={[
-                            styles.compactInput,
-                            {
-                              backgroundColor: theme.bgSurface,
-                              borderColor: theme.border,
-                              color: theme.textPrimary,
-                            },
-                          ]}
                         />
                       </View>
                     </View>

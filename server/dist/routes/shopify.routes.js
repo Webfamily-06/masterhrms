@@ -10,6 +10,7 @@ const ssrf_guard_service_1 = require("../services/security/ssrf-guard.service");
 const entitlements_1 = require("../middleware/entitlements");
 const tenant_context_middleware_1 = require("../middleware/tenant-context.middleware");
 const domain_rbac_middleware_1 = require("../middleware/domain-rbac.middleware");
+const pagination_1 = require("../lib/pagination");
 exports.shopifyRouter = (0, express_1.Router)();
 function extractHeader(req, name) {
     const val = req.headers[name.toLowerCase()];
@@ -169,7 +170,7 @@ exports.shopifyRouter.get("/stores", auth_1.requireAuth, async (req, res) => {
         if (!tenantId)
             return;
         const stores = await (0, shopify_sync_service_1.getShopifyStores)(tenantId);
-        const warehouses = await prisma_1.prisma.warehouse.findMany({ where: { tenantId } });
+        const warehouses = await prisma_1.prisma.warehouse.findMany({ where: { tenantId }, take: (0, pagination_1.resolveSafeTake)(req), skip: (0, pagination_1.resolveSafeSkip)(req, (0, pagination_1.resolveSafeTake)(req)) });
         res.json({ ok: true, stores, warehouses });
     }
     catch (err) {
