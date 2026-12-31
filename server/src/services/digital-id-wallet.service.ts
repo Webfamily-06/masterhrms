@@ -782,7 +782,7 @@ async function resolveUploadBuffer(
     // continue
   }
   try {
-    const blob = await MediaService.fetchMediaBlobByRelativePath(relPath);
+    const blob = await MediaService.fetchMediaBlobByRelativePath(relPath, tenantId);
     if (blob?.buffer && blob.buffer.length >= 16) return blob.buffer;
   } catch {
     // continue

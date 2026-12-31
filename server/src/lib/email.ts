@@ -387,19 +387,23 @@ ${appName} Security Team`;
       return { success: true, messageId: info.messageId };
     } catch (err: any) {
       console.error(`❌ SMTP delivery to ${toEmail} encountered an error: ${err.message}`);
-      console.log(`🔑 [FALLBACK OTP] Generated OTP for ${toEmail}: [${otp}]`);
+      if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+        console.log(`🔑 [FALLBACK OTP] Generated OTP for ${toEmail}: [${otp}]`);
+      }
       return { success: false, error: err.message };
     }
   } else {
     // No SMTP configured
-    console.log("==================================================================");
-    console.log("🔐 [DEV 2FA EMAIL DISPATCH (No SMTP configured)]");
-    console.log("   To: " + toEmail);
-    console.log("   From: " + fromHeader);
-    console.log("   Subject: " + subject);
-    console.log("   👉 6-DIGIT OTP CODE: [" + otp + "]");
-    console.log("   Expires in: 5 minutes");
-    console.log("==================================================================");
+    if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+      console.log("==================================================================");
+      console.log("🔐 [DEV 2FA EMAIL DISPATCH (No SMTP configured)]");
+      console.log("   To: " + toEmail);
+      console.log("   From: " + fromHeader);
+      console.log("   Subject: " + subject);
+      console.log("   👉 6-DIGIT OTP CODE: [" + otp + "]");
+      console.log("   Expires in: 5 minutes");
+      console.log("==================================================================");
+    }
     return {
       success: false,
       error: "SMTP settings not configured. Please configure SMTP host, user, and password in Super Admin Settings or .env file.",
@@ -1006,18 +1010,22 @@ export async function sendPasswordResetEmail(options: {
       return { success: true, messageId: info.messageId };
     } catch (err: any) {
       console.error(`❌ SMTP delivery to ${toEmail} encountered an error: ${err.message}`);
-      console.log(`🔗 [DEV PASSWORD RESET LINK] ${resetUrl}`);
+      if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+        console.log(`🔗 [DEV PASSWORD RESET LINK] ${resetUrl}`);
+      }
       return { success: false, error: err.message };
     }
   } else {
-    console.log("==================================================================");
-    console.log("🔐 [DEV PASSWORD RESET EMAIL DISPATCH (No SMTP configured)]");
-    console.log(`   To: ${toEmail}`);
-    console.log(`   From: ${fromHeader}`);
-    console.log(`   Subject: ${renderedSubject}`);
-    console.log(`   👉 RESET URL: ${resetUrl}`);
-    console.log(`   Expires in: ${expiryMinutes} minutes`);
-    console.log("==================================================================");
+    if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+      console.log("==================================================================");
+      console.log("🔐 [DEV PASSWORD RESET EMAIL DISPATCH (No SMTP configured)]");
+      console.log(`   To: ${toEmail}`);
+      console.log(`   From: ${fromHeader}`);
+      console.log(`   Subject: ${renderedSubject}`);
+      console.log(`   👉 RESET URL: ${resetUrl}`);
+      console.log(`   Expires in: ${expiryMinutes} minutes`);
+      console.log("==================================================================");
+    }
     return {
       success: true,
       messageId: `dev-reset-${Date.now()}`,
@@ -1927,12 +1935,14 @@ export async function sendEmailVerificationEmail(options: {
       return { success: false, error: err.message };
     }
   } else {
-    console.log("==================================================================");
-    console.log(`📨 [DEV EMAIL VERIFICATION]`);
-    console.log(`   To: ${toEmail}`);
-    console.log(`   Verification Link: ${verificationUrl}`);
-    console.log(`   Verification Code: [${otpCode}]`);
-    console.log("==================================================================");
+    if (process.env.NODE_ENV === "development" && process.env.DEBUG_OTP_LOGS === "true") {
+      console.log("==================================================================");
+      console.log(`📨 [DEV EMAIL VERIFICATION]`);
+      console.log(`   To: ${toEmail}`);
+      console.log(`   Verification Link: ${verificationUrl}`);
+      console.log(`   Verification Code: [${otpCode}]`);
+      console.log("==================================================================");
+    }
     return { success: true, messageId: `dev-verify-${Date.now()}` };
   }
 }

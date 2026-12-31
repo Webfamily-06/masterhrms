@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { prisma, rawPrisma } from "../prisma";
 import {
   CompanyProfileService,
@@ -82,6 +83,17 @@ async function saveCompanyFiscalMeta(
 }
 
 export const companyProfileRouter = Router();
+
+// P1-TENANT-002: Enforce request-scoped TenantContext (preserving Super Admin /tenant/:tenantId platform access)
+companyProfileRouter.use(requireAuth, (req: AuthRequest, res, next) => {
+  const isPlatformSuper = Boolean(
+    req.user?.roles?.includes("super_admin") && !(req.user as any)?.isImpersonating
+  );
+  if (isPlatformSuper && !req.user?.tenantId && !req.query?.tenantId) {
+    return next();
+  }
+  return resolveTenantContext(req as any, res, next);
+});
 
 function resolveTenantId(req: AuthRequest): string {
   const isSuper = req.user?.roles?.includes("super_admin");

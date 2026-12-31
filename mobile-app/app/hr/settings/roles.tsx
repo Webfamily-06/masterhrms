@@ -15,124 +15,19 @@ import {
   type PaydeskStatusTone,
 } from '@/components/payroll-ui';
 import { AppButton } from '@/components/ui/app-button';
-import { AppSymbol, type AppSymbolName } from '@/components/ui/app-symbol';
+import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassBackdrop } from '@/components/ui/liquid-glass';
 import { PayrollSkeleton } from '@/components/ui/skeletons';
-import { ErrorState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { hrmsApi, type WorkspaceRoleSummary } from '@/services/hrms-api';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { DarkTheme, FontFamily, LightTheme, Radius, Spacing } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
-
-interface RoleSpec {
-  key: 'owner' | 'payroll_admin' | 'approver' | 'hr' | 'viewer';
-  name: string;
-  badge: string;
-  tone: PaydeskStatusTone;
-  icon: AppSymbolName;
-  summary: string;
-  twoFaRequired: boolean;
-  permissions: {
-    prepareRuns: boolean;
-    approvePayouts: boolean;
-    editBankAccounts: boolean;
-    viewSalaries: boolean;
-    manageGuardrails: boolean;
-  };
-}
-
-const ROLE_MATRIX: RoleSpec[] = [
-  {
-    key: 'owner',
-    name: 'Owner',
-    badge: 'FULL ACCESS',
-    tone: 'ready',
-    icon: 'shield.checkmark',
-    summary: 'Unrestricted org governance, treasury accounts, guardrails & final release',
-    twoFaRequired: true,
-    permissions: {
-      prepareRuns: true,
-      approvePayouts: true,
-      editBankAccounts: true,
-      viewSalaries: true,
-      manageGuardrails: true,
-    },
-  },
-  {
-    key: 'payroll_admin',
-    name: 'Payroll Admin',
-    badge: 'RUN & EDIT',
-    tone: 'pending',
-    icon: 'slider.horizontal.3',
-    summary: 'Prepare monthly/off-cycle runs, variable pay, statutory filings & payslips',
-    twoFaRequired: true,
-    permissions: {
-      prepareRuns: true,
-      approvePayouts: false,
-      editBankAccounts: true,
-      viewSalaries: true,
-      manageGuardrails: false,
-    },
-  },
-  {
-    key: 'approver',
-    name: 'Approver',
-    badge: 'SIGN-OFF',
-    tone: 'warning',
-    icon: 'person.check',
-    summary: 'Review MoM variance bridge, sign off high-value runs & authorize payout release',
-    twoFaRequired: true,
-    permissions: {
-      prepareRuns: false,
-      approvePayouts: true,
-      editBankAccounts: false,
-      viewSalaries: true,
-      manageGuardrails: false,
-    },
-  },
-  {
-    key: 'hr',
-    name: 'HR',
-    badge: 'PEOPLE ONLY',
-    tone: 'neutral',
-    icon: 'person.2',
-    summary: 'Manage employee directory, attendance, leave & onboarding without bank release',
-    twoFaRequired: true,
-    permissions: {
-      prepareRuns: true,
-      approvePayouts: false,
-      editBankAccounts: false,
-      viewSalaries: false,
-      manageGuardrails: false,
-    },
-  },
-  {
-    key: 'viewer',
-    name: 'Viewer',
-    badge: 'READ ONLY',
-    tone: 'neutral',
-    icon: 'eye',
-    summary: 'Inspect aggregated labor cost reports, GL summaries & compliance audit trails',
-    twoFaRequired: false,
-    permissions: {
-      prepareRuns: false,
-      approvePayouts: false,
-      editBankAccounts: false,
-      viewSalaries: false,
-      manageGuardrails: false,
-    },
-  },
-];
-
-const PERMISSION_LABELS: Array<{ key: keyof RoleSpec['permissions']; label: string }> = [
-  { key: 'prepareRuns', label: 'Prepare Pay Runs & Variable Pay' },
-  { key: 'approvePayouts', label: 'Approve Runs & Release Disbursements' },
-  { key: 'editBankAccounts', label: 'Edit Treasury & Employee Bank Details' },
-  { key: 'viewSalaries', label: 'View Individual Employee Salaries' },
-  { key: 'manageGuardrails', label: 'Configure Roles & Approval Guardrails' },
-];
+import { hasPermission, isWorkspaceAdmin } from '@/utils/permissions';
 
 const BANK_HOLD_PRESETS = [12, 24, 48, 72] as const;
 const IDLE_TIMEOUT_PRESETS = [15, 30, 60] as const;
@@ -140,10 +35,14 @@ const IDLE_TIMEOUT_PRESETS = [15, 30, 60] as const;
 export default function RolesAndGuardrailsScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const allowed =
+    Boolean(user?.authContextHydrated) &&
+    (isWorkspaceAdmin(user) || hasPermission(user, 'tenant.roles.view'));
   const svgPalette = theme.mode === 'dark' ? DarkTheme : LightTheme;
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
-  const [expandedRole, setExpandedRole] = useState<RoleSpec['key'] | null>('owner');
+  const [expandedRoleId, setExpandedRoleId] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   // 6 Security Policies
@@ -163,17 +62,31 @@ export default function RolesAndGuardrailsScreen() {
     null
   );
 
+  const rolesQuery = useQuery({
+    queryKey: ['workspace-roles-live'],
+    queryFn: () => hrmsApi.getWorkspaceRoles(),
+    enabled: allowed,
+    staleTime: 30_000,
+  });
+
   const homeQuery = useQuery({
     queryKey: ['paydesk-payroll-home-meta'],
     queryFn: () => paydeskApi.getPayrollHome(),
+    enabled: allowed,
     staleTime: 60_000,
   });
 
   const guardrailsQuery = useQuery({
     queryKey: ['paydesk-guardrails'],
     queryFn: () => paydeskApi.getApprovalGuardrails(),
+    enabled: allowed,
     staleTime: 15_000,
   });
+
+  const workspaceRoles: WorkspaceRoleSummary[] = useMemo(
+    () => rolesQuery.data || [],
+    [rolesQuery.data]
+  );
 
   useEffect(() => {
     if (!guardrailsQuery.data || dirty) return;
@@ -223,8 +136,9 @@ export default function RolesAndGuardrailsScreen() {
     const passed = checks.filter(Boolean).length;
     const scorePct = Math.round((passed / checks.length) * 100);
     const twoFaCoveragePct = require2faSignIn ? 100 : 60;
-    const protectedRoles = ROLE_MATRIX.filter((r) => require2faSignIn || r.twoFaRequired).length;
-    return { passed, total: checks.length, scorePct, twoFaCoveragePct, protectedRoles };
+    const activeRoleCount = workspaceRoles.filter((r) => r.isActive).length;
+    const protectedRoles = require2faSignIn ? activeRoleCount : Math.ceil(activeRoleCount * 0.6);
+    return { passed, total: checks.length, scorePct, twoFaCoveragePct, protectedRoles, activeRoleCount };
   }, [
     allowApiKeys,
     allowGoogleSso,
@@ -235,6 +149,7 @@ export default function RolesAndGuardrailsScreen() {
     idleLogoutEnabled,
     offCycleRequiresOutsideFinance,
     require2faSignIn,
+    workspaceRoles,
   ]);
 
   const saveMutation = useMutation({
@@ -273,6 +188,21 @@ export default function RolesAndGuardrailsScreen() {
     setNotice(null);
   };
 
+  if (!allowed) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: 'Roles & Guardrails', headerLargeTitleEnabled: false }} />
+        <View style={{ padding: 20, flex: 1, justifyContent: 'center' }}>
+          <EmptyState
+            illustration="permissions"
+            title="Workspace Admin Access Required"
+            message="Viewing and managing workspace roles and payroll guardrails requires Workspace Admin or tenant.roles.view permissions."
+          />
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
       <LiquidGlassBackdrop />
@@ -283,10 +213,10 @@ export default function RolesAndGuardrailsScreen() {
         contentContainerStyle={styles.scroll}
         refreshControl={
           <RefreshControl
-            refreshing={guardrailsQuery.isRefetching}
+            refreshing={guardrailsQuery.isRefetching || rolesQuery.isRefetching}
             onRefresh={() => {
               setDirty(false);
-              void guardrailsQuery.refetch();
+              void Promise.all([guardrailsQuery.refetch(), rolesQuery.refetch()]);
             }}
             tintColor={theme.brandPrimary}
           />
@@ -294,19 +224,22 @@ export default function RolesAndGuardrailsScreen() {
       >
         {notice ? <ExplainabilityNote tone={notice.tone} message={notice.text} /> : null}
 
-        {guardrailsQuery.isLoading ? (
+        {guardrailsQuery.isLoading && rolesQuery.isLoading ? (
           <PayrollSkeleton />
-        ) : guardrailsQuery.isError ? (
+        ) : guardrailsQuery.isError && rolesQuery.isError ? (
           <ErrorState
-            message="Unable to load payroll roles and approval guardrails."
-            onRetry={() => void guardrailsQuery.refetch()}
+            message="Unable to load workspace roles and approval guardrails."
+            onRetry={() => {
+              void guardrailsQuery.refetch();
+              void rolesQuery.refetch();
+            }}
           />
         ) : (
           <>
             {/* 2FA Compliance & Security Posture Card */}
             <PaydeskSectionCard
               title="2FA Compliance & Access Posture"
-              subtitle={`${complianceMetrics.protectedRoles} of ${ROLE_MATRIX.length} payroll roles protected by strong authentication`}
+              subtitle={`${complianceMetrics.protectedRoles} of ${complianceMetrics.activeRoleCount} active workspace roles protected by strong authentication`}
               icon="shield.checkmark"
               statusPill={{
                 label: require2faSignIn ? '2FA ENFORCED' : 'PARTIAL 2FA',
@@ -363,130 +296,167 @@ export default function RolesAndGuardrailsScreen() {
               </View>
             </PaydeskSectionCard>
 
-            {/* Role Matrix Summary */}
+            {/* Live Workspace Roles Directory (GAP-M041: Wired to GET /api/workspace/roles) */}
             <PaydeskSectionCard
-              title="Role Access Matrix"
-              subtitle="Tap any role to inspect payroll, disbursement & guardrail scopes"
+              title="Workspace Roles"
+              subtitle="Live roles from your organization RBAC directory — tap any role to inspect assigned permissions"
               icon="person.2"
-              statusPill={{ label: '5 ROLES', tone: 'neutral' }}
+              statusPill={{
+                label: `${workspaceRoles.length} ROLE${workspaceRoles.length === 1 ? '' : 'S'}`,
+                tone: workspaceRoles.length > 0 ? 'ready' : 'neutral',
+              }}
               noPadding
             >
-              {ROLE_MATRIX.map((role, idx) => {
-                const isExpanded = expandedRole === role.key;
-                const enabledCount = Object.values(role.permissions).filter(Boolean).length;
-                return (
-                  <View key={role.key}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`${role.name} role permissions`}
-                      accessibilityState={{ expanded: isExpanded }}
-                      onPress={() => {
-                        impactLight();
-                        setExpandedRole((prev) => (prev === role.key ? null : role.key));
-                      }}
-                      style={({ pressed }) => [
-                        styles.roleRow,
-                        pressed ? { backgroundColor: highlightColor } : undefined,
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.roleIconBox,
-                          {
-                            backgroundColor:
-                              role.tone === 'ready'
-                                ? theme.bgSuccessSoft
-                                : role.tone === 'pending'
-                                  ? theme.bgInfoSoft
-                                  : role.tone === 'warning'
-                                    ? theme.bgWarningSoft
-                                    : theme.bgSurfaceAlt,
-                          },
+              {rolesQuery.isError ? (
+                <View style={{ padding: 16 }}>
+                  <ErrorState
+                    message="Unable to load live workspace roles from /api/workspace/roles."
+                    onRetry={() => void rolesQuery.refetch()}
+                  />
+                </View>
+              ) : workspaceRoles.length === 0 ? (
+                <View style={{ padding: 16 }}>
+                  <EmptyState
+                    illustration="permissions"
+                    title="No Workspace Roles Found"
+                    message="Create custom or system roles in Workspace Settings to manage access."
+                  />
+                </View>
+              ) : (
+                workspaceRoles.map((role, idx) => {
+                  const isExpanded = expandedRoleId === role.id;
+                  const tone: PaydeskStatusTone = !role.isActive
+                    ? 'blocked'
+                    : role.isSystem
+                      ? 'ready'
+                      : 'pending';
+                  const badgeLabel = !role.isActive
+                    ? 'INACTIVE'
+                    : role.isSystem
+                      ? 'SYSTEM'
+                      : 'CUSTOM';
+
+                  return (
+                    <View key={role.id}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${role.name} workspace role`}
+                        accessibilityState={{ expanded: isExpanded }}
+                        onPress={() => {
+                          impactLight();
+                          setExpandedRoleId((prev) => (prev === role.id ? null : role.id));
+                        }}
+                        style={({ pressed }) => [
+                          styles.roleRow,
+                          { minHeight: 56 },
+                          pressed ? { backgroundColor: highlightColor } : undefined,
                         ]}
                       >
-                        <AppSymbol
-                          name={role.icon}
-                          size={16}
-                          color={
-                            role.tone === 'ready'
-                              ? theme.success
-                              : role.tone === 'pending'
-                                ? theme.accentInfo
-                                : role.tone === 'warning'
-                                  ? theme.warning
-                                  : theme.textSecondary
-                          }
-                          weight="semibold"
-                        />
-                      </View>
-
-                      <View style={styles.roleTextWrap}>
-                        <View style={styles.roleTitleLine}>
-                          <AppText variant="bodySemiBold" color={theme.textPrimary}>
-                            {role.name}
-                          </AppText>
-                          <PaydeskStatusPill label={role.badge} tone={role.tone} showDot={false} />
+                        <View
+                          style={[
+                            styles.roleIconBox,
+                            {
+                              backgroundColor:
+                                tone === 'ready'
+                                  ? theme.bgSuccessSoft
+                                  : tone === 'pending'
+                                    ? theme.bgInfoSoft
+                                    : theme.bgDangerSoft,
+                            },
+                          ]}
+                        >
+                          <AppSymbol
+                            name={role.isSystem ? 'shield.checkmark' : 'slider.horizontal.3'}
+                            size={16}
+                            color={
+                              tone === 'ready'
+                                ? theme.success
+                                : tone === 'pending'
+                                  ? theme.accentInfo
+                                  : theme.danger
+                            }
+                            weight="semibold"
+                          />
                         </View>
-                        <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
-                          {role.summary}
-                        </AppText>
-                      </View>
 
-                      <View style={styles.roleRightMeta}>
-                        <AppText variant="micro" color={theme.textMuted} tabular>
-                          {enabledCount}/5
-                        </AppText>
-                        <AppSymbol
-                          name={isExpanded ? 'chevron.up' : 'chevron.down'}
-                          size={13}
-                          color={theme.textMuted}
-                          weight="semibold"
+                        <View style={styles.roleTextWrap}>
+                          <View style={styles.roleTitleLine}>
+                            <AppText variant="bodySemiBold" color={theme.textPrimary}>
+                              {role.name}
+                            </AppText>
+                            <PaydeskStatusPill label={badgeLabel} tone={tone} showDot={false} />
+                          </View>
+                          <AppText variant="caption" color={theme.textSecondary} numberOfLines={2}>
+                            {role.description || `${role.usersCount} member${role.usersCount === 1 ? '' : 's'} · ${role.permissionsCount} permissions`}
+                          </AppText>
+                        </View>
+
+                        <View style={styles.roleRightMeta}>
+                          <AppText variant="micro" color={theme.textSecondary} tabular>
+                            {role.usersCount} {role.usersCount === 1 ? 'user' : 'users'} · {role.permissionsCount} perms
+                          </AppText>
+                          <AppSymbol
+                            name={isExpanded ? 'chevron.up' : 'chevron.down'}
+                            size={13}
+                            color={theme.textMuted}
+                            weight="semibold"
+                          />
+                        </View>
+                      </Pressable>
+
+                      {isExpanded ? (
+                        <View
+                          style={[
+                            styles.roleMatrixDrawer,
+                            {
+                              backgroundColor: theme.bgSurfaceAlt,
+                              borderTopColor: theme.borderSubtle,
+                            },
+                          ]}
+                        >
+                          {role.permissionCodes.length === 0 ? (
+                            <AppText variant="caption" color={theme.textSecondary}>
+                              {role.name === 'Workspace Admin'
+                                ? 'Full organization administrative access across all enabled modules.'
+                                : 'No granular permission codes explicitly assigned.'}
+                            </AppText>
+                          ) : (
+                            role.permissionCodes.slice(0, 12).map((permCode) => (
+                              <View key={permCode} style={styles.permLine}>
+                                <AppSymbol
+                                  name="checkmark.circle"
+                                  size={14}
+                                  color={theme.success}
+                                  weight="semibold"
+                                  filled
+                                />
+                                <AppText
+                                  variant="caption"
+                                  color={theme.textPrimary}
+                                  style={styles.flexShrink}
+                                >
+                                  {permCode}
+                                </AppText>
+                              </View>
+                            ))
+                          )}
+                          {role.permissionCodes.length > 12 ? (
+                            <AppText variant="micro" color={theme.textSecondary}>
+                              +{role.permissionCodes.length - 12} more permissions configured
+                            </AppText>
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {idx < workspaceRoles.length - 1 ? (
+                        <View
+                          style={[styles.rowSeparator, { backgroundColor: theme.borderSubtle }]}
                         />
-                      </View>
-                    </Pressable>
-
-                    {isExpanded ? (
-                      <View
-                        style={[
-                          styles.roleMatrixDrawer,
-                          {
-                            backgroundColor: theme.bgSurfaceAlt,
-                            borderTopColor: theme.borderSubtle,
-                          },
-                        ]}
-                      >
-                        {PERMISSION_LABELS.map((perm) => {
-                          const allowed = role.permissions[perm.key];
-                          return (
-                            <View key={perm.key} style={styles.permLine}>
-                              <AppSymbol
-                                name={allowed ? 'checkmark.circle' : 'nosign'}
-                                size={14}
-                                color={allowed ? theme.success : theme.textMuted}
-                                weight="semibold"
-                                filled={allowed}
-                              />
-                              <AppText
-                                variant="caption"
-                                color={allowed ? theme.textPrimary : theme.textMuted}
-                                style={styles.flexShrink}
-                              >
-                                {perm.label}
-                              </AppText>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    ) : null}
-
-                    {idx < ROLE_MATRIX.length - 1 ? (
-                      <View
-                        style={[styles.rowSeparator, { backgroundColor: theme.borderSubtle }]}
-                      />
-                    ) : null}
-                  </View>
-                );
-              })}
+                      ) : null}
+                    </View>
+                  );
+                })
+              )}
             </PaydeskSectionCard>
 
             {/* 6 Security Policy Switches */}

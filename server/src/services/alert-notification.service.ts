@@ -74,29 +74,49 @@ export async function dispatchSlackNotification(tenantId: string, text: string, 
   const config = getAlertConfig(scope);
   if (!config.slack.enabled) return;
   try {
-    if (config.slack.webhookUrl && !config.slack.webhookUrl.includes("XXXXXX")) {
+    const isSimulated = !config.slack.webhookUrl || config.slack.webhookUrl.includes("XXXXXX");
+    let status: AlertLog["status"] = isSimulated ? "simulated" : "dispatched";
+    let title = "Slack Notification";
+
+    if (!isSimulated) {
       const safe = await SsrfGuardService.assertSafeOutboundUrl(config.slack.webhookUrl, {
         allowHttpInDev: false,
       });
-      await fetch(safe.url, {
+      const res = await fetch(safe.url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, blocks }),
         redirect: "error",
       });
+      if (!res.ok) {
+        status = "failed";
+        title = `Slack Notification Failed (HTTP ${res.status})`;
+        console.warn(`[AlertNotification] Slack webhook rejected with HTTP ${res.status}`);
+      }
     }
+
     appendTenantAlertLog(scope, {
       id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
       tenantId: scope,
       channel: "Slack",
       type: "high_value_sale",
-      title: "Slack Notification",
+      title,
       message: text,
       timestamp: new Date().toISOString(),
-      status: !config.slack.webhookUrl || config.slack.webhookUrl.includes("XXXXXX") ? "simulated" : "dispatched",
+      status,
     });
   } catch (err: any) {
     console.error("Slack alert error:", err);
+    appendTenantAlertLog(scope, {
+      id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
+      tenantId: scope,
+      channel: "Slack",
+      type: "high_value_sale",
+      title: "Slack Notification Failed",
+      message: `${text} (Error: ${err?.message || "request_failed"})`,
+      timestamp: new Date().toISOString(),
+      status: "failed",
+    });
   }
 }
 
@@ -105,31 +125,51 @@ export async function dispatchTelegramNotification(tenantId: string, text: strin
   const config = getAlertConfig(scope);
   if (!config.telegram.enabled) return;
   try {
-    if (config.telegram.botToken && !config.telegram.botToken.includes("...")) {
+    const isSimulated = !config.telegram.botToken || config.telegram.botToken.includes("...");
+    let status: AlertLog["status"] = isSimulated ? "simulated" : "dispatched";
+    let title = "Telegram Alert";
+
+    if (!isSimulated) {
       const token = String(config.telegram.botToken).trim();
       if (!/^[0-9A-Za-z:_-]{10,128}$/.test(token)) {
         throw new Error("Invalid Telegram bot token format");
       }
       const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
-      await fetch(url, {
+      const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: config.telegram.chatId, text, parse_mode: "HTML" }),
         redirect: "error",
       });
+      if (!res.ok) {
+        status = "failed";
+        title = `Telegram Alert Failed (HTTP ${res.status})`;
+        console.warn(`[AlertNotification] Telegram webhook rejected with HTTP ${res.status}`);
+      }
     }
+
     appendTenantAlertLog(scope, {
       id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
       tenantId: scope,
       channel: "Telegram",
       type: "high_value_sale",
-      title: "Telegram Alert",
+      title,
       message: text,
       timestamp: new Date().toISOString(),
-      status: !config.telegram.botToken || config.telegram.botToken.includes("...") ? "simulated" : "dispatched",
+      status,
     });
   } catch (err: any) {
     console.error("Telegram alert error:", err);
+    appendTenantAlertLog(scope, {
+      id: "alt-" + Date.now() + "-" + Math.random().toString(36).substring(7),
+      tenantId: scope,
+      channel: "Telegram",
+      type: "high_value_sale",
+      title: "Telegram Alert Failed",
+      message: `${text} (Error: ${err?.message || "request_failed"})`,
+      timestamp: new Date().toISOString(),
+      status: "failed",
+    });
   }
 }
 

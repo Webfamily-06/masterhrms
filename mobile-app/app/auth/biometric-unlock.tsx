@@ -190,6 +190,10 @@ export default function BiometricUnlockScreen() {
   }, [handleUnlock, isSetupMode, token, user]);
 
   const handleSwitchAccount = async () => {
+    const activeToken = token || useAppStore.getState().token;
+    if (activeToken) {
+      await hrmsApi.logout(activeToken).catch(() => {});
+    }
     await clearBiometricCredentials();
     await signOut();
     router.replace('/auth/login');

@@ -739,12 +739,13 @@ export function DreamsSidebar({
       isSuperAdmin,
       isHrAdmin,
       permissions: profile?.permissions || [],
+      deniedPermissions: profile?.deniedPermissions || [],
       isAddonActive: (slug: string) => isEntitled(slug),
       isCoreModuleActive: (coreKey: string) => isCoreActive(coreKey, [coreKey]),
       tenantSlug: currentTenantSlug,
       tenantId: currentTenantId,
     });
-  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
+  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, profile?.deniedPermissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
 
   const filteredTenantHrSidebar = useMemo(() => {
     return filterHRSidebar(hrSidebar, {
@@ -752,13 +753,14 @@ export function DreamsSidebar({
       isSuperAdmin,
       isHrAdmin,
       permissions: profile?.permissions || [],
+      deniedPermissions: profile?.deniedPermissions || [],
       isAddonActive: (slug: string) => isEntitled(slug),
       isCoreModuleActive: (coreKey: string) => isCoreActive(coreKey, [coreKey]),
       tenantSlug: currentTenantSlug,
       tenantId: currentTenantId,
       forTenantPanel: true,
     });
-  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
+  }, [isTenantAdmin, isSuperAdmin, isHrAdmin, profile?.permissions, profile?.deniedPermissions, isEntitled, currentTenantSlug, currentTenantId, coreModulesList]);
 
   const renderTenantNavItems = (items: TenantNavItem[], depth = 0): React.ReactNode => {
     const activeTab = currentProjectTab || null;

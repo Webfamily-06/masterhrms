@@ -26,6 +26,7 @@ import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessHrModule } from '@/utils/permissions';
+import { isManagerUser } from '@/utils/roles';
 
 type TimesheetFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
 
@@ -40,7 +41,8 @@ export default function HrTimesheetsApprovalScreen() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.user);
-  const allowed = canAccessHrModule(user, 'timesheets');
+  const canLockPeriod = canAccessHrModule(user, 'timesheets');
+  const allowed = isManagerUser(user) || canLockPeriod;
 
   const [filter, setFilter] = useState<TimesheetFilter>('PENDING');
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -193,15 +195,17 @@ export default function HrTimesheetsApprovalScreen() {
           </AppCard>
         ) : null}
 
-        <MorphActionButton
-          state={lockState}
-          idleLabel="Lock Current Period & Sync Payroll Overtime"
-          loadingLabel="Syncing Payroll..."
-          successLabel="Locked & Synced"
-          errorLabel="Retry Lock"
-          icon="lock"
-          onPress={() => void handleLockCurrentMonth()}
-        />
+        {canLockPeriod ? (
+          <MorphActionButton
+            state={lockState}
+            idleLabel="Lock Current Period & Sync Payroll Overtime"
+            loadingLabel="Syncing Payroll..."
+            successLabel="Locked & Synced"
+            errorLabel="Retry Lock"
+            icon="lock"
+            onPress={() => void handleLockCurrentMonth()}
+          />
+        ) : null}
 
         {tsQuery.isLoading ? (
           <ApprovalCardSkeleton count={4} />

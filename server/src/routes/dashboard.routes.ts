@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveTenantId } from "../lib/tenant";
 import { requireHrAdminGuard, requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { AttendanceService } from "../services/attendance.service";
 import {
@@ -16,15 +17,10 @@ export const dashboardRouter = Router();
 dashboardRouter.use(requireAuth, resolveTenantContext);
 
 /**
- * Helper to safely extract tenantId with robust fallback
+ * Helper to strictly extract authenticated tenantId (P1-TENANT-008: zero trust in x-tenant-id header)
  */
 function getTenant(req: AuthRequest, res: Response): string | null {
-  const tenantId = req.user?.tenantId || (req.headers["x-tenant-id"] as string);
-  if (!tenantId || tenantId === "default") {
-    res.status(403).json({ error: "Forbidden: Valid workspace context is required." });
-    return null;
-  }
-  return tenantId;
+  return resolveTenantId(req, res);
 }
 
 const RECRUITMENT_DASHBOARD_ROLES = [

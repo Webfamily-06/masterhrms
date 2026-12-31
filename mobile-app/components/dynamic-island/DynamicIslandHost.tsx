@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, PanResponder, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import Animated, {
@@ -51,6 +51,8 @@ function readNumField(obj: Record<string, unknown>, ...keys: string[]): number {
 }
 
 interface LiveCapsuleViewModel {
+  key: string;
+  taskId?: string;
   icon: AppSymbolName;
   accent: string;
   phase: string;
@@ -59,6 +61,8 @@ interface LiveCapsuleViewModel {
   progress: number;
   route: string;
 }
+
+const STALE_RUNNING_TASK_TIMEOUT_MS = 90_000;
 
 function formatElapsedCompact(iso?: string | null): string {
   if (!iso) return 'Live';
@@ -109,10 +113,33 @@ export function DynamicIslandHost() {
   const voiceRecording = useDynamicIslandStore((s) => s.voiceRecording);
   const setNativeCapabilities = useDynamicIslandStore((s) => s.setNativeCapabilities);
   const setBreakState = useDynamicIslandStore((s) => s.setBreakState);
+  const removeTask = useDynamicIslandStore((s) => s.removeTask);
 
   const [expanded, setExpanded] = useState(false);
+  const [dismissedCapsuleKey, setDismissedCapsuleKey] = useState<string | null>(null);
   const [tickMinute, setTickMinute] = useState(0);
   const expandProgress = useSharedValue(0);
+
+  // GAP-M023: Stale-task watchdog auto-dismisses stuck running/processing pills after 90s without updates
+  useEffect(() => {
+    const runningTasks = Object.values(tasks).filter(
+      (t) => t.status === 'running' || t.status === 'processing'
+    );
+    if (runningTasks.length === 0) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const latestTasks = useDynamicIslandStore.getState().tasks;
+      for (const task of Object.values(latestTasks)) {
+        if (
+          (task.status === 'running' || task.status === 'processing') &&
+          now - task.updatedAt >= STALE_RUNNING_TASK_TIMEOUT_MS
+        ) {
+          removeTask(task.id);
+        }
+      }
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [tasks, removeTask]);
 
   useEffect(() => {
     let active = true;
@@ -227,6 +254,7 @@ export function DynamicIslandHost() {
           : null) ||
         'Connected';
       return {
+        key: `call:${activeGroupMeeting ? 'group' : 'direct'}:${callLabel}`,
         icon: 'video',
         accent: '#34D399',
         phase: activeGroupMeeting ? 'Meeting Live' : 'Call Active',
@@ -242,6 +270,8 @@ export function DynamicIslandHost() {
     if (activeTask) {
       const pct = Math.max(0.08, Math.min(1, Number(activeTask.progress ?? 0.5)));
       return {
+        key: `task:${activeTask.id}`,
+        taskId: activeTask.id,
         icon: 'arrow.clockwise',
         accent: '#60A5FA',
         phase: activeTask.title || 'Syncing',
@@ -253,6 +283,7 @@ export function DynamicIslandHost() {
     }
     if (breakState.onBreak) {
       return {
+        key: `break:${breakState.breakId || breakState.breakStartedAt || 'active'}`,
         icon: 'clock',
         accent: '#FBBF24',
         phase: breakState.breakType || 'On Break',
@@ -264,6 +295,7 @@ export function DynamicIslandHost() {
     }
     if (offlineQueueCount > 0) {
       return {
+        key: `offline:${offlineQueueCount}`,
         icon: 'icloud.slash',
         accent: '#FBBF24',
         phase: isOnline ? 'Syncing Punches' : 'Offline Buffer',
@@ -275,6 +307,7 @@ export function DynamicIslandHost() {
     }
     if (shiftState.checkedIn) {
       return {
+        key: `shift:${shiftState.checkInTime || 'active'}`,
         icon: 'checkmark.circle',
         accent: '#34D399',
         phase: 'On Duty',
@@ -315,7 +348,39 @@ export function DynamicIslandHost() {
     };
   });
 
-  if (!liveCapsule) return null;
+  const handleDismissCapsule = useCallback(() => {
+    if (!liveCapsule) return;
+    void impactLight();
+    setExpanded(false);
+    setDismissedCapsuleKey(liveCapsule.key);
+    if (liveCapsule.taskId) {
+      removeTask(liveCapsule.taskId);
+    }
+  }, [liveCapsule, removeTask]);
+
+  // GAP-M023: Swipe-up gesture dismisses the floating pill cleanly
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_evt, gesture) =>
+          Math.abs(gesture.dy) > 10 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderRelease: (_evt, gesture) => {
+          if (gesture.dy < -24 || gesture.vy < -0.45) {
+            handleDismissCapsule();
+          }
+        },
+      }),
+    [handleDismissCapsule]
+  );
+
+  // Reset dismissal when a distinct live capsule event starts
+  useEffect(() => {
+    if (liveCapsule && dismissedCapsuleKey && liveCapsule.key !== dismissedCapsuleKey) {
+      setDismissedCapsuleKey(null);
+    }
+  }, [liveCapsule, dismissedCapsuleKey]);
+
+  if (!liveCapsule || dismissedCapsuleKey === liveCapsule.key) return null;
 
   // On Web (insets.top === 0), anchor cleanly above bottom tabs so it NEVER collides with screen header titles.
   // On native iOS/Android, anchor safely below status bar / notch.
@@ -326,43 +391,57 @@ export function DynamicIslandHost() {
 
   return (
     <View pointerEvents="box-none" style={[styles.host, positionStyle]}>
-      <Animated.View style={[styles.islandShell, capsuleStyle]}>
-        <Pressable
-          testID="dynamic-island-live-capsule"
-          accessibilityRole="button"
-          accessibilityLabel={`${liveCapsule.phase}, ${liveCapsule.etaLabel}. ${expanded ? 'Tap to collapse' : 'Tap for live details'}`}
-          onPress={() => {
-            void impactLight();
-            setExpanded((v) => !v);
-          }}
-          style={styles.compactRow}
-        >
-          <View style={[styles.dotBadge, { backgroundColor: liveCapsule.accent }]}>
-            <AppSymbol name={liveCapsule.icon} size={12} color="#0E0F13" weight="bold" />
-          </View>
-          <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
-            {liveCapsule.phase}
-          </AppText>
-          <View style={styles.progressTrackMini}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${Math.round(liveCapsule.progress * 100)}%`,
-                  backgroundColor: liveCapsule.accent,
-                },
-              ]}
-            />
-          </View>
-          <AppText
-            variant="micro"
-            color={liveCapsule.accent}
-            tabular
-            numberOfLines={1}
+      <Animated.View
+        {...panResponder.panHandlers}
+        style={[styles.islandShell, capsuleStyle]}
+      >
+        <View style={styles.topRowWrap}>
+          <Pressable
+            testID="dynamic-island-live-capsule"
+            accessibilityRole="button"
+            accessibilityLabel={`${liveCapsule.phase}, ${liveCapsule.etaLabel}. ${expanded ? 'Tap to collapse' : 'Tap for live details'}`}
+            onPress={() => {
+              void impactLight();
+              setExpanded((v) => !v);
+            }}
+            style={styles.compactRow}
           >
-            {liveCapsule.etaLabel}
-          </AppText>
-        </Pressable>
+            <View style={[styles.dotBadge, { backgroundColor: liveCapsule.accent }]}>
+              <AppSymbol name={liveCapsule.icon} size={12} color="#0E0F13" weight="bold" />
+            </View>
+            <AppText variant="captionSemiBold" color={CallSurfaceTokens.onDark} numberOfLines={1}>
+              {liveCapsule.phase}
+            </AppText>
+            <View style={styles.progressTrackMini}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    width: `${Math.round(liveCapsule.progress * 100)}%`,
+                    backgroundColor: liveCapsule.accent,
+                  },
+                ]}
+              />
+            </View>
+            <AppText
+              variant="micro"
+              color={liveCapsule.accent}
+              tabular
+              numberOfLines={1}
+            >
+              {liveCapsule.etaLabel}
+            </AppText>
+          </Pressable>
+          <Pressable
+            testID="dynamic-island-close-btn"
+            accessibilityRole="button"
+            accessibilityLabel={`Dismiss ${liveCapsule.phase} pill`}
+            onPress={handleDismissCapsule}
+            style={styles.closeBtn}
+          >
+            <AppSymbol name="xmark" size={12} color={CallSurfaceTokens.onDarkMuted} weight="bold" />
+          </Pressable>
+        </View>
 
         {expanded ? (
           <View style={styles.expandedBody}>
@@ -423,7 +502,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 32,
+    minHeight: 44,
+    flexShrink: 1,
+  },
+  topRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  closeBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -6,
   },
   dotBadge: {
     width: 22,

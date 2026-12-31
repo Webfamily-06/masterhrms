@@ -292,7 +292,7 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
             const rows: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM "public"."${tableName}" LIMIT 10000`);
             if (rows.length > 0) {
               for (const row of rows) {
-                const cols = Object.keys(row).map((k) => `"${k}"`).join(", ");
+                const cols = Object.keys(row).map((k) => `"${String(k).replace(/"/g, '""')}"`).join(", ");
                 const vals = Object.values(row)
                   .map((v) => {
                     if (v === null || v === undefined) return "NULL";
@@ -328,7 +328,7 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
           const rows: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM \`${tableName}\` LIMIT 10000`);
           if (rows.length > 0) {
             for (const row of rows) {
-              const cols = Object.keys(row).map((k) => `\`${k}\``).join(", ");
+              const cols = Object.keys(row).map((k) => `\`${String(k).replace(/`/g, "``")}\``).join(", ");
               const vals = Object.values(row)
                 .map((v) => {
                   if (v === null || v === undefined) return "NULL";

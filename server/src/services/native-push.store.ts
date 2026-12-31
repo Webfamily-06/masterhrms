@@ -76,18 +76,36 @@ export class NativePushStore {
       status: "active",
     };
 
-    // 1. Update in-memory map (match by token or (userId + deviceId))
+    // 1. P0-NOTIF-007: Evict this push token from ALL users in-memory so shared devices never leak across users/tenants
+    for (const [uid, list] of inMemoryDeviceTokens.entries()) {
+      if (uid === userId) continue;
+      const cleaned = list.filter((t) => t.token !== token);
+      if (cleaned.length !== list.length) {
+        inMemoryDeviceTokens.set(uid, cleaned);
+      }
+    }
+
     const userTokens = inMemoryDeviceTokens.get(userId) || [];
     const filtered = userTokens.filter(
       (t) => t.token !== token && t.deviceId !== resolvedDeviceId
     );
     filtered.push(record);
     inMemoryDeviceTokens.set(userId, filtered);
+    lastDbSyncByUser.set(userId, Date.now());
 
     // 2. Persist to Setting table (USER scope) for robust cross-instance persistence without schema migrations
     try {
       const db = rawPrisma || prisma;
       const key = `native_push_${tokenHash}`;
+
+      // P0-NOTIF-007: Evict ANY existing Setting row for this token hash across ALL users/tenants BEFORE upserting!
+      await db.setting.deleteMany({
+        where: {
+          scope: "USER",
+          group: "native_push",
+          key,
+        },
+      });
 
       // Clean up any stale records for this user that have the same token or the same deviceId
       const existingRows = await db.setting.findMany({
@@ -170,20 +188,15 @@ export class NativePushStore {
           },
         });
 
+        // P0-NOTIF-007: DB is authoritative on refresh — replace in-memory cache (never union stale revoked tokens!)
         const byDeviceOrToken = new Map<string, StoredDevicePushToken>();
-        for (const existing of userTokens) {
-          if (existing.status === "active" && !existing.revokedAt) {
-            const dedupKey = existing.deviceId || existing.token;
-            byDeviceOrToken.set(dedupKey, existing);
-          }
-        }
         for (const row of rows) {
           if (row.valueJson && typeof row.valueJson === "object") {
             const item = row.valueJson as any as StoredDevicePushToken;
             if (item.token && item.status === "active" && !item.revokedAt) {
               const dedupKey = item.deviceId || item.token;
               const prev = byDeviceOrToken.get(dedupKey);
-              if (!prev || new Date(item.updatedAt || 0) >= new Date(prev.updatedAt || 0)) {
+              if (!prev || new Date(item.updatedAt || item.lastSeenAt || 0) >= new Date(prev.updatedAt || prev.lastSeenAt || 0)) {
                 byDeviceOrToken.set(dedupKey, item);
               }
             }

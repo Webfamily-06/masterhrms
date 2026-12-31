@@ -15,6 +15,7 @@ import { useAppStore } from '@/store/app-store';
 import { DarkTheme, LightTheme, Radius, Spacing } from '@/theme/tokens';
 import { openMailComposer, openMailInbox } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { isStrongPassword, STRONG_PASSWORD_MESSAGE } from '@/utils/password-policy';
 
 type RecoveryStep = 'email' | 'otp' | 'reset';
 
@@ -211,9 +212,9 @@ export default function ForgotPasswordRoute() {
       setStep('otp');
       return;
     }
-    if (newPassword.length < 8) {
+    if (!isStrongPassword(newPassword)) {
       void notifyError();
-      setErrorMsg('New password must be at least 8 characters long.');
+      setErrorMsg(STRONG_PASSWORD_MESSAGE);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -408,6 +409,7 @@ export default function ForgotPasswordRoute() {
                       setEmail(txt);
                       if (errorMsg) setErrorMsg(null);
                     }}
+                    onBlur={() => setEmail((prev) => prev.trim())}
                     placeholder="name@company.com"
                     placeholderTextColor={theme.textMuted}
                     autoComplete="email"

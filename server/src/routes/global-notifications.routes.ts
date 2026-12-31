@@ -6,6 +6,7 @@ import { Router, Response } from "express";
 import { z } from "zod";
 import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
 import { superAuditMiddleware } from "../lib/super-audit";
 import { getUploadsRoot, MediaService } from "../services/media/media.service";
 import { AudienceResolverService } from "../services/global-notifications/audience-resolver.service";
@@ -234,7 +235,7 @@ superGlobalNotificationsRouter.get("/settings/channel-health", async (_req: Auth
   try {
     return res.json({
       success: true,
-      data: GlobalNotificationQueueService.getChannelHealth(),
+      data: await GlobalNotificationQueueService.getChannelHealthAsync(),
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || "Failed to inspect channels" });
@@ -509,7 +510,8 @@ superGlobalNotificationsRouter.patch("/:id", async (req: AuthRequest, res: Respo
     if (!updated) return res.status(404).json({ success: false, error: "Notification not found" });
     return res.json({ success: true, data: { notification: updated } });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || "Failed to update notification" });
+    const status = err?.status || err?.statusCode || 500;
+    return res.status(status).json({ success: false, error: err?.message || "Failed to update notification" });
   }
 });
 
@@ -605,8 +607,25 @@ superGlobalNotificationsRouter.delete("/:id", async (req: AuthRequest, res: Resp
 // AUTHENTICATED RECIPIENT ROUTES (STRICT USER + TENANT ISOLATION)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// GET /retail-alerts — Live-derived actionable retail alerts for Header Notification Bell
-platformGlobalNotificationsRouter.get("/retail-alerts", async (req: AuthRequest, res: Response) => {
+const requireRetailAlertsAccess = requireFinanceOrOpsGuard({
+  allowedPermissions: [
+    "inventory.view",
+    "inventory.manage",
+    "pos.view",
+    "retail.manage",
+    "operations.manage",
+    "hrm.manage",
+  ],
+  deniedMessage:
+    "Forbidden: Retail, Inventory, Finance, HR, or Administrator privileges are required to view store alerts.",
+  code: "RETAIL_ALERTS_ROLE_REQUIRED",
+});
+
+// GET /retail-alerts — Live-derived actionable retail alerts for Header Notification Bell (HR/Admin/Retail/Ops only)
+platformGlobalNotificationsRouter.get(
+  "/retail-alerts",
+  requireRetailAlertsAccess,
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.json({ success: true, data: [] });
@@ -810,6 +829,33 @@ platformGlobalNotificationsRouter.get("/inbox", async (req: AuthRequest, res: Re
       prisma.notification.count({ where }),
       prisma.notification.count({ where: { tenantId, userId, readAt: null } }),
     ]);
+
+    // P0-NOTIF-001: Client inbox fetch confirms receipt for queued in_app deliveries
+    const fetchedNotificationIds = items.map((it) => it.id).filter(Boolean);
+    if (fetchedNotificationIds.length > 0) {
+      const nowDelivered = new Date();
+      void Promise.allSettled([
+        prisma.globalNotificationDelivery?.updateMany?.({
+          where: {
+            tenantId,
+            userId,
+            channel: "in_app",
+            providerMessageId: { in: fetchedNotificationIds },
+            status: { in: ["queued", "processing", "retrying"] },
+          },
+          data: { status: "delivered", deliveredAt: nowDelivered },
+        }),
+        prisma.globalNotificationRecipient?.updateMany?.({
+          where: {
+            tenantId,
+            userId,
+            inAppNotificationId: { in: fetchedNotificationIds },
+            deliveryStatus: { in: ["queued", "pending"] },
+          },
+          data: { deliveryStatus: "delivered" },
+        }),
+      ]).catch(() => {});
+    }
 
     return res.json({
       success: true,

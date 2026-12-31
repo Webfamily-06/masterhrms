@@ -15,10 +15,75 @@ const RESOURCE_ALIAS_GROUPS: string[][] = [
   ["performance", "appraisals", "goals", "reviews", "feedback", "pip", "succession-skills"],
   ["training", "training-programs", "training-sessions", "certifications"],
   ["assets", "asset-types", "asset-depreciation", "asset-requests"],
-  ["meetings", "events", "event-types", "meeting-rooms", "action-items"],
+  ["meetings", "events", "event-types", "meeting-rooms", "action-items", "calendar", "calendars"],
+  ["todo", "todos", "tasks", "collaboration"],
   ["settings", "hr-settings", "company-policies"],
   ["reports", "analytics"],
 ];
+
+export const DEPRECATED_PERMISSION_ALIASES: Readonly<Record<string, string>> = {
+  "hr:employee:sensitive:read": "hrm.employees.view_sensitive",
+  "hr:employee:sensitive:write": "hrm.employees.edit_sensitive",
+  "hr:sensitive:write": "hrm.employees.edit_sensitive",
+  "hr:employees:read": "hrm.employees.view",
+  "hr:employees:write": "hrm.employees.edit",
+  "hr:documents:verify": "hrm.documents.verify",
+  "hr:documents:delete": "hrm.documents.delete",
+  "documents:verify": "hrm.documents.verify",
+  "documents:delete": "hrm.documents.delete",
+  "hr:payroll:approve": "hrm.payroll.approve",
+  "hr:payroll:run": "hrm.payroll.run",
+  "hr:statutory:manage": "hrm.payroll.manage_statutory",
+  "hrm.sensitive.view": "hrm.employees.view_sensitive",
+  "hrm.sensitive.edit": "hrm.employees.edit_sensitive",
+  "meetings.view": "hrm.meetings.view",
+  "meetings.create": "hrm.meetings.create",
+  "meetings.edit": "hrm.meetings.edit",
+  "meetings.delete": "hrm.meetings.delete",
+  "meetings.manage": "hrm.meetings.manage",
+  "meetings.cancel": "hrm.meetings.cancel",
+  "meetings.manage_rooms": "hrm.meetings.manage_rooms",
+  "meetings.manage_attendees": "hrm.meetings.manage_attendees",
+};
+
+export function normalizeCanonicalPermissionCode(rawCode: string): string {
+  const clean = String(rawCode || "").trim().toLowerCase();
+  if (!clean) return "";
+  if (DEPRECATED_PERMISSION_ALIASES[clean]) {
+    return DEPRECATED_PERMISSION_ALIASES[clean];
+  }
+  if (clean.includes(":")) {
+    const colonParts = clean.split(":").filter(Boolean);
+    if (colonParts.length >= 3) {
+      const modulePrefix = colonParts[0] === "hr" ? "hrm" : colonParts[0];
+      return `${modulePrefix}.${colonParts[1]}.${colonParts.slice(2).join("_")}`;
+    }
+  }
+  const dotParts = clean.split(".");
+  if (dotParts.length === 2 && dotParts[0] === "meetings") {
+    return `hrm.meetings.${dotParts[1]}`;
+  }
+  return clean;
+}
+
+function normalizePermissionParts(code: string): Array<[string, string, string]> {
+  const clean = String(code || "").toLowerCase().trim();
+  if (!clean) return [];
+  const parts = clean.split(".");
+  if (parts.length === 2 && parts[0] === "meetings") {
+    return [
+      ["meetings", "meetings", parts[1]],
+      ["hrm", "meetings", parts[1]],
+    ];
+  }
+  if (parts.length === 3 && parts[0] === "hrm" && parts[1] === "meetings") {
+    return [
+      ["hrm", "meetings", parts[2]],
+      ["meetings", "meetings", parts[2]],
+    ];
+  }
+  return [[parts[0] || "", parts[1] || "", parts[2] || ""]];
+}
 
 const RESOURCE_ALIAS_LOOKUP = new Map<string, Set<string>>();
 for (const group of RESOURCE_ALIAS_GROUPS) {
@@ -57,56 +122,76 @@ export function matchesPermissionCode(
   requiredCode: string,
   grantedCodes: readonly string[] = []
 ): boolean {
-  const req = String(requiredCode || "").toLowerCase().trim();
+  const req = normalizeCanonicalPermissionCode(requiredCode);
   if (!req) return true;
 
-  const granted = grantedCodes.map((c) => String(c || "").toLowerCase().trim()).filter(Boolean);
+  const granted = Array.from(
+    new Set(
+      grantedCodes
+        .flatMap((c) => {
+          const raw = String(c || "").toLowerCase().trim();
+          const norm = normalizeCanonicalPermissionCode(raw);
+          return norm && norm !== raw ? [raw, norm] : raw ? [raw] : [];
+        })
+        .filter(Boolean)
+    )
+  );
   if (granted.length === 0) return false;
 
   if (granted.includes(req) || granted.includes("*") || granted.includes("admin")) {
     return true;
   }
 
-  const [reqMod, reqRes, reqAct] = req.split(".");
-  if (!reqMod) return false;
+  const reqVariants = normalizePermissionParts(req);
+  if (reqVariants.length === 0) return false;
 
-  if (granted.includes(`${reqMod}.*`) || granted.includes(`${reqMod}.manage`) || granted.includes(reqMod)) {
-    return true;
-  }
+  for (const [reqMod, reqRes, reqAct] of reqVariants) {
+    if (!reqMod) continue;
 
-  if (!reqRes) return false;
-
-  const equivalentResources = RESOURCE_ALIAS_LOOKUP.get(reqRes) || new Set([reqRes]);
-  const isViewReq = reqAct === "view" || reqAct === "view_all" || reqAct === "view_own";
-  const isManageReq = reqAct === "manage";
-  const isApproveReq = reqAct === "approve" || reqAct === "manage_status";
-
-  for (const g of granted) {
-    const [gMod, gRes, gAct] = g.split(".");
-    if (gMod !== reqMod) continue;
-    if (!gRes || gRes === "*") return true;
-
-    const exactResMatch = gRes === reqRes;
-    const aliasResMatch = equivalentResources.has(gRes);
-    if (!exactResMatch && !aliasResMatch) continue;
-
-    if (!reqAct || gAct === reqAct || gAct === "*") return true;
-
-    if (reqRes === "dashboard" && gRes === "dashboard" && (gAct === "manage" || gAct === "view")) {
+    if (
+      granted.includes(`${reqMod}.*`) ||
+      granted.includes(`${reqMod}.manage`) ||
+      granted.includes(`${reqMod}.manage_all`) ||
+      granted.includes(reqMod)
+    ) {
       return true;
     }
 
-    if (isViewReq && gAct && VIEW_EQUIVALENT_ACTIONS.has(gAct)) {
-      return true;
-    }
-    if (isManageReq && exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
-      return true;
-    }
-    if (isApproveReq && gAct && (gAct === "approve" || gAct === "manage_status" || MANAGE_EQUIVALENT_ACTIONS.has(gAct))) {
-      return true;
-    }
-    if (exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
-      return true;
+    if (!reqRes) continue;
+
+    const equivalentResources = RESOURCE_ALIAS_LOOKUP.get(reqRes) || new Set([reqRes]);
+    const isViewReq = reqAct === "view" || reqAct === "view_all" || reqAct === "view_own";
+    const isManageReq = reqAct === "manage" || reqAct === "manage_all";
+    const isApproveReq = reqAct === "approve" || reqAct === "manage_status";
+
+    for (const g of granted) {
+      for (const [gMod, gRes, gAct] of normalizePermissionParts(g)) {
+        if (gMod !== reqMod) continue;
+        if (!gRes || gRes === "*") return true;
+
+        const exactResMatch = gRes === reqRes;
+        const aliasResMatch = equivalentResources.has(gRes);
+        if (!exactResMatch && !aliasResMatch) continue;
+
+        if (!reqAct || gAct === reqAct || gAct === "*") return true;
+
+        if (reqRes === "dashboard" && gRes === "dashboard" && (gAct === "manage" || gAct === "view")) {
+          return true;
+        }
+
+        if (isViewReq && gAct && VIEW_EQUIVALENT_ACTIONS.has(gAct)) {
+          return true;
+        }
+        if (isManageReq && exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
+          return true;
+        }
+        if (isApproveReq && gAct && (gAct === "approve" || gAct === "manage_status" || MANAGE_EQUIVALENT_ACTIONS.has(gAct))) {
+          return true;
+        }
+        if (exactResMatch && gAct && MANAGE_EQUIVALENT_ACTIONS.has(gAct)) {
+          return true;
+        }
+      }
     }
   }
 
@@ -241,7 +326,8 @@ export function hasAnyPermission(
   profile: ProfileWithRoles | null | undefined
 ): boolean {
   if (!profile) return false;
-  if (isSuperAdminUser(profile) || isWorkspaceAdminUser(profile)) return true;
+  if (isSuperAdminUser(profile)) return true;
+  // Delegate to hasPermission so explicit user-level DENY overrides are ALWAYS honored (even for Workspace Admins)
   return codes.some((code) => hasPermission(code, profile));
 }
 
@@ -250,8 +336,109 @@ export function hasAllPermissions(
   profile: ProfileWithRoles | null | undefined
 ): boolean {
   if (!profile) return false;
-  if (isSuperAdminUser(profile) || isWorkspaceAdminUser(profile)) return true;
+  if (isSuperAdminUser(profile)) return true;
+  // Delegate to hasPermission so explicit user-level DENY overrides are ALWAYS honored (even for Workspace Admins)
   return codes.every((code) => hasPermission(code, profile));
+}
+
+/**
+ * Resolves required permission codes for `/hr/*` and HRMS admin dashboard routes.
+ * Used by WorkspaceShell to enforce route-level RBAC for non-ESS custom roles and explicit DENY overrides.
+ */
+export function resolveHrRouteRequiredPermissions(pathname: string): string[] | null {
+  const clean = String(pathname || "").split("?")[0].replace(/\/+$/, "") || "/";
+
+  // Common apps under /hr/* are governed by CommonAppRouteGuard
+  if (
+    clean === "/hr/chat" ||
+    clean.startsWith("/hr/chat/") ||
+    clean === "/hr/calendar" ||
+    clean.startsWith("/hr/calendar/") ||
+    clean === "/hr/todo" ||
+    clean.startsWith("/hr/todo/")
+  ) {
+    return null;
+  }
+
+  if (clean === "/payroll-dashboard" || clean === "/hr/payroll" || clean.startsWith("/hr/payroll/")) {
+    return ["hrm.payroll.view", "hrm.payrolls.view", "hrm.payroll.manage", "hrm.payrolls.manage"];
+  }
+  if (clean === "/hr/settings" || clean.startsWith("/hr/settings/")) {
+    return ["hrm.hr-settings.view", "hrm.settings.view", "hrm.hr-settings.manage", "hrm.settings.manage"];
+  }
+  if (clean === "/recruitment-dashboard" || clean === "/hr/recruitment" || clean.startsWith("/hr/recruitment/")) {
+    return ["hrm.recruitment.view", "hrm.recruitment.manage", "hrm.candidates.manage"];
+  }
+  if (clean === "/hr/employees" || clean.startsWith("/hr/employees/") || clean === "/hr/lifecycle" || clean.startsWith("/hr/lifecycle/")) {
+    return ["hrm.employees.view", "hrm.employees.manage"];
+  }
+  if (clean === "/hr/organization" || clean.startsWith("/hr/organization/")) {
+    return ["hrm.departments.view", "hrm.organization.manage", "hrm.employees.view"];
+  }
+  if (
+    clean === "/hr/attendance" ||
+    clean.startsWith("/hr/attendance/") ||
+    clean === "/hr/field" ||
+    clean.startsWith("/hr/field/") ||
+    clean === "/biometric" ||
+    clean.startsWith("/biometric/") ||
+    clean === "/biometric-sync" ||
+    clean.startsWith("/biometric-sync/")
+  ) {
+    return ["hrm.attendance.view", "hrm.attendances.view", "hrm.attendance.manage"];
+  }
+  if (clean === "/hr/leave" || clean.startsWith("/hr/leave/")) {
+    return ["hrm.leave.view", "hrm.leaves.view", "hrm.leave-applications.view", "hrm.leave.manage"];
+  }
+  if (clean === "/hr/performance" || clean.startsWith("/hr/performance/")) {
+    return ["hrm.performance.view", "hrm.performance.manage"];
+  }
+  if (clean === "/learning-analytics" || clean === "/hr/training" || clean.startsWith("/hr/training/")) {
+    return ["hrm.training.view", "hrm.training.manage"];
+  }
+  if (clean === "/asset-dashboard" || clean === "/hr/assets" || clean.startsWith("/hr/assets/")) {
+    return ["hrm.assets.view", "hrm.assets.manage"];
+  }
+  if (
+    clean === "/hr/documents" ||
+    clean.startsWith("/hr/documents/") ||
+    clean === "/hr/files" ||
+    clean.startsWith("/hr/files/") ||
+    clean === "/hr/media" ||
+    clean.startsWith("/hr/media/")
+  ) {
+    return ["hrm.hrm-documents.view", "hrm.documents.view", "hrm.documents.manage"];
+  }
+  if (clean === "/hr/meetings" || clean.startsWith("/hr/meetings/")) {
+    return ["hrm.meetings.view", "meetings.view", "hrm.meetings.manage"];
+  }
+  if (clean === "/hr/benefits" || clean.startsWith("/hr/benefits/")) {
+    return ["hrm.benefits.view", "hrm.payroll.view"];
+  }
+  if (clean === "/hr/compliance" || clean.startsWith("/hr/compliance/")) {
+    return ["hrm.compliance.view", "hrm.hr-settings.view"];
+  }
+  if (clean === "/hr/plant-operations" || clean.startsWith("/hr/plant-operations/")) {
+    return ["hrm.plant-operations.view", "hrm.employees.view"];
+  }
+  if (clean === "/hr/engagement" || clean.startsWith("/hr/engagement/")) {
+    return ["hrm.awards.view", "hrm.engagement.view", "hrm.employees.view"];
+  }
+  if (
+    clean === "/hr/reports" ||
+    clean.startsWith("/hr/reports/") ||
+    clean === "/hr/analytics" ||
+    clean.startsWith("/hr/analytics/")
+  ) {
+    return ["hrm.reports.view", "hrm.analytics.view"];
+  }
+  if (clean === "/hr/approvals" || clean.startsWith("/hr/approvals/")) {
+    return ["hrm.approvals.view", "hrm.approvals.manage", "hrm.leave.approve", "hrm.attendance.approve", "hrm.payroll.approve"];
+  }
+  if (clean === "/hr" || clean.startsWith("/hr/") || clean === "/hrm-dashboard" || clean === "/it-admin-dashboard") {
+    return ["hrm.dashboard.view"];
+  }
+  return null;
 }
 
 export function isModuleAllowed(
@@ -285,6 +472,14 @@ export function isModuleAllowed(
     if (!isEnabled) {
       return false;
     }
+  }
+
+  // Check explicit user-level DENY before role/admin grants
+  const denied = Array.isArray((profile as any)?.deniedPermissions)
+    ? ((profile as any).deniedPermissions as string[])
+    : [];
+  if (denied.length > 0 && matchesPermissionCode(mod.permission, denied)) {
+    return false;
   }
 
   // Check role permission

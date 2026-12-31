@@ -796,7 +796,7 @@ export class InventoryMovementService {
       }
 
       return await tx.stockAdjustment.findUniqueOrThrow({
-        where: { id: adjustment.id },
+        where: { id: adjustment.id, tenantId },
         include: {
           warehouse: true,
           details: { include: { product: true } },
@@ -826,7 +826,7 @@ export class InventoryMovementService {
       // Batch fetch system quantities for all reconciliation counts
       const countProductIds = Array.from(new Set(counts.map((c) => c.productId)));
       const existingStocks = await tx.productWarehouse.findMany({
-        where: { warehouseId, productId: { in: countProductIds } },
+        where: { warehouseId, productId: { in: countProductIds }, product: { tenantId } },
       });
       const stockMap = new Map(existingStocks.map((s) => [s.productId, new Prisma.Decimal(s.quantity)]));
 
@@ -903,7 +903,7 @@ export class InventoryMovementService {
       }
 
       return await tx.stockAdjustment.findUniqueOrThrow({
-        where: { id: adjustment.id },
+        where: { id: adjustment.id, tenantId },
         include: {
           warehouse: true,
           details: { include: { product: true } },

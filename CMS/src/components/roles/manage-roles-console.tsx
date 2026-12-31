@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { toast } from "sonner";
@@ -504,7 +505,8 @@ export function ManageRolesConsole() {
       toast.success(editorMode === "edit" ? "Role permissions updated." : "Role created successfully.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
-      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
       setEditorMode("closed");
       setEditingRoleId(null);
     },
@@ -532,6 +534,8 @@ export function ManageRolesConsole() {
       setAssignUserId("");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to assign user.");
@@ -545,6 +549,8 @@ export function ManageRolesConsole() {
       toast.success(res?.message || "User removed from role.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to remove user.");
@@ -568,7 +574,8 @@ export function ManageRolesConsole() {
     onSuccess: (res: any) => {
       toast.success(res?.message || "HR default permissions synced.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
-      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to sync HR defaults.");
@@ -580,7 +587,8 @@ export function ManageRolesConsole() {
     onSuccess: (res: any) => {
       toast.success(res?.message || "Retail roles (Workspace Admin, Store Manager, Cashier) synced.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
-      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to sync retail roles.");

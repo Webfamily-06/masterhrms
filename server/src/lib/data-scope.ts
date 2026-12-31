@@ -37,12 +37,21 @@ export async function resolveUserSecurityContext(
   roles: string[] = [],
   db: PrismaClient
 ): Promise<UserSecurityContext> {
-  const isSuperAdmin = roles.includes("super_admin");
+  const normalizedRoles = (roles || []).map((r) => String(r || "").toLowerCase().trim());
+  const isSuperAdmin = normalizedRoles.includes("super_admin");
   const isTenantAdmin =
     isSuperAdmin ||
-    roles.includes("admin") ||
-    roles.includes("hr_admin") ||
-    roles.includes("Workspace Admin");
+    normalizedRoles.some((r) =>
+      [
+        "admin",
+        "hr_admin",
+        "hr_manager",
+        "tenant_admin",
+        "workspace_admin",
+        "owner",
+        "workspace admin",
+      ].includes(r)
+    );
 
   // Query employee linked to this user in this tenant
   let employee: any = null;

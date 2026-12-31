@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -371,7 +372,8 @@ export default function RolesSimplifiedTab() {
       toast.success(editorMode === "edit" ? "Role permissions updated." : "Role created successfully.");
       queryClient.invalidateQueries({ queryKey: ["workspace-roles-list"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
-      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
       setEditorMode("closed");
       setEditingRoleId(null);
     },

@@ -335,13 +335,29 @@ self.addEventListener("notificationclick", (event) => {
     return;
   }
 
-  // Resolve target application route (supporting role-aware routes: /hr/*, /me/*, /tenant/*, /super/*, /chat)
-  let targetPath = callId
+  // Resolve & strictly validate target application route (P1-NOTIF-006: same-origin relative path only)
+  const rawTarget = callId
     ? `/chat?callId=${encodeURIComponent(callId)}`
     : (data.actionUrl || data.url || data.linkTo || "/");
 
+  let targetPath = "/";
+  if (typeof rawTarget === "string") {
+    const trimmed = rawTarget.trim();
+    if (
+      trimmed.startsWith("/") &&
+      !trimmed.startsWith("//") &&
+      !/^\/\\/.test(trimmed) &&
+      !/[\r\n\0]/.test(trimmed)
+    ) {
+      targetPath = trimmed;
+    }
+  }
+
   // Sanitize any accidental autoAccept parameter
   targetPath = targetPath.replace(/([?&])autoAccept=true&?/, "$1").replace(/[?&]$/, "");
+  if (!targetPath.startsWith("/") || targetPath.startsWith("//")) {
+    targetPath = "/";
+  }
 
   event.waitUntil(
     self.clients

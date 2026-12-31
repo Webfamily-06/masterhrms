@@ -20,6 +20,7 @@ import { EmployeeSystemIdService } from "./employee-system-id.service";
 import { normalizePhoneE164 } from "../schemas/employee.schema";
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
 import { invalidateAuthCache } from "../middleware/auth";
+import { revokeAllSessions } from "./device-session.service";
 import { getUploadsRoot } from "./media/media.service";
 import { dispatchLifecycleProvisioningEvent } from "./supergroups.service";
 import { autoEnrollEmployeeInMatchingLearningPlans } from "./alumni-lms.service";
@@ -1995,12 +1996,10 @@ export class EmployeeService {
         }
       }
 
-      // FIX-075: Revoke all active device sessions immediately when employee transitions to terminated
+      // FIX-075 + P1-SESS-002: Revoke all active device sessions + populate distributed revocation cache on termination
       if (existing.userId && updateData.status === "terminated" && existing.status !== "terminated") {
-        await tx.deviceSession.updateMany({
-          where: { userId: existing.userId, revoked: false },
-          data: { revoked: true, revokedAt: new Date() },
-        });
+        await revokeAllSessions(existing.userId, undefined, { dbClient: tx });
+        invalidateAuthCache(existing.userId, tenantId);
       }
 
       // Upsert Shift Roster if shiftId provided
@@ -2385,10 +2384,7 @@ export class EmployeeService {
       if (targetStatus === "inactive") {
         // Deactivate: remove tenant roles & role assignments, and unlink userId
         if (employee.userId) {
-          await tx.deviceSession.updateMany({
-            where: { userId: employee.userId, revoked: false },
-            data: { revoked: true, revokedAt: new Date() },
-          });
+          await revokeAllSessions(employee.userId, undefined, { dbClient: tx });
           await tx.userRole.deleteMany({
             where: {
               userId: employee.userId,

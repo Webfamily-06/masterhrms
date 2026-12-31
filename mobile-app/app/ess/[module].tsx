@@ -122,12 +122,6 @@ export default function EssModuleScreen() {
     gcTime: 60_000,
   });
 
-  const notificationsQuery = useQuery({
-    queryKey: ['ess-notifications'],
-    queryFn: () => hrmsApi.getNotifications(),
-    enabled: key === 'notifications',
-  });
-
   const ewaInfo = useMemo(() => {
     const raw = ewaQuery.data || {};
     const eligibility = (raw.eligibility as Record<string, unknown>) || raw;

@@ -1,4 +1,5 @@
 import { rawPrisma } from "../prisma";
+import { runWithTenantContext } from "../context/tenant-context";
 import { NotificationService } from "../services/notification.service";
 
 function getTodayDateBounds() {
@@ -131,7 +132,17 @@ export async function runComplaintFollowUpReminderCron(): Promise<{
 
   let notificationsSent = 0;
   for (const c of dueComplaints) {
-    notificationsSent += await dispatchComplaintFollowUpNotificationIfDueToday(c);
+    notificationsSent += await runWithTenantContext(
+      {
+        tenantId: c.tenantId,
+        userId: "system-cron",
+        roles: ["system"],
+        status: "ACTIVE",
+        tenancyStrategy: "SHARED_SCHEMA",
+        db: rawPrisma,
+      },
+      async () => dispatchComplaintFollowUpNotificationIfDueToday(c)
+    );
   }
 
   return {

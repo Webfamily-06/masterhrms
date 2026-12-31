@@ -7,6 +7,7 @@
  */
 
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
+import { FileAclService } from "./file-acl.service";
 
 const prisma = proxiedPrisma;
 
@@ -99,15 +100,38 @@ export class FileLinkService {
   }
 
   /**
-   * Retrieves all file links for a specific business entity
+   * Retrieves all file links for a specific business entity scoped strictly by tenant & ACL (P1-TENANT-004).
    */
-  public static async getLinksByEntity(entityType: string, entityId: string) {
-    return await prisma.fileLink.findMany({
-      where: { entityType, entityId },
+  public static async getLinksByEntity(
+    tenantId: string | null,
+    entityType: string,
+    entityId: string,
+    options?: {
+      isSuper?: boolean;
+      userId?: string;
+      userRoles?: string[];
+      userPermissions?: string[];
+    }
+  ) {
+    const isSuper = Boolean(options?.isSuper);
+    if (!isSuper && !tenantId) {
+      return [];
+    }
+
+    const where: any = { entityType, entityId };
+    if (!isSuper) {
+      where.file = { tenantId };
+    } else if (tenantId) {
+      where.file = { tenantId };
+    }
+
+    const links = await prisma.fileLink.findMany({
+      where,
       include: {
         file: {
           select: {
             id: true,
+            tenantId: true,
             fileName: true,
             fileSize: true,
             mimeType: true,
@@ -124,6 +148,31 @@ export class FileLinkService {
       },
       orderBy: { linkedAt: "desc" },
     });
+
+    if (isSuper || !options?.userId) {
+      return links;
+    }
+
+    // Filter out any linked files the caller does not have view permission on
+    const authorizedLinks: typeof links = [];
+    for (const link of links) {
+      if (!link.file || link.file.tenantId !== tenantId) continue;
+      try {
+        await FileAclService.verifyPermission({
+          fileId: link.fileId,
+          tenantId,
+          userId: options.userId,
+          action: "view",
+          isSuper: false,
+          userRoles: options.userRoles,
+          userPermissions: options.userPermissions,
+        });
+        authorizedLinks.push(link);
+      } catch {
+        // Skip links whose underlying file is inaccessible to the caller
+      }
+    }
+    return authorizedLinks;
   }
 
   /**
@@ -137,9 +186,16 @@ export class FileLinkService {
   }
 
   /**
-   * Removes a file link without deleting the underlying physical file.
+   * Removes a file link without deleting the underlying physical file (tenant + ACL enforced, P1-TENANT-004).
    */
-  public static async removeLink(linkId: string, userId: string, isSuper = false) {
+  public static async removeLink(
+    tenantId: string | null,
+    linkId: string,
+    userId: string,
+    isSuper = false,
+    userRoles: string[] = [],
+    userPermissions: string[] = []
+  ) {
     const link = await prisma.fileLink.findUnique({
       where: { id: linkId },
       include: { file: true },
@@ -151,11 +207,35 @@ export class FileLinkService {
       throw err;
     }
 
-    // Permission check: uploader, linker, or super admin can remove link
-    if (!isSuper && link.linkedBy !== userId && link.file.ownerId !== userId && link.file.uploadedBy !== userId) {
-      const err: any = new Error("Forbidden: You do not have permission to remove this file link.");
-      err.status = 403;
-      throw err;
+    // Strict tenant boundary check before ACL check
+    if (!isSuper) {
+      if (!tenantId || !link.file || link.file.tenantId !== tenantId) {
+        const err: any = new Error("File link not found.");
+        err.status = 404;
+        throw err;
+      }
+
+      const { permission } = await FileAclService.resolvePermission({
+        fileId: link.fileId,
+        tenantId,
+        userId,
+        isSuper: false,
+        userRoles,
+        userPermissions,
+      });
+
+      const canRemove =
+        link.linkedBy === userId ||
+        link.file.ownerId === userId ||
+        link.file.uploadedBy === userId ||
+        permission === "MANAGER" ||
+        permission === "OWNER";
+
+      if (!canRemove) {
+        const err: any = new Error("Forbidden: You do not have permission to remove this file link.");
+        err.status = 403;
+        throw err;
+      }
     }
 
     await prisma.fileLink.delete({

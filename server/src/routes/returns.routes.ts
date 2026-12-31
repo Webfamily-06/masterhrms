@@ -43,8 +43,9 @@ returnsRouter.get(
     try {
       const tenantId = resolveTenantId(req, res);
       if (!tenantId) return;
-      const page = parseInt((req.query.page as string) || "1");
-      const limit = parseInt((req.query.limit as string) || "20");
+      const limit = resolveSafeTake(req, 20, 100);
+      const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
+      const skip = resolveSafeSkip(req, limit);
       const status = req.query.status as string | undefined;
       const saleId = req.query.saleId as string | undefined;
       const customerId = req.query.customerId as string | undefined;
@@ -71,7 +72,7 @@ returnsRouter.get(
             creditNote: true,
           },
           orderBy: { createdAt: "desc" },
-          skip: (page - 1) * limit,
+          skip,
           take: limit,
         }),
         prisma.salesReturn.count({ where }),
@@ -437,8 +438,9 @@ returnsRouter.get(
     try {
       const tenantId = resolveTenantId(req, res);
       if (!tenantId) return;
-      const page = parseInt((req.query.page as string) || "1");
-      const limit = parseInt((req.query.limit as string) || "20");
+      const limit = resolveSafeTake(req, 20, 100);
+      const page = Math.max(1, parseInt(String(req.query.page || "1"), 10) || 1);
+      const skip = resolveSafeSkip(req, limit);
       const status = req.query.status as string | undefined;
       const purchaseId = req.query.purchaseId as string | undefined;
       const supplierId = req.query.supplierId as string | undefined;
@@ -465,7 +467,7 @@ returnsRouter.get(
             debitNote: true,
           },
           orderBy: { createdAt: "desc" },
-          skip: (page - 1) * limit,
+          skip,
           take: limit,
         }),
         prisma.purchaseReturn.count({ where }),

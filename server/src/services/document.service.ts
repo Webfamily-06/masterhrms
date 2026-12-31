@@ -854,13 +854,34 @@ export class DocumentService {
     });
   }
 
-  async createRequest(tenantId: string, employeeId: string, data: { letterType: string; purpose: string }) {
+  async createRequest(
+    tenantId: string,
+    employeeId: string,
+    data: {
+      letterType?: string;
+      documentType?: string;
+      title?: string;
+      purpose?: string;
+      reason?: string;
+      notes?: string;
+    }
+  ) {
+    const raw = (data || {}) as Record<string, unknown>;
+    const letterType = String(raw.letterType ?? raw.documentType ?? raw.title ?? '').trim();
+    const purpose = String(raw.purpose ?? raw.reason ?? raw.notes ?? raw.title ?? '').trim();
+
+    if (!letterType || !purpose) {
+      const err: any = new Error('letterType and purpose are required.');
+      err.status = 400;
+      throw err;
+    }
+
     return this.getClient().documentRequest.create({
       data: {
         tenantId,
         employeeId,
-        letterType: data.letterType,
-        purpose: data.purpose,
+        letterType,
+        purpose,
         status: 'PENDING',
       },
     });

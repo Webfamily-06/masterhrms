@@ -3,7 +3,9 @@ import crypto from "crypto";
 import speakeasy from "speakeasy";
 import { rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
-import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
+import { FileAclService } from "../services/files/file-acl.service";
 import { requireTenantAdmin } from "../lib/super-audit";
 import { resolveTenantId } from "../lib/tenant";
 import { AuditService } from "../services/audit.service";
@@ -18,7 +20,7 @@ import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const figmaSuiteRouter = Router();
 figmaSuiteRouter.use("/copilot", copilotAgentRouter);
-figmaSuiteRouter.use(requireAuth);
+figmaSuiteRouter.use(requireAuth, resolveTenantContext);
 
 // M-P0-05: Enforce HR/Admin RBAC on tenant-wide sourcing, AI agent governance, and unified approval inbox routes
 const requireHrSuiteAccess = requireHrOrAdmin({
@@ -1939,7 +1941,12 @@ figmaSuiteRouter.get("/analytics/preferences", async (req: AuthRequest, res: Res
   }
 });
 
-figmaSuiteRouter.put("/analytics/widgets", async (req: AuthRequest, res: Response) => {
+const requireAnalyticsAdminAccess = requireHrOrAdmin({
+  allowedPermissions: ["hrm.analytics.manage", "hrm.reports.manage"],
+  deniedMessage: "Access denied: HR Analytics administration privileges are required.",
+});
+
+figmaSuiteRouter.put("/analytics/widgets", requireAnalyticsAdminAccess, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -1951,7 +1958,7 @@ figmaSuiteRouter.put("/analytics/widgets", async (req: AuthRequest, res: Respons
   }
 });
 
-figmaSuiteRouter.post("/analytics/schedules", async (req: AuthRequest, res: Response) => {
+figmaSuiteRouter.post("/analytics/schedules", requireAnalyticsAdminAccess, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -2035,10 +2042,116 @@ figmaSuiteRouter.put("/documents/folders/:id/access", requireTenantAdmin, async 
   }
 });
 
+async function verifyDocumentWorkspaceAccess(
+  req: AuthRequest,
+  tenantId: string,
+  docId: string,
+  mode: "view" | "edit"
+): Promise<{ allowed: boolean; status: number; error?: string }> {
+  const isDocAdmin = isHrOrAdminUser(
+    req,
+    mode === "view"
+      ? ["hrm.documents.view", "hrm.hrm-documents.view", "hrm.documents.manage", "hrm.hrm-documents.manage"]
+      : ["hrm.documents.manage", "hrm.hrm-documents.manage"]
+  );
+  if (isDocAdmin) {
+    return { allowed: true, status: 200 };
+  }
+
+  const userId = req.user?.userId || (req.user as any)?.id || "";
+  const userEmail = String(req.user?.email || "").toLowerCase().trim();
+  const actorEmp = await resolveActorEmployee(tenantId, req);
+
+  const [companyDoc, storedDoc, mediaFile] = await Promise.all([
+    rawPrisma.companyDocument
+      ?.findFirst?.({
+        where: { id: docId, tenantId },
+        select: { id: true, employeeId: true, uploadedByEmail: true },
+      })
+      .catch(() => null),
+    rawPrisma.storedDocument
+      ?.findFirst?.({
+        where: { id: docId, tenantId },
+        select: { id: true, uploadedById: true, entityType: true, entityId: true },
+      })
+      .catch(() => null),
+    rawPrisma.mediaFile
+      ?.findFirst?.({
+        where: { id: docId, tenantId },
+        select: { id: true, ownerId: true, uploadedBy: true },
+      })
+      .catch(() => null),
+  ]);
+
+  if (companyDoc) {
+    const ownsByEmployee = Boolean(actorEmp && companyDoc.employeeId && companyDoc.employeeId === actorEmp.id);
+    const ownsByEmail = Boolean(
+      userEmail && companyDoc.uploadedByEmail && companyDoc.uploadedByEmail.toLowerCase().trim() === userEmail
+    );
+    if (ownsByEmployee || ownsByEmail) {
+      return { allowed: true, status: 200 };
+    }
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: You do not have permission to access this document workspace.",
+    };
+  }
+
+  if (storedDoc) {
+    const ownsByUploader = Boolean(userId && storedDoc.uploadedById === userId);
+    const ownsByEntity = Boolean(
+      actorEmp && storedDoc.entityType === "employee" && storedDoc.entityId === actorEmp.id
+    );
+    if (ownsByUploader || ownsByEntity) {
+      return { allowed: true, status: 200 };
+    }
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: You do not have permission to access this document workspace.",
+    };
+  }
+
+  if (mediaFile) {
+    if (userId && (mediaFile.ownerId === userId || mediaFile.uploadedBy === userId)) {
+      return { allowed: true, status: 200 };
+    }
+    try {
+      await FileAclService.verifyPermission({
+        fileId: docId,
+        tenantId,
+        userId,
+        action: mode === "edit" ? "comment" : "view",
+        isSuper: Boolean(req.user?.roles?.includes("super_admin")),
+        userRoles: req.user?.roles || [],
+        userPermissions: req.user?.permissions || [],
+      });
+      return { allowed: true, status: 200 };
+    } catch {
+      return {
+        allowed: false,
+        status: 403,
+        error: "Forbidden: You do not have ACL permission for this document.",
+      };
+    }
+  }
+
+  return {
+    allowed: false,
+    status: 403,
+    error: "Forbidden: Document workspace access requires document ownership, File ACL, or HR permissions.",
+  };
+}
+
 figmaSuiteRouter.get("/documents/:docId/workspace", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyDocumentWorkspaceAccess(req, tenantId, req.params.docId, "view");
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const key = `doc_ws_${req.params.docId}`;
     const ws = await readTenantSetting<any>(tenantId, "figma_documents", key, {
       markups: [],
@@ -2058,6 +2171,10 @@ figmaSuiteRouter.post("/documents/:docId/markup", async (req: AuthRequest, res: 
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyDocumentWorkspaceAccess(req, tenantId, req.params.docId, "edit");
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const key = `doc_ws_${req.params.docId}`;
     const ws = await readTenantSetting<any>(tenantId, "figma_documents", key, { markups: [], approvals: [] });
     const entry = {
@@ -2677,10 +2794,52 @@ figmaSuiteRouter.post("/payroll/runs/:id/request-changes", requireTenantAdmin, a
   }
 });
 
+async function verifyPayslipAskAccess(
+  req: AuthRequest,
+  tenantId: string,
+  payslipId: string
+): Promise<{ allowed: boolean; status: number; error?: string; derivedRole: string }> {
+  const isPayrollOrHrAdmin = isHrOrAdminUser(
+    req,
+    ["hrm.payroll.view", "hrm.payroll.manage", "payroll.manage"],
+    ["payroll_admin", "payroll_manager", "payroll_officer"]
+  );
+  const slip = await rawPrisma.payslip.findFirst({
+    where: { id: payslipId, tenantId },
+    select: { id: true, employeeId: true },
+  });
+  if (!slip) {
+    return { allowed: false, status: 404, error: "Payslip not found.", derivedRole: "employee" };
+  }
+  if (isPayrollOrHrAdmin) {
+    const lowerRoles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+    const derivedRole = lowerRoles.includes("payroll_admin")
+      ? "payroll_admin"
+      : lowerRoles.includes("hr_admin") || lowerRoles.includes("hr_manager")
+        ? "hr_admin"
+        : "admin";
+    return { allowed: true, status: 200, derivedRole };
+  }
+  const actorEmp = await resolveActorEmployee(tenantId, req);
+  if (!actorEmp || slip.employeeId !== actorEmp.id) {
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: You can only view or post questions on your own payslips.",
+      derivedRole: "employee",
+    };
+  }
+  return { allowed: true, status: 200, derivedRole: "employee" };
+}
+
 figmaSuiteRouter.get("/me/payslips/:id/ask", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyPayslipAskAccess(req, tenantId, req.params.id);
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const messages = await readTenantSetting<any[]>(tenantId, "figma_payroll", `ask_payroll_${req.params.id}`, []);
     return res.json({ messages });
   } catch (err: any) {
@@ -2692,14 +2851,19 @@ figmaSuiteRouter.post("/me/payslips/:id/ask", async (req: AuthRequest, res: Resp
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyPayslipAskAccess(req, tenantId, req.params.id);
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const text = String(req.body?.message || "").trim();
     if (!text) return res.status(400).json({ error: "Message cannot be empty" });
     const key = `ask_payroll_${req.params.id}`;
     const messages = await readTenantSetting<any[]>(tenantId, "figma_payroll", key, []);
+    // P1-RBAC-005: Always derive sender role from authenticated req.user.roles — never trust req.body.role
     const msg = {
       id: crypto.randomUUID(),
       sender: req.user?.email || "Employee",
-      role: req.body?.role || "employee",
+      role: access.derivedRole,
       message: text,
       resolved: false,
       createdAt: new Date().toISOString(),
@@ -2739,10 +2903,68 @@ figmaSuiteRouter.post("/performance/lint-text", async (req: AuthRequest, res: Re
   }
 });
 
+async function verifyProjectConfigAccess(
+  req: AuthRequest,
+  tenantId: string,
+  projectId: string,
+  isWrite: boolean
+): Promise<{ allowed: boolean; status: number; error?: string }> {
+  const project = await rawPrisma.project.findFirst({
+    where: { id: projectId, tenantId, isDeleted: false },
+    select: { id: true, tenantId: true, ownerId: true },
+  });
+  if (!project) {
+    return { allowed: false, status: 404, error: "Project not found in this workspace." };
+  }
+
+  const isWorkspaceOrProjectAdmin = isHrOrAdminUser(
+    req,
+    isWrite
+      ? ["project.projects.manage_all", "project.projects.edit"]
+      : ["project.projects.view", "project.projects.manage_all"]
+  );
+  const userId = req.user?.userId || (req.user as any)?.id || "";
+  if (isWorkspaceOrProjectAdmin || (project.ownerId && project.ownerId === userId)) {
+    return { allowed: true, status: 200 };
+  }
+
+  const member = await rawPrisma.projectMember.findFirst({
+    where: {
+      tenantId,
+      projectId: project.id,
+      OR: [
+        ...(userId ? [{ userId }] : []),
+        ...(req.user?.email ? [{ email: req.user.email }] : []),
+      ],
+    },
+    select: { id: true, accessLevel: true },
+  });
+
+  if (!member) {
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: Only project owners, members, or administrators can access this project configuration.",
+    };
+  }
+  if (isWrite && String(member.accessLevel || "").toLowerCase() === "view_only") {
+    return {
+      allowed: false,
+      status: 403,
+      error: "Forbidden: View-only members cannot modify project configuration.",
+    };
+  }
+  return { allowed: true, status: 200 };
+}
+
 figmaSuiteRouter.get("/projects/:projectId/config", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyProjectConfigAccess(req, tenantId, req.params.projectId, false);
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const cfg = await readTenantSetting<any>(tenantId, "figma_projects", `proj_cfg_${req.params.projectId}`, {
       hiddenWidgets: [],
       columnSettings: [
@@ -2762,6 +2984,10 @@ figmaSuiteRouter.put("/projects/:projectId/config", async (req: AuthRequest, res
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+    const access = await verifyProjectConfigAccess(req, tenantId, req.params.projectId, true);
+    if (!access.allowed) {
+      return res.status(access.status).json({ error: access.error });
+    }
     const key = `proj_cfg_${req.params.projectId}`;
     const existing = await readTenantSetting<any>(tenantId, "figma_projects", key, {});
     const updated = {

@@ -289,7 +289,11 @@ export default function SuperAuditLogsPage() {
       toast.info("No audit log records on this page to export.");
       return;
     }
-    const escapeCell = (val: unknown) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+    const escapeCell = (val: unknown) => {
+      const raw = String(val ?? "");
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const headers = [
       "ID",
       "Timestamp",

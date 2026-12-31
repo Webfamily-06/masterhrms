@@ -22,6 +22,23 @@ const PRIORITY_RANK: Record<string, number> = {
   low: 1,
 };
 
+// P2-NOTIF-011: Valid campaign status transition whitelist (prevents arbitrary status overwrites on published/sent campaigns)
+const ALLOWED_CAMPAIGN_STATUS_TRANSITIONS: Record<string, Set<string>> = {
+  draft: new Set(["draft", "scheduled", "queued", "cancelled"]),
+  scheduled: new Set(["scheduled", "draft", "queued", "cancelled"]),
+  queued: new Set(["queued", "processing", "cancelled"]),
+  processing: new Set(["processing", "published", "active", "failed", "cancelled"]),
+  published: new Set(["published", "active", "completed", "expired", "cancelled"]),
+  active: new Set(["active", "completed", "expired", "cancelled"]),
+  completed: new Set(["completed", "expired"]),
+  expired: new Set(["expired"]),
+  cancelled: new Set(["cancelled"]),
+  failed: new Set(["failed", "queued", "cancelled"]),
+};
+
+const LEGACY_BROADCAST_DISMISSED_GROUP = "legacy_broadcast_dismissed";
+const LEGACY_BROADCAST_DISMISSED_KEY = "dismissed_ids";
+
 function buildAudienceRows(notificationId: string, audience: AudienceSelectionPayload) {
   const rows: Array<{
     notificationId: string;
@@ -141,13 +158,16 @@ export class GlobalNotificationService {
     const dMap: Record<string, number> = {};
     for (const row of deliveryByStatus) dMap[row.status] = row._count._all;
 
-    const successfullyDelivered = (dMap.delivered || 0) + (dMap.accepted || 0);
+    // P0-NOTIF-001: Keep confirmed `delivered` strictly separate from provider acceptance & queued counts
+    const successfullyDelivered = dMap.delivered || 0;
+    const acceptedCount = (dMap.provider_accepted || 0) + (dMap.accepted || 0);
+    const queuedCount = (dMap.queued || 0) + (dMap.provider_queued || 0);
     const failedDeliveries = (dMap.failed || 0) + (dMap.dead_letter || 0);
-    const pendingDeliveries = (dMap.queued || 0) + (dMap.processing || 0) + (dMap.retrying || 0);
+    const pendingDeliveries = queuedCount + (dMap.processing || 0) + (dMap.retrying || 0);
 
     const pMap: Record<string, number> = {};
     for (const row of pushDeliveryByStatus) pMap[row.status] = row._count._all;
-    const pushAccepted = (pMap.accepted || 0) + (pMap.delivered || 0);
+    const pushAccepted = (pMap.provider_accepted || 0) + (pMap.accepted || 0) + (pMap.delivered || 0);
     const pushFailed = (pMap.failed || 0) + (pMap.dead_letter || 0);
     const pushAttempted = pushAccepted + pushFailed;
     const pushDeliverySuccessRate =
@@ -162,6 +182,9 @@ export class GlobalNotificationService {
         totalTargetTenants: targetTenantSet.size || totalTenants,
         totalTargetUsers,
         successfullyDelivered,
+        deliveredCount: successfullyDelivered,
+        acceptedCount,
+        queuedCount,
         failedDeliveries,
         pendingDeliveries,
         readNotifications,
@@ -169,7 +192,7 @@ export class GlobalNotificationService {
         acknowledgedNotifications,
         pushDeliverySuccessRate,
       },
-      channelHealth: GlobalNotificationQueueService.getChannelHealth(),
+      channelHealth: await GlobalNotificationQueueService.getChannelHealthAsync(),
       recentCampaigns,
     };
   }
@@ -277,8 +300,40 @@ export class GlobalNotificationService {
     const existing = await prisma.globalNotification.findUnique({ where: { id } });
     if (!existing) return null;
 
+    // P2-NOTIF-011: Whitelist valid campaign status transitions (prevent reverting published/sent campaigns to draft)
+    if (input.status !== undefined && input.status !== existing.status) {
+      const allowedNext = ALLOWED_CAMPAIGN_STATUS_TRANSITIONS[existing.status] || new Set<string>();
+      if (!allowedNext.has(String(input.status))) {
+        throw Object.assign(
+          new Error(
+            `Invalid campaign status transition from "${existing.status}" to "${input.status}".`
+          ),
+          { status: 400, code: "INVALID_STATUS_TRANSITION" }
+        );
+      }
+    }
+
     const audience =
       input.audience || (existing.audienceConfigJson as unknown as AudienceSelectionPayload | null);
+
+    // GAP-M004: Track stable contentVersion incremented ONLY when content fields actually change
+    const existingDc = ((existing.displayConfigJson as any) || {}) as Record<string, any>;
+    const currentContentVersion = Number(existingDc.contentVersion || 1);
+    const contentChanged =
+      (input.title !== undefined && sanitizePlainText(input.title) !== existing.title) ||
+      (input.message !== undefined && sanitizePlainText(input.message) !== existing.message) ||
+      (input.shortDescription !== undefined &&
+        (input.shortDescription ? sanitizePlainText(input.shortDescription) : null) !==
+          existing.shortDescription);
+    const nextDisplayConfig =
+      input.displayConfig !== undefined || contentChanged
+        ? {
+            ...existingDc,
+            ...(input.displayConfig || {}),
+            contentVersion: contentChanged ? currentContentVersion + 1 : currentContentVersion,
+            ...(contentChanged ? { contentUpdatedAt: new Date().toISOString() } : {}),
+          }
+        : undefined;
 
     const updated = await prisma.$transaction(async (tx) => {
       const next = await tx.globalNotification.update({
@@ -305,7 +360,7 @@ export class GlobalNotificationService {
             ? { audienceType: input.audience.mode, audienceConfigJson: input.audience as any }
             : {}),
           ...(input.channels !== undefined ? { channelsJson: input.channels as any } : {}),
-          ...(input.displayConfig !== undefined ? { displayConfigJson: input.displayConfig as any } : {}),
+          ...(nextDisplayConfig !== undefined ? { displayConfigJson: nextDisplayConfig as any } : {}),
           ...(input.maintenance !== undefined ? { maintenanceJson: input.maintenance as any } : {}),
           ...(input.isRecurring !== undefined ? { isRecurring: Boolean(input.isRecurring) } : {}),
           ...(input.recurrenceRule !== undefined ? { recurrenceRule: input.recurrenceRule } : {}),
@@ -658,13 +713,13 @@ export class GlobalNotificationService {
       const c = row._count._all;
       if (row.channel === "mobile_push" || row.channel === "web_push") {
         if (row.status === "queued" || row.status === "retrying" || row.status === "processing") pushQueued += c;
-        if (row.status === "accepted" || row.status === "delivered") pushAccepted += c;
+        if (row.status === "provider_accepted" || row.status === "accepted" || row.status === "delivered") pushAccepted += c;
       }
-      if (row.channel === "in_app" && (row.status === "delivered" || row.status === "accepted")) {
+      if (row.channel === "in_app" && (row.status === "delivered" || row.status === "queued" || row.status === "accepted")) {
         inAppCreated += c;
       }
       if (row.status === "failed" || row.status === "dead_letter") failed += c;
-      if (row.status === "queued" || row.status === "retrying" || row.status === "processing") pending += c;
+      if (row.status === "queued" || row.status === "provider_queued" || row.status === "retrying" || row.status === "processing") pending += c;
     }
 
     const totalRecipients = recipientStats.length;
@@ -934,6 +989,12 @@ export class GlobalNotificationService {
       const ch = (n.channelsJson as any) || {};
       const maint = (n.maintenanceJson as unknown as MaintenanceConfigPayload | null) || null;
 
+      // GAP-M003: Mandatory acknowledgement banners become dismissible & hidden once acknowledged!
+      const isAcknowledged = Boolean(rec.acknowledgedAt);
+      const needsAck = Boolean(dc.requireAcknowledgement && !isAcknowledged);
+      const dismissible = !needsAck && dc.allowDismiss !== false;
+      const contentVersion = Number((dc as any)?.contentVersion || 1);
+
       const itemDto = {
         id: n.id,
         recipientId: rec.id,
@@ -964,25 +1025,26 @@ export class GlobalNotificationService {
             ? "popup"
             : "banner",
         displayConfig: dc,
-        dismissible: dc.allowDismiss !== false && !dc.requireAcknowledgement,
+        dismissible,
         requireAcknowledgement: Boolean(dc.requireAcknowledgement),
         popupFrequency: dc.popupFrequency,
         popupType: dc.popupType || (n.category === "maintenance" ? "maintenance_warning" : "standard_announcement"),
         maintenance: maint,
+        contentVersion,
         startsAt: (n.publishedAt || n.createdAt).toISOString(),
         endsAt: n.expiresAt ? n.expiresAt.toISOString() : null,
-        updatedAt: n.updatedAt.toISOString(),
+        updatedAt: ((dc as any)?.contentUpdatedAt || n.updatedAt.toISOString()),
         readAt: rec.readAt ? rec.readAt.toISOString() : null,
         acknowledgedAt: rec.acknowledgedAt ? rec.acknowledgedAt.toISOString() : null,
         dismissedAt: rec.dismissedAt ? rec.dismissedAt.toISOString() : null,
       };
 
-      // Dashboard/maintenance banner eligibility
+      // GAP-M003: Return banner ONLY while !rec.dismissedAt && (!dc.requireAcknowledgement || !isAcknowledged)
       const showBanner =
         dc.showOnDashboard ||
         dc.pinAnnouncement ||
         (n.category === "maintenance" && maint?.lifecycleStatus !== "maintenance_completed");
-      if (showBanner && (!rec.dismissedAt || !itemDto.dismissible)) {
+      if (showBanner && !rec.dismissedAt && (!dc.requireAcknowledgement || !isAcknowledged)) {
         banners.push(itemDto);
       }
 
@@ -1115,6 +1177,103 @@ export class GlobalNotificationService {
   }
 
   /**
+   * GAP-M022: Reads per-user dismissed legacy broadcast IDs from Setting(USER).
+   */
+  public static async getDismissedLegacyBroadcastIds(userId: string): Promise<Set<string>> {
+    if (!userId) return new Set();
+    try {
+      const row = await prisma.setting.findFirst({
+        where: {
+          scope: "USER",
+          scopeId: userId,
+          group: LEGACY_BROADCAST_DISMISSED_GROUP,
+          key: LEGACY_BROADCAST_DISMISSED_KEY,
+        },
+      });
+      const arr = Array.isArray(row?.valueJson) ? (row!.valueJson as unknown[]) : [];
+      return new Set(arr.filter((v): v is string => typeof v === "string" && v.trim().length > 0));
+    } catch {
+      return new Set();
+    }
+  }
+
+  /**
+   * GAP-M022: Persists a dismissed legacy broadcast ID per user so it never reappears on refetch/remount.
+   */
+  public static async dismissLegacyBroadcastForUser(
+    userId: string,
+    broadcastId: string,
+    tenantId?: string | null
+  ): Promise<{ dismissed: boolean; dismissedIds: string[] }> {
+    const cleanId = String(broadcastId || "").trim();
+    if (!userId || !cleanId) return { dismissed: false, dismissedIds: [] };
+
+    const existingSet = await this.getDismissedLegacyBroadcastIds(userId);
+    existingSet.add(cleanId);
+    const nextIds = Array.from(existingSet).slice(-200);
+
+    try {
+      if (typeof prisma.setting?.upsert === "function") {
+        await prisma.setting.upsert({
+          where: {
+            scope_scopeId_key: {
+              scope: "USER",
+              scopeId: userId,
+              key: LEGACY_BROADCAST_DISMISSED_KEY,
+            },
+          },
+          create: {
+            scope: "USER",
+            scopeId: userId,
+            group: LEGACY_BROADCAST_DISMISSED_GROUP,
+            key: LEGACY_BROADCAST_DISMISSED_KEY,
+            valueJson: nextIds as any,
+            valueType: "JSON",
+            updatedBy: userId,
+          },
+          update: {
+            group: LEGACY_BROADCAST_DISMISSED_GROUP,
+            valueJson: nextIds as any,
+            updatedBy: userId,
+            updatedAt: new Date(),
+          },
+        });
+      }
+    } catch {
+      // ignore if setting store is unavailable in a minimal mock
+    }
+
+    const evt = {
+      id: cleanId,
+      notificationId: cleanId,
+      userId,
+      tenantId: tenantId || undefined,
+      dismissedAt: new Date().toISOString(),
+    };
+    const io = getIO();
+    if (io) {
+      io.to(`user:${userId}`).emit("notification:dismissed", evt);
+    }
+    if (tenantId) {
+      void PusherService.triggerUserEvent(tenantId, userId, "notification:dismissed", evt).catch(() => {});
+    }
+
+    return { dismissed: true, dismissedIds: nextIds };
+  }
+
+  /**
+   * P0-NOTIF-001: Client-confirmed popup presentation helper (marks in_app_popup delivery as delivered).
+   */
+  public static async markPopupShown(notificationId: string, userId: string, tenantId: string) {
+    return this.recordRecipientAction({
+      notificationId,
+      userId,
+      tenantId,
+      action: "popup_shown",
+    });
+  }
+
+  /**
    * Recipient state mutations: read, acknowledge, dismiss, popup_shown, delete_personal
    */
   public static async recordRecipientAction(params: {
@@ -1134,12 +1293,16 @@ export class GlobalNotificationService {
     });
 
     if (!rec) {
-      // Fallback for regular workspace notifications
+      // Fallback for regular workspace notifications & legacy broadcasts (GAP-M022)
       if (params.action === "read") {
         await prisma.notification.updateMany({
           where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
           data: { readAt: now },
         });
+        const io = getIO();
+        const evt = { id: params.notificationId, notificationId: params.notificationId, userId: params.userId, tenantId: params.tenantId, readAt: now.toISOString() };
+        if (io) io.to(`user:${params.userId}`).emit("notification:read", evt);
+        void PusherService.triggerUserEvent(params.tenantId, params.userId, "notification:read", evt).catch(() => {});
         return { updated: true };
       }
       if (params.action === "unread") {
@@ -1147,12 +1310,29 @@ export class GlobalNotificationService {
           where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
           data: { readAt: null },
         });
+        const io = getIO();
+        const evt = { id: params.notificationId, notificationId: params.notificationId, userId: params.userId, tenantId: params.tenantId };
+        if (io) io.to(`user:${params.userId}`).emit("notification:unread", evt);
+        void PusherService.triggerUserEvent(params.tenantId, params.userId, "notification:unread", evt).catch(() => {});
         return { updated: true };
       }
-      if (params.action === "delete" || params.action === "dismiss") {
+      if (params.action === "dismiss") {
+        await prisma.notification
+          .deleteMany({
+            where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
+          })
+          .catch(() => {});
+        await this.dismissLegacyBroadcastForUser(params.userId, params.notificationId, params.tenantId);
+        return { updated: true, legacyBroadcastDismissed: true };
+      }
+      if (params.action === "delete") {
         await prisma.notification.deleteMany({
           where: { id: params.notificationId, userId: params.userId, tenantId: params.tenantId },
         });
+        const io = getIO();
+        const evt = { id: params.notificationId, notificationId: params.notificationId, userId: params.userId, tenantId: params.tenantId };
+        if (io) io.to(`user:${params.userId}`).emit("notification:deleted", evt);
+        void PusherService.triggerUserEvent(params.tenantId, params.userId, "notification:deleted", evt).catch(() => {});
         return { updated: true };
       }
       return { updated: false };
@@ -1166,19 +1346,23 @@ export class GlobalNotificationService {
     const updateData: any = {};
     if (params.action === "read") {
       updateData.readAt = rec.readAt || now;
+      updateData.deliveryStatus = "delivered";
     } else if (params.action === "unread") {
       updateData.readAt = null;
     } else if (params.action === "acknowledge") {
       updateData.readAt = rec.readAt || now;
       updateData.acknowledgedAt = rec.acknowledgedAt || now;
       updateData.dismissedAt = rec.dismissedAt || now;
+      updateData.deliveryStatus = "delivered";
     } else if (params.action === "dismiss") {
       updateData.dismissedAt = now;
       updateData.popupShownCount = (rec.popupShownCount || 0) + 1;
       updateData.lastPopupShownAt = now;
+      updateData.deliveryStatus = "delivered";
     } else if (params.action === "popup_shown") {
       updateData.popupShownCount = (rec.popupShownCount || 0) + 1;
       updateData.lastPopupShownAt = now;
+      updateData.deliveryStatus = "delivered";
     } else if (params.action === "delete") {
       updateData.deletedAt = now;
       updateData.dismissedAt = rec.dismissedAt || now;
@@ -1188,6 +1372,31 @@ export class GlobalNotificationService {
       where: { id: rec.id },
       data: updateData,
     });
+
+    // P0-NOTIF-001: Confirm client-verified delivery on popup_shown / read / acknowledge / dismiss
+    if (params.action === "popup_shown") {
+      await prisma.globalNotificationDelivery
+        .updateMany({
+          where: {
+            recipientId: rec.id,
+            channel: "in_app_popup",
+            status: { in: ["queued", "processing", "retrying"] },
+          },
+          data: { status: "delivered", deliveredAt: now },
+        })
+        .catch(() => {});
+    } else if (params.action === "read" || params.action === "acknowledge" || params.action === "dismiss") {
+      await prisma.globalNotificationDelivery
+        .updateMany({
+          where: {
+            recipientId: rec.id,
+            channel: { in: ["in_app", "in_app_popup"] },
+            status: { in: ["queued", "processing", "retrying"] },
+          },
+          data: { status: "delivered", deliveredAt: now },
+        })
+        .catch(() => {});
+    }
 
     if (rec.inAppNotificationId) {
       if (params.action === "read" || params.action === "acknowledge") {
@@ -1215,19 +1424,49 @@ export class GlobalNotificationService {
 
     await GlobalNotificationQueueService.refreshCampaignAggregates(rec.notificationId);
 
+    const io = getIO();
     if (params.action === "acknowledge") {
-      const io = getIO();
       const ackEvent = {
+        id: rec.inAppNotificationId || rec.notificationId,
         notificationId: rec.notificationId,
         recipientId: rec.id,
         userId: params.userId,
         tenantId: params.tenantId,
         acknowledgedAt: now.toISOString(),
       };
-      if (io) {
-        io.to(`user:${params.userId}`).emit("notification:ack", ackEvent);
-      }
+      if (io) io.to(`user:${params.userId}`).emit("notification:ack", ackEvent);
       void PusherService.triggerUserEvent(params.tenantId, params.userId, "notification:ack", ackEvent).catch(
+        () => {}
+      );
+    } else if (params.action === "dismiss") {
+      const dismissEvent = {
+        id: rec.inAppNotificationId || rec.notificationId,
+        notificationId: rec.notificationId,
+        recipientId: rec.id,
+        userId: params.userId,
+        tenantId: params.tenantId,
+        dismissedAt: now.toISOString(),
+      };
+      if (io) io.to(`user:${params.userId}`).emit("notification:dismissed", dismissEvent);
+      void PusherService.triggerUserEvent(params.tenantId, params.userId, "notification:dismissed", dismissEvent).catch(
+        () => {}
+      );
+    } else if (params.action === "read" || params.action === "unread" || params.action === "delete") {
+      const evtName =
+        params.action === "read"
+          ? "notification:read"
+          : params.action === "unread"
+            ? "notification:unread"
+            : "notification:deleted";
+      const evtPayload = {
+        id: rec.inAppNotificationId || rec.notificationId,
+        notificationId: rec.notificationId,
+        recipientId: rec.id,
+        userId: params.userId,
+        tenantId: params.tenantId,
+      };
+      if (io) io.to(`user:${params.userId}`).emit(evtName, evtPayload);
+      void PusherService.triggerUserEvent(params.tenantId, params.userId, evtName, evtPayload).catch(
         () => {}
       );
     }

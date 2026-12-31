@@ -3,10 +3,13 @@ import path from "path";
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 const prisma = proxiedPrisma;
 import { StorageProviderFactory } from "../storage/storage-provider.factory";
+import { validateWorkspaceUploadBuffer } from "../storage/file-validator";
 import { FileInvariantsService } from "./file-invariants.service";
 import { QuotaService } from "./quota.service";
 import { OutboxService } from "../outbox.service";
 import { broadcastToTenant } from "../../socket";
+
+export const MAX_PRESIGNED_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB ceiling
 
 export interface InitiateSessionParams {
   tenantId: string | null;
@@ -28,6 +31,22 @@ export class UploadSessionService {
    */
   public static async initiateSession(params: InitiateSessionParams) {
     const { tenantId, userId, folderId, fileName, mimeType, sizeBytes } = params;
+
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+      const err: any = new Error("A valid positive file size is required.");
+      err.code = "INVALID_FILE_SIZE";
+      err.status = 400;
+      throw err;
+    }
+
+    if (sizeBytes > MAX_PRESIGNED_UPLOAD_BYTES) {
+      const err: any = new Error(
+        `File size exceeds the maximum allowed upload size (${Math.round(MAX_PRESIGNED_UPLOAD_BYTES / (1024 * 1024))} MB).`
+      );
+      err.code = "FILE_TOO_LARGE";
+      err.status = 413;
+      throw err;
+    }
 
     // 1. Validate Windows filename
     const validation = FileInvariantsService.validateFileName(fileName);
@@ -183,6 +202,34 @@ export class UploadSessionService {
     const verification = await storageProvider.verifyUpload(session.storageKey, Number(session.sizeBytes));
     if (!verification.exists) {
       throw new Error("File object was not found in storage. Upload may have failed or timed out.");
+    }
+
+    // P1-API-003: Run server-side magic-byte validation when storage provider supports buffer inspection
+    if (typeof storageProvider.getObjectBuffer === "function" && Number(session.sizeBytes) <= MAX_PRESIGNED_UPLOAD_BYTES) {
+      let uploadedBuffer: Buffer | null = null;
+      try {
+        uploadedBuffer = await storageProvider.getObjectBuffer(session.storageKey);
+      } catch {
+        uploadedBuffer = null;
+      }
+      if (Buffer.isBuffer(uploadedBuffer) && uploadedBuffer.length > 0) {
+        const check = validateWorkspaceUploadBuffer(
+          uploadedBuffer,
+          session.name,
+          session.mimeType,
+          MAX_PRESIGNED_UPLOAD_BYTES
+        );
+        if (!check.isValid) {
+          await storageProvider.deleteObject(session.storageKey).catch(() => {});
+          await prisma.fileUploadSession
+            .update({ where: { id: session.id }, data: { status: "ABORTED" } })
+            .catch(() => {});
+          const err: any = new Error(check.error || "Uploaded file failed magic-byte security validation.");
+          err.code = "INVALID_UPLOAD_MAGIC_BYTES";
+          err.status = 400;
+          throw err;
+        }
+      }
     }
 
     const ext = path.extname(session.name).replace(".", "").toLowerCase();

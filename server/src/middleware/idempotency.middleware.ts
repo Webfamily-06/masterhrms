@@ -2,12 +2,125 @@ import { Response, NextFunction } from "express";
 import { AuthRequest } from "./auth";
 import { IdempotencyService } from "../services/idempotency.service";
 import { logger } from "../lib/logger";
+import { extractRequestAuthToken } from "../lib/auth-cookies";
+import { verifyToken } from "../lib/jwt";
+import { isTokenRevokedInSecurityCache, revokeTokenInSecurityCache } from "../lib/security-cache";
+import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const FORBIDDEN_FALLBACK_SCOPES = new Set(["", "default", "anonymous"]);
+
+function isValidIdentitySegment(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !FORBIDDEN_FALLBACK_SCOPES.has(trimmed.toLowerCase());
+}
+
+/**
+ * Cryptographically resolves verified `(tenantId, userId)` for pre-auth idempotency mounts.
+ * Returns `null` for unauthenticated, invalid, revoked, expired, or unscoped requests so
+ * `enforceIdempotency` fails closed (never reads/replays/locks) and lets `requireAuth` return 401.
+ */
+async function resolveVerifiedIdempotencyIdentity(
+  req: AuthRequest
+): Promise<{ tenantId: string; userId: string } | null> {
+  // 1. Fast path when route-level requireAuth already populated req.user
+  if (req.user) {
+    const tenantId = req.user.tenantId || req.tenantId;
+    const userId = (req.user as any).userId || (req.user as any).id;
+    if (isValidIdentitySegment(tenantId) && isValidIdentitySegment(userId)) {
+      return { tenantId: tenantId.trim(), userId: userId.trim() };
+    }
+    return null;
+  }
+
+  // 2. Pre-auth path: cryptographically verify Bearer/Cookie JWT + active DeviceSession
+  const token = extractRequestAuthToken(req);
+  if (!token) {
+    return null;
+  }
+
+  let decoded: ReturnType<typeof verifyToken>;
+  try {
+    decoded = verifyToken(token);
+  } catch {
+    return null;
+  }
+
+  if (!decoded || (decoded as any).mfaPending) {
+    return null;
+  }
+
+  const userId = decoded.userId || (decoded as any).id;
+  const tenantId = decoded.tenantId;
+  const sessionId = decoded.sessionId;
+
+  if (
+    !isValidIdentitySegment(tenantId) ||
+    !isValidIdentitySegment(userId) ||
+    typeof sessionId !== "string" ||
+    !sessionId.trim()
+  ) {
+    return null;
+  }
+
+  // Fail closed on revoked tokens in security cache
+  try {
+    if (await isTokenRevokedInSecurityCache(sessionId, tenantId)) {
+      return null;
+    }
+
+    const db = rawPrisma || proxiedPrisma;
+    if (!db || typeof (db as any)?.deviceSession?.findUnique !== "function") {
+      return null;
+    }
+
+    const session = await db.deviceSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        userId: true,
+        tenantId: true,
+        revoked: true,
+        expiresAt: true,
+      },
+    });
+
+    if (!session) {
+      return null;
+    }
+    if (session.revoked) {
+      void revokeTokenInSecurityCache(session.id, 3600, session.tenantId).catch(() => {});
+      return null;
+    }
+    if (session.expiresAt && session.expiresAt < new Date()) {
+      return null;
+    }
+    if (session.userId !== userId) {
+      return null;
+    }
+    if (session.tenantId && session.tenantId !== tenantId) {
+      return null;
+    }
+  } catch {
+    // Fail closed if session verification cannot complete
+    return null;
+  }
+
+  return { tenantId: tenantId.trim(), userId: userId.trim() };
+}
 
 /**
  * Express middleware to enforce atomic, multi-instance PostgreSQL idempotency (CHK-07.01 – CHK-07.05).
- * Evaluates `Idempotency-Key` / `X-Idempotency-Key` header scoped to `(tenantId, userId, route, key)`.
+ * Evaluates `Idempotency-Key` / `X-Idempotency-Key` header strictly on mutating HTTP methods
+ * scoped to cryptographically verified `(tenantId, userId, route, key)`.
  */
 export async function enforceIdempotency(req: AuthRequest, res: Response, next: NextFunction) {
+  const method = String(req.method || "GET").toUpperCase();
+  if (!MUTATING_METHODS.has(method)) {
+    return next();
+  }
+
   const idempotencyKey =
     (req.headers["idempotency-key"] as string) ||
     (req.headers["x-idempotency-key"] as string) ||
@@ -17,10 +130,16 @@ export async function enforceIdempotency(req: AuthRequest, res: Response, next: 
     return next();
   }
 
+  // P1-API-001: Never read, replay, or lock idempotency keys for unauthenticated / fallback scopes
+  const verifiedIdentity = await resolveVerifiedIdempotencyIdentity(req);
+  if (!verifiedIdentity) {
+    return next();
+  }
+
   const scope = {
-    tenantId: req.user?.tenantId || req.tenantId || "default",
-    userId: (req.user as any)?.userId || (req.user as any)?.id || "anonymous",
-    route: `${req.method.toUpperCase()}:${(req.baseUrl || "") + (req.path || "")}`,
+    tenantId: verifiedIdentity.tenantId,
+    userId: verifiedIdentity.userId,
+    route: `${method}:${(req.baseUrl || "") + (req.path || "")}`,
     key: idempotencyKey.trim(),
   };
 

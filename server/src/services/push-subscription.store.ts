@@ -65,18 +65,36 @@ export class PushSubscriptionStore {
       status: "active",
     };
 
-    // 1. Update in-memory map: match by endpoint or (userId + deviceId)
+    // 1. P0-NOTIF-007: Evict this browser push endpoint from ALL users in-memory so shared browsers never leak across accounts
+    for (const [uid, list] of inMemorySubscriptions.entries()) {
+      if (uid === userId) continue;
+      const cleaned = list.filter((s) => s.endpoint !== subscription.endpoint);
+      if (cleaned.length !== list.length) {
+        inMemorySubscriptions.set(uid, cleaned);
+      }
+    }
+
     const userSubs = inMemorySubscriptions.get(userId) || [];
     const filtered = userSubs.filter(
       (s) => s.endpoint !== subscription.endpoint && s.deviceId !== resolvedDeviceId
     );
     filtered.push(record);
     inMemorySubscriptions.set(userId, filtered);
+    lastDbSyncByUser.set(userId, Date.now());
 
     // 2. Persist to Setting table (USER scope) if database is accessible
     try {
       const db = rawPrisma || prisma;
       const key = `push_sub_${endpointHash}`;
+
+      // P0-NOTIF-007: Evict ANY existing Setting row for this endpoint hash across ALL users BEFORE upserting!
+      await db.setting.deleteMany({
+        where: {
+          scope: "USER",
+          group: "web_push",
+          key,
+        },
+      });
 
       await db.setting.upsert({
         where: {
@@ -127,12 +145,8 @@ export class PushSubscriptionStore {
           },
         });
 
+        // P0-NOTIF-007: DB is authoritative on refresh — replace in-memory cache (never union stale revoked subscriptions!)
         const byEndpoint = new Map<string, StoredPushSubscription>();
-        for (const existing of userSubs) {
-          if (existing.status === "active" && !existing.revokedAt) {
-            byEndpoint.set(existing.endpoint, existing);
-          }
-        }
         for (const row of rows) {
           if (row.valueJson && typeof row.valueJson === "object") {
             const item = row.valueJson as any as StoredPushSubscription;
@@ -187,15 +201,36 @@ export class PushSubscriptionStore {
 
     try {
       const db = rawPrisma || prisma;
-      const endpointHash = getEndpointHash(deviceIdOrEndpoint);
-      const key = `push_sub_${endpointHash}`;
+      const existingRows = await db.setting.findMany({
+        where: {
+          scope: "USER",
+          scopeId: userId,
+          group: "web_push",
+        },
+      });
 
-      // Update in DB setting or delete record
+      const keysToDelete = new Set<string>();
+      for (const row of existingRows) {
+        if (row.valueJson && typeof row.valueJson === "object") {
+          const item = row.valueJson as any;
+          if (
+            (!item.tenantId || item.tenantId === tenantId) &&
+            (item.deviceId === deviceIdOrEndpoint || item.endpoint === deviceIdOrEndpoint)
+          ) {
+            keysToDelete.add(row.key);
+            modified = true;
+          }
+        }
+      }
+
+      const endpointHash = getEndpointHash(deviceIdOrEndpoint);
+      keysToDelete.add(`push_sub_${endpointHash}`);
+
       await db.setting.deleteMany({
         where: {
           scope: "USER",
           scopeId: userId,
-          key,
+          key: { in: Array.from(keysToDelete) },
         },
       });
     } catch {}
@@ -258,5 +293,13 @@ export class PushSubscriptionStore {
     } catch {
       return true;
     }
+  }
+
+  /**
+   * For testing & maintenance: clears in-memory state.
+   */
+  public static clearMemoryCache(): void {
+    inMemorySubscriptions.clear();
+    lastDbSyncByUser.clear();
   }
 }

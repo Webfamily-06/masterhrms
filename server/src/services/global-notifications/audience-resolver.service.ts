@@ -112,13 +112,44 @@ export class AudienceResolverService {
       if (allowedTenantIds.length === 0) return [];
     }
 
-    // Load tenant lookup map
-    const tenants = await prisma.tenant.findMany({
-      where: allowedTenantIds ? { id: { in: allowedTenantIds } } : undefined,
-      select: { id: true, name: true },
+    // Load tenant lookup map & exclude suspended/cancelled/inactive tenants (P1-NOTIF-003)
+    const [tenants, allSubs] = await Promise.all([
+      prisma.tenant.findMany({
+        where: allowedTenantIds ? { id: { in: allowedTenantIds } } : undefined,
+        select: { id: true, name: true },
+      }),
+      prisma.tenantSubscription
+        ?.findMany?.({
+          where: allowedTenantIds ? { tenantId: { in: allowedTenantIds } } : undefined,
+          select: { tenantId: true, status: true },
+        })
+        .catch(() => []) ?? Promise.resolve([]),
+    ]);
+
+    const INACTIVE_SUB_STATUSES = new Set([
+      "suspended",
+      "cancelled",
+      "canceled",
+      "terminated",
+      "inactive",
+    ]);
+    const subsByTenant = new Map<string, string[]>();
+    for (const s of Array.isArray(allSubs) ? allSubs : []) {
+      if (!s?.tenantId) continue;
+      const list = subsByTenant.get(s.tenantId) || [];
+      list.push(String(s.status || "").toLowerCase().trim());
+      subsByTenant.set(s.tenantId, list);
+    }
+
+    const activeTenants = tenants.filter((t) => {
+      const statuses = subsByTenant.get(t.id);
+      if (!statuses || statuses.length === 0) return true;
+      const hasAnyActive = statuses.some((st) => !INACTIVE_SUB_STATUSES.has(st));
+      return hasAnyActive;
     });
-    const tenantNameById = new Map(tenants.map((t) => [t.id, t.name]));
-    const activeTenantIdSet = new Set(tenants.map((t) => t.id));
+
+    const tenantNameById = new Map(activeTenants.map((t) => [t.id, t.name]));
+    const activeTenantIdSet = new Set(activeTenants.map((t) => t.id));
     if (activeTenantIdSet.size === 0) return [];
 
     // 2. If targeting mobile-only users, pre-fetch users with active native push tokens
@@ -204,12 +235,17 @@ export class AudienceResolverService {
       take: 25000,
     });
 
-    const wsRoleByKey = new Map<string, { roleId: string; roleName: string }>();
+    // P1-NOTIF-003: Retain ALL assigned workspace roles per (tenantId, userId)
+    const wsRoleByKey = new Map<string, { roleIds: Set<string>; roleNames: Set<string> }>();
     for (const a of wsAssignments) {
-      wsRoleByKey.set(`${a.tenantId}:${a.userId}`, {
-        roleId: a.roleId,
-        roleName: a.role?.name || "",
-      });
+      const k = `${a.tenantId}:${a.userId}`;
+      let entry = wsRoleByKey.get(k);
+      if (!entry) {
+        entry = { roleIds: new Set<string>(), roleNames: new Set<string>() };
+        wsRoleByKey.set(k, entry);
+      }
+      if (a.roleId) entry.roleIds.add(a.roleId);
+      if (a.role?.name) entry.roleNames.add(a.role.name);
     }
 
     // Load Employee records for department/branch filtering and display names
@@ -253,6 +289,16 @@ export class AudienceResolverService {
       });
     }
 
+    const INACTIVE_EMPLOYEE_STATUSES = new Set([
+      "terminated",
+      "resigned",
+      "exited",
+      "inactive",
+      "suspended",
+      "separated",
+      "offboarded",
+    ]);
+
     // Group roles per (tenantId, userId)
     const grouped = new Map<
       string,
@@ -262,7 +308,7 @@ export class AudienceResolverService {
         email: string;
         fullName: string;
         roles: Set<string>;
-        workspaceRoleId?: string;
+        workspaceRoleIds: Set<string>;
       }
     >();
 
@@ -272,6 +318,10 @@ export class AudienceResolverService {
       const key = `${ur.tenantId}:${ur.userId}`;
       const ws = wsRoleByKey.get(key);
       const emp = empByKey.get(key);
+      // P1-NOTIF-003: Exclude terminated / resigned / exited / inactive employees from campaign targeting
+      if (emp && INACTIVE_EMPLOYEE_STATUSES.has(emp.status.toLowerCase().trim())) {
+        continue;
+      }
       let entry = grouped.get(key);
       if (!entry) {
         const displayName =
@@ -285,12 +335,15 @@ export class AudienceResolverService {
           email: ur.user?.email || "",
           fullName: displayName,
           roles: new Set<string>(),
-          workspaceRoleId: ws?.roleId,
+          workspaceRoleIds: new Set<string>(ws ? Array.from(ws.roleIds) : []),
         };
         grouped.set(key, entry);
       }
       entry.roles.add(String(ur.role));
-      if (ws?.roleName) entry.roles.add(ws.roleName);
+      if (ws) {
+        for (const rId of ws.roleIds) entry.workspaceRoleIds.add(rId);
+        for (const rName of ws.roleNames) entry.roles.add(rName);
+      }
     }
 
     // Apply mode-specific filtering
@@ -330,7 +383,9 @@ export class AudienceResolverService {
           if (targetWsRoleIds.size === 0 && normalizedTargetRoles.size === 0) {
             matches = true;
           } else {
-            const matchesWs = Boolean(item.workspaceRoleId && targetWsRoleIds.has(item.workspaceRoleId));
+            const matchesWs = Array.from(item.workspaceRoleIds).some((rid) =>
+              targetWsRoleIds.has(rid)
+            );
             const matchesName = rolesArr.some((r) => normalizedTargetRoles.has(normRole(r)));
             matches = matchesWs || matchesName;
           }

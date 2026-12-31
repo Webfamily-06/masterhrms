@@ -50,6 +50,16 @@ export class PusherService {
   }
 
   /**
+   * Returns cached Pusher config synchronously when already warmed (used by sync health snapshots).
+   */
+  public static getCachedConfig(): PusherConfig | null {
+    if (cachedConfig && cachedConfig.expiresAt > Date.now()) {
+      return cachedConfig.value;
+    }
+    return null;
+  }
+
+  /**
    * Resolves Pusher configuration (cached for 30s so realtime call signaling does not pay
    * two database round-trips per relayed SDP/ICE packet).
    */
@@ -192,30 +202,38 @@ export class PusherService {
     socketId: string,
     channelName: string,
     user: { userId: string; tenantId: string }
-  ): Promise<{ authorized: boolean; authResponse?: any; error?: string }> {
+  ): Promise<{ authorized: boolean; authResponse?: any; error?: string; statusCode?: number }> {
     if (!socketId || !channelName) {
-      return { authorized: false, error: "Missing socket_id or channel_name" };
+      return { authorized: false, statusCode: 400, error: "Missing socket_id or channel_name" };
     }
 
     // 1. Channel authorization rules
     if (channelName.startsWith("private-user-")) {
       const targetUserId = channelName.replace("private-user-", "");
       if (targetUserId !== user.userId) {
-        return { authorized: false, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: User ID mismatch" };
+        return { authorized: false, statusCode: 403, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: User ID mismatch" };
       }
     } else if (channelName.startsWith("private-tenant-")) {
       const targetTenantId = channelName.replace("private-tenant-", "");
       if (targetTenantId !== user.tenantId) {
-        return { authorized: false, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: Tenant ID mismatch" };
+        return { authorized: false, statusCode: 403, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: Tenant ID mismatch" };
       }
     } else {
-      return { authorized: false, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: Channel format not permitted" };
+      return { authorized: false, statusCode: 403, error: "UNAUTHORIZED_CHANNEL_SUBSCRIPTION: Channel format not permitted" };
     }
 
     // 2. Compute signature
     const pusher = await this.getInstance();
     if (!pusher) {
-      // Mock authorization for local test environments without live internet Pusher credentials
+      // P2-NOTIF-011: Fail closed in production when Pusher is unconfigured instead of minting mock auth signatures
+      if (process.env.NODE_ENV === "production") {
+        return {
+          authorized: false,
+          statusCode: 503,
+          error: "PUSHER_UNCONFIGURED: Realtime channel authentication is unavailable in production.",
+        };
+      }
+      // Mock authorization for local dev/test environments without live internet Pusher credentials
       const crypto = await import("crypto");
       const config = await this.getConfig();
       const stringToSign = `${socketId}:${channelName}`;
@@ -234,7 +252,7 @@ export class PusherService {
       const authResponse = pusher.authorizeChannel(socketId, channelName);
       return { authorized: true, authResponse };
     } catch (err: any) {
-      return { authorized: false, error: err.message };
+      return { authorized: false, statusCode: 403, error: err.message };
     }
   }
 

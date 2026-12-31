@@ -11,6 +11,7 @@
 
 import { AuditService } from "../audit.service";
 import { invalidateAuthCache } from "../../middleware/auth";
+import { broadcastToUser } from "../../socket";
 
 export interface CanonicalRoleTemplateSeed {
   code: string;
@@ -412,6 +413,13 @@ export async function assignMultiRolesToUser(
       });
     }
 
+    if (tx.user?.update) {
+      await tx.user.update({
+        where: { id: targetUserId },
+        data: { permissionVersion: { increment: 1 } },
+      }).catch(() => {});
+    }
+
     await AuditService.logMutation(
       {
         tenantId,
@@ -426,6 +434,13 @@ export async function assignMultiRolesToUser(
   });
 
   invalidateAuthCache(targetUserId, tenantId);
+  try {
+    broadcastToUser(targetUserId, "rbac:permissions_updated", {
+      tenantId,
+      reason: "multi_roles_assigned",
+      roleIds: cleanRoleIds,
+    });
+  } catch {}
   return resolveAggregatedMultiRoleAssignment(db, tenantId, targetUserId);
 }
 
@@ -472,6 +487,13 @@ export async function revokeRoleFromUser(
       }
     }
 
+    if (tx.user?.update) {
+      await tx.user.update({
+        where: { id: targetUserId },
+        data: { permissionVersion: { increment: 1 } },
+      }).catch(() => {});
+    }
+
     await AuditService.logMutation(
       {
         tenantId,
@@ -487,5 +509,13 @@ export async function revokeRoleFromUser(
   });
 
   invalidateAuthCache(targetUserId, tenantId);
+  try {
+    broadcastToUser(targetUserId, "rbac:permissions_updated", {
+      tenantId,
+      reason: "role_revoked",
+      revokedRoleId: roleIdToRevoke,
+      remainingRoleIds: remaining,
+    });
+  } catch {}
   return { revokedRoleId: roleIdToRevoke, remainingRoleIds: remaining };
 }

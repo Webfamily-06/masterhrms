@@ -11,8 +11,21 @@ import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { Router, Response } from "express";
 import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
-import { generateToken } from "../lib/jwt";
-import { setAuthCookies } from "../lib/auth-cookies";
+import { generateToken, verifyToken } from "../lib/jwt";
+import {
+  setAuthCookies,
+  setImpersonationBackupCookie,
+  clearImpersonationBackupCookie,
+  extractRequestAuthToken,
+  IMPERSONATION_BACKUP_COOKIE,
+} from "../lib/auth-cookies";
+import { createDeviceSession, revokeSession, revokeAllSessions } from "../services/device-session.service";
+import { isTokenRevokedInSecurityCache } from "../lib/security-cache";
+import {
+  STRONG_PASSWORD_REGEX,
+  STRONG_PASSWORD_MESSAGE,
+  generateStrongTemporaryPassword,
+} from "../lib/password-policy";
 import { z } from "zod";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import crypto from "crypto";
@@ -82,6 +95,7 @@ import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { QuotaGovernanceService } from "../services/files/quota-governance.service";
 import { syncCanonical133Addons } from "../seeds/canonical-133-addons.seed";
 import { superAuditMiddleware } from "../lib/super-audit";
+import { redactAuditPayload } from "../lib/audit-redaction";
 import { CORE_MODULES, resolveCoreModuleKey, type CoreModuleKey } from "../lib/core-modules";
 import {
   getGlobalCoreModuleSettings,
@@ -366,6 +380,23 @@ superRouter.post("/impersonate/:tenantId", requireAuth, requireSuperAdmin, async
 
     // Impersonation is session-scoped via the signed token (no persistent profile mutation),
     // so concurrent Super Admin tabs never overwrite each other's workspace context.
+    const adminToken = extractRequestAuthToken(req);
+    const impersonatorSessionId = req.user?.sessionId;
+    let impersonationSessionId = impersonatorSessionId;
+    try {
+      const impSession = await createDeviceSession({
+        userId: req.user!.userId,
+        tenantId: tenant.id,
+        ipAddress: req.ip || undefined,
+        userAgent: req.get("user-agent") || "Super Admin Impersonation",
+        rememberMe: false,
+      });
+      if (impSession?.sessionId) {
+        impersonationSessionId = impSession.sessionId;
+      }
+    } catch {
+      // Fall back to existing sessionId if session creation is mocked/unavailable
+    }
 
     // P22-SEC-001: Issue tenant-sandboxed impersonation token without super_admin role
     const roles = ["tenant_admin", "admin", "workspace_admin", "hr_admin"];
@@ -374,11 +405,13 @@ superRouter.post("/impersonate/:tenantId", requireAuth, requireSuperAdmin, async
       email: req.user!.email,
       tenantId: tenant.id,
       roles,
-      sessionId: req.user?.sessionId,
+      sessionId: impersonationSessionId,
       isImpersonating: true,
       impersonatorUserId: req.user!.userId,
       impersonatorEmail: req.user!.email,
       impersonatorRole: "super_admin",
+      impersonationType: "super_admin",
+      impersonatorSessionId,
     });
 
     // Record explicit audit log
@@ -403,6 +436,10 @@ superRouter.post("/impersonate/:tenantId", requireAuth, requireSuperAdmin, async
       console.warn("[SuperImpersonate] Audit log warning:", auditErr?.message);
     }
 
+    // P1-SESS-003: Store original Super Admin JWT strictly in HttpOnly backup cookie (never localStorage)
+    if (adminToken) {
+      setImpersonationBackupCookie(res, adminToken, req);
+    }
     setAuthCookies(res, token, null, req);
 
     return res.json({
@@ -473,13 +510,52 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
     invalidateAuthCache(superAdminUser.id);
 
     const roles = superAdminUser.roles.map((r: any) => r.role);
-    const token = generateToken({
-      userId: superAdminUser.id,
-      email: superAdminUser.email,
-      tenantId: null,
-      roles: roles.length ? roles : ["super_admin"],
-      sessionId: req.user?.sessionId,
-    });
+
+    // P1-SESS-003: Verify and restore original Super Admin HttpOnly backup cookie when present,
+    // and revoke the temporary impersonation DeviceSession immediately.
+    let restoredToken: string | null = null;
+    let restoredSessionId: string | undefined = req.user?.impersonatorSessionId || req.user?.sessionId;
+    const rawBackupCookie = (req as any).cookies?.[IMPERSONATION_BACKUP_COOKIE];
+    if (typeof rawBackupCookie === "string" && rawBackupCookie.trim()) {
+      try {
+        const decodedBackup = verifyToken(rawBackupCookie.trim());
+        const backupSessionId = decodedBackup?.sessionId;
+        const matchesActor = decodedBackup?.userId === superAdminUser.id;
+        let backupSessionActive = Boolean(backupSessionId);
+        if (backupSessionId && matchesActor) {
+          if (await isTokenRevokedInSecurityCache(backupSessionId, decodedBackup.tenantId)) {
+            backupSessionActive = false;
+          } else if (typeof (prisma as any)?.deviceSession?.findUnique === "function") {
+            const dbBackupSession = await prisma.deviceSession
+              .findUnique({ where: { id: backupSessionId }, select: { id: true, userId: true, revoked: true, expiresAt: true } })
+              .catch(() => null);
+            if (!dbBackupSession || dbBackupSession.revoked || dbBackupSession.userId !== superAdminUser.id || (dbBackupSession.expiresAt && dbBackupSession.expiresAt < new Date())) {
+              backupSessionActive = false;
+            }
+          }
+        }
+        if (matchesActor && backupSessionActive && backupSessionId) {
+          restoredToken = rawBackupCookie.trim();
+          restoredSessionId = backupSessionId;
+        }
+      } catch {
+        // Expired/invalid backup cookie falls back safely to freshly signed token
+      }
+    }
+
+    const token =
+      restoredToken ||
+      generateToken({
+        userId: superAdminUser.id,
+        email: superAdminUser.email,
+        tenantId: undefined,
+        roles: roles.length ? roles : ["super_admin"],
+        sessionId: restoredSessionId,
+      });
+
+    if (req.user?.sessionId && req.user.sessionId !== restoredSessionId) {
+      await revokeSession(req.user.sessionId, req.user.userId).catch(() => {});
+    }
 
     // Record explicit audit log
     try {
@@ -503,6 +579,7 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
       console.warn("[SuperLeaveImpersonation] Audit log warning:", auditErr?.message);
     }
 
+    clearImpersonationBackupCookie(res, req);
     setAuthCookies(res, token, null, req);
 
     return res.json({
@@ -1867,7 +1944,7 @@ superRouter.put("/tenants/:id", requireAuth, requireSuperAdmin, async (req: Auth
 // POST /api/super/tenants/:id/reset-password
 const resetTenantPasswordSchema = z.object({
   userId: z.string().optional(),
-  password: z.string().min(8, "Password must be at least 8 characters long").optional(),
+  password: z.string().regex(STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE).optional(),
   password_confirmation: z.string().optional(),
 });
 
@@ -1919,7 +1996,7 @@ superRouter.post("/tenants/:id/reset-password", requireAuth, requireSuperAdmin, 
       }
     }
 
-    const newPassword = body.password || `TempPass#${Math.random().toString(36).slice(2, 8)}!`;
+    const newPassword = body.password || generateStrongTemporaryPassword();
     const passwordHash = await hashPasswordQueued(newPassword);
 
     if (targetUser) {
@@ -1927,6 +2004,9 @@ superRouter.post("/tenants/:id/reset-password", requireAuth, requireSuperAdmin, 
         where: { id: targetUser.id },
         data: { passwordHash },
       });
+      // P1-SESS-002: Immediately revoke all active sessions & invalidate auth caches on admin password reset
+      await revokeAllSessions(targetUser.id).catch(() => {});
+      invalidateAuthCache(targetUser.id, id);
     } else {
       // If tenant has no user yet, create the owner user with valid email TLD & Workspace Admin role
       const rawDomain = getBaseDomain();
@@ -3142,7 +3222,7 @@ function requireAdminOrSuper(req: AuthRequest, res: Response, next: any) {
 }
 
 // GET /api/super/addons/categories
-superRouter.get("/addons/categories", requireAuth, async (req: AuthRequest, res: Response) => {
+superRouter.get("/addons/categories", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const returnDetails = req.query.details === "true";
     const customList = await getCustomCategories();
@@ -3321,7 +3401,7 @@ superRouter.delete("/addons/categories/:name", requireAuth, requireAdminOrSuper,
 });
 
 // GET /api/super/addons
-superRouter.get("/addons", requireAuth, async (req: AuthRequest, res: Response) => {
+superRouter.get("/addons", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const category = req.query.category as string | undefined;
     const status = req.query.status as string | undefined;
@@ -6663,7 +6743,7 @@ superRouter.put("/tenants/:id/status", requireAuth, requireSuperAdmin, async (re
 // 12. P01: USER PASSWORD RESET
 // ==========================================
 const resetPasswordSchema = z.object({
-  password: z.string().min(8, "Password must be at least 8 characters long"),
+  password: z.string().regex(STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE),
   password_confirmation: z.string().optional(),
 });
 
@@ -6688,6 +6768,10 @@ superRouter.put(["/users/:id/reset-password", "/users/:id/password"], requireAut
       where: { id: user.id },
       data: { passwordHash },
     });
+
+    // P1-SESS-002: Immediately revoke all active sessions & invalidate auth caches after Super Admin password reset
+    await revokeAllSessions(user.id).catch(() => {});
+    invalidateAuthCache(user.id);
 
     return res.json({
       success: true,
@@ -6935,10 +7019,13 @@ superRouter.get("/audit-logs", requireAuth, requireSuperAdmin, async (req: AuthR
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
 
-    const where: any = { scope: "PLATFORM", key: { startsWith: "super_audit." } };
+    const andConditions: any[] = [{ key: { startsWith: "super_audit." } }];
+    if (action && action !== "all") {
+      andConditions.push({ key: { contains: action, mode: "insensitive" } });
+    }
+    const where: any = { scope: "PLATFORM", AND: andConditions };
     if (tenantId && tenantId !== "all") where.scopeId = tenantId;
     if (actorId) where.changedBy = actorId;
-    if (action && action !== "all") where.key = { contains: action, mode: "insensitive" };
     if (from || to) {
       where.createdAt = {};
       if (from) where.createdAt.gte = new Date(from);
@@ -6990,8 +7077,8 @@ superRouter.get("/audit-logs", requireAuth, requireSuperAdmin, async (req: AuthR
         tenantSlug: tenant?.slug || null,
         actorId: r.changedBy,
         actorEmail: payload.actorEmail || actorMap.get(r.changedBy)?.email || null,
-        before: r.oldValueMasked,
-        after: payload.after ?? null,
+        before: redactAuditPayload(r.oldValueMasked),
+        after: redactAuditPayload(payload.after ?? null),
         ipAddress: r.ipAddress,
         userAgent: r.userAgent,
         createdAt: r.createdAt,

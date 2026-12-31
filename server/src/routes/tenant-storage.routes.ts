@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isWorkspaceAdminActor } from "../middleware/domain-rbac.middleware";
 import { StorageAdminService } from "../services/files/storage-admin.service";
 import { StorageReconciliationService } from "../services/files/storage-reconciliation.service";
@@ -23,6 +24,24 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = proxiedPrisma;
 
 export const tenantStorageRouter = Router();
+
+// P1-TENANT-002: Enforce request-scoped TenantContext on all authenticated storage routes
+// (preserving unauthenticated /public/shares/:token endpoints)
+tenantStorageRouter.use((req, res, next) => {
+  if (req.path.startsWith("/public/shares/")) {
+    return next();
+  }
+  return requireAuth(req as any, res, (authErr?: any) => {
+    if (authErr) return next(authErr);
+    const isPlatformSuper = Boolean(
+      (req as any).user?.roles?.includes("super_admin") && !(req as any).user?.isImpersonating
+    );
+    if (isPlatformSuper && !(req as any).user?.tenantId && !req.query?.tenantId) {
+      return next();
+    }
+    return resolveTenantContext(req as any, res, next);
+  });
+});
 
 // ============================================================================
 // PER-TENANT 30s IN-MEMORY CACHE & PARALLEL AGGREGATION FOR /storage/summary
@@ -820,7 +839,8 @@ tenantStorageRouter.get("/activity", requireAuth, async (req: AuthRequest, res: 
       return res.status(403).json({ error: "Storage administration requires administrator privileges." });
     }
 
-    const limit = req.query.limit ? Number(req.query.limit) : 25;
+    const rawLimit = req.query.limit ? Number(req.query.limit) : 25;
+    const limit = Math.min(Math.max(1, Math.floor(rawLimit || 50)), 200);
     const activities = await StorageAdminService.getStorageActivity(tenantId, limit);
     return res.json({ activities, data: activities });
   } catch (err: any) {

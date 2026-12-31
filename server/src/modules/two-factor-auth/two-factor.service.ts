@@ -6,30 +6,94 @@ import { encryptSecret, decryptSecret } from "../../services/settings/settings.s
 import { AuditService } from "../../services/audit.service";
 import { OutboxService } from "../../services/outbox.service";
 
-// In-memory replay cache: Map<`${userId}:${token}`, expiresAtTimestamp>
-const replayCache = new Map<string, number>();
+function emitMfaAudit(params: {
+  tenantId?: string | null;
+  actorId?: string | null;
+  actorEmail?: string | null;
+  action: string;
+  outcome: "SUCCESS" | "FAILURE" | "DENIED";
+  severity?: "info" | "warn" | "high" | "critical";
+  entityId?: string | null;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  metadata?: Record<string, any>;
+}): Promise<any> {
+  if (typeof (AuditService as any)?.logSecurityEvent === "function") {
+    return (AuditService as any)
+      .logSecurityEvent({
+        ...params,
+        category: "mfa",
+        entityType: "User",
+        entityId: params.entityId || params.actorId || "unknown",
+      })
+      .catch(() => null);
+  }
+  if (params.tenantId && typeof (AuditService as any)?.logMutation === "function") {
+    return AuditService.logMutation({
+      tenantId: params.tenantId,
+      actorId: params.actorId,
+      actorEmail: params.actorEmail,
+      action: params.action,
+      entityType: "User",
+      entityId: params.entityId || params.actorId || "unknown",
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+      metadata: params.metadata,
+    }).catch(() => null);
+  }
+  return Promise.resolve(null);
+}
+import { createBoundedSecurityCache } from "../../lib/security-cache";
+import { verifyPasswordQueued } from "../../lib/password-worker-pool";
 
-// In-memory brute force tracker: Map<userId, { count: number; lockedUntil: number }>
-const failureTracker = new Map<string, { count: number; lockedUntil: number }>();
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes lockout
+const TOTP_REPLAY_TTL_MS = 90 * 1000;
+const PENDING_TOTP_SETTING_GROUP = "2fa_pending_setup";
+const PENDING_TOTP_SETTING_KEY = "totp";
+const PENDING_TOTP_TTL_MS = 15 * 60 * 1000; // 15 minutes pending enrollment expiry
 
-// Clean expired cache entries every 5 minutes
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, expiresAt] of replayCache.entries()) {
-    if (expiresAt <= now) {
-      replayCache.delete(key);
+// Bounded TTL replay cache (with optional Redis write-through when configured)
+const replayCache = createBoundedSecurityCache<number>({
+  namespace: "auth:totp_replay",
+  maxKeys: 20_000,
+  defaultTtlMs: TOTP_REPLAY_TTL_MS,
+  serialize: (val) => String(val),
+  deserialize: (raw) => {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  },
+});
+
+// Bounded TTL brute-force failure tracker (with optional Redis write-through when configured)
+const failureTracker = createBoundedSecurityCache<{ count: number; lockedUntil: number }>({
+  namespace: "auth:totp_failures",
+  maxKeys: 20_000,
+  defaultTtlMs: LOCKOUT_MS,
+  serialize: (state) => JSON.stringify(state),
+  deserialize: (raw) => {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.count === "number" && typeof parsed.lockedUntil === "number") {
+        return parsed as { count: number; lockedUntil: number };
+      }
+      return null;
+    } catch {
+      return null;
     }
-  }
-  for (const [userId, state] of failureTracker.entries()) {
-    if (state.lockedUntil <= now && state.count >= MAX_FAILURES) {
-      failureTracker.delete(userId);
-    }
-  }
-}, 5 * 60 * 1000);
-if (cleanupTimer.unref) {
-  cleanupTimer.unref();
+  },
+});
+
+export function resetTwoFactorSecurityCachesForTest(): void {
+  replayCache.clear();
+  failureTracker.clear();
+}
+
+interface PendingTotpSetupPayload {
+  encryptedSecret: string;
+  hashedBackupCodes: StoredBackupCodeEntry[];
+  expiresAt: string;
+  createdAt: string;
 }
 
 export interface StoredBackupCodeEntry {
@@ -153,21 +217,52 @@ export class TwoFactorService {
   /**
    * Step 1: Initiate TOTP Enrollment
    * Generates a base32 secret, otpauth URL, QR Code Data URL, and 8 backup codes.
-   * Encrypts the secret and saves encrypted secret + hashed backup codes.
+   * Stores pending setup in `Setting` (`scope: USER`, `group: 2fa_pending_setup`, `key: totp`, 15m TTL)
+   * WITHOUT overwriting any active live `user.twoFactorSecret` or `user.twoFactorBackupCodes`.
+   * When 2FA is already enabled, requires re-authentication via currentPassword or currentTotp.
    */
   public static async initiateTotpSetup(
     userId: string,
     tenantId?: string,
-    actorContext?: { ipAddress?: string; userAgent?: string }
+    actorContext?: { ipAddress?: string; userAgent?: string },
+    reauth?: { currentPassword?: string; currentTotp?: string }
   ) {
     const db = this.getDb();
     const user = await db.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true },
+      select: {
+        id: true,
+        email: true,
+        passwordHash: true,
+        twoFactorEnabled: true,
+        twoFactorSecret: true,
+      },
     });
 
     if (!user) {
       throw new Error("User not found");
+    }
+
+    // If TOTP 2FA is already active, require fresh re-authentication before issuing a replacement pending secret
+    if (user.twoFactorEnabled && user.twoFactorSecret) {
+      const providedTotp = reauth?.currentTotp ? String(reauth.currentTotp).trim() : "";
+      const providedPassword = reauth?.currentPassword ? String(reauth.currentPassword) : "";
+      if (!providedTotp && !providedPassword) {
+        throw new Error(
+          "Two-Factor Authentication is already enabled. Please provide your current password or 6-digit authenticator code to reconfigure 2FA."
+        );
+      }
+      if (providedTotp) {
+        const verified = await this.verifyTotpOrBackup(userId, providedTotp, tenantId, actorContext);
+        if (!verified.valid) {
+          throw new Error(verified.error || "Invalid current authenticator code.");
+        }
+      } else if (providedPassword) {
+        const pwdMatch = await verifyPasswordQueued(providedPassword, user.passwordHash);
+        if (!pwdMatch) {
+          throw new Error("Incorrect current password.");
+        }
+      }
     }
 
     const secret = speakeasy.generateSecret({
@@ -189,28 +284,58 @@ export class TwoFactorService {
 
     const encryptedSecretStr = this.serializeEncryptedSecret(secret.base32);
 
-    // Save pending secret and backup codes in database (twoFactorEnabled remains false until verified)
-    await db.user.update({
-      where: { id: userId },
-      data: {
-        twoFactorSecret: encryptedSecretStr,
-        twoFactorBackupCodes: JSON.stringify(hashedBackupCodes),
+    const pendingPayload: PendingTotpSetupPayload = {
+      encryptedSecret: encryptedSecretStr,
+      hashedBackupCodes,
+      expiresAt: new Date(Date.now() + PENDING_TOTP_TTL_MS).toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+
+    // Persist pending TOTP setup safely in Setting without touching live User.twoFactorSecret
+    const existingPending = await db.setting.findFirst({
+      where: {
+        scope: "USER",
+        scopeId: userId,
+        group: PENDING_TOTP_SETTING_GROUP,
+        key: PENDING_TOTP_SETTING_KEY,
       },
     });
 
-    if (tenantId) {
-      await AuditService.logMutation({
-        tenantId,
-        actorId: userId,
-        actorEmail: user.email,
-        action: "two_factor.setup_initiated",
-        entityType: "User",
-        entityId: userId,
-        ipAddress: actorContext?.ipAddress,
-        userAgent: actorContext?.userAgent,
-        metadata: { method: "TOTP" },
+    if (existingPending) {
+      await db.setting.update({
+        where: { id: existingPending.id },
+        data: {
+          valueJson: pendingPayload as any,
+          valueType: "json",
+          isSecret: true,
+        },
+      });
+    } else {
+      await db.setting.create({
+        data: {
+          scope: "USER",
+          scopeId: userId,
+          group: PENDING_TOTP_SETTING_GROUP,
+          key: PENDING_TOTP_SETTING_KEY,
+          valueJson: pendingPayload as any,
+          valueType: "json",
+          isSecret: true,
+        },
       });
     }
+
+    await emitMfaAudit({
+      tenantId: tenantId || null,
+      actorId: userId,
+      actorEmail: user.email,
+      action: "two_factor.setup_initiated",
+      outcome: "SUCCESS",
+      severity: "info",
+      entityId: userId,
+      ipAddress: actorContext?.ipAddress,
+      userAgent: actorContext?.userAgent,
+      metadata: { method: "TOTP" },
+    });
 
     // Return the raw secret and backup codes ONLY during enrollment
     return {
@@ -223,8 +348,8 @@ export class TwoFactorService {
 
   /**
    * Step 2: Confirm TOTP Setup
-   * Verifies the submitted 6-digit code against the newly provisioned secret.
-   * If valid, activates 2FA on the account.
+   * Verifies the submitted 6-digit code against the pending setup secret stored in `Setting`.
+   * Enforces brute-force lockout tracking and promotes secret + backup codes into `User` only on valid TOTP.
    */
   public static async confirmTotpSetup(
     userId: string,
@@ -232,28 +357,78 @@ export class TwoFactorService {
     tenantId?: string,
     actorContext?: { ipAddress?: string; userAgent?: string }
   ) {
-    const cleanToken = token.trim();
+    const lockout = this.isLockedOut(userId);
+    if (lockout.locked) {
+      return {
+        success: false,
+        rateLimited: true,
+        secondsRemaining: lockout.secondsRemaining,
+        error: `Too many failed attempts. Account temporarily locked for ${Math.ceil(
+          lockout.secondsRemaining / 60
+        )} minutes.`,
+      };
+    }
+
+    const cleanToken = String(token || "").trim();
     if (!/^\d{6}$/.test(cleanToken)) {
       return { success: false, error: "Verification code must be 6 digits." };
     }
 
     const db = this.getDb();
-    const user = await db.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        twoFactorSecret: true,
-      },
-    });
+    const [user, pendingSetting] = await Promise.all([
+      db.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          twoFactorEnabled: true,
+          twoFactorSecret: true,
+          twoFactorBackupCodes: true,
+        },
+      }),
+      db.setting?.findFirst
+        ? db.setting.findFirst({
+            where: {
+              scope: "USER",
+              scopeId: userId,
+              group: PENDING_TOTP_SETTING_GROUP,
+              key: PENDING_TOTP_SETTING_KEY,
+            },
+          })
+        : Promise.resolve(null),
+    ]);
 
-    if (!user || !user.twoFactorSecret) {
+    if (!user) {
+      return { success: false, error: "User not found." };
+    }
+
+    let encryptedSecretToVerify: string | null = null;
+    let hashedBackupCodesToPromote: StoredBackupCodeEntry[] | null = null;
+
+    if (pendingSetting?.valueJson) {
+      const pending = pendingSetting.valueJson as Partial<PendingTotpSetupPayload>;
+      if (!pending.expiresAt || new Date(pending.expiresAt).getTime() <= Date.now()) {
+        await db.setting.delete({ where: { id: pendingSetting.id } }).catch(() => {});
+        return { success: false, error: "2FA setup session has expired. Please initiate setup again." };
+      }
+      if (pending.encryptedSecret) {
+        encryptedSecretToVerify = pending.encryptedSecret;
+        hashedBackupCodesToPromote = Array.isArray(pending.hashedBackupCodes)
+          ? pending.hashedBackupCodes
+          : null;
+      }
+    } else if (!user.twoFactorEnabled && user.twoFactorSecret) {
+      // Backward compatibility for legacy pending enrollments stored directly on User before upgrade
+      encryptedSecretToVerify = user.twoFactorSecret;
+    }
+
+    if (!encryptedSecretToVerify) {
       return { success: false, error: "2FA setup has not been initiated." };
     }
 
     let decryptedSecret: string;
     try {
-      decryptedSecret = this.deserializeEncryptedSecret(user.twoFactorSecret);
+      decryptedSecret = this.deserializeEncryptedSecret(encryptedSecretToVerify);
     } catch {
       return { success: false, error: "Failed to decrypt secret key." };
     }
@@ -266,9 +441,39 @@ export class TwoFactorService {
     });
 
     if (!isValid) {
-      return { success: false, error: "Invalid verification code. Please check your authenticator app." };
+      const failureResult = this.recordFailure(userId);
+      await emitMfaAudit({
+        tenantId: tenantId || null,
+        actorId: userId,
+        actorEmail: user.email,
+        action: "MFA_VERIFY_FAILED",
+        outcome: "FAILURE",
+        severity: failureResult.locked ? "high" : "warn",
+        entityId: userId,
+        ipAddress: actorContext?.ipAddress,
+        userAgent: actorContext?.userAgent,
+        metadata: {
+          method: "TOTP",
+          stage: "setup_confirm",
+          locked: failureResult.locked,
+          attemptsLeft: failureResult.attemptsLeft,
+        },
+      });
+      if (failureResult.locked) {
+        return {
+          success: false,
+          rateLimited: true,
+          secondsRemaining: LOCKOUT_MS / 1000,
+          error: "Too many failed attempts. Account temporarily locked for 15 minutes.",
+        };
+      }
+      return {
+        success: false,
+        error: `Invalid verification code. Please check your authenticator app. (${failureResult.attemptsLeft} attempts remaining)`,
+      };
     }
 
+    replayCache.set(`${userId}:${cleanToken}`, Date.now() + TOTP_REPLAY_TTL_MS, TOTP_REPLAY_TTL_MS);
     this.clearFailures(userId);
 
     const now = new Date();
@@ -276,23 +481,32 @@ export class TwoFactorService {
       where: { id: userId },
       data: {
         twoFactorEnabled: true,
+        twoFactorSecret: encryptedSecretToVerify,
+        ...(hashedBackupCodesToPromote
+          ? { twoFactorBackupCodes: JSON.stringify(hashedBackupCodesToPromote) }
+          : {}),
         twoFactorConfirmedAt: now,
       },
     });
 
-    if (tenantId) {
-      await AuditService.logMutation({
-        tenantId,
-        actorId: userId,
-        actorEmail: user.email,
-        action: "two_factor.totp_enabled",
-        entityType: "User",
-        entityId: userId,
-        ipAddress: actorContext?.ipAddress,
-        userAgent: actorContext?.userAgent,
-        metadata: { method: "TOTP", confirmedAt: now },
-      });
+    if (pendingSetting?.id) {
+      await db.setting.delete({ where: { id: pendingSetting.id } }).catch(() => {});
+    }
 
+    await emitMfaAudit({
+      tenantId: tenantId || null,
+      actorId: userId,
+      actorEmail: user.email,
+      action: "two_factor.totp_enabled",
+      outcome: "SUCCESS",
+      severity: "info",
+      entityId: userId,
+      ipAddress: actorContext?.ipAddress,
+      userAgent: actorContext?.userAgent,
+      metadata: { method: "TOTP", confirmedAt: now },
+    });
+
+    if (tenantId) {
       await OutboxService.createOutboxEvent({
         tenantId,
         eventType: "two_factor.totp_enabled",
@@ -361,6 +575,18 @@ export class TwoFactorService {
       const replayKey = `${userId}:${raw}`;
       const expiresAt = replayCache.get(replayKey);
       if (expiresAt && expiresAt > Date.now()) {
+        await emitMfaAudit({
+          tenantId: tenantId || null,
+          actorId: userId,
+          actorEmail: user.email,
+          action: "MFA_VERIFY_FAILED",
+          outcome: "DENIED",
+          severity: "high",
+          entityId: userId,
+          ipAddress: actorContext?.ipAddress,
+          userAgent: actorContext?.userAgent,
+          metadata: { method: "TOTP", reason: "totp_replay_detected" },
+        });
         return { valid: false, error: "Code has already been used. Please wait for the next TOTP code." };
       }
 
@@ -379,7 +605,7 @@ export class TwoFactorService {
       });
 
       if (isValid) {
-        replayCache.set(replayKey, Date.now() + 90 * 1000);
+        replayCache.set(replayKey, Date.now() + TOTP_REPLAY_TTL_MS, TOTP_REPLAY_TTL_MS);
         this.clearFailures(userId);
         return { valid: true, method: "TOTP" };
       }
@@ -421,30 +647,41 @@ export class TwoFactorService {
       }
 
       if (matchIndex !== -1) {
-        // Consume the backup code atomically (single-use)
+        // Consume the backup code atomically via optimistic CAS (single-use even under concurrent requests)
+        const expectedStoredBackupCodes = user.twoFactorBackupCodes;
         storedEntries.splice(matchIndex, 1);
-        await db.user.update({
-          where: { id: userId },
+        const consumeResult = await db.user.updateMany({
+          where: {
+            id: userId,
+            twoFactorBackupCodes: expectedStoredBackupCodes,
+          },
           data: {
             twoFactorBackupCodes: JSON.stringify(storedEntries),
           },
         });
+        if (consumeResult.count !== 1) {
+          return {
+            valid: false,
+            error: "This backup recovery code was already used. Please use another backup code or your authenticator app.",
+          };
+        }
 
         this.clearFailures(userId);
 
-        if (tenantId) {
-          await AuditService.logMutation({
-            tenantId,
-            actorId: userId,
-            actorEmail: user.email,
-            action: "two_factor.backup_code_used",
-            entityType: "User",
-            entityId: userId,
-            ipAddress: actorContext?.ipAddress,
-            userAgent: actorContext?.userAgent,
-            metadata: { remaining: storedEntries.length },
-          });
+        await emitMfaAudit({
+          tenantId: tenantId || null,
+          actorId: userId,
+          actorEmail: user.email,
+          action: "two_factor.backup_code_used",
+          outcome: "SUCCESS",
+          severity: "warn",
+          entityId: userId,
+          ipAddress: actorContext?.ipAddress,
+          userAgent: actorContext?.userAgent,
+          metadata: { remaining: storedEntries.length },
+        });
 
+        if (tenantId) {
           await OutboxService.createOutboxEvent({
             tenantId,
             eventType: "two_factor.backup_code_used",
@@ -465,6 +702,22 @@ export class TwoFactorService {
 
     // Both checks failed: record failure
     const failureResult = this.recordFailure(userId);
+    await emitMfaAudit({
+      tenantId: tenantId || null,
+      actorId: userId,
+      actorEmail: user.email,
+      action: "MFA_VERIFY_FAILED",
+      outcome: "FAILURE",
+      severity: failureResult.locked ? "high" : "warn",
+      entityId: userId,
+      ipAddress: actorContext?.ipAddress,
+      userAgent: actorContext?.userAgent,
+      metadata: {
+        method: /^\d{6}$/.test(raw) ? "TOTP" : "BACKUP_CODE",
+        locked: failureResult.locked,
+        attemptsLeft: failureResult.attemptsLeft,
+      },
+    });
     if (failureResult.locked) {
       return {
         valid: false,
@@ -510,19 +763,18 @@ export class TwoFactorService {
       },
     });
 
-    if (tenantId) {
-      await AuditService.logMutation({
-        tenantId,
-        actorId: userId,
-        actorEmail: user?.email,
-        action: "two_factor.backup_codes_regenerated",
-        entityType: "User",
-        entityId: userId,
-        ipAddress: actorContext?.ipAddress,
-        userAgent: actorContext?.userAgent,
-        metadata: { count: newCodes.length },
-      });
-    }
+    await emitMfaAudit({
+      tenantId: tenantId || null,
+      actorId: userId,
+      actorEmail: user?.email,
+      action: "two_factor.backup_codes_regenerated",
+      outcome: "SUCCESS",
+      severity: "warn",
+      entityId: userId,
+      ipAddress: actorContext?.ipAddress,
+      userAgent: actorContext?.userAgent,
+      metadata: { count: newCodes.length },
+    });
 
     return { success: true, backupCodes: newCodes };
   }
@@ -557,18 +809,20 @@ export class TwoFactorService {
       },
     });
 
-    if (tenantId) {
-      await AuditService.logMutation({
-        tenantId,
-        actorId: userId,
-        actorEmail: user?.email,
-        action: "two_factor.disabled",
-        entityType: "User",
-        entityId: userId,
-        ipAddress: actorContext?.ipAddress,
-        userAgent: actorContext?.userAgent,
-      });
+    await emitMfaAudit({
+      tenantId: tenantId || null,
+      actorId: userId,
+      actorEmail: user?.email,
+      action: "two_factor.disabled",
+      outcome: "SUCCESS",
+      severity: "high",
+      entityId: userId,
+      ipAddress: actorContext?.ipAddress,
+      userAgent: actorContext?.userAgent,
+      metadata: { method: "totp_reauth" },
+    });
 
+    if (tenantId) {
       await OutboxService.createOutboxEvent({
         tenantId,
         eventType: "two_factor.disabled",

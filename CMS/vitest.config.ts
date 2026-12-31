@@ -18,6 +18,7 @@ export default defineConfig({
       "src/tests/trophy-*.test.{ts,tsx}",
       "src/tests/coss-*.test.{ts,tsx}",
       "src/tests/mobile-topbar-*.test.{ts,tsx}",
+      "src/tests/phase1-*.test.{ts,tsx}",
     ],
     environment: "node",
     globals: false,

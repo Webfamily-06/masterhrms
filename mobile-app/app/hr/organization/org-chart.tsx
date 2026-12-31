@@ -32,8 +32,10 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius, Spacing } from '@/theme/tokens';
 import { impactLight } from '@/utils/haptics';
+import { canAccessHrModule } from '@/utils/permissions';
 
 interface OrgNode {
   id: string;
@@ -62,6 +64,8 @@ function formatTenureYears(months: number): string {
 export default function OrgChartScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const user = useAppStore((s) => s.user);
+  const allowed = Boolean(user?.authContextHydrated) && canAccessHrModule(user, 'organization');
   const reducedMotion = useReducedMotion() ?? false;
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
@@ -73,12 +77,14 @@ export default function OrgChartScreen() {
   const orgQuery = useQuery({
     queryKey: ['paydesk-org-chart-metrics'],
     queryFn: () => paydeskApi.getOrgChartMetrics(),
+    enabled: allowed,
     staleTime: 25_000,
   });
 
   const employeesQuery = useQuery({
     queryKey: ['hr-employees-tenure-snapshot'],
     queryFn: () => hrmsApi.getHrEmployees({ limit: 200 }),
+    enabled: allowed,
     retry: false,
     staleTime: 60_000,
   });
@@ -86,6 +92,7 @@ export default function OrgChartScreen() {
   const jobsQuery = useQuery({
     queryKey: ['hr-open-roles-org-chart'],
     queryFn: () => hrmsApi.getHrJobPostings(),
+    enabled: allowed,
     retry: false,
     staleTime: 60_000,
   });
@@ -272,6 +279,21 @@ export default function OrgChartScreen() {
     () => Math.max(...departments.map((d) => d.monthlyPayroll), 1),
     [departments]
   );
+
+  if (!allowed) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: 'Org Chart', headerLargeTitleEnabled: false }} />
+        <View style={{ padding: 20, flex: 1, justifyContent: 'center' }}>
+          <EmptyState
+            illustration="permissions"
+            title="Organization Access Required"
+            message="Viewing the organization hierarchy and payroll overlay requires HR organization permissions."
+          />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>

@@ -792,7 +792,7 @@ aiRouter.post("/ocr/save", requireAuth, requireEntitlement("ai-ocr"), async (req
         }
 
         return await tx.purchase.findUniqueOrThrow({
-          where: { id: created.id },
+          where: { id: created.id, tenantId },
           include: { details: true, supplier: true, warehouse: true },
         });
       });

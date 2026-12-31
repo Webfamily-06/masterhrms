@@ -6,6 +6,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { getSocketClient, isSocketDisabled } from "@/lib/socket";
 import { useCurrentProfile, useSession } from "@/lib/session";
+import {
+  isSuperAdminUser,
+  isWorkspaceAdminUser,
+  isHrAdminUser,
+  hasMappedManagementAccess,
+} from "@/lib/permissions";
+import { sanitizeNotificationUrl } from "@/lib/safe-notification-url";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +54,7 @@ export interface ActiveBroadcast {
   endsAt?: string | null;
   updatedAt?: string;
   acknowledgedAt?: string | null;
+  dismissedAt?: string | null;
 }
 
 const SESSION_STARTED_ISO = new Date().toISOString();
@@ -155,12 +163,31 @@ export function PlatformBroadcastBanner() {
   const { data: profile } = useCurrentProfile(user);
   const tenantId = profile?.tenant_id || profile?.tenantId || null;
 
+  const isEmployeeOnly = React.useMemo(() => {
+    const roles = profile?.roles || [];
+    const normalized = roles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    const isAdminOrSuper =
+      isSuperAdminUser(profile) ||
+      isWorkspaceAdminUser(profile) ||
+      isHrAdminUser(profile) ||
+      roles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager", "hr"].includes(r));
+    const isPayrollRole = normalized.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r));
+    const isRecruiter = normalized.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
+    return (
+      (roles.includes("employee") || roles.includes("manager")) &&
+      !isAdminOrSuper &&
+      !isPayrollRole &&
+      !isRecruiter &&
+      !hasMappedManagementAccess(profile)
+    );
+  }, [profile]);
+
   React.useEffect(() => {
     setMounted(true);
     setLocalDismissed(loadLocalDismissed());
   }, []);
 
-  // Listen for drawer/inbox popup requests & live realtime popup/maintenance events
+  // Listen for drawer/inbox popup requests & live realtime popup/maintenance events (Socket.IO + Pusher)
   React.useEffect(() => {
     const onOpenPopup = (ev: Event) => {
       const detail = (ev as CustomEvent<ActiveBroadcast>).detail;
@@ -168,22 +195,41 @@ export function PlatformBroadcastBanner() {
     };
     window.addEventListener("hrms:open-broadcast-popup", onOpenPopup);
 
-    const socket = !isSocketDisabled() ? getSocketClient() : null;
     const refreshActive = () => {
       qc.invalidateQueries({ queryKey: ["platform-active-popups", tenantId] });
+      qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
     };
+
+    const onPusherEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ eventName?: string; data?: any }>).detail;
+      const evtName = detail?.eventName;
+      if (
+        evtName === "popup:new" ||
+        evtName === "maintenance:updated" ||
+        evtName === "notification:ack" ||
+        evtName === "notification:dismissed"
+      ) {
+        refreshActive();
+      }
+    };
+    window.addEventListener("hrms:pusher", onPusherEvent);
+
+    const socket = !isSocketDisabled() ? getSocketClient() : null;
     if (socket) {
       socket.on("popup:new", refreshActive);
       socket.on("maintenance:updated", refreshActive);
       socket.on("notification:ack", refreshActive);
+      socket.on("notification:dismissed", refreshActive);
     }
 
     return () => {
       window.removeEventListener("hrms:open-broadcast-popup", onOpenPopup);
+      window.removeEventListener("hrms:pusher", onPusherEvent);
       if (socket) {
         socket.off("popup:new", refreshActive);
         socket.off("maintenance:updated", refreshActive);
         socket.off("notification:ack", refreshActive);
+        socket.off("notification:dismissed", refreshActive);
       }
     };
   }, [qc, tenantId]);
@@ -266,23 +312,31 @@ export function PlatformBroadcastBanner() {
 
   const visibleBanners = React.useMemo(() => {
     if (!mounted) return [];
-    return (feed.banners || []).filter((b) => !b.dismissible || !localDismissed.includes(b.id));
+    return (feed.banners || []).filter(
+      (b) => !b.dismissedAt && (!b.dismissible || !localDismissed.includes(b.id))
+    );
   }, [mounted, feed.banners, localDismissed]);
 
   // Sequential queue: displays ONLY the highest-priority pending popup at a time
   const activePopup = React.useMemo(() => {
     if (!mounted) return null;
     if (manualPopup) return manualPopup;
-    return (feed.popups || []).find((b) => !localDismissed.includes(b.id)) || null;
+    return (feed.popups || []).find((b) => !b.dismissedAt && !localDismissed.includes(b.id)) || null;
   }, [mounted, feed.popups, localDismissed, manualPopup]);
 
   const handleCta = async (b: ActiveBroadcast) => {
-    const target = b.ctaUrl || b.actionUrl;
-    if (target) {
-      if (/^https?:\/\//i.test(target)) {
-        window.open(target, "_blank", "noopener,noreferrer");
-      } else {
-        router.push(target);
+    const rawTarget = b.ctaUrl || b.actionUrl;
+    if (rawTarget) {
+      const checked = sanitizeNotificationUrl(rawTarget, {
+        isEmployeeOnly,
+        isSuperAdmin: isSuperAdminUser(profile),
+      });
+      if (checked.safeUrl) {
+        if (checked.isExternal) {
+          window.open(checked.safeUrl, "_blank", "noopener,noreferrer");
+        } else {
+          router.push(checked.safeUrl);
+        }
       }
     }
     if (b.requireAcknowledgement) {
@@ -312,7 +366,7 @@ export function PlatformBroadcastBanner() {
                 key={b.id}
                 variant={cfg.variant}
                 dismissible={b.dismissible}
-                onDismiss={() => void handleDismiss(b)}
+                onDismiss={b.dismissible ? () => void handleDismiss(b) : undefined}
                 className="shadow-xs"
               >
                 {cfg.icon}

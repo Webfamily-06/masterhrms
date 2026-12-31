@@ -1593,14 +1593,21 @@ export const chatApi = {
       const d = asRec(res.data || res);
       const key = asOptStr(d.key);
       const cluster = asOptStr(d.cluster);
+      const socketIoEnabled =
+        typeof d.socketIoEnabled === 'boolean'
+          ? d.socketIoEnabled
+          : typeof res.socketIoEnabled === 'boolean'
+            ? res.socketIoEnabled
+            : true;
       return {
         enabled: Boolean(d.enabled && key && cluster),
         key,
         cluster,
         authEndpoint: `${getApiBaseUrl()}/api/pusher/auth`,
+        socketIoEnabled,
       };
     } catch {
-      return { enabled: false, key: null, cluster: null };
+      return { enabled: false, key: null, cluster: null, socketIoEnabled: true };
     }
   },
 };

@@ -1078,14 +1078,19 @@ describe("Phase 0 Paydesk Href Prefixing & Route Verification (M-P0-38)", () => 
       { id: "ex1", claimCode: "CLM-1", title: "Travel", merchant: "Uber", amount: 400, status: "pending", employee: { id: "e1", firstName: "Jane", lastName: "Doe" } },
     ]);
 
+    const hrPayrollActor = {
+      userId: "hr-admin-1",
+      roles: ["payroll_admin", "hr_admin"],
+      permissions: ["hrm.payroll.view", "hrm.employees.view"],
+    };
     const [searchRes, searchFnf, searchShift, searchTreasury, searchGl, searchSim, searchGuard, checklistRes] = await Promise.all([
-      PaydeskPayrollService.globalSearch("t1", "", "all"),
-      PaydeskPayrollService.globalSearch("t1", "fnf", "actions"),
-      PaydeskPayrollService.globalSearch("t1", "shift", "actions"),
-      PaydeskPayrollService.globalSearch("t1", "treasury", "actions"),
-      PaydeskPayrollService.globalSearch("t1", "ledger", "actions"),
-      PaydeskPayrollService.globalSearch("t1", "simulator", "actions"),
-      PaydeskPayrollService.globalSearch("t1", "guardrails", "actions"),
+      PaydeskPayrollService.globalSearch("t1", "", "all", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "fnf", "actions", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "shift", "actions", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "treasury", "actions", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "ledger", "actions", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "simulator", "actions", hrPayrollActor),
+      PaydeskPayrollService.globalSearch("t1", "guardrails", "actions", hrPayrollActor),
       PaydeskPayrollService.getOnboardingChecklist("t1"),
     ]);
 

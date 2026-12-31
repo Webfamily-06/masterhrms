@@ -169,6 +169,7 @@ export default function ProfileSettingsTabScreen() {
       { key: 'cache', title: 'Clear Local Cache & Storage', keywords: 'cache storage clear memory drafts', onPress: () => setActiveSettingsSheet('cache') },
       { key: 'password', title: 'Change Password', keywords: 'password otp security reset', onPress: () => router.push('/sheets/change-password' as never) },
       { key: '2fa', title: 'Two-Factor Authentication (TOTP)', keywords: '2fa totp authenticator security', onPress: () => router.push('/sheets/two-factor-auth' as never) },
+      { key: 'sessions', title: 'Active Devices & Sessions', keywords: 'sessions devices sign out revoke history security', onPress: () => router.push('/sheets/active-sessions' as never) },
       { key: 'offline', title: 'Offline Sync Dashboard', keywords: 'offline sync queue punch', onPress: () => router.push('/offline') },
       { key: 'about', title: 'About MasterHRMS', keywords: 'about version app compliance dpdp', onPress: () => setActiveSettingsSheet('about') },
       { key: 'deactivate', title: 'Account Deactivation Request (DPDP)', keywords: 'delete deactivate account offboarding dpdp', onPress: () => setActiveSettingsSheet('delete_account') },
@@ -268,19 +269,9 @@ export default function ProfileSettingsTabScreen() {
     retry: false,
   });
 
-  const updateDigestMutation = useMutation({
-    mutationFn: async (nextVal: boolean) => {
-      const current = notifPrefsQuery.data || {};
-      const currentChannels =
-        current.channels && typeof current.channels === 'object'
-          ? (current.channels as Record<string, unknown>)
-          : {};
-      return paydeskApi.updateNotificationPrefs({
-        dailyEmailSummary: nextVal,
-        autopilotDailyDigest: nextVal,
-        emailDailySummary: nextVal,
-        channels: { ...currentChannels, push: nextVal },
-      });
+  const updateNotifPrefsMutation = useMutation({
+    mutationFn: async (patch: Record<string, unknown>) => {
+      return paydeskApi.updateNotificationPrefs(patch);
     },
     onSuccess: (updated) => {
       void notifySuccess();
@@ -302,11 +293,60 @@ export default function ProfileSettingsTabScreen() {
     return true;
   }, [notifPrefsQuery.data]);
 
+  const notifChannels = useMemo(() => {
+    const raw = notifPrefsQuery.data?.channels;
+    const ch = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    return {
+      inApp: typeof ch.inApp === 'boolean' ? ch.inApp : true,
+      push: typeof ch.push === 'boolean' ? ch.push : true,
+      email: typeof ch.email === 'boolean' ? ch.email : true,
+    };
+  }, [notifPrefsQuery.data]);
+
+  const quietHoursEnabled = useMemo(() => {
+    const qh = notifPrefsQuery.data?.quietHours;
+    if (qh && typeof qh === 'object' && typeof (qh as Record<string, unknown>).enabled === 'boolean') {
+      return Boolean((qh as Record<string, unknown>).enabled);
+    }
+    if (typeof notifPrefsQuery.data?.quietHoursEnabled === 'boolean') {
+      return Boolean(notifPrefsQuery.data.quietHoursEnabled);
+    }
+    return false;
+  }, [notifPrefsQuery.data]);
+
   const digestEnabled = optimisticDigest ?? serverDigestEnabled;
 
+  // P0-NOTIF-005: Toggle ONLY daily email digest — NEVER overwrite channels.push!
   const handleToggleDigest = (next: boolean) => {
     setOptimisticDigest(next);
-    updateDigestMutation.mutate(next);
+    updateNotifPrefsMutation.mutate({
+      dailyEmailSummary: next,
+      autopilotDailyDigest: next,
+      emailDailySummary: next,
+    });
+  };
+
+  const handleToggleChannel = (channel: 'inApp' | 'push' | 'email', next: boolean) => {
+    updateNotifPrefsMutation.mutate({
+      channels: {
+        ...notifChannels,
+        [channel]: next,
+      },
+    });
+  };
+
+  const handleToggleQuietHours = (next: boolean) => {
+    const existingQh =
+      notifPrefsQuery.data?.quietHours && typeof notifPrefsQuery.data.quietHours === 'object'
+        ? (notifPrefsQuery.data.quietHours as Record<string, unknown>)
+        : {};
+    updateNotifPrefsMutation.mutate({
+      quietHours: {
+        enabled: next,
+        start: typeof existingQh.start === 'string' ? existingQh.start : '21:00',
+        end: typeof existingQh.end === 'string' ? existingQh.end : '08:00',
+      },
+    });
   };
 
   const PRESENCE_META = {
@@ -862,16 +902,72 @@ export default function ProfileSettingsTabScreen() {
             <StaggerReveal index={4}>
               <GroupedSection header="App & Security" disableViewToggle>
                 <GroupedRow
-                  title="Daily Summary & Push Alerts"
-                  subtitle="Morning digest for approvals, payroll & shifts"
+                  title="Daily Email Summary"
+                  subtitle="Morning email digest for approvals, payroll & shifts"
                   leading={renderAssetIcon('notification', theme.bgWarningSoft)}
                   trailing={
                     <SpringToggle
                       testID="profile-notifications-toggle"
-                      accessibilityLabel="Toggle daily summary and push alerts"
+                      accessibilityLabel="Toggle daily email summary"
                       value={digestEnabled}
-                      disabled={updateDigestMutation.isPending}
+                      disabled={updateNotifPrefsMutation.isPending}
                       onValueChange={handleToggleDigest}
+                    />
+                  }
+                />
+                <GroupedRow
+                  title="Push Alerts"
+                  subtitle="Deliver live mobile & browser push alerts"
+                  leading={renderAssetIcon('notification', theme.bgBrandSoft)}
+                  trailing={
+                    <SpringToggle
+                      testID="profile-channel-push-toggle"
+                      accessibilityLabel="Toggle push alerts"
+                      value={notifChannels.push}
+                      disabled={updateNotifPrefsMutation.isPending}
+                      onValueChange={(v) => handleToggleChannel('push', v)}
+                    />
+                  }
+                />
+                <GroupedRow
+                  title="In-App Alerts"
+                  subtitle="Show inbox alerts and in-app banners"
+                  leading={renderAssetIcon('notification', theme.bgInfoSoft)}
+                  trailing={
+                    <SpringToggle
+                      testID="profile-channel-inapp-toggle"
+                      accessibilityLabel="Toggle in-app alerts"
+                      value={notifChannels.inApp}
+                      disabled={updateNotifPrefsMutation.isPending}
+                      onValueChange={(v) => handleToggleChannel('inApp', v)}
+                    />
+                  }
+                />
+                <GroupedRow
+                  title="Email Notifications"
+                  subtitle="Receive transactional notification emails"
+                  leading={renderAssetIcon('terms', theme.bgInfoSoft)}
+                  trailing={
+                    <SpringToggle
+                      testID="profile-channel-email-toggle"
+                      accessibilityLabel="Toggle email notifications"
+                      value={notifChannels.email}
+                      disabled={updateNotifPrefsMutation.isPending}
+                      onValueChange={(v) => handleToggleChannel('email', v)}
+                    />
+                  }
+                />
+                <GroupedRow
+                  title="Quiet Hours (21:00 – 08:00)"
+                  subtitle="Silence non-critical push & email alerts overnight"
+                  leading={renderAssetIcon('time', theme.bgVioletSoft)}
+                  trailing={
+                    <SpringToggle
+                      testID="profile-quiet-hours-toggle"
+                      accessibilityLabel="Toggle notification quiet hours"
+                      value={quietHoursEnabled}
+                      disabled={updateNotifPrefsMutation.isPending}
+                      onValueChange={handleToggleQuietHours}
                     />
                   }
                 />
@@ -923,6 +1019,13 @@ export default function ProfileSettingsTabScreen() {
                   subtitle="Authenticator QR setup, backup codes & 2FA lock"
                   leading={renderAssetIcon('mobile_security_lock', theme.bgSuccessSoft)}
                   onPress={() => router.push('/sheets/two-factor-auth' as never)}
+                  showChevron
+                />
+                <GroupedRow
+                  title="Active Devices & Sessions"
+                  subtitle="Review signed-in devices & revoke unrecognized sessions"
+                  leading={renderAssetIcon('shield', theme.bgBrandSoft)}
+                  onPress={() => router.push('/sheets/active-sessions' as never)}
                   showChevron
                 />
                 <GroupedRow

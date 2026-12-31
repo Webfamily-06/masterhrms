@@ -80,7 +80,7 @@ export class MediaService {
     buffer: Buffer,
     declaredMime?: string,
     originalName?: string,
-    context?: { isChat?: boolean }
+    context?: { isChat?: boolean; allowSvg?: boolean }
   ): {
     isValid: boolean;
     mimeType: string;
@@ -151,15 +151,15 @@ export class MediaService {
       return { isValid: true, mimeType: "image/x-icon", extension: ".ico" };
     }
 
-    // 6. SVG check: look for <svg and reject malicious scripts / chat SVGs
+    // 6. SVG check: P1-API-003 — reject untrusted/non-super SVG uploads to prevent regex-bypassable SVG XSS
     const textSample = buffer.toString("utf8", 0, Math.min(buffer.length, 2048)).toLowerCase();
     if (textSample.includes("<svg") || ext === ".svg") {
-      if (context?.isChat) {
+      if (context?.isChat || context?.allowSvg !== true) {
         return {
           isValid: false,
           mimeType: "",
           extension: "",
-          error: "SVG uploads are disabled in chat attachments for XSS protection. Please upload PNG, JPG, WebP, or PDF.",
+          error: "SVG uploads are disabled for XSS protection. Please upload PNG, JPG, WebP, or PDF.",
         };
       }
       const fullText = buffer.toString("utf8").toLowerCase();
@@ -417,7 +417,7 @@ export class MediaService {
     buffer: Buffer,
     declaredMime?: string,
     originalName?: string,
-    context?: { isChat?: boolean }
+    context?: { isChat?: boolean; allowSvg?: boolean }
   ) {
     return this.validateImageBuffer(buffer, declaredMime, originalName, context);
   }
@@ -437,6 +437,7 @@ export class MediaService {
       mimeType?: string;
       systemModule?: string;
       skipDeduplication?: boolean;
+      allowSvg?: boolean;
     } = {}
   ) {
     const folder = (options.folder || "system/branding")
@@ -449,6 +450,7 @@ export class MediaService {
 
     const validation = this.validateImageBuffer(buffer, options.mimeType, originalName, {
       isChat: isChatUpload,
+      allowSvg: options.allowSvg === true,
     });
     if (!validation.isValid) {
       throw new Error(validation.error || "Invalid file");
@@ -623,17 +625,35 @@ export class MediaService {
 
     try {
       await ensureMediaBlobsTable();
+      const normalizedTenantId =
+        typeof tenantId === "string" && tenantId.trim().length > 0 ? tenantId.trim() : null;
       const rows = mediaId
-        ? await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
-            SELECT "content" FROM "chat_media_blobs"
-            WHERE ("media_id" = ${mediaId} OR "file_path" = ${cleanRel})
-            LIMIT 1
-          `
-        : await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
-            SELECT "content" FROM "chat_media_blobs"
-            WHERE "file_path" = ${cleanRel}
-            LIMIT 1
-          `;
+        ? normalizedTenantId
+          ? await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
+              SELECT "content" FROM "chat_media_blobs"
+              WHERE ("media_id" = ${mediaId} OR "file_path" = ${cleanRel})
+                AND "tenant_id" = ${normalizedTenantId}
+              LIMIT 1
+            `
+          : await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
+              SELECT "content" FROM "chat_media_blobs"
+              WHERE ("media_id" = ${mediaId} OR "file_path" = ${cleanRel})
+                AND "tenant_id" IS NULL
+              LIMIT 1
+            `
+        : normalizedTenantId
+          ? await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
+              SELECT "content" FROM "chat_media_blobs"
+              WHERE "file_path" = ${cleanRel}
+                AND "tenant_id" = ${normalizedTenantId}
+              LIMIT 1
+            `
+          : await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array }>>`
+              SELECT "content" FROM "chat_media_blobs"
+              WHERE "file_path" = ${cleanRel}
+                AND "tenant_id" IS NULL
+              LIMIT 1
+            `;
       if (rows && rows.length > 0 && rows[0].content) {
         return Buffer.isBuffer(rows[0].content)
           ? rows[0].content
@@ -677,20 +697,42 @@ export class MediaService {
 
   /**
    * Resolves a public/protected `/uploads/*` file from PostgreSQL `chat_media_blobs` when local `/tmp/uploads` is empty.
+   * P1-TENANT-006: Strictly scopes lookup by `tenant_id` whenever `tenantId` is provided (`null` -> platform blobs only).
    */
   static async fetchMediaBlobByRelativePath(
-    relativeFilePath: string
+    relativeFilePath: string,
+    tenantId?: string | null
   ): Promise<{ buffer: Buffer; mimeType: string } | null> {
     const cleanRel = String(relativeFilePath || "").replace(/^[/\\]+/, "");
     if (!cleanRel) return null;
     try {
       await ensureMediaBlobsTable();
-      const rows = await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array; mime_type: string }>>`
-        SELECT "content", "mime_type" FROM "chat_media_blobs"
-        WHERE "file_path" = ${cleanRel}
-        ORDER BY "created_at" DESC
-        LIMIT 1
-      `;
+      let rows: Array<{ content: Buffer | Uint8Array; mime_type: string }>;
+      if (typeof tenantId === "string" && tenantId.trim().length > 0) {
+        const cleanTenantId = tenantId.trim();
+        rows = await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array; mime_type: string }>>`
+          SELECT "content", "mime_type" FROM "chat_media_blobs"
+          WHERE "file_path" = ${cleanRel}
+            AND "tenant_id" = ${cleanTenantId}
+          ORDER BY "created_at" DESC
+          LIMIT 1
+        `;
+      } else if (tenantId === null) {
+        rows = await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array; mime_type: string }>>`
+          SELECT "content", "mime_type" FROM "chat_media_blobs"
+          WHERE "file_path" = ${cleanRel}
+            AND "tenant_id" IS NULL
+          ORDER BY "created_at" DESC
+          LIMIT 1
+        `;
+      } else {
+        rows = await prisma.$queryRaw<Array<{ content: Buffer | Uint8Array; mime_type: string }>>`
+          SELECT "content", "mime_type" FROM "chat_media_blobs"
+          WHERE "file_path" = ${cleanRel}
+          ORDER BY "created_at" DESC
+          LIMIT 1
+        `;
+      }
       if (rows && rows.length > 0 && rows[0].content) {
         return {
           buffer: Buffer.isBuffer(rows[0].content) ? rows[0].content : Buffer.from(rows[0].content),

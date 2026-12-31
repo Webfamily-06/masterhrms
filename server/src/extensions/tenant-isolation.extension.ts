@@ -316,9 +316,9 @@ function resolveRequiredContext(model: string): TenantContext | null {
 
 /**
  * Creates a Prisma Client Extension that strictly enforces multi-tenant isolation rules.
- * SEC-002: Covers all Prisma operations:
- * - findMany, findFirst, findUnique, count, aggregate, groupBy
- * - create, createMany, update, updateMany, delete, deleteMany, upsert
+ * SEC-002 / P1-TENANT-003: Covers all Prisma operations:
+ * - findMany, findFirst, findFirstOrThrow, findUnique, findUniqueOrThrow, count, aggregate, groupBy
+ * - create, createMany, createManyAndReturn, update, updateMany, updateManyAndReturn, delete, deleteMany, upsert
  * - Direct tenant models, Child-dependent models, Scoped tenant models, Root Tenant model
  * - Recursive nested writes & fail-closed missing context protection
  */
@@ -326,8 +326,8 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
   return baseClient.$extends({
     name: "tenant-isolation-extension",
     query: {
-      $allModels: {
-        async findMany({ model, args, query }) {
+      $allModels: ({
+        async findMany({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -335,7 +335,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async findFirst({ model, args, query }) {
+        async findFirst({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -343,7 +343,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async findUnique({ model, args, query }) {
+        async findFirstOrThrow({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -351,7 +351,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async count({ model, args, query }) {
+        async findUnique({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -359,7 +359,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async aggregate({ model, args, query }) {
+        async findUniqueOrThrow({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -367,7 +367,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async groupBy({ model, args, query }) {
+        async count({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -375,7 +375,23 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async create({ model, args, query }) {
+        async aggregate({ model, args, query }: any) {
+          const context = resolveRequiredContext(model);
+          if (!context) return query(args);
+
+          args.where = applyTenantWhereFilter(model, args.where, context, false);
+          return query(args);
+        },
+
+        async groupBy({ model, args, query }: any) {
+          const context = resolveRequiredContext(model);
+          if (!context) return query(args);
+
+          args.where = applyTenantWhereFilter(model, args.where, context, false);
+          return query(args);
+        },
+
+        async create({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -388,7 +404,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async createMany({ model, args, query }) {
+        async createMany({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -407,7 +423,26 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async update({ model, args, query }) {
+        async createManyAndReturn({ model, args, query }: any) {
+          const context = resolveRequiredContext(model);
+          if (!context) return query(args);
+
+          const isDirect = DIRECT_TENANT_MODELS.has(model);
+          const isScoped = SCOPED_TENANT_MODELS.has(model);
+          if (args.data) {
+            if (Array.isArray(args.data)) {
+              for (const item of args.data) {
+                sanitizeWritePayload(item, context.tenantId, isDirect, isScoped, context.userId);
+              }
+            } else {
+              sanitizeWritePayload(args.data, context.tenantId, isDirect, isScoped, context.userId);
+            }
+          }
+
+          return query(args);
+        },
+
+        async update({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -421,7 +456,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async updateMany({ model, args, query }) {
+        async updateMany({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -435,7 +470,21 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async delete({ model, args, query }) {
+        async updateManyAndReturn({ model, args, query }: any) {
+          const context = resolveRequiredContext(model);
+          if (!context) return query(args);
+
+          args.where = applyTenantWhereFilter(model, args.where, context, true);
+
+          const isScoped = SCOPED_TENANT_MODELS.has(model);
+          if (args.data) {
+            sanitizeWritePayload(args.data, context.tenantId, false, isScoped, context.userId);
+          }
+
+          return query(args);
+        },
+
+        async delete({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -443,7 +492,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async deleteMany({ model, args, query }) {
+        async deleteMany({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -451,7 +500,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
           return query(args);
         },
 
-        async upsert({ model, args, query }) {
+        async upsert({ model, args, query }: any) {
           const context = resolveRequiredContext(model);
           if (!context) return query(args);
 
@@ -468,7 +517,7 @@ export function createTenantIsolationExtension(baseClient: PrismaClient) {
 
           return query(args);
         },
-      },
+      }) as any,
     },
   });
 }

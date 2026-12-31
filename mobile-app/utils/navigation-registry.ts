@@ -1,6 +1,6 @@
-import { type MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
-import { type AppSymbolName } from '@/components/ui/app-symbol';
-import { type MobileBootstrapManifest, type UserSession } from '@/store/app-store';
+import type { MasterHrmsAssetKey } from '@/constants/masterhrms-assets';
+import type { AppSymbolName } from '@/components/ui/app-symbol';
+import type { MobileBootstrapManifest, UserSession } from '@/store/app-store';
 import {
   canAccessEssModule,
   canAccessHrModule,
@@ -12,6 +12,7 @@ import {
   type HrMobileModuleKey,
   isAddonEnabled,
   isCoreModuleEnabled,
+  isWorkspaceAdmin,
 } from '@/utils/permissions';
 import { isHrUser, isManagerUser, isSuperAdminUser } from '@/utils/roles';
 
@@ -207,6 +208,12 @@ export function evaluateMobileRouteAccess(
   const clean = String(pathname || '').split('?')[0].replace(/\/+$/, '') || '/';
 
   if (clean.startsWith('/hr')) {
+    if (clean === '/hr/settings/roles') {
+      if (!isWorkspaceAdmin(user) && !hasPermission(user, 'tenant.roles.view')) {
+        return { allowed: false, reason: 'Workspace Admin or tenant.roles.view permission required.' };
+      }
+      return { allowed: true };
+    }
     if (!isHrUser(user) && !(clean === '/hr/timesheets' && isManagerUser(user))) {
       return { allowed: false, reason: 'HR workspace permission required.' };
     }

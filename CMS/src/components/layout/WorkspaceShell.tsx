@@ -57,7 +57,9 @@ import {
   isHrAdminUser,
   isModuleAllowed,
   hasPermission,
+  hasAnyPermission,
   hasMappedManagementAccess,
+  resolveHrRouteRequiredPermissions,
 } from "@/lib/permissions";
 import {
   CUSTOMER_ALLOWED_PREFIXES,
@@ -324,12 +326,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isSuperImpersonating = Boolean(
     profile?.isImpersonating ||
       tokenClaims.isImpersonating ||
-      (typeof window !== "undefined" && localStorage.getItem("hrms_impersonation_active") === "true")
+      (typeof window !== "undefined" && sessionStorage.getItem("hrms_impersonation_active") === "super")
   );
-  const isTenantImpersonating =
-    typeof window !== "undefined" &&
-    localStorage.getItem("hrms_tenant_impersonation_active") === "true" &&
-    Boolean(localStorage.getItem("hrms_tenant_admin_backup_token"));
+  const isTenantImpersonating = Boolean(
+    !isSuperImpersonating &&
+      (profile?.impersonationType === "tenant_admin" ||
+        (typeof window !== "undefined" && sessionStorage.getItem("hrms_impersonation_active") === "tenant"))
+  );
   const anyImpersonating = isSuperImpersonating || isTenantImpersonating;
 
   const userRoles = profile?.roles || [];
@@ -545,6 +548,26 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     isTenantAdmin ||
     isSuperAdmin ||
     (path.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile));
+
+  // P1-RBAC-008: Enforce route-level RBAC on /hr/* routes for non-ESS custom roles and explicit DENY overrides
+  const hrRouteRequiredPerms = resolveHrRouteRequiredPermissions(path);
+  const isHrRouteDenied = Boolean(
+    hrRouteRequiredPerms &&
+      !isSuperAdmin &&
+      !hasAnyPermission(hrRouteRequiredPerms, profile) &&
+      !(
+        isPayrollRole &&
+        (profile?.permissions || []).length === 0 &&
+        (path === "/payroll-dashboard" || path === "/hr/payroll" || path.startsWith("/hr/payroll/")) &&
+        !(profile?.deniedPermissions || []).length
+      ) &&
+      !(
+        isRecruiter &&
+        (profile?.permissions || []).length === 0 &&
+        (path === "/recruitment-dashboard" || path === "/hr/recruitment" || path.startsWith("/hr/recruitment/")) &&
+        !(profile?.deniedPermissions || []).length
+      )
+  );
 
   const homeRoute = isSuperAdmin && !profile?.tenant_id
     ? "/super"
@@ -943,19 +966,23 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     }
   }, [isChatRoute, path]);
 
-  // Keep localStorage impersonation metadata synced when JWT/profile confirms active Super Admin impersonation
+  // Keep non-sensitive sessionStorage UI banner metadata synced (never store raw JWTs in storage)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (profile?.isImpersonating || tokenClaims.isImpersonating) {
-      localStorage.setItem("hrms_impersonation_active", "true");
-      if (profile?.tenant?.name) {
-        localStorage.setItem("hrms_impersonated_tenant_name", profile.tenant.name);
+    try {
+      if (profile?.isImpersonating || tokenClaims.isImpersonating) {
+        sessionStorage.setItem("hrms_impersonation_active", "super");
+        if (profile?.tenant?.name) {
+          sessionStorage.setItem("hrms_impersonated_tenant_name", profile.tenant.name);
+        }
+        if (profile?.tenant?.slug) {
+          sessionStorage.setItem("hrms_impersonated_tenant_slug", profile.tenant.slug);
+        }
+      } else if (profile?.impersonationType === "tenant_admin") {
+        sessionStorage.setItem("hrms_impersonation_active", "tenant");
       }
-      if (profile?.tenant?.slug) {
-        localStorage.setItem("hrms_impersonated_tenant_slug", profile.tenant.slug);
-      }
-    }
-  }, [profile?.isImpersonating, profile?.tenant?.name, profile?.tenant?.slug, tokenClaims.isImpersonating]);
+    } catch {}
+  }, [profile?.isImpersonating, profile?.impersonationType, profile?.tenant?.name, profile?.tenant?.slug, tokenClaims.isImpersonating]);
 
   useEffect(() => {
     if (!anyImpersonating || !impersonationBannerRef.current) {
@@ -1023,20 +1050,38 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   function clearSuperImpersonationStorage() {
     if (typeof window === "undefined") return;
-    localStorage.removeItem("hrms_impersonation_active");
-    localStorage.removeItem("hrms_impersonated_tenant_name");
-    localStorage.removeItem("hrms_impersonated_tenant_slug");
-    localStorage.removeItem("hrms_super_admin_backup_token");
-    localStorage.removeItem("hrms_super_admin_return_origin");
-    localStorage.removeItem("hrms_super_admin_return_path");
+    try {
+      sessionStorage.removeItem("hrms_impersonation_active");
+      sessionStorage.removeItem("hrms_impersonated_tenant_name");
+      sessionStorage.removeItem("hrms_impersonated_tenant_slug");
+      sessionStorage.removeItem("hrms_super_admin_return_origin");
+      sessionStorage.removeItem("hrms_super_admin_return_path");
+      sessionStorage.removeItem("hrms_tenant_impersonated_user_name");
+      sessionStorage.removeItem("hrms_tenant_impersonated_user_email");
+      // Purge any legacy localStorage impersonation & raw token keys
+      localStorage.removeItem("hrms_impersonation_active");
+      localStorage.removeItem("hrms_impersonated_tenant_name");
+      localStorage.removeItem("hrms_impersonated_tenant_slug");
+      localStorage.removeItem("hrms_super_admin_backup_token");
+      localStorage.removeItem("hrms_super_admin_return_origin");
+      localStorage.removeItem("hrms_super_admin_return_path");
+      localStorage.removeItem("hrms_tenant_impersonation_active");
+      localStorage.removeItem("hrms_tenant_admin_backup_token");
+      localStorage.removeItem("hrms_tenant_impersonated_user_name");
+      localStorage.removeItem("hrms_tenant_impersonated_user_email");
+      localStorage.removeItem("auth_token");
+      localStorage.removeItem("token");
+      localStorage.removeItem("master_hrms_token");
+      localStorage.removeItem("hrms_auth_token");
+    } catch {}
   }
 
   async function handleLeaveImpersonation() {
     setLeavingImpersonation(true);
     const savedReturnOrigin =
-      typeof window !== "undefined" ? localStorage.getItem("hrms_super_admin_return_origin") : null;
+      typeof window !== "undefined" ? sessionStorage.getItem("hrms_super_admin_return_origin") : null;
     const savedReturnPath =
-      (typeof window !== "undefined" ? localStorage.getItem("hrms_super_admin_return_path") : null) ||
+      (typeof window !== "undefined" ? sessionStorage.getItem("hrms_super_admin_return_path") : null) ||
       "/super/tenants";
     const safeReturnPath = savedReturnPath.startsWith("/super") ? savedReturnPath : "/super/tenants";
 
@@ -1051,8 +1096,8 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     };
 
     try {
-      const res = await api.post("/super/leave-impersonation");
-      const restoredToken = res?.token || res?.data?.token || localStorage.getItem("hrms_super_admin_backup_token");
+      const res = await api.post("/super/leave-impersonation", {}, { credentials: "include" });
+      const restoredToken = res?.token || res?.data?.token;
       if (restoredToken) {
         setToken(restoredToken);
       }
@@ -1060,15 +1105,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       toast.success("Returned to Super Admin Panel.");
       navigateBackToSuper();
     } catch (e: unknown) {
-      const backup = localStorage.getItem("hrms_super_admin_backup_token");
-      if (backup) {
-        setToken(backup);
-        clearSuperImpersonationStorage();
-        toast.success("Returned to Super Admin Panel.");
-        navigateBackToSuper();
-      } else {
-        toast.error(e instanceof Error ? e.message : "Failed to return to Super Admin Panel.");
-      }
+      toast.error(e instanceof Error ? e.message : "Failed to return to Super Admin Panel.");
     } finally {
       setLeavingImpersonation(false);
     }
@@ -1224,38 +1261,43 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
 
   const isImpersonating = isSuperImpersonating;
   const impersonatedUserName =
-    (typeof window !== "undefined" ? localStorage.getItem("hrms_tenant_impersonated_user_name") : null) ||
+    (typeof window !== "undefined" ? sessionStorage.getItem("hrms_tenant_impersonated_user_name") : null) ||
     profile?.full_name ||
     "User";
   const impersonatedUserEmail =
-    (typeof window !== "undefined" ? localStorage.getItem("hrms_tenant_impersonated_user_email") : null) ||
+    (typeof window !== "undefined" ? sessionStorage.getItem("hrms_tenant_impersonated_user_email") : null) ||
     profile?.email ||
     "";
   const impersonatedTenantName =
     profile?.tenant?.name ||
-    (typeof window !== "undefined" ? localStorage.getItem("hrms_impersonated_tenant_name") : null) ||
+    (typeof window !== "undefined" ? sessionStorage.getItem("hrms_impersonated_tenant_name") : null) ||
     "Workspace";
   const impersonatedTenantSlug =
     profile?.tenant?.slug ||
-    (typeof window !== "undefined" ? localStorage.getItem("hrms_impersonated_tenant_slug") : null) ||
+    (typeof window !== "undefined" ? sessionStorage.getItem("hrms_impersonated_tenant_slug") : null) ||
     "";
 
-  function handleReturnToTenantPortal() {
-    const backup = localStorage.getItem("hrms_tenant_admin_backup_token");
-    if (!backup) {
-      toast.error("Tenant Admin return session not found. Please sign in again.");
-      return;
+  async function handleReturnToTenantPortal() {
+    setLeavingImpersonation(true);
+    try {
+      const res: any = await api.post("/workspace/users/leave-impersonation", {}, { credentials: "include" });
+      const restoredToken = res?.token || res?.data?.token;
+      if (restoredToken) {
+        setToken(restoredToken);
+      }
+      clearSuperImpersonationStorage();
+      qc.clear();
+      toast.success("Returned to Tenant Portal.");
+      window.location.href = res?.returnPath || "/tenant/users";
+    } catch (e: unknown) {
+      toast.error(
+        e instanceof Error
+          ? e.message
+          : "Tenant Admin return session expired or unavailable. Please sign in again."
+      );
+    } finally {
+      setLeavingImpersonation(false);
     }
-    setToken(backup);
-    localStorage.setItem("auth_token", backup);
-    localStorage.setItem("token", backup);
-    localStorage.setItem("master_hrms_token", backup);
-    localStorage.removeItem("hrms_tenant_impersonation_active");
-    localStorage.removeItem("hrms_tenant_admin_backup_token");
-    localStorage.removeItem("hrms_tenant_impersonated_user_name");
-    localStorage.removeItem("hrms_tenant_impersonated_user_email");
-    toast.success("Returned to Tenant Portal.");
-    window.location.href = "/tenant/users";
   }
 
   return (
@@ -1322,10 +1364,15 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-[11px] font-bold px-3 py-0 bg-white text-slate-900 hover:bg-slate-100 border-none shadow-xs shrink-0 cursor-pointer gap-1.5"
-            onClick={handleReturnToTenantPortal}
+            className="min-h-9 text-xs font-bold px-3 py-0 bg-white text-slate-900 hover:bg-slate-100 border-none shadow-xs shrink-0 cursor-pointer gap-1.5"
+            onClick={() => void handleReturnToTenantPortal()}
+            disabled={leavingImpersonation}
           >
-            <i className="ph-bold ph-arrow-u-up-left text-xs" />
+            {leavingImpersonation ? (
+              <Loader2 className="size-3 animate-spin" />
+            ) : (
+              <i className="ph-bold ph-arrow-u-up-left text-xs" />
+            )}
             Back to Tenant Portal
           </Button>
         </div>
@@ -1899,6 +1946,11 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
             <CoreModuleLockedView moduleKey="support" state={coreModuleMap.get("support")} />
           ) : isHrmsAdminRoute && !isHrmsEntitled ? (
             <CoreModuleLockedView moduleKey="hrms" state={coreModuleMap.get("hrms")} />
+          ) : isHrRouteDenied ? (
+            <AccessDenied
+              moduleName="HR Management"
+              message="Your current role or permission policy does not grant access to this HR module. Contact your Workspace Administrator if you need access."
+            />
           ) : (
             <CommonAppRouteGuard
               pathname={path}

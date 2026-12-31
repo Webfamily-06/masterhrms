@@ -386,6 +386,22 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             window.history.replaceState({}, '', window.location.pathname);
           }
           const exchanged = await api.post('/auth/exchange-handoff', { code: incomingHandoffCode });
+          if (exchanged?.requires2FA && exchanged?.mfaToken) {
+            sessionStorage.setItem('mfa_temp_token', exchanged.mfaToken);
+            sessionStorage.setItem('mfa_masked_email', exchanged.maskedEmail || exchanged.email || '');
+            sessionStorage.setItem('mfa_is_setup', exchanged.isSetup ? 'true' : 'false');
+            sessionStorage.setItem('mfa_method', exchanged.twoFactorMethod || 'EMAIL_OTP');
+            sessionStorage.setItem('mfa_remember_me', '1');
+            toast.info(
+              exchanged.twoFactorMethod === 'TOTP'
+                ? 'Please enter the 6-digit code from your authenticator app.'
+                : 'A 6-digit verification code has been sent to your email.'
+            );
+            router.push(
+              `/verify-2fa${capturedRedirect ? `?redirect=${encodeURIComponent(capturedRedirect)}` : ''}`
+            );
+            return;
+          }
           if (exchanged?.token) {
             const safeExchangedRedirect =
               exchanged.redirect && isSafeRelativeUrl(exchanged.redirect)
@@ -491,7 +507,8 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     const cleanEmail = email.trim();
     const cleanPhone = phoneNumber.trim();
     const cleanPhoneDigits = cleanPhone.replace(/\D/g, '');
-    const cleanPassword = password.trim();
+    // P3-AUTH-016: Preserve leading/trailing spaces inside passwords verbatim
+    const cleanPassword = password;
 
     if (loginMethod === 'phone') {
       if (cleanPhoneDigits.length < 7 || cleanPhoneDigits.length > 15) {
@@ -675,7 +692,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail) return toast.error('Please enter your work email.');
     if (!password) return toast.error('Please enter a new password.');
-    if (password.length < 8) return toast.error('Password must be at least 8 characters long.');
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(password)) {
+      return toast.error(
+        'Password must be 8–128 characters and include uppercase, lowercase, a number, and a special character.'
+      );
+    }
     if (password !== confirmPassword) return toast.error('New Password and Confirm Password do not match.');
 
     setLoading(true);

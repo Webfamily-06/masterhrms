@@ -18,6 +18,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { isStrongPassword, STRONG_PASSWORD_MESSAGE } from '@/utils/password-policy';
 
 export default function ChangePasswordSheet() {
   const theme = useAppTheme();
@@ -77,7 +78,7 @@ export default function ChangePasswordSheet() {
   });
 
   const handleRequestOtp = () => {
-    if (!currentPassword.trim()) {
+    if (!currentPassword) {
       void notifyError();
       setErrorMsg('Enter your current password first.');
       return;
@@ -87,7 +88,7 @@ export default function ChangePasswordSheet() {
   };
 
   const handleResendOtp = async () => {
-    if (!currentPassword.trim()) {
+    if (!currentPassword) {
       void notifyError();
       setErrorMsg('Enter your current password to resend the OTP.');
       return;
@@ -107,9 +108,9 @@ export default function ChangePasswordSheet() {
       setOtpError(msg);
       return;
     }
-    if (newPassword.length < 8) {
+    if (!isStrongPassword(newPassword)) {
       void notifyError();
-      setErrorMsg('New password must be at least 8 characters long.');
+      setErrorMsg(STRONG_PASSWORD_MESSAGE);
       return;
     }
     if (newPassword !== confirmPassword) {

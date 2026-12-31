@@ -19,10 +19,13 @@ import { getJwtSecret } from "../../lib/crypto-config";
 export const LINKABLE_OAUTH_PROVIDERS = ["google", "facebook", "linkedin", "apple"] as const;
 export type LinkableOAuthProvider = (typeof LINKABLE_OAUTH_PROVIDERS)[number];
 
+export const MOBILE_OAUTH_ALLOWED_REDIRECT = "masterhrms://auth/login";
+
 export interface SignedOAuthStatePayload {
   mode: "login" | "link";
   provider: string;
   userId?: string;
+  client?: "web" | "mobile";
   returnOrigin?: string;
   returnPath?: string;
   redirect?: string;
@@ -385,6 +388,7 @@ export class OAuthFactory {
       nonce: payload.nonce || crypto.randomBytes(12).toString("hex"),
     };
     if (payload.userId) cleanPayload.userId = payload.userId;
+    if (payload.client) cleanPayload.client = payload.client;
     if (payload.returnOrigin) cleanPayload.returnOrigin = payload.returnOrigin;
     if (payload.returnPath) cleanPayload.returnPath = payload.returnPath;
     if (payload.redirect) cleanPayload.redirect = payload.redirect;
@@ -413,6 +417,7 @@ export class OAuthFactory {
         mode: decoded.mode,
         provider: String(decoded.provider).toLowerCase(),
         userId: typeof decoded.userId === "string" ? decoded.userId : undefined,
+        client: decoded.client === "mobile" || decoded.client === "web" ? decoded.client : undefined,
         returnOrigin: typeof decoded.returnOrigin === "string" ? decoded.returnOrigin : undefined,
         returnPath: typeof decoded.returnPath === "string" ? decoded.returnPath : undefined,
         redirect: typeof decoded.redirect === "string" ? decoded.redirect : undefined,
@@ -436,12 +441,26 @@ export class OAuthFactory {
   }
 
   /**
-   * Sanitize returnOrigin so OAuth callbacks only redirect back to trusted platform/workspace origins.
+   * Sanitize returnOrigin so OAuth callbacks only redirect back to trusted platform/workspace origins
+   * (or the exact allowlisted mobile deep-link `masterhrms://auth/login` when explicitly flagged as mobile).
    */
-  static sanitizeReturnOrigin(rawOrigin: unknown, fallbackOrigin: string): string {
+  static sanitizeReturnOrigin(
+    rawOrigin: unknown,
+    fallbackOrigin: string,
+    options?: { allowMobileScheme?: boolean }
+  ): string {
     if (typeof rawOrigin !== "string" || !rawOrigin.trim()) return fallbackOrigin;
+    const trimmed = rawOrigin.trim();
+
+    if (options?.allowMobileScheme) {
+      const normalized = trimmed.replace(/\/+$/, "").toLowerCase();
+      if (normalized === MOBILE_OAUTH_ALLOWED_REDIRECT) {
+        return MOBILE_OAUTH_ALLOWED_REDIRECT;
+      }
+    }
+
     try {
-      const parsed = new URL(rawOrigin.trim());
+      const parsed = new URL(trimmed);
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fallbackOrigin;
 
       const host = parsed.hostname.toLowerCase();
@@ -456,6 +475,9 @@ export class OAuthFactory {
       const fallbackApex = fallbackHost.replace(/^www\./, "");
 
       const isLocal = host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost");
+      if (process.env.NODE_ENV === "production" && parsed.protocol !== "https:" && !isLocal) {
+        return fallbackOrigin;
+      }
       const isFallbackLocal =
         fallbackHost === "localhost" || fallbackHost === "127.0.0.1" || fallbackHost.endsWith(".localhost");
       const matchesBaseDomain = Boolean(baseDomain && (host === baseDomain || host.endsWith(`.${baseDomain}`)));

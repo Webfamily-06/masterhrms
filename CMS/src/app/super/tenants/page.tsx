@@ -519,24 +519,27 @@ function CompaniesManagementPage() {
     setGovernanceTab(tab);
   };
 
-  // Clean Impersonation (keeps Super Admin session backed up on same origin — never redirects to login)
+  // Clean Impersonation (HttpOnly hrms_impersonation_backup cookie preserves Super Admin session — never stores raw JWTs in localStorage)
   const handleLoginAsTenant = async (tenant: TenantItem) => {
     setLoggingInTenantId(tenant.id);
     try {
-      const originalToken =
-        localStorage.getItem("hrms_auth_token") || localStorage.getItem("auth_token");
       const res = await api.post(`/super/impersonate/${tenant.id}`);
       const payload = res?.data || res || {};
-      if (payload.token) {
-        if (originalToken) {
-          localStorage.setItem("hrms_super_admin_backup_token", originalToken);
+      if (payload.token || payload.success) {
+        try {
+          sessionStorage.setItem("hrms_impersonation_active", "super");
+          sessionStorage.setItem("hrms_impersonated_tenant_name", payload.tenant?.name || tenant.name);
+          sessionStorage.setItem("hrms_impersonated_tenant_slug", payload.tenant?.slug || tenant.slug);
+          sessionStorage.setItem("hrms_super_admin_return_origin", window.location.origin);
+          sessionStorage.setItem("hrms_super_admin_return_path", window.location.pathname || "/super/tenants");
+          localStorage.removeItem("hrms_super_admin_backup_token");
+          localStorage.removeItem("hrms_impersonation_active");
+          localStorage.removeItem("hrms_auth_token");
+          localStorage.removeItem("auth_token");
+        } catch {}
+        if (payload.token) {
+          setToken(payload.token);
         }
-        localStorage.setItem("hrms_impersonation_active", "true");
-        localStorage.setItem("hrms_impersonated_tenant_name", payload.tenant?.name || tenant.name);
-        localStorage.setItem("hrms_impersonated_tenant_slug", payload.tenant?.slug || tenant.slug);
-        localStorage.setItem("hrms_super_admin_return_origin", window.location.origin);
-        localStorage.setItem("hrms_super_admin_return_path", window.location.pathname || "/super/tenants");
-        setToken(payload.token);
         qc.clear();
         toast.success(`Entered ${tenant.name} workspace as Super Admin.`);
         window.location.href = "/tenant/dashboard";

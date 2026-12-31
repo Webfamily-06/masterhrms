@@ -50,8 +50,8 @@ export default function ConfirmActionSheet() {
     setErrorMsg(null);
     try {
       const cb = request.onConfirm;
-      setConfirmAction(null);
       await cb();
+      setConfirmAction(null);
       void notifySuccess();
     } catch (err: unknown) {
       void notifyError();

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { showFloatingNotice } from '@/store/floating-dock-store';
 import * as Clipboard from 'expo-clipboard';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +26,7 @@ import { pickProofAttachment } from '@/utils/attachment-picker';
 import { formatDateLongInTimeZone, formatTimeShort, resolveEffectiveTimeZone } from '@/utils/calendar';
 import { downloadAuthenticatedFile } from '@/utils/file-download';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { isAddonEnabled } from '@/utils/permissions';
 import { asNum, asStr, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
 // ── 1. My Daily Work Report (Web ESS /me/attendance/daily-report parity) ─────
@@ -1157,23 +1158,61 @@ export function EssFilesPanel() {
 export function EssFeedbackPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
+  const user = useAppStore((s) => s.user);
+  const suggestionBoxEntitled = isAddonEnabled(user, 'suggestion-box');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const categoriesQuery = useQuery({
+    queryKey: ['ess-suggestion-categories'],
+    queryFn: () => hrmsApi.getSuggestionBoxCategories(),
+    enabled: suggestionBoxEntitled,
+  });
 
   const listQuery = useQuery({
     queryKey: ['ess-my-feedback'],
     queryFn: () => hrmsApi.getMyFeedback(),
+    enabled: suggestionBoxEntitled,
   });
 
+  const categories = useMemo(
+    () => (categoriesQuery.data || []).filter((c) => c.isActive !== false),
+    [categoriesQuery.data]
+  );
+
+  const effectiveCategoryId = useMemo(() => {
+    if (selectedCategoryId && categories.some((c) => asStr(c.id) === selectedCategoryId)) {
+      return selectedCategoryId;
+    }
+    return asStr(categories[0]?.id);
+  }, [categories, selectedCategoryId]);
+
   const submitMutation = useMutation({
-    mutationFn: () => hrmsApi.submitMyFeedback({ title: title.trim(), description: description.trim(), isAnonymous: false }),
+    mutationFn: () => {
+      if (!effectiveCategoryId) {
+        throw new Error('Please select a suggestion category before submitting.');
+      }
+      return hrmsApi.submitMyFeedback({
+        title: title.trim(),
+        description: description.trim(),
+        categoryId: effectiveCategoryId,
+        isAnonymous,
+      });
+    },
     onSuccess: async () => {
       void notifySuccess();
       setTitle('');
       setDescription('');
+      setSubmitError(null);
       await queryClient.invalidateQueries({ queryKey: ['ess-my-feedback'] });
     },
-    onError: () => void notifyError(),
+    onError: (err: unknown) => {
+      void notifyError();
+      setSubmitError(err instanceof Error ? err.message : 'Unable to submit suggestion.');
+    },
   });
 
   const voteMutation = useMutation({
@@ -1184,12 +1223,70 @@ export function EssFeedbackPanel() {
     },
   });
 
+  if (!suggestionBoxEntitled) {
+    return (
+      <EmptyState
+        illustration="chat"
+        title="Suggestion Box Not Enabled"
+        message="Ask your workspace administrator to enable the Suggestion Box add-on to share and upvote workplace ideas."
+      />
+    );
+  }
+
   const items = listQuery.data || [];
 
   return (
     <View style={styles.stack}>
       <AppCard style={styles.formCard}>
         <AppText variant="bodySemiBold">Share a Workplace Suggestion</AppText>
+        <View style={{ gap: 6 }}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>
+            Category *
+          </AppText>
+          {categoriesQuery.isLoading ? (
+            <AppText variant="caption" color={theme.textMuted}>
+              Loading categories...
+            </AppText>
+          ) : categories.length === 0 ? (
+            <AppText variant="caption" color={theme.danger}>
+              No active suggestion categories configured by HR yet.
+            </AppText>
+          ) : (
+            <View style={styles.filterPillsRow}>
+              {categories.map((cat, idx) => {
+                const catId = asStr(cat.id);
+                const active = catId === effectiveCategoryId;
+                return (
+                  <Pressable
+                    key={catId || String(idx)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      void impactLight();
+                      setSelectedCategoryId(catId);
+                    }}
+                    style={[
+                      styles.filterPillChip,
+                      {
+                        minHeight: 44,
+                        justifyContent: 'center',
+                        backgroundColor: active ? theme.brandPrimary : theme.bgSurfaceAlt,
+                        borderColor: active ? theme.brandPrimary : theme.border,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="captionSemiBold"
+                      color={active ? theme.textOnBrand : theme.textPrimary}
+                    >
+                      {asStr(cat.name, 'General')}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
         <AppInput
           label="Headline"
           required
@@ -1206,9 +1303,51 @@ export function EssFeedbackPanel() {
           onChangeText={setDescription}
           placeholder="Describe your idea or improvement..."
         />
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: isAnonymous }}
+          onPress={() => {
+            void impactLight();
+            setIsAnonymous((prev) => !prev);
+          }}
+          style={{
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <View style={styles.flex1}>
+            <AppText variant="bodySemiBold">Submit Anonymously</AppText>
+            <AppText variant="caption" color={theme.textSecondary}>
+              Hide your identity from other employees and moderators
+            </AppText>
+          </View>
+          <Switch
+            value={isAnonymous}
+            onValueChange={setIsAnonymous}
+            trackColor={{ false: theme.border, true: theme.brandPrimary }}
+          />
+        </Pressable>
+        {submitError ? (
+          <View
+            style={{
+              padding: 10,
+              borderRadius: Radius.md,
+              backgroundColor: theme.bgDangerSoft,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: theme.danger,
+            }}
+          >
+            <AppText variant="captionSemiBold" color={theme.danger}>
+              {submitError}
+            </AppText>
+          </View>
+        ) : null}
         <AppButton
           label={submitMutation.isPending ? 'Submitting...' : 'Submit Suggestion'}
-          disabled={!title.trim() || !description.trim() || submitMutation.isPending}
+          disabled={!title.trim() || !description.trim() || !effectiveCategoryId || submitMutation.isPending}
           onPress={() => submitMutation.mutate()}
         />
       </AppCard>

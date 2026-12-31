@@ -6,7 +6,7 @@ export const OTP_EXPIRY_MINUTES = 5;
 const MAX_ATTEMPTS = 5;
 const RESEND_COOLDOWN_SECONDS = 30;
 
-export type OtpPurpose = "login_2fa" | "password_reset" | "email_verify" | "2fa_setup";
+export type OtpPurpose = "login_2fa" | "password_reset" | "email_verify" | "2fa_setup" | "password_change";
 
 function otpPurposeWhere(purpose: OtpPurpose) {
   if (purpose === "login_2fa") {
@@ -50,14 +50,20 @@ export function maskEmail(email: string): string {
 }
 
 /**
- * Check if user is eligible to resend OTP based on 30s cooldown
+ * Check if user is eligible to resend OTP based on 30s cooldown (optionally scoped by purpose)
  */
-export async function checkResendEligibility(userId: string): Promise<{
+export async function checkResendEligibility(
+  userId: string,
+  purpose?: OtpPurpose
+): Promise<{
   allowed: boolean;
   secondsRemaining: number;
 }> {
   const latestOtp = await prisma.twoFactorOtp.findFirst({
-    where: { userId },
+    where: {
+      userId,
+      ...(purpose ? otpPurposeWhere(purpose) : {}),
+    },
     orderBy: { createdAt: "desc" },
   });
 
@@ -145,11 +151,13 @@ export async function verifyOtpCode(
     };
   }
 
+  const now = new Date();
+
   // Check Expiration
-  if (latestOtp.expiresAt.getTime() < Date.now()) {
-    await prisma.twoFactorOtp.update({
-      where: { id: latestOtp.id },
-      data: { usedAt: new Date() },
+  if (latestOtp.expiresAt.getTime() < now.getTime()) {
+    await prisma.twoFactorOtp.updateMany({
+      where: { id: latestOtp.id, usedAt: null },
+      data: { usedAt: now },
     });
     return {
       valid: false,
@@ -159,9 +167,9 @@ export async function verifyOtpCode(
 
   // Check Attempt Limit
   if (latestOtp.attemptCount >= MAX_ATTEMPTS) {
-    await prisma.twoFactorOtp.update({
-      where: { id: latestOtp.id },
-      data: { usedAt: new Date() },
+    await prisma.twoFactorOtp.updateMany({
+      where: { id: latestOtp.id, usedAt: null },
+      data: { usedAt: now },
     });
     return {
       valid: false,
@@ -176,13 +184,21 @@ export async function verifyOtpCode(
 
   if (!timingSafeEqualHex(inputHash, storedDigest)) {
     const newCount = latestOtp.attemptCount + 1;
-    await prisma.twoFactorOtp.update({
-      where: { id: latestOtp.id },
-      data: { attemptCount: newCount },
+    const isFinalAttempt = newCount >= MAX_ATTEMPTS;
+    const failedUpdate = await prisma.twoFactorOtp.updateMany({
+      where: {
+        id: latestOtp.id,
+        usedAt: null,
+        attemptCount: { lt: MAX_ATTEMPTS },
+      },
+      data: {
+        attemptCount: { increment: 1 },
+        ...(isFinalAttempt ? { usedAt: now } : {}),
+      },
     });
 
     const remaining = MAX_ATTEMPTS - newCount;
-    if (remaining <= 0) {
+    if (failedUpdate.count === 0 || remaining <= 0) {
       return {
         valid: false,
         error: "Too many incorrect attempts. This code has been invalidated. Please request a new code.",
@@ -195,14 +211,26 @@ export async function verifyOtpCode(
     };
   }
 
-  // OTP Matches! Mark as verified and used
-  await prisma.twoFactorOtp.update({
-    where: { id: latestOtp.id },
+  // OTP Matches! Consume atomically (prevents parallel replay race)
+  const consumed = await prisma.twoFactorOtp.updateMany({
+    where: {
+      id: latestOtp.id,
+      usedAt: null,
+      expiresAt: { gt: now },
+      attemptCount: { lt: MAX_ATTEMPTS },
+    },
     data: {
-      verifiedAt: new Date(),
-      usedAt: new Date(),
+      verifiedAt: now,
+      usedAt: now,
     },
   });
+
+  if (consumed.count === 0) {
+    return {
+      valid: false,
+      error: "This verification code has expired or has already been used. Please request a new code.",
+    };
+  }
 
   return { valid: true };
 }

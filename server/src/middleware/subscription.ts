@@ -42,6 +42,15 @@ const SAFE_PREFIXES = [
   "/api/workspace/public",
 ];
 
+function isVerifiedSuperAdminImpersonation(actor: any): boolean {
+  return Boolean(
+    actor?.isImpersonating &&
+      (actor.isSuperAdminImpersonating === true ||
+        actor.impersonationType === "super_admin" ||
+        actor.impersonatorRole === "super_admin")
+  );
+}
+
 export async function requireActiveSubscription(req: AuthRequest, res: Response, next: NextFunction) {
   (req as any)._tStart = Date.now();
   try {
@@ -56,8 +65,8 @@ export async function requireActiveSubscription(req: AuthRequest, res: Response,
       return next();
     }
 
-    // 3. Platform Super Admin and impersonation bypass
-    if (req.user?.roles?.includes("super_admin") || (req.user as any)?.isImpersonating) {
+    // 3. Platform Super Admin and verified Super Admin impersonation bypass (P1-TENANT-008)
+    if (req.user?.roles?.includes("super_admin") || isVerifiedSuperAdminImpersonation(req.user)) {
       return next();
     }
 
@@ -68,7 +77,7 @@ export async function requireActiveSubscription(req: AuthRequest, res: Response,
       try {
         const token = authHeader.split(" ")[1];
         const decoded: any = verifyToken(token);
-        if (decoded.roles?.includes("super_admin") || decoded.isImpersonating) {
+        if (decoded.roles?.includes("super_admin") || isVerifiedSuperAdminImpersonation(decoded)) {
           return next();
         }
         tenantId = decoded.tenantId;

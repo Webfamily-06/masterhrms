@@ -1035,15 +1035,35 @@ export function HrFieldOpsPanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'live' | 'sos' | 'devices'>('live');
+  const [sosNotesById, setSosNotesById] = useState<Record<string, string>>({});
   const liveQ = useQuery({ queryKey: ['hr-field-live'], queryFn: () => hrmsApi.getHrFieldMonitoringLive(), enabled: tab === 'live' });
-  const sosQ = useQuery({ queryKey: ['hr-field-sos'], queryFn: () => hrmsApi.getHrFieldSosAlerts(), enabled: tab === 'sos' });
+  const sosQ = useQuery({
+    queryKey: ['hr-field-sos'],
+    queryFn: () => hrmsApi.getHrFieldSosAlerts(),
+    enabled: tab === 'sos',
+    refetchInterval: 15_000,
+  });
   const devQ = useQuery({ queryKey: ['hr-field-devices'], queryFn: () => hrmsApi.getHrFieldDevices(), enabled: tab === 'devices' });
 
   const resolveMut = useMutation({
-    mutationFn: (id: string) => hrmsApi.resolveHrFieldSos(id),
-    onSuccess: () => {
+    mutationFn: (params: { id: string; status: 'acknowledged' | 'resolved' | 'open'; resolutionNotes?: string }) =>
+      hrmsApi.resolveHrFieldSos(params.id, {
+        status: params.status,
+        resolutionNotes: params.resolutionNotes,
+      }),
+    onSuccess: (_data, vars) => {
       void notifySuccess();
+      if (vars.status === 'resolved' || vars.status === 'open') {
+        setSosNotesById((prev) => {
+          const next = { ...prev };
+          delete next[vars.id];
+          return next;
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ['hr-field-sos'] });
+    },
+    onError: () => {
+      void notifyError();
     },
   });
 
@@ -1089,18 +1109,132 @@ export function HrFieldOpsPanel() {
         ) : (sosQ.data || []).length === 0 ? (
           <EmptyState title="No SOS Alerts" message="Emergency field SOS alerts will appear here immediately." />
         ) : (
-          (sosQ.data || []).map((al, idx) => (
-            <AppCard key={asStr(al.id, `sos-${idx}`)} padding={12} style={styles.card}>
-              <View style={styles.rowBetween}>
-                <AppText variant="bodySemiBold">{employeeDisplayName(al)}</AppText>
-                <AppBadge label={asStr(al.status, 'OPEN').toUpperCase()} tone={statusTone(al.status)} />
-              </View>
-              <AppText variant="caption" color={theme.textSecondary}>{asStr(al.message || al.locationLabel, 'SOS Triggered')}</AppText>
-              {asStr(al.status).toLowerCase() !== 'resolved' ? (
-                <AppButton label="Mark SOS Resolved" variant="danger" onPress={() => resolveMut.mutate(asStr(al.id))} />
-              ) : null}
-            </AppCard>
-          ))
+          (sosQ.data || []).map((al, idx) => {
+            const alertId = asStr(al.id, `sos-${idx}`);
+            const statusStr = asStr(al.status, 'open').toLowerCase();
+            const empName = asStr(al.employeeName) || employeeDisplayName(al);
+            const empPhone = asStr(al.employeePhone || al.phone);
+            const lat = typeof al.latitude === 'number' && Number.isFinite(al.latitude) ? al.latitude : null;
+            const lng = typeof al.longitude === 'number' && Number.isFinite(al.longitude) ? al.longitude : null;
+            const noteVal = sosNotesById[alertId] ?? asStr(al.resolutionNotes, '');
+
+            return (
+              <AppCard key={alertId} padding={14} style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <AppText variant="bodySemiBold">{empName}</AppText>
+                  <AppBadge label={statusStr.toUpperCase()} tone={statusTone(statusStr)} />
+                </View>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  {asStr(al.message || al.address || al.locationLabel, 'SOS Triggered')}
+                </AppText>
+                {asStr(al.address) ? (
+                  <AppText variant="micro" color={theme.textMuted}>
+                    Location: {asStr(al.address)}
+                  </AppText>
+                ) : null}
+
+                {/* GPS Map & Direct Call CTAs */}
+                {lat !== null && lng !== null || empPhone ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {lat !== null && lng !== null ? (
+                      <AppButton
+                        label="Open GPS Map"
+                        variant="outline"
+                        style={{ flex: 1, minHeight: 44 }}
+                        onPress={() => {
+                          const mapUrl = `https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}`;
+                          void Linking.openURL(mapUrl).catch(() => {});
+                        }}
+                      />
+                    ) : null}
+                    {empPhone ? (
+                      <AppButton
+                        label="Call Employee"
+                        variant="soft"
+                        style={{ flex: 1, minHeight: 44 }}
+                        onPress={() => {
+                          void Linking.openURL(`tel:${encodeURIComponent(empPhone)}`).catch(() => {});
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {statusStr !== 'resolved' ? (
+                  <>
+                    <TextInput
+                      value={noteVal}
+                      onChangeText={(txt) =>
+                        setSosNotesById((prev) => ({ ...prev, [alertId]: txt }))
+                      }
+                      placeholder="Add resolution / dispatch notes..."
+                      placeholderTextColor={theme.textMuted}
+                      style={{
+                        minHeight: 44,
+                        borderRadius: Radius.md,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: theme.border,
+                        backgroundColor: theme.bgCanvas,
+                        color: theme.textPrimary,
+                        paddingHorizontal: 12,
+                        fontSize: 16,
+                      }}
+                    />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {statusStr === 'open' ? (
+                        <AppButton
+                          label="Acknowledge"
+                          variant="outline"
+                          style={{ flex: 1, minHeight: 44 }}
+                          disabled={resolveMut.isPending}
+                          onPress={() =>
+                            resolveMut.mutate({
+                              id: alertId,
+                              status: 'acknowledged',
+                              resolutionNotes: noteVal.trim() || undefined,
+                            })
+                          }
+                        />
+                      ) : null}
+                      <AppButton
+                        label="Resolve SOS"
+                        variant="danger"
+                        style={{ flex: 1, minHeight: 44 }}
+                        disabled={resolveMut.isPending}
+                        onPress={() =>
+                          resolveMut.mutate({
+                            id: alertId,
+                            status: 'resolved',
+                            resolutionNotes: noteVal.trim() || undefined,
+                          })
+                        }
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <View style={{ gap: 8 }}>
+                    {asStr(al.resolutionNotes) ? (
+                      <AppText variant="micro" color={theme.textSecondary}>
+                        Notes: {asStr(al.resolutionNotes)}
+                      </AppText>
+                    ) : null}
+                    <AppButton
+                      label="Reopen SOS"
+                      variant="outline"
+                      style={{ minHeight: 44 }}
+                      disabled={resolveMut.isPending}
+                      onPress={() =>
+                        resolveMut.mutate({
+                          id: alertId,
+                          status: 'open',
+                        })
+                      }
+                    />
+                  </View>
+                )}
+              </AppCard>
+            );
+          })
         )
       ) : devQ.isLoading ? (
         <ApprovalCardSkeleton />
@@ -1133,20 +1267,47 @@ export function HrPlantOpsPanel() {
   const queryClient = useQueryClient();
   const [visitorName, setVisitorName] = useState('');
   const [companyName, setCompanyName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [purpose, setPurpose] = useState('');
+  const [checkinError, setCheckinError] = useState<string | null>(null);
 
   const q = useQuery({ queryKey: ['hr-plant-ops'], queryFn: () => hrmsApi.getHrPlantOpsOverview() });
   const checkinMut = useMutation({
-    mutationFn: () => hrmsApi.checkinHrVisitor({ visitorName: visitorName.trim(), companyName: companyName.trim() || undefined }),
+    mutationFn: () => {
+      const cleanName = visitorName.trim();
+      const cleanPhone = phone.trim();
+      const cleanPurpose = purpose.trim();
+      if (!cleanName || !cleanPhone || !cleanPurpose) {
+        throw new Error('Visitor name, phone number, and purpose of visit are required.');
+      }
+      return hrmsApi.checkinHrVisitor({
+        visitorName: cleanName,
+        companyName: companyName.trim() || undefined,
+        phone: cleanPhone,
+        purpose: cleanPurpose,
+      });
+    },
     onSuccess: async () => {
       void notifySuccess();
       setVisitorName('');
       setCompanyName('');
+      setPhone('');
+      setPurpose('');
+      setCheckinError(null);
       await queryClient.invalidateQueries({ queryKey: ['hr-plant-ops'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setCheckinError(err instanceof Error ? err.message : 'Unable to check in visitor.');
     },
   });
   const checkoutMut = useMutation({
     mutationFn: (id: string) => hrmsApi.checkoutHrVisitor(id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['hr-plant-ops'] }),
+    onError: (err: unknown) => {
+      void notifyError();
+      setCheckinError(err instanceof Error ? err.message : 'Unable to check out visitor.');
+    },
   });
 
   if (q.isLoading) return <ApprovalCardSkeleton />;
@@ -1154,27 +1315,67 @@ export function HrPlantOpsPanel() {
 
   const raw = (q.data || {}) as Record<string, unknown>;
   const visitors = Array.isArray(raw.visitors) ? (raw.visitors as Record<string, unknown>[]) : [];
+  const canSubmitVisitor = Boolean(visitorName.trim() && phone.trim() && purpose.trim()) && !checkinMut.isPending;
 
   return (
     <View style={styles.stack}>
       <AppCard padding={14} style={styles.card}>
         <AppText variant="bodySemiBold">Gate Visitor Check-In</AppText>
-        <TextInput value={visitorName} onChangeText={setVisitorName} placeholder="Visitor Full Name *" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-        <TextInput value={companyName} onChangeText={setCompanyName} placeholder="Company / Organization" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
-        <AppButton label="Check In Visitor" disabled={!visitorName.trim()} onPress={() => checkinMut.mutate()} />
-      </AppCard>
-      {visitors.map((v, idx) => (
-        <AppCard key={asStr(v.id, `vis-${idx}`)} padding={12} style={styles.card}>
-          <View style={styles.rowBetween}>
-            <AppText variant="bodySemiBold">{asStr(v.visitorName, 'Visitor')}</AppText>
-            <AppBadge label={v.checkedOutAt ? 'CHECKED OUT' : 'ON SITE'} tone={v.checkedOutAt ? 'neutral' : 'success'} />
+        <View style={styles.fieldGroup}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>Visitor Full Name *</AppText>
+          <TextInput value={visitorName} onChangeText={setVisitorName} placeholder="Visitor Full Name *" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
+        </View>
+        <View style={styles.fieldGroup}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>Phone Number *</AppText>
+          <TextInput value={phone} onChangeText={setPhone} placeholder="Phone Number *" keyboardType="phone-pad" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
+        </View>
+        <View style={styles.fieldGroup}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>Purpose of Visit *</AppText>
+          <TextInput value={purpose} onChangeText={setPurpose} placeholder="Purpose of Visit (e.g. Audit, Delivery) *" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
+        </View>
+        <View style={styles.fieldGroup}>
+          <AppText variant="captionSemiBold" color={theme.textSecondary}>Company / Organization</AppText>
+          <TextInput value={companyName} onChangeText={setCompanyName} placeholder="Company / Organization" placeholderTextColor={theme.textMuted} style={[styles.input, { borderColor: theme.border, color: theme.textPrimary }]} />
+        </View>
+        {checkinError ? (
+          <View
+            style={{
+              padding: 10,
+              borderRadius: Radius.md,
+              backgroundColor: theme.bgDangerSoft,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: theme.danger,
+            }}
+          >
+            <AppText variant="captionSemiBold" color={theme.danger}>
+              {checkinError}
+            </AppText>
           </View>
-          <AppText variant="caption" color={theme.textSecondary}>{asStr(v.companyName, 'Guest')}</AppText>
-          {!v.checkedOutAt ? (
-            <AppButton label="Check Out Visitor" variant="outline" onPress={() => checkoutMut.mutate(asStr(v.id))} />
-          ) : null}
-        </AppCard>
-      ))}
+        ) : null}
+        <AppButton
+          label={checkinMut.isPending ? 'Checking In...' : 'Check In Visitor'}
+          loading={checkinMut.isPending}
+          disabled={!canSubmitVisitor}
+          onPress={() => checkinMut.mutate()}
+        />
+      </AppCard>
+      {visitors.map((v, idx) => {
+        const isCheckedOut = Boolean(v.checkedOutAt || v.checkOutAt || asStr(v.status).toLowerCase() === 'checked_out');
+        return (
+          <AppCard key={asStr(v.id, `vis-${idx}`)} padding={12} style={styles.card}>
+            <View style={styles.rowBetween}>
+              <AppText variant="bodySemiBold">{asStr(v.visitorName, 'Visitor')}</AppText>
+              <AppBadge label={isCheckedOut ? 'CHECKED OUT' : 'ON SITE'} tone={isCheckedOut ? 'neutral' : 'success'} />
+            </View>
+            <AppText variant="caption" color={theme.textSecondary}>
+              {[asStr(v.companyName, 'Guest'), asStr(v.phone), asStr(v.purpose)].filter(Boolean).join(' · ')}
+            </AppText>
+            {!isCheckedOut ? (
+              <AppButton label="Check Out Visitor" variant="outline" onPress={() => checkoutMut.mutate(asStr(v.id))} />
+            ) : null}
+          </AppCard>
+        );
+      })}
     </View>
   );
 }

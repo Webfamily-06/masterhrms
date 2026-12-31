@@ -1,4 +1,6 @@
 import { prisma, rawPrisma } from "../../prisma";
+import { csvCell } from "../../lib/csv";
+import { redactAuditPayload } from "../../lib/audit-redaction";
 
 export interface ActivityLogQueryParams {
   actorId?: string;
@@ -12,58 +14,11 @@ export interface ActivityLogQueryParams {
   limit?: number;
 }
 
-const SENSITIVE_KEY_PATTERNS = [
-  /password/i,
-  /secret/i,
-  /token/i,
-  /apikey/i,
-  /api_key/i,
-  /authorization/i,
-  /backup_code/i,
-  /backupcode/i,
-  /card_number/i,
-  /cvv/i,
-  /private_key/i,
-  /privatekey/i,
-  /access_token/i,
-  /refresh_token/i,
-  /ssn/i,
-  /aadhaar/i,
-  /pin/i,
-];
-
 /**
- * Recursively deep-redacts sensitive secrets and credentials from JSON payloads.
+ * Recursively deep-redacts sensitive secrets, tokens, OTPs, and PII from JSON payloads.
  */
 export function redactSensitiveData(data: any): any {
-  if (data === null || data === undefined) return data;
-  if (typeof data !== "object") return data;
-
-  if (Array.isArray(data)) {
-    return data.map(redactSensitiveData);
-  }
-
-  const clean: Record<string, any> = {};
-  for (const [key, value] of Object.entries(data)) {
-    const isSensitive = SENSITIVE_KEY_PATTERNS.some((pattern) => pattern.test(key));
-    if (isSensitive) {
-      clean[key] = "[REDACTED]";
-    } else if (typeof value === "object" && value !== null) {
-      clean[key] = redactSensitiveData(value);
-    } else {
-      clean[key] = value;
-    }
-  }
-  return clean;
-}
-
-function escapeCsvField(val: any): string {
-  if (val === null || val === undefined) return "";
-  let str = typeof val === "object" ? JSON.stringify(val) : String(val);
-  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
-    str = '"' + str.replace(/"/g, '""') + '"';
-  }
-  return str;
+  return redactAuditPayload(data);
 }
 
 export class ActivityLogsService {
@@ -204,19 +159,19 @@ export class ActivityLogsService {
       "Details",
     ];
 
-    const rows = [headers.join(",")];
+    const rows = [headers.map((h) => csvCell(h)).join(",")];
 
     for (const r of records) {
       const cleanDetails = redactSensitiveData(r.afterJson || r.beforeJson || {});
       const row = [
-        escapeCsvField(r.createdAt.toISOString()),
-        escapeCsvField(r.action),
-        escapeCsvField(r.entityType),
-        escapeCsvField(r.entityId),
-        escapeCsvField(r.actorEmail || ""),
-        escapeCsvField(r.actorId || ""),
-        escapeCsvField(r.ipAddress || ""),
-        escapeCsvField(JSON.stringify(cleanDetails)),
+        csvCell(r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || "")),
+        csvCell(r.action),
+        csvCell(r.entityType),
+        csvCell(r.entityId || ""),
+        csvCell(r.actorEmail || ""),
+        csvCell(r.actorId || ""),
+        csvCell(r.ipAddress || ""),
+        csvCell(JSON.stringify(cleanDetails)),
       ];
       rows.push(row.join(","));
     }

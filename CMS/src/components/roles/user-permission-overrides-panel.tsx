@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { SESSION_USER_QUERY_KEY } from "@/lib/session";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
@@ -148,7 +149,8 @@ export function UserPermissionOverridesPanel({
       toast.success(res?.message || "User permission overrides saved & session cache invalidated.");
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-user-overrides", selectedUserId] });
-      queryClient.invalidateQueries({ queryKey: ["current-profile"] });
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
       refetchUserOverrides();
     },
     onError: (err: any) => {

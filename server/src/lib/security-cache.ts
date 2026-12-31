@@ -356,6 +356,19 @@ export class BoundedSecurityStateCache<T> {
     return existed;
   }
 
+  async deleteAsync(key: string): Promise<boolean> {
+    const existed = this.entries.delete(key);
+    const remote = getDefaultSecurityCacheStore();
+    if (remote.isDistributed && remote.delete) {
+      try {
+        await remote.delete(this.fullKey(key));
+      } catch {
+        // Non-fatal if remote delete transiently fails
+      }
+    }
+    return existed;
+  }
+
   clear(): void {
     this.entries.clear();
   }
@@ -444,6 +457,18 @@ export async function isTokenRevokedInSecurityCache(
   }
   const globalHit = await revokedTokenCache.getAsync(buildRevocationKey(cleanId, null));
   return globalHit === "1";
+}
+
+export async function unrevokeTokenInSecurityCache(
+  tokenOrSessionId: string,
+  tenantId?: string | null
+): Promise<void> {
+  const cleanId = String(tokenOrSessionId || "").trim();
+  if (!cleanId) return;
+  await revokedTokenCache.deleteAsync(buildRevocationKey(cleanId, tenantId));
+  if (tenantId) {
+    await revokedTokenCache.deleteAsync(buildRevocationKey(cleanId, null));
+  }
 }
 
 export function clearRevokedTokensForTest(): void {

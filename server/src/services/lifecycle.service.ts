@@ -1,6 +1,7 @@
 import { getTenantDb } from "../context/tenant-context";
 import { rawPrisma } from "../prisma";
 import { invalidateAuthCache } from "../middleware/auth";
+import { revokeAllSessions } from "./device-session.service";
 import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
 import { NotificationService } from "./notification.service";
@@ -1180,10 +1181,8 @@ export class LifecycleService {
       await rawPrisma.userRoleAssignment.deleteMany({
         where: { userId: targetUserId, tenantId },
       }).catch(() => {});
-      await rawPrisma.deviceSession.updateMany({
-        where: { userId: targetUserId, revoked: false },
-        data: { revoked: true, revokedAt: now },
-      }).catch(() => {});
+      await revokeAllSessions(targetUserId).catch(() => 0);
+      invalidateAuthCache(targetUserId, tenantId);
       await rawPrisma.user.update({
         where: { id: targetUserId },
         data: { permissionVersion: { increment: 1 } },

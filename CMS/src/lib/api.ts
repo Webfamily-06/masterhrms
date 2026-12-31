@@ -76,6 +76,12 @@ let inMemoryPqcProof: PqcTokenProof | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let refreshBlockedUntil = 0;
 let lastSessionExpiredDispatchAt = 0;
+let lastObservedPermissionVersion: string | null = null;
+let lastPermissionVersionDispatchAt = 0;
+
+export function resetObservedPermissionVersion() {
+  lastObservedPermissionVersion = null;
+}
 
 /**
  * Checks the non-secret server-issued `hrms_session_present=1` indicator cookie
@@ -174,6 +180,7 @@ export function getAuthHeaders(extraHeaders?: HeadersInit): HeadersInit {
 export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
   inMemoryAccessToken = token || "";
   inMemoryPqcProof = pqcProof?.signatureB64u ? pqcProof : null;
+  lastObservedPermissionVersion = null;
   if (token) {
     refreshBlockedUntil = 0;
   }
@@ -222,6 +229,7 @@ export function setToken(token: string, pqcProof?: PqcTokenProof | null) {
 export function clearToken() {
   inMemoryAccessToken = "";
   inMemoryPqcProof = null;
+  lastObservedPermissionVersion = null;
   if (typeof window !== "undefined") {
     try {
       const rawUser = sessionStorage.getItem("hrms_user_meta") || localStorage.getItem("hrms_user");
@@ -416,6 +424,29 @@ export async function apiRequest<T = any>(
     throw new ApiError(err?.message || "Network request failed. You may be offline.", 0);
   }
 
+  // P1-RBAC-002: Detect live RBAC permission version changes and refresh session/bootstrap non-blockingly
+  if (typeof window !== "undefined") {
+    const serverPermVersion = response.headers.get("X-Permission-Version")?.trim();
+    if (serverPermVersion) {
+      if (
+        lastObservedPermissionVersion !== null &&
+        lastObservedPermissionVersion !== serverPermVersion
+      ) {
+        lastObservedPermissionVersion = serverPermVersion;
+        if (Date.now() - lastPermissionVersionDispatchAt > 1000) {
+          lastPermissionVersionDispatchAt = Date.now();
+          window.dispatchEvent(
+            new CustomEvent("hrms:permissions-updated", {
+              detail: { permissionVersion: Number(serverPermVersion) || serverPermVersion },
+            })
+          );
+        }
+      } else if (lastObservedPermissionVersion === null) {
+        lastObservedPermissionVersion = serverPermVersion;
+      }
+    }
+  }
+
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -496,8 +527,83 @@ export async function apiRequest<T = any>(
   return data as T;
 }
 
+export async function apiRequestBlob(
+  endpoint: string,
+  options: RequestInit & { _retriedAfterRefresh?: boolean } = {}
+): Promise<Blob> {
+  const { _retriedAfterRefresh, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
+
+  if (typeof window !== "undefined" && !headers.has("X-Store-Id")) {
+    try {
+      const activeStoreId = localStorage.getItem("masterhrms_active_store_id");
+      if (activeStoreId && activeStoreId !== "all") {
+        headers.set("X-Store-Id", activeStoreId);
+      }
+    } catch {}
+  }
+
+  const token = getToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+    if (inMemoryPqcProof?.signatureB64u && !headers.has("X-PQC-Signature")) {
+      headers.set("X-PQC-Signature", String(inMemoryPqcProof.signatureB64u));
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    if (!headers.has("X-App-Host") && window.location.host) {
+      headers.set("X-App-Host", window.location.host);
+    }
+    if (!headers.has("X-App-Path") && window.location.pathname) {
+      headers.set("X-App-Path", window.location.pathname);
+    }
+  }
+
+  const base = API_BASE || resolveServerApiUrl();
+  let cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  if (base.endsWith("/api") && cleanEndpoint.startsWith("/api/")) {
+    cleanEndpoint = cleanEndpoint.substring(4);
+  }
+  const url = `${base}${cleanEndpoint}`;
+
+  const response = await fetch(url, {
+    ...fetchOptions,
+    headers,
+    credentials: fetchOptions.credentials ?? "include",
+  });
+
+  if (response.status === 401 && !_retriedAfterRefresh) {
+    const refreshed = await attemptSilentRefresh(base);
+    if (refreshed) {
+      const retryHeaders = new Headers(fetchOptions.headers || {});
+      retryHeaders.delete("Authorization");
+      return apiRequestBlob(endpoint, {
+        ...fetchOptions,
+        headers: retryHeaders,
+        _retriedAfterRefresh: true,
+      });
+    }
+  }
+
+  if (!response.ok) {
+    const errJson = await response.json().catch(() => ({}));
+    throw new ApiError(
+      errJson.error || `Download failed with status ${response.status}`,
+      response.status,
+      errJson.code,
+      errJson.details ?? errJson
+    );
+  }
+
+  return response.blob();
+}
+
 export const api = {
-  get: <T = any>(endpoint: string, options?: { params?: Record<string, any> }) => {
+  get: <T = any>(
+    endpoint: string,
+    options?: { params?: Record<string, any>; responseType?: "json" | "blob" }
+  ): Promise<T> => {
     let url = endpoint;
     if (options?.params) {
       const searchParams = new URLSearchParams();
@@ -510,6 +616,9 @@ export const api = {
       if (qs) {
         url += (url.includes("?") ? "&" : "?") + qs;
       }
+    }
+    if (options?.responseType === "blob") {
+      return apiRequestBlob(url, { method: "GET" }) as Promise<T>;
     }
     return apiRequest<T>(url, { method: "GET" });
   },

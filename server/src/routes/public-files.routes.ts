@@ -2,24 +2,47 @@ import { Router, Request, Response } from "express";
 import { FileAclService } from "../services/files/file-acl.service";
 import { StorageProviderFactory } from "../services/storage/storage-provider.factory";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+import {
+  authCredentialRateLimiter,
+  publicApiRateLimiter,
+} from "../middleware/security-hardening.middleware";
 
 const prisma = rawPrisma || proxiedPrisma;
 
 export const publicFilesRouter = Router();
 
+// P1-API-005: Rate-limit all public file link / asset endpoints
+publicFilesRouter.use(publicApiRateLimiter);
+
+function extractShareHeaderPassword(req: Request): string | undefined {
+  const raw = req.headers["x-share-password"];
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  return typeof val === "string" && val.trim() ? val.trim() : undefined;
+}
+
 /**
  * GET /api/v1/public/files/link/:token
  * Public endpoint to fetch file info for an unguessable token.
  * Safe from leaking private file existence; returns 404 on invalid or expired tokens.
+ * P1-API-005: Never accepts `?password=` in URL query strings (use POST /verify or X-Share-Password header).
  */
 publicFilesRouter.get("/link/:token", async (req: Request, res: Response) => {
   try {
+    if (req.query.password !== undefined) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+      return res.status(400).json({
+        error:
+          "Passing share link passwords in URL query strings is forbidden. Use POST /verify or the X-Share-Password header.",
+        code: "QUERY_PASSWORD_FORBIDDEN",
+      });
+    }
+
     const { token } = req.params;
-    const { password } = req.query;
+    const password = extractShareHeaderPassword(req);
 
     const result = await FileAclService.verifyPublicLink({
       token,
-      password: password ? String(password) : undefined,
+      password,
     });
 
     res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
@@ -39,12 +62,13 @@ publicFilesRouter.get("/link/:token", async (req: Request, res: Response) => {
  * POST /api/v1/public/files/link/:token/verify
  * Public endpoint to verify a password-protected link.
  */
-publicFilesRouter.post("/link/:token/verify", async (req: Request, res: Response) => {
+publicFilesRouter.post("/link/:token/verify", ...authCredentialRateLimiter, async (req: Request, res: Response) => {
   try {
     const { token } = req.params;
-    const { password } = req.body;
+    const bodyPassword = typeof req.body?.password === "string" ? req.body.password : undefined;
+    const password = bodyPassword || extractShareHeaderPassword(req);
 
-    if (!password || typeof password !== "string" || !password.trim()) {
+    if (!password || !password.trim()) {
       res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
       return res.status(400).json({ error: "Password is required." });
     }
@@ -71,14 +95,20 @@ publicFilesRouter.post("/link/:token/verify", async (req: Request, res: Response
   }
 });
 
-/**
- * POST /api/v1/public/files/link/:token/download
- * Generates an authorized, short-lived signed download URL for public visitors.
- */
-publicFilesRouter.post("/link/:token/download", async (req: Request, res: Response) => {
+async function handlePublicLinkDownload(req: Request, res: Response) {
   try {
+    if (req.query.password !== undefined) {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+      return res.status(400).json({
+        error:
+          "Passing share link passwords in URL query strings is forbidden. Submit password via POST body or X-Share-Password header.",
+        code: "QUERY_PASSWORD_FORBIDDEN",
+      });
+    }
+
     const { token } = req.params;
-    const { password } = req.body;
+    const bodyPassword = typeof req.body?.password === "string" ? req.body.password : undefined;
+    const password = bodyPassword || extractShareHeaderPassword(req);
 
     const result = await FileAclService.verifyPublicLink({
       token,
@@ -144,7 +174,15 @@ publicFilesRouter.post("/link/:token/download", async (req: Request, res: Respon
     res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
     return res.status(err.status || 404).json({ error: err.message || "Download failed." });
   }
-});
+}
+
+/**
+ * POST /api/v1/public/files/link/:token/download
+ * GET /api/v1/public/files/link/:token/download
+ * Generates an authorized, short-lived signed download URL for public visitors.
+ */
+publicFilesRouter.post("/link/:token/download", ...authCredentialRateLimiter, handlePublicLinkDownload);
+publicFilesRouter.get("/link/:token/download", ...authCredentialRateLimiter, handlePublicLinkDownload);
 
 /**
  * GET /api/v1/public/files/assets/:id

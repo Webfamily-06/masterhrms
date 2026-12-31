@@ -3,6 +3,7 @@ import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
+import { resolveUserSecurityContext } from "../lib/data-scope";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePagination } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
@@ -238,30 +239,71 @@ timesheetsRouter.use(requireAuth, resolveTenantContext as any);
 
 /**
  * GET /api/timesheets
- * - Employee role: strictly returns their own timesheets
- * - HR Admin / Manager: returns all timesheets in the workspace with filtering
+ * Fail-closed RBAC scoping (GAP-M032):
+ * - HR / Payroll Admin / timesheets.manage: workspace-wide access with optional employeeId filter
+ * - Manager (without workspace-wide view): strictly self + recursive subordinate hierarchy
+ * - Standard Employee & non-HR custom roles (Cashier, Support, etc.): strictly own timesheets
  */
 timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const isEmployee = req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee";
+    const canViewAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    const canManageTeam = isTimesheetManagerOrAdmin(req);
     const { status, employeeId, projectId, taskId } = req.query;
 
     const pagination = parsePagination(req.query, ["createdAt", "date", "hours", "status"]);
 
     const where: any = { tenantId };
 
-    if (isEmployee) {
+    if (canViewAll) {
+      if (employeeId) where.employeeId = String(employeeId);
+    } else if (canManageTeam) {
+      const secCtx = await resolveUserSecurityContext(
+        req.user!.userId,
+        tenantId,
+        req.user?.roles || [],
+        prisma
+      );
+      const allowedEmployeeIds = Array.from(
+        new Set([
+          ...(secCtx.employeeId ? [secCtx.employeeId] : []),
+          ...secCtx.allSubordinateEmployeeIds,
+        ])
+      );
+      if (employeeId) {
+        const requestedEmpId = String(employeeId);
+        if (!allowedEmployeeIds.includes(requestedEmpId)) {
+          return res.status(403).json({
+            error: "Forbidden: Requested employee is outside your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+        where.employeeId = requestedEmpId;
+      } else {
+        if (allowedEmployeeIds.length === 0) {
+          return res.json({ items: [], total: 0, page: 1, limit: pagination.limit });
+        }
+        where.employeeId = { in: allowedEmployeeIds };
+      }
+    } else {
       const employee = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
       });
       if (!employee) {
         return res.json({ items: [], total: 0, page: 1, limit: pagination.limit });
       }
+      if (employeeId && String(employeeId) !== employee.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view your own timesheets.",
+          code: "TIMESHEET_SELF_ONLY",
+        });
+      }
       where.employeeId = employee.id;
-    } else {
-      if (employeeId) where.employeeId = String(employeeId);
     }
 
     if (status && status !== "all") where.status = String(status);
@@ -771,11 +813,48 @@ timesheetsRouter.get("/payroll-summary", async (req: AuthRequest, res: Response)
       };
     }
 
-    const isRestrictedEmployee =
-      (req.user?.roles?.includes("employee") || req.user?.workspaceRole === "employee") &&
-      !isTimesheetManagerOrAdmin(req);
+    const canViewAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    const canManageTeam = isTimesheetManagerOrAdmin(req);
 
-    if (isRestrictedEmployee) {
+    if (canViewAll) {
+      if (employeeId) where.employeeId = String(employeeId);
+    } else if (canManageTeam) {
+      const secCtx = await resolveUserSecurityContext(
+        req.user!.userId,
+        tenantId,
+        req.user?.roles || [],
+        prisma
+      );
+      const allowedEmployeeIds = Array.from(
+        new Set([
+          ...(secCtx.employeeId ? [secCtx.employeeId] : []),
+          ...secCtx.allSubordinateEmployeeIds,
+        ])
+      );
+      if (employeeId) {
+        const requestedEmpId = String(employeeId);
+        if (!allowedEmployeeIds.includes(requestedEmpId)) {
+          return res.status(403).json({
+            error: "Forbidden: Requested employee is outside your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+        where.employeeId = requestedEmpId;
+      } else {
+        if (allowedEmployeeIds.length === 0) {
+          return res.json({
+            startDate: parsedStart?.isoDate || null,
+            endDate: parsedEnd?.isoDate || null,
+            ...computeTimesheetPayrollSummary([], stdDaily),
+          });
+        }
+        where.employeeId = { in: allowedEmployeeIds };
+      }
+    } else {
       const employee = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
       });
@@ -786,9 +865,13 @@ timesheetsRouter.get("/payroll-summary", async (req: AuthRequest, res: Response)
           ...computeTimesheetPayrollSummary([], stdDaily),
         });
       }
+      if (employeeId && String(employeeId) !== employee.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view your own payroll timesheet summary.",
+          code: "TIMESHEET_SELF_ONLY",
+        });
+      }
       where.employeeId = employee.id;
-    } else if (employeeId) {
-      where.employeeId = String(employeeId);
     }
 
     // @bounded-exception: payroll-financial-aggregation — Full scoped aggregation required for accurate GET /payroll-summary (timesheet) totals
@@ -855,15 +938,27 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
       });
     }
 
-    // Prevent non-admin managers from approving their own timesheet
-    const isAdminOnly = isHrOrAdminUser(req, ["payroll.manage"]);
-    if (!isAdminOnly && req.user?.userId) {
-      const selfEmp = await prisma.employee.findFirst({
-        where: { tenantId, userId: req.user.userId },
-        select: { id: true },
-      });
-      if (selfEmp && selfEmp.id === timesheet.employeeId) {
+    // Enforce reporting hierarchy & prevent self-approval for managers without workspace-wide HR/Payroll authority
+    const canViewAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    if (!canViewAll && req.user?.userId) {
+      const secCtx = await resolveUserSecurityContext(
+        req.user.userId,
+        tenantId,
+        req.user?.roles || [],
+        prisma
+      );
+      if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
         return res.status(403).json({ error: "Self-approval of timesheets is not permitted." });
+      }
+      if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+        return res.status(403).json({
+          error: "Forbidden: You can only approve timesheets for employees within your reporting hierarchy.",
+          code: "TIMESHEET_OUT_OF_SCOPE",
+        });
       }
     }
 
@@ -924,6 +1019,29 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
         error: LOCKED_TIMESHEET_ERROR,
         code: "TIMESHEET_LOCKED",
       });
+    }
+
+    const canViewAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    if (!canViewAll && req.user?.userId) {
+      const secCtx = await resolveUserSecurityContext(
+        req.user.userId,
+        tenantId,
+        req.user?.roles || [],
+        prisma
+      );
+      if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
+        return res.status(403).json({ error: "Self-rejection of timesheets is not permitted." });
+      }
+      if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+        return res.status(403).json({
+          error: "Forbidden: You can only reject timesheets for employees within your reporting hierarchy.",
+          code: "TIMESHEET_OUT_OF_SCOPE",
+        });
+      }
     }
 
     const updated = await prisma.timesheet.update({

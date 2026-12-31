@@ -336,7 +336,7 @@ purchasesRouter.post("/", requireRetailPermission("procurement.purchase_orders.c
       }
 
       return await tx.purchase.findUniqueOrThrow({
-        where: { id: created.id },
+        where: { id: created.id, tenantId },
         include: {
           supplier: true,
           warehouse: true,
@@ -437,7 +437,7 @@ purchasesRouter.patch("/:id/status", requireRetailPermission("procurement.purcha
       }
 
       const updatedPurchase = await tx.purchase.findUniqueOrThrow({
-        where: { id },
+        where: { id, tenantId },
         include: { supplier: true, warehouse: true, details: { include: { product: true } } },
       });
 
@@ -688,7 +688,7 @@ purchasesRouter.post("/:id/payments", requireRetailPermission("procurement.purch
       });
 
       return await tx.purchase.findUniqueOrThrow({
-        where: { id },
+        where: { id, tenantId },
         include: { supplier: true, warehouse: true, details: true },
       });
     });

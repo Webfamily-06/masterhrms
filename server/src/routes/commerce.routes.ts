@@ -36,46 +36,51 @@ function isUserSuperAdmin(authReq: AuthRequest): boolean {
 
 export const commerceRouter = Router();
 
+async function resolveOptionalAuthUser(req: Request): Promise<AuthRequest["user"] | undefined> {
+  const authReq = req as AuthRequest;
+  let authUser = authReq.user;
+  if (!authUser && req.headers.authorization?.startsWith("Bearer ")) {
+    try {
+      const token = req.headers.authorization.split(" ")[1];
+      const { verifyToken } = await import("../lib/jwt");
+      const decoded = verifyToken(token);
+      if (decoded) {
+        const userId = decoded.userId || (decoded as any).id;
+        const db = rawPrisma || prisma;
+        const account = await db.user.findUnique({
+          where: { id: userId },
+          include: { profile: true, roles: true },
+        });
+        if (account) {
+          const isSuper = account.roles.some((r) => r.role === "super_admin");
+          const roles = account.roles.map((r) => r.role);
+          authUser = {
+            ...decoded,
+            userId,
+            tenantId: account.profile?.tenantId || (isSuper && decoded.tenantId ? decoded.tenantId : null),
+            roles,
+          };
+        }
+      }
+    } catch {
+      // Invalid or expired token - proceed as unauthenticated
+    }
+  }
+  return authUser;
+}
+
 /**
  * GET /api/commerce/catalog
  * Publicly browsable unified catalog with optional tenant entitlement evaluation.
  */
 commerceRouter.get("/catalog", async (req: Request, res: Response) => {
   try {
-    const authReq = req as AuthRequest;
     const requestedTenantId = req.query.tenantId as string | undefined;
     const category = req.query.category as string | undefined;
     const productType = req.query.productType as string | undefined;
 
     // Resolve user context from request or Bearer token if present
-    let authUser = authReq.user;
-    if (!authUser && req.headers.authorization?.startsWith("Bearer ")) {
-      try {
-        const token = req.headers.authorization.split(" ")[1];
-        const { verifyToken } = await import("../lib/jwt");
-        const decoded = verifyToken(token);
-        if (decoded) {
-          const userId = decoded.userId || (decoded as any).id;
-          const db = rawPrisma || prisma;
-          const account = await db.user.findUnique({
-            where: { id: userId },
-            include: { profile: true, roles: true },
-          });
-          if (account) {
-            const isSuper = account.roles.some((r) => r.role === "super_admin");
-            const roles = account.roles.map((r) => r.role);
-            authUser = {
-              ...decoded,
-              userId,
-              tenantId: account.profile?.tenantId || (isSuper && decoded.tenantId ? decoded.tenantId : null),
-              roles,
-            };
-          }
-        }
-      } catch {
-        // Invalid or expired token - proceed as unauthenticated
-      }
-    }
+    const authUser = await resolveOptionalAuthUser(req);
 
     let tenantId: string | undefined = undefined;
 
@@ -100,8 +105,8 @@ commerceRouter.get("/catalog", async (req: Request, res: Response) => {
         }
       }
     } else {
-      // Unauthenticated caller: generic public catalog by default; or previewing for a specific tenantId if requested
-      tenantId = requestedTenantId || undefined;
+      // P1-TENANT-005: Unauthenticated callers strictly receive generic public catalog (ignore foreign tenantId)
+      tenantId = undefined;
     }
 
     const catalog = await UnifiedCatalogService.getCatalog({
@@ -130,8 +135,19 @@ commerceRouter.get("/catalog", async (req: Request, res: Response) => {
  */
 commerceRouter.post("/cart/calculate", async (req: Request, res: Response) => {
   try {
-    const authReq = req as AuthRequest;
-    const tenantId = authReq.user?.tenantId || req.body.tenantId || undefined;
+    // P1-TENANT-005: Ignore req.body.tenantId unless caller is authenticated Super Admin
+    const authUser = await resolveOptionalAuthUser(req);
+    const isSuper = Boolean(
+      authUser &&
+        (authUser.roles?.includes("super_admin") ||
+          authUser.roles?.includes("SUPER_ADMIN") ||
+          (authUser as any).isSuperAdmin === true)
+    );
+    const tenantId = authUser
+      ? isSuper
+        ? (req.body.tenantId ? String(req.body.tenantId) : authUser.tenantId || undefined)
+        : (authUser.tenantId || undefined)
+      : undefined;
     const { items, couponCode, taxDetails } = req.body;
 
     if (!items || !Array.isArray(items) || items.length === 0) {

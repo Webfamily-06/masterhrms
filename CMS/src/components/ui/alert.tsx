@@ -78,7 +78,7 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
           {icon && <span className="shrink-0 text-lg mt-0.5">{icon}</span>}
           <div className="flex-1 min-w-0">{children}</div>
         </div>
-        {(dismissible || onDismiss) && (
+        {dismissible !== false && (dismissible || onDismiss) && (
           <button
             type="button"
             onClick={handleDismiss}

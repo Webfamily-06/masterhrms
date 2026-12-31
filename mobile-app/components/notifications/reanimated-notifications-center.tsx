@@ -39,6 +39,7 @@ import { CallSurfaceTokens, Radius, type ThemePalette } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { resolveCalendarDeepLink } from '@/utils/calendar';
 import { downloadAuthenticatedFile } from '@/utils/file-download';
+import { resolveAuthorizedMobileDeepLink } from '@/utils/notification-deep-link';
 import { isHrUser } from '@/utils/roles';
 
 interface UnifiedNotificationCard {
@@ -428,8 +429,11 @@ export function ReanimatedNotificationsCenter() {
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.user);
   const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
   const canUseHrRoutes = activeWorkspaceMode === 'hr' && isHrUser(user);
   const openPopup = useBroadcastPopupStore((s) => s.openPopup);
+  const dismissedLegacyIds = useBroadcastPopupStore((s) => s.dismissedLegacyIds);
+  const dismissLegacyId = useBroadcastPopupStore((s) => s.dismissLegacyId);
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
   const [mainTab, setMainTab] = useState<'notifications' | 'insights'>('notifications');
@@ -443,6 +447,7 @@ export function ReanimatedNotificationsCenter() {
   const [detailCard, setDetailCard] = useState<UnifiedNotificationCard | null>(null);
   const [optimisticDailySummary, setOptimisticDailySummary] = useState<boolean | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [optimisticReadIds, setOptimisticReadIds] = useState<string[]>([]);
   const [optimisticUnreadIds, setOptimisticUnreadIds] = useState<string[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -502,6 +507,7 @@ export function ReanimatedNotificationsCenter() {
   const prefsQuery = useQuery({
     queryKey: ['paydesk-notification-prefs'],
     queryFn: () => paydeskApi.getNotificationPrefs(),
+    enabled: canUseHrRoutes,
     retry: false,
   });
 
@@ -532,15 +538,21 @@ export function ReanimatedNotificationsCenter() {
     mutationFn: async (card: UnifiedNotificationCard) => {
       if (card.id.startsWith('broadcast:')) {
         const bid = card.id.replace(/^broadcast:/, '');
+        await dismissLegacyId(bid);
         return hrmsApi.dismissPlatformNotification(bid);
       }
       return hrmsApi.deleteNotification(card.id);
     },
     onSuccess: async (_data, card) => {
+      setActionError(null);
       await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
       if (card.isBroadcast) {
         await queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
       }
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setActionError(err instanceof Error ? err.message : 'Unable to dismiss notification.');
     },
   });
 
@@ -548,26 +560,57 @@ export function ReanimatedNotificationsCenter() {
     mutationFn: () => hrmsApi.clearReadNotifications(),
     onSuccess: async () => {
       void notifySuccess();
+      setActionError(null);
       setOptimisticReadIds([]);
       await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setActionError(err instanceof Error ? err.message : 'Unable to clear read notifications.');
     },
   });
 
   const clearAllMutation = useMutation({
     mutationFn: async () => {
-      const broadcastCards = unifiedCards.filter((c) => c.id.startsWith('broadcast:') && c.dismissible !== false);
-      await Promise.allSettled([
+      const broadcastCards = unifiedCards.filter(
+        (c) => c.id.startsWith('broadcast:') && c.dismissible !== false
+      );
+      const settled = await Promise.allSettled([
         hrmsApi.clearAllNotifications(),
-        ...broadcastCards.map((c) => hrmsApi.dismissPlatformNotification(c.id.replace(/^broadcast:/, ''))),
+        ...broadcastCards.map(async (c) => {
+          const bid = c.id.replace(/^broadcast:/, '');
+          await dismissLegacyId(bid);
+          return hrmsApi.dismissPlatformNotification(bid);
+        }),
       ]);
+      const rejected = settled.filter(
+        (res): res is PromiseRejectedResult => res.status === 'rejected'
+      );
+      if (rejected.length > 0) {
+        const firstErr = rejected[0].reason;
+        throw new Error(
+          firstErr instanceof Error
+            ? firstErr.message
+            : `Failed to clear ${rejected.length} notification item(s).`
+        );
+      }
     },
     onSuccess: async () => {
       void notifySuccess();
+      setActionError(null);
       setDismissedIds([]);
       setOptimisticReadIds([]);
       setOptimisticUnreadIds([]);
       await queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
       await queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setActionError(
+        err instanceof Error ? err.message : 'Some notifications could not be cleared. Please retry.'
+      );
+      void queryClient.invalidateQueries({ queryKey: ['ess-notifications'] });
+      void queryClient.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
     },
   });
 
@@ -674,7 +717,7 @@ export function ReanimatedNotificationsCenter() {
     // 2. Active Platform Broadcasts on page 1 without search restriction
     if (page === 1 && !searchText.trim() && yearFilter === 'ALL' && monthFilter === 'ALL') {
       for (const b of broadcastsQuery.data || []) {
-        if (seenBroadcastIds.has(b.id)) continue;
+        if (seenBroadcastIds.has(b.id) || b.dismissedAt || dismissedLegacyIds.includes(b.id)) continue;
         const highPriority = b.severity === 'critical' || b.category === 'security';
         out.push({
           id: `broadcast:${b.id}`,
@@ -691,6 +734,8 @@ export function ReanimatedNotificationsCenter() {
           startsAt: b.startsAt,
           endsAt: b.endsAt || null,
           dismissible: b.dismissible !== false,
+          requireAcknowledgement: Boolean(b.requireAcknowledgement),
+          acknowledgedAt: b.acknowledgedAt || null,
           isBroadcast: true,
           sourceModule: b.category || 'platform_broadcast',
         });
@@ -705,7 +750,7 @@ export function ReanimatedNotificationsCenter() {
         return item;
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  }, [broadcastsQuery.data, dismissedIds, monthFilter, notificationsQuery.data, optimisticReadIds, optimisticUnreadIds, page, searchText, yearFilter]);
+  }, [broadcastsQuery.data, dismissedIds, dismissedLegacyIds, monthFilter, notificationsQuery.data, optimisticReadIds, optimisticUnreadIds, page, searchText, yearFilter]);
 
   const filteredCards = useMemo(() => {
     const q = searchText.trim().toLowerCase();
@@ -862,7 +907,14 @@ export function ReanimatedNotificationsCenter() {
       return;
     }
     if (action.route) {
-      router.push(action.route);
+      const verdict = resolveAuthorizedMobileDeepLink(
+        String(action.route),
+        user?.tenantId,
+        user,
+        activeWorkspaceMode,
+        mobileBootstrap
+      );
+      router.push(verdict.route as Href);
     }
   };
 
@@ -1507,7 +1559,7 @@ export function ReanimatedNotificationsCenter() {
         )}
       </SwipeTabView>
 
-      {/* Notification Detail Modal with Attachment & Acknowledge */}
+      {/* Notification Detail Modal with Always-Closable Backdrop, 44x44 Header Close & Footer Close (GAP-M001) */}
       <Modal
         visible={Boolean(detailCard)}
         transparent
@@ -1515,11 +1567,37 @@ export function ReanimatedNotificationsCenter() {
         onRequestClose={() => setDetailCard(null)}
       >
         {detailCard ? (
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCardWrap, { backgroundColor: theme.bgSurface }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close notification details"
+            onPress={() => setDetailCard(null)}
+            style={styles.modalBackdrop}
+          >
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
+              style={[styles.modalCardWrap, { backgroundColor: theme.bgSurface }]}
+            >
+              <View style={[styles.modalHeaderBar, { borderBottomColor: theme.border }]}>
+                <AppText variant="cardTitle" color={theme.textPrimary} numberOfLines={1} style={styles.titleShrink}>
+                  {detailCard.title}
+                </AppText>
+                <Pressable
+                  testID="notification-detail-close-btn"
+                  accessibilityRole="button"
+                  accessibilityLabel="Close notification detail"
+                  onPress={() => setDetailCard(null)}
+                  style={({ pressed }) => [
+                    styles.modalCloseBtn,
+                    { backgroundColor: pressed ? highlightColor : theme.bgSurfaceAlt },
+                  ]}
+                >
+                  <AppSymbol name="xmark" size={16} color={theme.textPrimary} weight="semibold" />
+                </Pressable>
+              </View>
               <BottomSheetFrame
                 title={detailCard.title}
                 variant="sheet"
+                hideNativeHeader
                 onClose={() => setDetailCard(null)}
               >
                 <ScrollView contentContainerStyle={styles.modalScroll}>
@@ -1575,6 +1653,12 @@ export function ReanimatedNotificationsCenter() {
                           />
                         ) : null}
                         <View style={styles.modalFooter}>
+                          <AppButton
+                            label="Close"
+                            variant="outline"
+                            style={styles.flexOne}
+                            onPress={() => setDetailCard(null)}
+                          />
                           {!detailCard.id.startsWith('broadcast:') ? (
                             <AppButton
                               label="Mark Unread"
@@ -1593,14 +1677,15 @@ export function ReanimatedNotificationsCenter() {
                               style={styles.flexOne}
                               onPress={() => {
                                 setDetailCard(null);
-                                if (/^https?:\/\//i.test(actUrl)) {
-                                  void Linking.openURL(actUrl).catch(() => {});
-                                } else {
-                                  const resolved = resolveContextualAction(
-                                    { ...detailCard, ctaUrl: actUrl },
-                                    canUseHrRoutes
-                                  );
-                                  if (resolved.route) router.push(resolved.route);
+                                const verdict = resolveAuthorizedMobileDeepLink(
+                                  actUrl,
+                                  user?.tenantId,
+                                  user,
+                                  activeWorkspaceMode,
+                                  mobileBootstrap
+                                );
+                                if (verdict.allowed) {
+                                  router.push(verdict.route as Href);
                                 }
                               }}
                             />
@@ -1620,24 +1705,37 @@ export function ReanimatedNotificationsCenter() {
                   })()}
                 </ScrollView>
               </BottomSheetFrame>
-            </View>
-          </View>
+            </Pressable>
+          </Pressable>
         ) : null}
       </Modal>
 
-      {/* Persistent Daily Summary Email Preference */}
-      <PaydeskSectionCard noPadding>
-        <PaydeskSettingRow
-          icon="envelope"
-          iconTone="pending"
-          title="Email me a daily summary"
-          subtitle="Morning digest of pending payroll & HR approvals"
-          value={dailySummaryEnabled}
-          onValueChange={handleToggleDailySummary}
-          disabled={updatePrefsMutation.isPending}
-          showSeparator={false}
-        />
-      </PaydeskSectionCard>
+      <MotionPresence visible={Boolean(actionError)}>
+        {actionError ? (
+          <ExplainabilityNote
+            tone="danger"
+            message={actionError}
+            actionLabel="Dismiss"
+            onActionPress={() => setActionError(null)}
+          />
+        ) : null}
+      </MotionPresence>
+
+      {/* Persistent HR-Only Daily Summary Email Preference (hidden for ESS employees) */}
+      {canUseHrRoutes ? (
+        <PaydeskSectionCard noPadding>
+          <PaydeskSettingRow
+            icon="envelope"
+            iconTone="pending"
+            title="Email me a daily summary"
+            subtitle="Morning digest of pending payroll & HR approvals"
+            value={dailySummaryEnabled}
+            onValueChange={handleToggleDailySummary}
+            disabled={updatePrefsMutation.isPending}
+            showSeparator={false}
+          />
+        </PaydeskSectionCard>
+      ) : null}
 
       <MotionPresence visible={Boolean(prefsError)}>
         {prefsError ? (
@@ -1686,8 +1784,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   markAllBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: Radius.full,
   },
   chipsRow: {
@@ -1727,6 +1827,22 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: 'hidden',
+  },
+  modalHeaderBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalCloseBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalScroll: { padding: 16, paddingBottom: 32 },
   modalBody: { gap: 12 },
@@ -1873,11 +1989,12 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   undoBtn: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: Radius.full,
   },
   filterToolbarRow: {
@@ -1892,11 +2009,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   iconActionBtn: {
+    minHeight: 44,
+    minWidth: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },
@@ -1904,11 +2024,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   actionPill: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     borderWidth: StyleSheet.hairlineWidth,
   },

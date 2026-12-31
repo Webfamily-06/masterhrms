@@ -783,8 +783,16 @@ platformBroadcastsRouter.get("/active", async (req: AuthRequest, res: Response) 
       tenantPlanId = sub?.planId || null;
     }
 
+    const userId = req.user?.userId || req.user?.id || null;
+    const dismissedLegacyIds = userId
+      ? await GlobalNotificationService.getDismissedLegacyBroadcastIds(userId)
+      : new Set<string>();
+
     const matched = timeActive
       .filter((b) => {
+        if (dismissedLegacyIds.has(b.id)) {
+          return false;
+        }
         if (!userMatchesTargetRoles(userRoles, b.targetRoles || "all")) {
           return false;
         }
@@ -825,5 +833,25 @@ platformBroadcastsRouter.get("/active", async (req: AuthRequest, res: Response) 
   } catch (err: any) {
     console.error("[platform-broadcasts GET /active] error:", err);
     return res.status(500).json({ error: err.message || "Failed to load active platform broadcasts." });
+  }
+});
+
+// POST /api/platform/broadcasts/:id/dismiss — GAP-M022: Persist per-user dismissal of legacy broadcasts
+platformBroadcastsRouter.post("/:id/dismiss", async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.userId || req.user?.id;
+    const tenantId = req.user?.tenantId || req.tenantId || null;
+    if (!userId) {
+      return res.status(401).json({ success: false, error: "Authentication required" });
+    }
+    const result = await GlobalNotificationService.dismissLegacyBroadcastForUser(
+      userId,
+      req.params.id,
+      tenantId
+    );
+    return res.json({ success: true, data: result });
+  } catch (err: any) {
+    console.error("[platform-broadcasts POST /:id/dismiss] error:", err);
+    return res.status(500).json({ success: false, error: err?.message || "Failed to dismiss broadcast." });
   }
 });

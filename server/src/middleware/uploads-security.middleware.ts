@@ -3,6 +3,42 @@ import { Request, Response, NextFunction } from "express";
 import { verifyToken } from "../lib/jwt";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { ChatService } from "../services/chat.service";
+import {
+  isTokenRevokedInSecurityCache,
+  revokeTokenInSecurityCache,
+} from "../lib/security-cache";
+import { resolveAggregatedMultiRoleAssignment } from "../services/rbac/role-templates.service";
+import {
+  resolveEffectivePermissions,
+  isEffectivePermissionGranted,
+} from "../lib/permission-matcher";
+import { AuditService } from "../services/audit.service";
+
+function emitUploadSecurityAudit(req: Request, params: {
+  tenantId?: string | null;
+  actorId?: string | null;
+  actorEmail?: string | null;
+  action: "PATH_TRAVERSAL_BLOCKED" | "UNAUTHORIZED_ASSET_ACCESS";
+  entityType: string;
+  entityId: string;
+  metadata?: Record<string, any>;
+}): void {
+  if (typeof (AuditService as any)?.logSecurityEvent !== "function") return;
+  const fwd =
+    typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : "";
+  void (AuditService as any)
+    .logSecurityEvent({
+      ...params,
+      category: "security_failure",
+      outcome: "DENIED",
+      severity: "high",
+      ipAddress: fwd || req.ip || req.socket?.remoteAddress || null,
+      userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+    })
+    .catch(() => {});
+}
 
 const PUBLIC_UPLOAD_PREFIXES = [
   "system/branding/",
@@ -99,11 +135,25 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
     decoded.includes("..") ||
     decoded.includes("\\")
   ) {
+    emitUploadSecurityAudit(req, {
+      tenantId: null,
+      action: "PATH_TRAVERSAL_BLOCKED",
+      entityType: "Upload",
+      entityId: rawPath.slice(0, 64) || "traversal",
+      metadata: { rawPath: rawPath.slice(0, 200), method: req.method },
+    });
     return res.status(400).json({ error: "Invalid path: Path traversal detected.", code: "PATH_TRAVERSAL_BLOCKED" });
   }
 
   const normalizedPath = path.posix.normalize(decoded);
   if (normalizedPath.includes("..")) {
+    emitUploadSecurityAudit(req, {
+      tenantId: null,
+      action: "PATH_TRAVERSAL_BLOCKED",
+      entityType: "Upload",
+      entityId: rawPath.slice(0, 64) || "traversal",
+      metadata: { rawPath: rawPath.slice(0, 200), method: req.method },
+    });
     return res.status(400).json({ error: "Invalid path: Path traversal detected.", code: "PATH_TRAVERSAL_BLOCKED" });
   }
 
@@ -171,14 +221,50 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
     const userId = decoded.userId || (decoded as any).id;
     const db = rawPrisma || proxiedPrisma;
 
-    if ((decoded as any).sessionId) {
-      const devSession = await db.deviceSession.findUnique({
-        where: { id: String((decoded as any).sessionId) },
-        select: { revokedAt: true, expiresAt: true },
-      }).catch(() => null);
-      if (devSession && (devSession.revokedAt || (devSession.expiresAt && devSession.expiresAt.getTime() < Date.now()))) {
-        return res.status(401).json({ error: "Session has been revoked or expired." });
+    // P1-TENANT-007: Enforce strict session revocation, deletion, ownership & expiry validation
+    const sessionId = (decoded as any).sessionId ? String((decoded as any).sessionId) : "";
+    if (!sessionId) {
+      return res.status(401).json({
+        error: "Unauthorized: Active session required.",
+        code: "SESSION_REQUIRED",
+      });
+    }
+
+    if (await isTokenRevokedInSecurityCache(sessionId, (decoded as any).tenantId)) {
+      return res.status(401).json({
+        error: "Session has been revoked.",
+        code: "SESSION_REVOKED",
+      });
+    }
+
+    const devSession = await db.deviceSession
+      .findUnique({
+        where: { id: sessionId },
+        select: {
+          id: true,
+          userId: true,
+          tenantId: true,
+          revoked: true,
+          revokedAt: true,
+          expiresAt: true,
+        },
+      })
+      .catch(() => null);
+
+    if (
+      !devSession ||
+      devSession.revoked ||
+      devSession.revokedAt ||
+      devSession.userId !== userId ||
+      (devSession.expiresAt && new Date(devSession.expiresAt).getTime() < Date.now())
+    ) {
+      if (devSession?.revoked || devSession?.revokedAt) {
+        void revokeTokenInSecurityCache(sessionId, 3600, devSession.tenantId).catch(() => {});
       }
+      return res.status(401).json({
+        error: "Session has been revoked or expired.",
+        code: "SESSION_REVOKED",
+      });
     }
 
     const user = await db.user.findUnique({
@@ -212,12 +298,42 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
     });
 
     if (mediaFile) {
-      // 1. Cross-Tenant Isolation Guard
-      if (!isSuper && mediaFile.tenantId && mediaFile.tenantId !== userTenantId) {
-        return res.status(403).json({
-          error: "Forbidden: Access denied to private asset belonging to another workspace.",
-          code: "FORBIDDEN_WORKSPACE_ASSET",
-        });
+      // 1. Cross-Tenant & Platform Isolation Guard
+      if (!isSuper) {
+        if (!mediaFile.tenantId && !mediaFile.isPublic) {
+          emitUploadSecurityAudit(req, {
+            tenantId: userTenantId,
+            actorId: user.id,
+            actorEmail: user.email,
+            action: "UNAUTHORIZED_ASSET_ACCESS",
+            entityType: "MediaFile",
+            entityId: mediaFile.id || subPath.slice(0, 64),
+            metadata: { code: "FORBIDDEN_PLATFORM_ASSET", path: subPath.slice(0, 200) },
+          });
+          return res.status(403).json({
+            error: "Forbidden: Access denied to private platform asset.",
+            code: "FORBIDDEN_PLATFORM_ASSET",
+          });
+        }
+        if (mediaFile.tenantId && mediaFile.tenantId !== userTenantId) {
+          emitUploadSecurityAudit(req, {
+            tenantId: userTenantId || mediaFile.tenantId,
+            actorId: user.id,
+            actorEmail: user.email,
+            action: "UNAUTHORIZED_ASSET_ACCESS",
+            entityType: "MediaFile",
+            entityId: mediaFile.id || subPath.slice(0, 64),
+            metadata: {
+              code: "FORBIDDEN_WORKSPACE_ASSET",
+              targetTenantId: mediaFile.tenantId,
+              path: subPath.slice(0, 200),
+            },
+          });
+          return res.status(403).json({
+            error: "Forbidden: Access denied to private asset belonging to another workspace.",
+            code: "FORBIDDEN_WORKSPACE_ASSET",
+          });
+        }
       }
 
       // 2. Chat Attachment Strict Participant & FileAcl Authorization (even HR/Admins cannot read private 1:1 DM files)
@@ -239,6 +355,15 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
           roles: roleNames,
         });
         if (!chatAllowed) {
+          emitUploadSecurityAudit(req, {
+            tenantId: mediaFile.tenantId || userTenantId,
+            actorId: user.id,
+            actorEmail: user.email,
+            action: "UNAUTHORIZED_ASSET_ACCESS",
+            entityType: "MediaFile",
+            entityId: mediaFile.id || subPath.slice(0, 64),
+            metadata: { code: "UNAUTHORIZED_CHAT_MEDIA_ACCESS", path: subPath.slice(0, 200) },
+          });
           return res.status(403).json({
             error: "Forbidden: You are not authorized to access this chat attachment.",
             code: "UNAUTHORIZED_CHAT_MEDIA_ACCESS",
@@ -252,19 +377,53 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
       );
 
       if (isConfidential && !isSuper && !isHrOrAdmin) {
-        // Find employee ID for caller if exists
-        const employee = await db.employee.findFirst({
-          where: { userId: user.id },
-          select: { id: true },
-        }).catch(() => null);
+        // P1-TENANT-007: Strictly scope employee lookup to caller's verified tenant
+        const employee = userTenantId
+          ? await db.employee
+              .findFirst({
+                where: { userId: user.id, tenantId: userTenantId },
+                select: { id: true },
+              })
+              .catch(() => null)
+          : null;
 
         const isOwner =
           mediaFile.uploadedBy === user.id ||
           (employee && mediaFile.uploadedBy === employee.id) ||
           (employee && (pathLower.includes(employee.id.toLowerCase()) || folderLower.includes(employee.id.toLowerCase())));
 
-        const userPermissions: string[] = (decoded as any).permissions || [];
-        const hasDocPermission = userPermissions.includes("hrm.documents.view_all") || userPermissions.includes("hrm.employees.view");
+        // P1-TENANT-007: Resolve permissions authoritatively from DB rather than trusting raw JWT claims
+        let hasDocPermission = false;
+        if (userTenantId) {
+          try {
+            const [aggregatedRoles, overrides] = await Promise.all([
+              resolveAggregatedMultiRoleAssignment(db, userTenantId, user.id),
+              db.userPermissionOverride
+                ? db.userPermissionOverride
+                    .findMany({
+                      where: { userId: user.id, tenantId: userTenantId },
+                      include: { permission: { select: { code: true } } },
+                    })
+                    .catch(() => [])
+                : Promise.resolve([]),
+            ]);
+            const eff = resolveEffectivePermissions({
+              rolePermissions: aggregatedRoles.permissionCodes,
+              roleScopes: aggregatedRoles.permissionScopes,
+              overrides: (overrides || []).map((ov: any) => ({
+                code: ov.permission?.code || "",
+                effect: ov.effect,
+                scope: ov.scope,
+                expiresAt: ov.expiresAt,
+              })),
+            });
+            hasDocPermission =
+              isEffectivePermissionGranted("hrm.documents.view_all", eff.grantedPermissions, eff.deniedPermissions) ||
+              isEffectivePermissionGranted("hrm.employees.view", eff.grantedPermissions, eff.deniedPermissions);
+          } catch {
+            hasDocPermission = false;
+          }
+        }
 
         let isSubordinateLeaveAttachment = false;
         if (!isOwner && !hasDocPermission && employee && userTenantId) {
@@ -300,6 +459,15 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
         }
 
         if (!isOwner && !hasDocPermission && !isSubordinateLeaveAttachment) {
+          emitUploadSecurityAudit(req, {
+            tenantId: mediaFile.tenantId || userTenantId,
+            actorId: user.id,
+            actorEmail: user.email,
+            action: "UNAUTHORIZED_ASSET_ACCESS",
+            entityType: "MediaFile",
+            entityId: mediaFile.id || subPath.slice(0, 64),
+            metadata: { code: "UNAUTHORIZED_DOCUMENT_ACCESS", path: subPath.slice(0, 200) },
+          });
           return res.status(403).json({
             error: "Forbidden: You are not authorized to view this confidential document.",
             code: "UNAUTHORIZED_DOCUMENT_ACCESS",
@@ -323,6 +491,13 @@ export async function uploadsSecurityMiddleware(req: Request, res: Response, nex
         }
       }
     }
+
+    // P1-TENANT-006: Pass verified tenantId downstream to `/uploads` PostgreSQL blob fallback
+    (req as any).verifiedUploadTenantId = mediaFile
+      ? mediaFile.tenantId
+      : isSuper
+        ? undefined
+        : userTenantId;
 
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader(

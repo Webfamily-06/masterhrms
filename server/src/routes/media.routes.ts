@@ -1,6 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { requireAuth } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { MediaService } from "../services/media/media.service";
 import { ChatService } from "../services/chat.service";
 
@@ -10,6 +11,28 @@ const upload = multer({
 });
 
 export const mediaRouter = Router();
+
+// P1-TENANT-002: Enforce request-scoped TenantContext (preserving Super Admin platform media access)
+mediaRouter.use(requireAuth, (req: any, res, next) => {
+  const isPlatformSuper = Boolean(
+    req.user?.roles?.includes("super_admin") && !req.user?.isImpersonating
+  );
+  if (isPlatformSuper && !req.user?.tenantId && !req.query?.tenantId) {
+    return next();
+  }
+  return resolveTenantContext(req, res, next);
+});
+
+const RESTRICTED_PUBLIC_UPLOAD_PREFIXES = [
+  "system/branding",
+  "branding",
+  "platform/branding",
+  "platform/broadcasts",
+  "addons",
+  "award-types",
+  "media/icons",
+  "media/screens",
+];
 
 /**
  * POST /api/v1/media/upload
@@ -27,14 +50,30 @@ mediaRouter.post(
         return res.status(400).json({ error: "No file uploaded in 'file' field" });
       }
 
-      const folder = req.body.folder || "tenant/documents";
+      const rawFolder = typeof req.body.folder === "string" ? req.body.folder : "tenant/documents";
+      if (rawFolder.includes("..") || rawFolder.includes("\0")) {
+        return res.status(400).json({
+          error: "Invalid upload folder path.",
+          code: "INVALID_UPLOAD_FOLDER",
+        });
+      }
+      const normalizedFolder = rawFolder
+        .replace(/\\/g, "/")
+        .trim()
+        .replace(/^\/+/, "")
+        .replace(/\/{2,}/g, "/");
+      const folder = normalizedFolder || "tenant/documents";
+      const lowerFolder = folder.toLowerCase();
       const tags = req.body.tags ? (typeof req.body.tags === "string" ? req.body.tags.split(",") : req.body.tags) : ["document"];
-      const isSuper = req.user?.roles?.includes("super_admin");
+      const isSuper = Boolean(req.user?.roles?.includes("super_admin"));
 
-      // TASK-P1-04 (GAP-VAL-015, GAP-DB-API-011): Restrict system branding folder uploads to super_admin only
-      if ((folder.startsWith("system/branding") || folder.startsWith("branding") || folder.startsWith("platform/branding")) && !isSuper) {
+      // P1-API-003 (GAP-VAL-015, GAP-DB-API-011): Restrict all public unauthenticated prefix uploads to super_admin only
+      const hitsRestrictedPublicPrefix = RESTRICTED_PUBLIC_UPLOAD_PREFIXES.some(
+        (prefix) => lowerFolder === prefix || lowerFolder.startsWith(`${prefix}/`)
+      );
+      if (hitsRestrictedPublicPrefix && !isSuper) {
         return res.status(403).json({
-          error: "Forbidden: Public branding directory uploads are restricted to Super Administrators.",
+          error: "Forbidden: Public platform directory uploads are restricted to Super Administrators.",
           code: "PUBLIC_FOLDER_UPLOAD_RESTRICTED",
         });
       }
@@ -55,6 +94,7 @@ mediaRouter.post(
         tags,
         tenantId,
         uploadedBy: req.user?.userId || req.user?.id,
+        allowSvg: false,
       });
 
       return res.status(201).json(mediaFile);
@@ -173,6 +213,10 @@ mediaRouter.delete("/:id", requireAuth, async (req: any, res) => {
     const currentUserId = req.user?.userId || req.user?.id || "";
 
     const existingFile: any = await MediaService.getMedia(id);
+    // P1-RBAC-011: Verify tenant ownership BEFORE inspecting systemModule/role to eliminate cross-tenant existence oracles
+    if (!isSuper && (!existingFile || existingFile.tenantId !== requestedByTenantId)) {
+      return res.status(404).json({ error: "Media file not found" });
+    }
     if (existingFile) {
       const folderLower = String(existingFile.folder || "").toLowerCase();
       const isChatFile =

@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { getIO } from "../socket";
 import { PusherService } from "../services/pusher.service";
 
 export const pusherRouter = Router();
@@ -22,7 +23,7 @@ pusherRouter.post("/auth", requireAuth, async (req: AuthRequest, res: Response) 
     });
 
     if (!authResult.authorized) {
-      return res.status(403).json({ error: authResult.error || "Channel authorization failed" });
+      return res.status(authResult.statusCode || 403).json({ error: authResult.error || "Channel authorization failed" });
     }
 
     return res.json(authResult.authResponse);
@@ -34,17 +35,20 @@ pusherRouter.post("/auth", requireAuth, async (req: AuthRequest, res: Response) 
 
 // GET /api/pusher/config - Get client-safe Pusher credentials (never leak secret; graceful 200 when unconfigured)
 pusherRouter.get("/config", requireAuth, async (req: AuthRequest, res: Response) => {
+  const socketIoEnabled = Boolean(getIO());
   try {
     const config = await PusherService.getConfig();
     const isEnabled = Boolean(config?.enabled && config?.key && config?.appId);
     return res.status(200).json({
       success: true,
       enabled: isEnabled,
+      socketIoEnabled,
       data: {
         appId: isEnabled ? config.appId : "",
         key: isEnabled ? config.key : "",
         cluster: config?.cluster || "ap2",
         enabled: isEnabled,
+        socketIoEnabled,
       },
     });
   } catch (error: any) {
@@ -52,11 +56,13 @@ pusherRouter.get("/config", requireAuth, async (req: AuthRequest, res: Response)
     return res.status(200).json({
       success: true,
       enabled: false,
+      socketIoEnabled,
       data: {
         appId: "",
         key: "",
         cluster: "ap2",
         enabled: false,
+        socketIoEnabled,
       },
     });
   }

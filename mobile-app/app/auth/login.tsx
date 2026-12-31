@@ -205,6 +205,8 @@ export default function LoginScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const searchParams = useLocalSearchParams<{
+    code?: string;
+    oauth_code?: string;
     token?: string;
     provider?: string;
     error?: string;
@@ -293,9 +295,82 @@ export default function LoginScreen() {
       .catch(() => {});
   }, [contentTranslateY]);
 
-  // Complete OAuth callback sign-in when redirected back with ?token=...&provider=...
+  const completeOAuthHandoffOrToken = useCallback(
+    async (params: { code?: string | null; token?: string | null; provider?: string | null }) => {
+      const oauthProv = String(params.provider || '').toLowerCase();
+      if (oauthProv === 'apple' || oauthProv === 'google' || oauthProv === 'microsoft') {
+        await persistLastMethod(oauthProv);
+      }
+
+      let issuedToken = '';
+      let refreshToken: string | undefined;
+      let sessionId: string | undefined;
+
+      if (params.code && params.code.trim()) {
+        const exchanged = await hrmsApi.exchangeHandoff(params.code.trim());
+        if (exchanged.requires2FA && exchanged.mfaToken) {
+          setMfaPending({
+            mfaToken: String(exchanged.mfaToken),
+            email: String(exchanged.email || ''),
+            maskedEmail: String(exchanged.maskedEmail || exchanged.email || ''),
+            twoFactorMethod: exchanged.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
+            isSetup: Boolean(exchanged.isSetup),
+          });
+          setOauthLoading(null);
+          router.push('/auth/otp');
+          return;
+        }
+        issuedToken = String(exchanged.token || '');
+        refreshToken = typeof exchanged.refreshToken === 'string' ? exchanged.refreshToken : undefined;
+        sessionId = typeof exchanged.sessionId === 'string' ? exchanged.sessionId : undefined;
+      } else if (params.token && params.token.trim()) {
+        issuedToken = params.token.trim();
+      }
+
+      if (!issuedToken) {
+        throw new Error('OAuth sign-in did not return an active session token.');
+      }
+
+      await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, issuedToken);
+      const me = await hrmsApi.getAuthMe();
+      const rawUser = ((me as Record<string, unknown>).user as Record<string, unknown>) || me;
+      const mappedUser = hrmsApi.mapLoginUser(
+        { user: rawUser, roles: (me as Record<string, unknown>).roles },
+        String(rawUser.email || ''),
+      );
+      if (isSuperAdminUser(mappedUser)) {
+        await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, '');
+        throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
+      }
+
+      await setSession({
+        token: issuedToken,
+        refreshToken,
+        sessionId,
+        user: mappedUser,
+      });
+
+      if (useAppStore.getState().biometricEnabled && refreshToken && mappedUser.email) {
+        void saveBiometricCredentials({
+          email: mappedUser.email.trim(),
+          refreshToken,
+          sessionId,
+          userName: mappedUser.fullName,
+        });
+      }
+
+      router.replace('/loading');
+    },
+    [persistLastMethod, router, setMfaPending, setSession]
+  );
+
+  // Complete OAuth callback sign-in when redirected back with ?code=... (primary) or legacy ?token=...
   useEffect(() => {
     const oauthErr = typeof searchParams.error === 'string' ? searchParams.error : '';
+    const oauthCode =
+      (typeof searchParams.code === 'string' && searchParams.code) ||
+      (typeof searchParams.oauth_code === 'string' && searchParams.oauth_code) ||
+      '';
     const oauthToken = typeof searchParams.token === 'string' ? searchParams.token : '';
     const oauthProv =
       typeof searchParams.provider === 'string' ? searchParams.provider.toLowerCase() : '';
@@ -306,7 +381,7 @@ export default function LoginScreen() {
       return;
     }
 
-    if (!oauthToken) return;
+    if (!oauthCode && !oauthToken) return;
 
     let cancelled = false;
     (async () => {
@@ -314,22 +389,11 @@ export default function LoginScreen() {
         oauthProv === 'apple' ? 'apple' : oauthProv === 'microsoft' ? 'microsoft' : 'google'
       );
       try {
-        if (oauthProv === 'apple' || oauthProv === 'google' || oauthProv === 'microsoft') {
-          await persistLastMethod(oauthProv);
-        }
-        await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, oauthToken);
-        const me = await hrmsApi.getAuthMe();
-        if (cancelled) return;
-        const rawUser = ((me as Record<string, unknown>).user as Record<string, unknown>) || me;
-        const mappedUser = hrmsApi.mapLoginUser(
-          { user: rawUser, roles: (me as Record<string, unknown>).roles },
-          String(rawUser.email || ''),
-        );
-        if (isSuperAdminUser(mappedUser)) {
-          throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App.');
-        }
-        await setSession({ token: oauthToken, user: mappedUser });
-        router.replace('/loading');
+        await completeOAuthHandoffOrToken({
+          code: oauthCode || null,
+          token: oauthToken || null,
+          provider: oauthProv || null,
+        });
       } catch (err: unknown) {
         if (!cancelled) {
           setErrorMsg(err instanceof Error ? err.message : 'OAuth sign-in failed.');
@@ -341,7 +405,14 @@ export default function LoginScreen() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams.token, searchParams.provider, searchParams.error, persistLastMethod, setSession, router]);
+  }, [
+    searchParams.code,
+    searchParams.oauth_code,
+    searchParams.token,
+    searchParams.provider,
+    searchParams.error,
+    completeOAuthHandoffOrToken,
+  ]);
 
   const contentAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: contentTranslateY.get() }],
@@ -383,34 +454,31 @@ export default function LoginScreen() {
 
     try {
       const apiBase = getApiBaseUrl().replace(/\/+$/, '');
-      const returnOrigin =
-        Platform.OS === 'web' && typeof window !== 'undefined'
-          ? window.location.origin
-          : apiBase;
-      const startUrl = `${apiBase}/api/auth/oauth/${provider}?returnOrigin=${encodeURIComponent(returnOrigin)}&returnPath=${encodeURIComponent('/auth/login')}`;
+      const isWeb = Platform.OS === 'web' && typeof window !== 'undefined';
+      const redirectUri = isWeb ? `${window.location.origin}/auth/login` : 'masterhrms://auth/login';
+      const startUrl = isWeb
+        ? `${apiBase}/api/auth/oauth/${provider}?returnOrigin=${encodeURIComponent(window.location.origin)}&returnPath=${encodeURIComponent('/auth/login')}`
+        : `${apiBase}/api/auth/oauth/${provider}?client=mobile&returnOrigin=${encodeURIComponent('masterhrms://auth/login')}`;
 
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (isWeb) {
         window.location.href = startUrl;
         return;
       }
 
-      const result = await WebBrowser.openAuthSessionAsync(startUrl, returnOrigin);
+      const result = await WebBrowser.openAuthSessionAsync(startUrl, redirectUri);
       if (result.type === 'success' && result.url) {
         const parsed = new URL(result.url);
-        const nextToken = parsed.searchParams.get('token');
         const nextErr = parsed.searchParams.get('error');
+        const nextCode = parsed.searchParams.get('code') || parsed.searchParams.get('oauth_code');
+        const nextToken = parsed.searchParams.get('token');
         if (nextErr) {
           setErrorMsg(nextErr);
-        } else if (nextToken) {
-          await setSecureItem(STORAGE_KEYS.AUTH_TOKEN, nextToken);
-          const me = await hrmsApi.getAuthMe();
-          const rawUser = ((me as Record<string, unknown>).user as Record<string, unknown>) || me;
-          const mappedUser = hrmsApi.mapLoginUser(
-            { user: rawUser, roles: (me as Record<string, unknown>).roles },
-            String(rawUser.email || ''),
-          );
-          await setSession({ token: nextToken, user: mappedUser });
-          router.replace('/loading');
+        } else if (nextCode || nextToken) {
+          await completeOAuthHandoffOrToken({
+            code: nextCode,
+            token: nextToken,
+            provider,
+          });
           return;
         }
       }
@@ -471,7 +539,7 @@ export default function LoginScreen() {
       if (res.requires2FA) {
         setMfaPending({
           mfaToken: String(res.mfaToken || ''),
-          email: String(res.email || email),
+          email: String(res.email || email.trim()),
           maskedEmail: String(res.maskedEmail || res.email || identifier),
           twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
           isSetup: Boolean(res.isSetup),
@@ -486,8 +554,8 @@ export default function LoginScreen() {
       }
 
       const resolvedUserEmail = String(
-        (res.user as Record<string, unknown> | undefined)?.email || email || identifier
-      );
+        (res.user as Record<string, unknown> | undefined)?.email || email.trim() || identifier
+      ).trim();
       const mappedUser = hrmsApi.mapLoginUser(res, resolvedUserEmail);
       if (isSuperAdminUser(mappedUser)) {
         throw new Error('Super Admin accounts cannot sign into the MasterHRMS Mobile App. Please use the Web Portal.');
@@ -500,9 +568,15 @@ export default function LoginScreen() {
         user: mappedUser,
       });
 
-      if (useAppStore.getState().biometricEnabled && typeof res.refreshToken === 'string' && res.refreshToken) {
+      const biometricEmail = (mappedUser.email || resolvedUserEmail || email).trim();
+      if (
+        useAppStore.getState().biometricEnabled &&
+        typeof res.refreshToken === 'string' &&
+        res.refreshToken &&
+        biometricEmail
+      ) {
         void saveBiometricCredentials({
-          email: email.trim(),
+          email: biometricEmail,
           refreshToken: res.refreshToken,
           sessionId: typeof res.sessionId === 'string' ? res.sessionId : undefined,
           userName: mappedUser.fullName,

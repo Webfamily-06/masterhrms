@@ -3,7 +3,7 @@ import { Href, usePathname, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { hrmsApi, type PlatformBroadcastItem } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
-import { useBroadcastPopupStore } from '@/store/broadcast-popup-store';
+import { buildBroadcastDismissKey, useBroadcastPopupStore } from '@/store/broadcast-popup-store';
 
 /**
  * Watches active Super Admin platform broadcasts (maintenance notices, festive wishes,
@@ -65,15 +65,15 @@ export function PlatformBroadcastListener() {
     if (activePopup) return;
 
     const list = (broadcastsQuery.data || []).filter((b) => {
-      if (isDismissed(b)) return false;
-      const presentKey = `${b.id}:${b.updatedAt || ''}`;
+      if (b.dismissedAt || isDismissed(b)) return false;
+      const presentKey = buildBroadcastDismissKey(b);
       return lastPresentedRef.current !== presentKey;
     });
 
     if (list.length > 0) {
       const opened = enqueuePopups(list);
       if (opened) {
-        lastPresentedRef.current = `${opened.id}:${opened.updatedAt || ''}`;
+        lastPresentedRef.current = buildBroadcastDismissKey(opened);
         router.push('/sheets/broadcast-popup' as Href);
       }
     }

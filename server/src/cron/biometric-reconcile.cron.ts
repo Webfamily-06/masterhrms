@@ -18,6 +18,7 @@
  */
 
 import { rawPrisma as prisma } from "../prisma";
+import { runWithTenantContext } from "../context/tenant-context";
 import { processBiometricPunch } from "../routes/biometric.routes";
 import {
   AttendancePolicyLite,
@@ -46,36 +47,48 @@ async function replayOfflineBuffer(): Promise<{ attempted: number; processed: nu
   let failed = 0;
 
   for (const entry of pending) {
-    try {
-      const punchResult = await processBiometricPunch({
+    await runWithTenantContext(
+      {
         tenantId: entry.tenantId,
-        deviceId: entry.deviceId ?? undefined,
-        employeeCode: entry.employeeCode,
-        punchTime: entry.punchTime,
-        punchType: entry.punchType,
-        verificationMode: entry.verificationMode,
-        rawPayload: entry.rawPayload,
-      });
+        userId: "system-cron",
+        roles: ["system"],
+        status: "ACTIVE",
+        tenancyStrategy: "SHARED_SCHEMA",
+        db: prisma,
+      },
+      async () => {
+        try {
+          const punchResult = await processBiometricPunch({
+            tenantId: entry.tenantId,
+            deviceId: entry.deviceId ?? undefined,
+            employeeCode: entry.employeeCode,
+            punchTime: entry.punchTime,
+            punchType: entry.punchType,
+            verificationMode: entry.verificationMode,
+            rawPayload: entry.rawPayload,
+          });
 
-      const isDuplicate = (punchResult as any)?.isDuplicate;
-      await prisma.biometricOfflineBuffer.update({
-        where: { id: entry.id },
-        data: { status: isDuplicate ? "duplicate" : "processed", processedAt: new Date() },
-      });
-      if (!isDuplicate) processed++;
-    } catch (err: any) {
-      const isDuplicate =
-        err?.message?.toLowerCase().includes("duplicate") || err?.code === "P2002";
-      await prisma.biometricOfflineBuffer.update({
-        where: { id: entry.id },
-        data: {
-          status: isDuplicate ? "duplicate" : "failed",
-          failureReason: String(err?.message || err).slice(0, 500),
-          processedAt: new Date(),
-        },
-      });
-      if (!isDuplicate) failed++;
-    }
+          const isDuplicate = (punchResult as any)?.isDuplicate;
+          await prisma.biometricOfflineBuffer.update({
+            where: { id: entry.id },
+            data: { status: isDuplicate ? "duplicate" : "processed", processedAt: new Date() },
+          });
+          if (!isDuplicate) processed++;
+        } catch (err: any) {
+          const isDuplicate =
+            err?.message?.toLowerCase().includes("duplicate") || err?.code === "P2002";
+          await prisma.biometricOfflineBuffer.update({
+            where: { id: entry.id },
+            data: {
+              status: isDuplicate ? "duplicate" : "failed",
+              failureReason: String(err?.message || err).slice(0, 500),
+              processedAt: new Date(),
+            },
+          });
+          if (!isDuplicate) failed++;
+        }
+      }
+    );
   }
 
   return { attempted: pending.length, processed, failed };
@@ -93,46 +106,58 @@ async function retryUnmatchedLogs(): Promise<{ retried: number; resolved: number
   let resolved = 0;
 
   for (const log of unmatched) {
-    const code = log.employeeCode;
-    const stripped = code.replace(/^0+/, "") || code;
-    const candidates = [
-      code,
-      stripped,
-      `0${stripped}`,
-      `00${stripped}`,
-      `EMP-${code}`,
-      `EMP-${stripped}`,
-      `EMP-0${stripped}`,
-    ];
-
-    const employee = await prisma.employee.findFirst({
-      where: {
+    await runWithTenantContext(
+      {
         tenantId: log.tenantId,
-        employeeCode: { in: candidates },
+        userId: "system-cron",
+        roles: ["system"],
+        status: "ACTIVE",
+        tenancyStrategy: "SHARED_SCHEMA",
+        db: prisma,
       },
-    });
+      async () => {
+        const code = log.employeeCode;
+        const stripped = code.replace(/^0+/, "") || code;
+        const candidates = [
+          code,
+          stripped,
+          `0${stripped}`,
+          `00${stripped}`,
+          `EMP-${code}`,
+          `EMP-${stripped}`,
+          `EMP-0${stripped}`,
+        ];
 
-    let resolvedEmployee = employee;
-    if (!resolvedEmployee) {
-      const mapping = await prisma.biometricEmployeeMapping.findFirst({
-        where: {
-          tenantId: log.tenantId,
-          deviceId: log.deviceId,
-          devicePin: code,
-          isActive: true,
-        },
-        include: { employee: true },
-      });
-      if (mapping?.employee) resolvedEmployee = mapping.employee;
-    }
+        const employee = await prisma.employee.findFirst({
+          where: {
+            tenantId: log.tenantId,
+            employeeCode: { in: candidates },
+          },
+        });
 
-    if (resolvedEmployee) {
-      await prisma.biometricPunchLog.update({
-        where: { id: log.id },
-        data: { employeeId: resolvedEmployee.id, syncStatus: "processed" },
-      });
-      resolved++;
-    }
+        let resolvedEmployee = employee;
+        if (!resolvedEmployee) {
+          const mapping = await prisma.biometricEmployeeMapping.findFirst({
+            where: {
+              tenantId: log.tenantId,
+              deviceId: log.deviceId,
+              devicePin: code,
+              isActive: true,
+            },
+            include: { employee: true },
+          });
+          if (mapping?.employee) resolvedEmployee = mapping.employee;
+        }
+
+        if (resolvedEmployee) {
+          await prisma.biometricPunchLog.update({
+            where: { id: log.id },
+            data: { employeeId: resolvedEmployee.id, syncStatus: "processed" },
+          });
+          resolved++;
+        }
+      }
+    );
   }
 
   return { retried: unmatched.length, resolved };
@@ -324,116 +349,128 @@ export async function computeLopSummary(options?: {
   const summaries: LopSummaryEntry[] = [];
 
   for (const tenant of tenants) {
-    // Load tenant-level working_days, saturday_policy, and system timezone from existing `settings` table
-    const settingsRows = await db.setting.findMany({
-      where: {
-        scope: "TENANT",
-        scopeId: tenant.id,
-        group: { in: ["tenant_system_settings", "attendance", "system"] },
-        key: { in: ["working_days", "saturday_policy", "system", "timezone"] },
-      },
-      select: { group: true, key: true, value: true },
-    });
-
-    const tenantWorkingDaysRow =
-      settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
-      settingsRows.find((s: any) => s.key === "working_days");
-    const tenantSaturdayPolicyRow =
-      settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
-      settingsRows.find((s: any) => s.key === "saturday_policy");
-    const systemRow =
-      settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "system") ||
-      settingsRows.find((s: any) => s.key === "system");
-    const tzRow = settingsRows.find((s: any) => s.key === "timezone");
-
-    const parsedSystem = extractSettingValue(systemRow?.value) as Record<string, any> | undefined;
-    const tenantTimeZone =
-      (typeof parsedSystem?.timezone === "string" && parsedSystem.timezone) ||
-      (typeof parsedSystem?.timeZone === "string" && parsedSystem.timeZone) ||
-      (typeof tzRow?.value === "string" && tzRow.value) ||
-      "Asia/Kolkata";
-
-    const window = getPreviousMonthWindow(referenceDate, tenantTimeZone);
-
-    // Query ONLY existing production columns on attendance_policies (no unmigrated columns!)
-    const policies: AttendancePolicyLite[] = await db.attendancePolicy.findMany({
-      where: { tenantId: tenant.id },
-      select: {
-        id: true,
-        branchId: true,
-        departmentId: true,
-        isDefault: true,
-        workingDays: true,
-      },
-    });
-
-    const holidays: HolidayRecordLite[] = await db.holiday.findMany({
-      where: {
+    await runWithTenantContext(
+      {
         tenantId: tenant.id,
-        status: "active",
-        date: { gte: window.start, lt: window.end },
+        userId: "system-cron",
+        roles: ["system"],
+        status: "ACTIVE",
+        tenancyStrategy: "SHARED_SCHEMA",
+        db,
       },
-      select: {
-        date: true,
-        type: true,
-        branchIds: true,
-        stateCodes: true,
-        status: true,
-      },
-    });
+      async () => {
+        // Load tenant-level working_days, saturday_policy, and system timezone from existing `settings` table
+        const settingsRows = await db.setting.findMany({
+          where: {
+            scope: "TENANT",
+            scopeId: tenant.id,
+            group: { in: ["tenant_system_settings", "attendance", "system"] },
+            key: { in: ["working_days", "saturday_policy", "system", "timezone"] },
+          },
+          select: { group: true, key: true, value: true },
+        });
 
-    const employees = await db.employee.findMany({
-      where: { tenantId: tenant.id, status: "active" },
-      select: {
-        id: true,
-        branchId: true,
-        departmentId: true,
-        state: true,
-        workStateCode: true,
-      },
-    });
+        const tenantWorkingDaysRow =
+          settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
+          settingsRows.find((s: any) => s.key === "working_days");
+        const tenantSaturdayPolicyRow =
+          settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
+          settingsRows.find((s: any) => s.key === "saturday_policy");
+        const systemRow =
+          settingsRows.find((s: any) => s.group === "tenant_system_settings" && s.key === "system") ||
+          settingsRows.find((s: any) => s.key === "system");
+        const tzRow = settingsRows.find((s: any) => s.key === "timezone");
 
-    // Pad query window by ±1 day to capture timezone-offset boundary punches/leaves safely
-    const paddedStart = new Date(window.start.getTime() - 24 * 60 * 60 * 1000);
-    const paddedEnd = new Date(window.end.getTime() + 24 * 60 * 60 * 1000);
+        const parsedSystem = extractSettingValue(systemRow?.value) as Record<string, any> | undefined;
+        const tenantTimeZone =
+          (typeof parsedSystem?.timezone === "string" && parsedSystem.timezone) ||
+          (typeof parsedSystem?.timeZone === "string" && parsedSystem.timeZone) ||
+          (typeof tzRow?.value === "string" && tzRow.value) ||
+          "Asia/Kolkata";
 
-    for (const emp of employees) {
-      const attendances = await db.attendance.findMany({
-        where: {
-          tenantId: tenant.id,
-          employeeId: emp.id,
-          date: { gte: window.start, lt: window.end },
-        },
-        select: { date: true, status: true, checkIn: true },
-      });
+        const window = getPreviousMonthWindow(referenceDate, tenantTimeZone);
 
-      const leaves = await db.leaveRequest.findMany({
-        where: {
-          tenantId: tenant.id,
-          employeeId: emp.id,
-          status: "approved",
-          startDate: { lt: paddedEnd },
-          endDate: { gte: paddedStart },
-        },
-        select: { startDate: true, endDate: true },
-      });
+        // Query ONLY existing production columns on attendance_policies (no unmigrated columns!)
+        const policies: AttendancePolicyLite[] = await db.attendancePolicy.findMany({
+          where: { tenantId: tenant.id },
+          select: {
+            id: true,
+            branchId: true,
+            departmentId: true,
+            isDefault: true,
+            workingDays: true,
+          },
+        });
 
-      summaries.push(
-        computeEmployeeMonthlyReconciliation({
-          tenantId: tenant.id,
-          employee: emp,
-          year: window.year,
-          month: window.month,
-          policies,
-          tenantWorkingDaysSetting: extractSettingValue(tenantWorkingDaysRow?.value),
-          tenantSaturdayPolicySetting: extractSettingValue(tenantSaturdayPolicyRow?.value),
-          tenantTimeZone,
-          holidays,
-          attendances,
-          approvedLeaves: leaves,
-        })
-      );
-    }
+        const holidays: HolidayRecordLite[] = await db.holiday.findMany({
+          where: {
+            tenantId: tenant.id,
+            status: "active",
+            date: { gte: window.start, lt: window.end },
+          },
+          select: {
+            date: true,
+            type: true,
+            branchIds: true,
+            stateCodes: true,
+            status: true,
+          },
+        });
+
+        const employees = await db.employee.findMany({
+          where: { tenantId: tenant.id, status: "active" },
+          select: {
+            id: true,
+            branchId: true,
+            departmentId: true,
+            state: true,
+            workStateCode: true,
+          },
+        });
+
+        // Pad query window by ±1 day to capture timezone-offset boundary punches/leaves safely
+        const paddedStart = new Date(window.start.getTime() - 24 * 60 * 60 * 1000);
+        const paddedEnd = new Date(window.end.getTime() + 24 * 60 * 60 * 1000);
+
+        for (const emp of employees) {
+          const attendances = await db.attendance.findMany({
+            where: {
+              tenantId: tenant.id,
+              employeeId: emp.id,
+              date: { gte: window.start, lt: window.end },
+            },
+            select: { date: true, status: true, checkIn: true },
+          });
+
+          const leaves = await db.leaveRequest.findMany({
+            where: {
+              tenantId: tenant.id,
+              employeeId: emp.id,
+              status: "approved",
+              startDate: { lt: paddedEnd },
+              endDate: { gte: paddedStart },
+            },
+            select: { startDate: true, endDate: true },
+          });
+
+          summaries.push(
+            computeEmployeeMonthlyReconciliation({
+              tenantId: tenant.id,
+              employee: emp,
+              year: window.year,
+              month: window.month,
+              policies,
+              tenantWorkingDaysSetting: extractSettingValue(tenantWorkingDaysRow?.value),
+              tenantSaturdayPolicySetting: extractSettingValue(tenantSaturdayPolicyRow?.value),
+              tenantTimeZone,
+              holidays,
+              attendances,
+              approvedLeaves: leaves,
+            })
+          );
+        }
+      }
+    );
   }
 
   return summaries;

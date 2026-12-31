@@ -79,6 +79,28 @@ function handle(
   };
 }
 
+async function resolveGlobalSearchActor(req: AuthRequest, tenantId: string) {
+  const userId = req.user?.userId || req.user?.id || null;
+  let callerEmployeeId: string | null = null;
+  if (userId) {
+    const emp = await prisma.employee
+      .findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+      })
+      .catch(() => null);
+    callerEmployeeId = emp?.id || null;
+  }
+  return {
+    userId,
+    employeeId: callerEmployeeId,
+    roles: req.user?.roles || [],
+    workspaceRole: req.user?.workspaceRole || null,
+    permissions: req.user?.permissions || [],
+    deniedPermissions: req.user?.deniedPermissions || [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Global Search
 // ---------------------------------------------------------------------------
@@ -86,10 +108,12 @@ paydeskPayrollRouter.get(
   "/search/global",
   handle(async (req) => {
     const tenantId = getTenantId(req);
+    const actor = await resolveGlobalSearchActor(req, tenantId);
     return PaydeskPayrollService.globalSearch(
       tenantId,
       String(req.query.q || ""),
-      req.query.category ? String(req.query.category) : undefined
+      req.query.category ? String(req.query.category) : undefined,
+      actor
     );
   })
 );
@@ -689,13 +713,16 @@ export const paydeskSearchRouter = Router();
 paydeskSearchRouter.use(requireAuth, resolveTenantContext);
 paydeskSearchRouter.get(
   ["/global", "/"],
-  handle(async (req) =>
-    PaydeskPayrollService.globalSearch(
-      getTenantId(req),
+  handle(async (req) => {
+    const tenantId = getTenantId(req);
+    const actor = await resolveGlobalSearchActor(req, tenantId);
+    return PaydeskPayrollService.globalSearch(
+      tenantId,
       String(req.query.q || ""),
-      req.query.category ? String(req.query.category) : undefined
-    )
-  )
+      req.query.category ? String(req.query.category) : undefined,
+      actor
+    );
+  })
 );
 
 // ---------------------------------------------------------------------------

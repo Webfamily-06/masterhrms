@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Href, useRouter } from 'expo-router';
 import Animated, {
@@ -17,9 +17,11 @@ import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { getApiBaseUrl } from '@/services/env';
 import type { PlatformBroadcastItem } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { useBroadcastPopupStore } from '@/store/broadcast-popup-store';
 import { CallSurfaceTokens, Radius } from '@/theme/tokens';
 import { impactLight, notifySuccess } from '@/utils/haptics';
+import { resolveAuthorizedMobileDeepLink } from '@/utils/notification-deep-link';
 
 function resolveMediaUri(url?: string | null): string | null {
   if (!url || !url.trim()) return null;
@@ -93,6 +95,11 @@ export default function BroadcastPopupSheet() {
   const activePopup = useBroadcastPopupStore((s) => s.activePopup);
   const closePopup = useBroadcastPopupStore((s) => s.closePopup);
   const acknowledgePopup = useBroadcastPopupStore((s) => s.acknowledgePopup);
+  const clearActivePopupOnUnmount = useBroadcastPopupStore((s) => s.clearActivePopupOnUnmount);
+  const user = useAppStore((s) => s.user);
+  const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
+  const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
+  const handledExplicitlyRef = useRef(false);
 
   const badgeScale = useSharedValue(0.88);
 
@@ -104,28 +111,48 @@ export default function BroadcastPopupSheet() {
     badgeScale.set(withSpring(1, { damping: 14, stiffness: 180 }));
   }, [badgeScale, reducedMotion]);
 
+  // GAP-M002: Clean up activePopup store state on unmount (prevents iOS native formSheet swipe-down state leak!)
+  useEffect(() => {
+    return () => {
+      if (!handledExplicitlyRef.current) {
+        clearActivePopupOnUnmount();
+      }
+    };
+  }, [clearActivePopupOnUnmount]);
+
   const emblemStyle = useAnimatedStyle(() => ({
     transform: [{ scale: badgeScale.get() }],
   }));
 
+  const navigateAwaySafely = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/home' as Href);
+    }
+  };
+
   const handleDismiss = async () => {
     if (activePopup?.requireAcknowledgement && activePopup.dismissible === false) return;
+    handledExplicitlyRef.current = true;
     void impactLight();
     await closePopup(true);
-    if (!useBroadcastPopupStore.getState().activePopup && router.canGoBack()) {
-      router.back();
+    if (!useBroadcastPopupStore.getState().activePopup) {
+      navigateAwaySafely();
     }
   };
 
   const handleAcknowledge = async () => {
+    handledExplicitlyRef.current = true;
     void notifySuccess();
     await acknowledgePopup();
-    if (!useBroadcastPopupStore.getState().activePopup && router.canGoBack()) {
-      router.back();
+    if (!useBroadcastPopupStore.getState().activePopup) {
+      navigateAwaySafely();
     }
   };
 
   const handleCta = async () => {
+    handledExplicitlyRef.current = true;
     void notifySuccess();
     const url = (activePopup?.ctaUrl || activePopup?.actionUrl)?.trim();
     if (activePopup?.requireAcknowledgement) {
@@ -133,15 +160,19 @@ export default function BroadcastPopupSheet() {
     } else {
       await closePopup(true);
     }
-    if (!useBroadcastPopupStore.getState().activePopup && router.canGoBack()) {
-      router.back();
+    if (!useBroadcastPopupStore.getState().activePopup) {
+      navigateAwaySafely();
     }
     if (!url) return;
-    if (/^https?:\/\//i.test(url)) {
-      void Linking.openURL(url).catch(() => {});
-    } else if (url.startsWith('/')) {
-      const target = url.includes('/notifications') ? '/ess/notifications' : url;
-      router.push(target as Href);
+    const verdict = resolveAuthorizedMobileDeepLink(
+      url,
+      user?.tenantId,
+      user,
+      activeWorkspaceMode,
+      mobileBootstrap
+    );
+    if (verdict.allowed) {
+      router.push(verdict.route as Href);
     }
   };
 
@@ -150,7 +181,7 @@ export default function BroadcastPopupSheet() {
       <BottomSheetFrame
         title="Platform Notice"
         variant="sheet"
-        onClose={() => router.canGoBack() && router.back()}
+        onClose={navigateAwaySafely}
       >
         <View style={styles.emptyWrap}>
           <AppText variant="body" color={theme.textSecondary}>
@@ -177,6 +208,7 @@ export default function BroadcastPopupSheet() {
     <BottomSheetFrame
       title={vis.label}
       variant="sheet"
+      disableBackdropDismiss={activePopup.dismissible === false}
       onClose={() => {
         if (activePopup.dismissible !== false) {
           void handleDismiss();

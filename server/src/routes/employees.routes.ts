@@ -6,6 +6,8 @@ import crypto from "crypto";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { prisma } from "../prisma";
 import { requireAuth, requirePermission, requireRole, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { revokeAllSessions } from "../services/device-session.service";
+import { STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE } from "../lib/password-policy";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
 import { requireWithinLimit } from "../middleware/limits";
@@ -688,6 +690,7 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
       });
     }
 
+    const previousStatus = existingEmp.status;
     const employee = await prisma.employee.update({
       where: { id },
       data: {
@@ -744,6 +747,12 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
         },
       },
     });
+
+    // P1-SESS-002: Revoke all active sessions & invalidate caches immediately on employee termination
+    if (existingEmp.userId && newStatus === "terminated" && previousStatus !== "terminated") {
+      await revokeAllSessions(existingEmp.userId).catch(() => {});
+      invalidateAuthCache(existingEmp.userId, existingEmp.tenantId);
+    }
 
     return res.json(employee);
   } catch (err: any) {
@@ -818,10 +827,7 @@ employeesRouter.delete("/:id", requireAuth, requireHrEmployeeAdmin, async (req: 
           where: { userId: employee.userId, id: { not: id } },
         });
         if (otherLinked === 0) {
-          await tx.deviceSession.updateMany({
-            where: { userId: employee.userId, revoked: false },
-            data: { revoked: true, revokedAt: new Date() },
-          });
+          await revokeAllSessions(employee.userId, undefined, { dbClient: tx });
           await tx.userRole.deleteMany({ where: { userId: employee.userId } });
           await tx.userRoleAssignment.deleteMany({ where: { userId: employee.userId } });
 
@@ -1128,8 +1134,8 @@ employeesRouter.post("/:id/set-password", requireAuth, requireHrEmployeeAdmin, a
     const { newPassword, sendNotification } = req.body;
     const tenantId = req.user?.tenantId;
 
-    if (!newPassword || newPassword.length < 6) {
-      return res.status(400).json({ error: "Password must be at least 6 characters long." });
+    if (!newPassword || typeof newPassword !== "string" || !STRONG_PASSWORD_REGEX.test(newPassword)) {
+      return res.status(400).json({ error: STRONG_PASSWORD_MESSAGE });
     }
 
     const employee = await prisma.employee.findUnique({
@@ -1149,13 +1155,15 @@ employeesRouter.post("/:id/set-password", requireAuth, requireHrEmployeeAdmin, a
       return res.status(404).json({ error: "Employee record not found in this workspace." });
     }
 
+    // P1-SESS-002: Hash once before opening the transaction (eliminates double-hashing)
     const passwordHash = await hashPasswordQueued(newPassword);
     const email = employee.email.toLowerCase().trim();
 
-    await prisma.$transaction(async (tx) => {
+    const provisionedUserId = await prisma.$transaction(async (tx) => {
       const userId = await provisionEmployeeUser(tx, {
         tenantId: employee.tenantId, email, firstName: employee.firstName,
         lastName: employee.lastName, phone: employee.phone, password: newPassword,
+        preHashedPassword: passwordHash,
         employeeId: employee.id,
       });
       await tx.employee.update({
@@ -1163,7 +1171,15 @@ employeesRouter.post("/:id/set-password", requireAuth, requireHrEmployeeAdmin, a
         data: { userId },
         select: { id: true, userId: true },
       });
+      return userId;
     });
+
+    // P1-SESS-002: Revoke all active sessions & invalidate auth cache on employee password reset
+    const targetUserId = provisionedUserId || employee.userId;
+    if (targetUserId) {
+      await revokeAllSessions(targetUserId).catch(() => {});
+      invalidateAuthCache(targetUserId, employee.tenantId);
+    }
 
     // Log audit
     try {

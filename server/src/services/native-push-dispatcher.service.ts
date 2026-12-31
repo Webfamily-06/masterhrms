@@ -1,6 +1,10 @@
 import fs from "fs";
 import jwt from "jsonwebtoken";
+import { trackBackgroundTask } from "../lib/background-tasks";
 import { StoredDevicePushToken, NativePushStore } from "./native-push.store";
+
+const EXPO_BATCH_SIZE = 100;
+const EXPO_MAX_RETRIES = 2;
 
 export interface NativePushPayload {
   id: string;
@@ -248,7 +252,7 @@ export class NativePushDispatcher {
   }
 
   /**
-   * Dispatches to Expo Push Notification Service
+   * Dispatches to Expo Push Notification Service in strict batches of 100 with bounded retry on 429/5xx.
    */
   private static async dispatchExpoTokens(
     tokens: StoredDevicePushToken[],
@@ -257,104 +261,133 @@ export class NativePushDispatcher {
     const details: NativePushResult["details"] = [];
     let sent = 0;
     let failed = 0;
+    const retryBaseMs = process.env.NODE_ENV === "test" ? 10 : 350;
 
     const resolvedImage =
       typeof payload.imageUrl === "string" && /^https?:\/\//i.test(payload.imageUrl.trim())
         ? payload.imageUrl.trim()
         : undefined;
 
-    // Expo push accepts arrays of messages up to 100 per request
-    const messages = tokens.map((t) => ({
-      to: t.token,
-      title: payload.title || "MasterHRMS Alert",
-      body: payload.body || "",
-      sound: payload.sound || "default",
-      priority: "high",
-      channelId: payload.channelId || "default",
-      badge: payload.badge,
-      ...(resolvedImage ? { richContent: { image: resolvedImage }, mutableContent: true } : {}),
-      data: {
-        id: payload.id,
-        notificationId: payload.id,
-        tenantId: payload.tenantId,
-        type: payload.type || payload.module || "SYSTEM",
-        module: payload.module || "SYSTEM",
-        linkTo: payload.linkTo || payload.actionUrl || "/",
-        actionUrl: payload.actionUrl || payload.linkTo || "/",
-        ...(resolvedImage ? { imageUrl: resolvedImage } : {}),
-        ...(payload.metadata || {}),
-      },
-    }));
+    const expiredCleanupTasks: Array<Promise<void>> = [];
 
-    try {
-      const response = await fetch("https://exp.host/--/api/v2/push/send", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "Accept-Encoding": "gzip, deflate",
+    // P1-NOTIF-008: Expo Push API hard limit is 100 messages per HTTP request
+    for (let offset = 0; offset < tokens.length; offset += EXPO_BATCH_SIZE) {
+      const batchTokens = tokens.slice(offset, offset + EXPO_BATCH_SIZE);
+      const messages = batchTokens.map((t) => ({
+        to: t.token,
+        title: payload.title || "MasterHRMS Alert",
+        body: payload.body || "",
+        sound: payload.sound || "default",
+        priority: "high",
+        channelId: payload.channelId || "default",
+        badge: payload.badge,
+        ...(resolvedImage ? { richContent: { image: resolvedImage }, mutableContent: true } : {}),
+        data: {
+          id: payload.id,
+          notificationId: payload.id,
+          tenantId: payload.tenantId,
+          type: payload.type || payload.module || "SYSTEM",
+          module: payload.module || "SYSTEM",
+          linkTo: payload.linkTo || payload.actionUrl || "/",
+          actionUrl: payload.actionUrl || payload.linkTo || "/",
+          ...(resolvedImage ? { imageUrl: resolvedImage } : {}),
+          ...(payload.metadata || {}),
         },
-        body: JSON.stringify(messages),
-      });
+      }));
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.warn(`[NativePushDispatcher] Expo push request failed with HTTP ${response.status}:`, errorText);
-        for (const t of tokens) {
-          details.push({
-            token: t.token,
-            tokenType: "expo",
-            success: false,
-            error: `HTTP ${response.status}: ${errorText}`,
-          });
-          failed++;
-        }
-        return { sent, failed, details };
-      }
+      let attempt = 0;
+      let batchCompleted = false;
 
-      const resJson: any = await response.json();
-      const tickets = Array.isArray(resJson?.data) ? resJson.data : [resJson?.data];
-
-      for (let i = 0; i < tokens.length; i++) {
-        const t = tokens[i];
-        const ticket = tickets[i];
-
-        if (ticket?.status === "ok") {
-          sent++;
-          details.push({
-            token: t.token,
-            tokenType: "expo",
-            success: true,
-            ticketId: ticket.id,
-          });
-        } else {
-          failed++;
-          const errMessage = ticket?.message || ticket?.details?.error || "Unknown Expo error";
-          details.push({
-            token: t.token,
-            tokenType: "expo",
-            success: false,
-            error: errMessage,
+      while (attempt <= EXPO_MAX_RETRIES && !batchCompleted) {
+        attempt++;
+        try {
+          const response = await fetch("https://exp.host/--/api/v2/push/send", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              "Accept-Encoding": "gzip, deflate",
+            },
+            body: JSON.stringify(messages),
           });
 
-          // Automatic cleanup of uninstalled / unregistered devices
-          if (ticket?.details?.error === "DeviceNotRegistered") {
-            console.log(`[NativePushDispatcher] Unregistering expired device token: ${t.token.slice(0, 20)}...`);
-            void NativePushStore.markExpired(t.userId, t.token);
+          if (!response.ok) {
+            const errorText = await response.text();
+            if ((response.status === 429 || response.status >= 500) && attempt <= EXPO_MAX_RETRIES) {
+              await new Promise((resolve) => setTimeout(resolve, attempt * retryBaseMs));
+              continue;
+            }
+            console.warn(`[NativePushDispatcher] Expo push request failed with HTTP ${response.status}:`, errorText);
+            for (const t of batchTokens) {
+              details.push({
+                token: t.token,
+                tokenType: "expo",
+                success: false,
+                error: `HTTP ${response.status}: ${errorText}`,
+              });
+              failed++;
+            }
+            batchCompleted = true;
+            break;
           }
+
+          const resJson: any = await response.json();
+          const tickets = Array.isArray(resJson?.data) ? resJson.data : [resJson?.data];
+
+          for (let i = 0; i < batchTokens.length; i++) {
+            const t = batchTokens[i];
+            const ticket = tickets[i];
+
+            if (ticket?.status === "ok") {
+              sent++;
+              details.push({
+                token: t.token,
+                tokenType: "expo",
+                success: true,
+                ticketId: ticket.id,
+              });
+            } else {
+              failed++;
+              const errMessage = ticket?.message || ticket?.details?.error || "Unknown Expo error";
+              details.push({
+                token: t.token,
+                tokenType: "expo",
+                success: false,
+                error: errMessage,
+              });
+
+              // P1-NOTIF-008: Awaitable / tracked cleanup of uninstalled / unregistered devices
+              if (ticket?.details?.error === "DeviceNotRegistered") {
+                console.log(`[NativePushDispatcher] Unregistering expired device token: ${t.token.slice(0, 20)}...`);
+                expiredCleanupTasks.push(
+                  trackBackgroundTask(NativePushStore.markExpired(t.userId, t.token)).catch(() => {})
+                );
+              }
+            }
+          }
+          batchCompleted = true;
+        } catch (err: any) {
+          if (attempt <= EXPO_MAX_RETRIES) {
+            await new Promise((resolve) => setTimeout(resolve, attempt * retryBaseMs));
+            continue;
+          }
+          console.warn("[NativePushDispatcher] Network error contacting Expo push service:", err?.message || err);
+          for (const t of batchTokens) {
+            details.push({
+              token: t.token,
+              tokenType: "expo",
+              success: false,
+              error: err?.message || "Network error",
+            });
+            failed++;
+          }
+          batchCompleted = true;
         }
       }
-    } catch (err: any) {
-      console.warn("[NativePushDispatcher] Network error contacting Expo push service:", err?.message || err);
-      for (const t of tokens) {
-        details.push({
-          token: t.token,
-          tokenType: "expo",
-          success: false,
-          error: err?.message || "Network error",
-        });
-        failed++;
-      }
+    }
+
+    if (expiredCleanupTasks.length > 0) {
+      await Promise.allSettled(expiredCleanupTasks);
     }
 
     return { sent, failed, details };
@@ -553,7 +586,7 @@ export class NativePushDispatcher {
             console.log(
               `[NativePushDispatcher] Unregistering expired/invalid FCM token for user ${t.userId}: ${t.token.slice(0, 20)}... (${fcmErrorCode})`
             );
-            void NativePushStore.markExpired(t.userId, t.token);
+            await trackBackgroundTask(NativePushStore.markExpired(t.userId, t.token)).catch(() => {});
 
             failed++;
             details.push({

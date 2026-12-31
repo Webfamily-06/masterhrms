@@ -66,18 +66,36 @@ export class IdempotencyService {
   ): Required<IdempotencyScope> {
     if (typeof tenantIdOrScope === "object") {
       return {
-        tenantId: String(tenantIdOrScope.tenantId || "default").trim(),
-        userId: String(tenantIdOrScope.userId || "anonymous").trim(),
+        tenantId: String(tenantIdOrScope.tenantId ?? "").trim(),
+        userId: String(tenantIdOrScope.userId ?? "").trim(),
         route: String(tenantIdOrScope.route || "*").trim().slice(0, 160),
         key: String(tenantIdOrScope.key || "").trim().slice(0, 160),
       };
     }
     return {
-      tenantId: String(tenantIdOrScope || "default").trim(),
-      userId: "anonymous",
+      tenantId: String(tenantIdOrScope ?? "").trim(),
+      userId: "",
       route: "*",
       key: String(idempotencyKey || "").trim().slice(0, 160),
     };
+  }
+
+  private static assertSafeScope(scope: Required<IdempotencyScope>): void {
+    const normalizedTenant = scope.tenantId.toLowerCase();
+    const normalizedUser = scope.userId.toLowerCase();
+    if (
+      !normalizedTenant ||
+      normalizedTenant === "default" ||
+      !normalizedUser ||
+      normalizedUser === "anonymous"
+    ) {
+      const err: any = new Error(
+        "Idempotency requires verified tenantId and userId scopes; 'default' and 'anonymous' fallbacks are forbidden."
+      );
+      err.code = "INVALID_IDEMPOTENCY_SCOPE";
+      err.status = 400;
+      throw err;
+    }
   }
 
   /**
@@ -98,6 +116,9 @@ export class IdempotencyService {
     if (!scope.key) {
       return { action: "EXECUTE" };
     }
+
+    // P1-API-001: Defensively reject unscoped / global fallback idempotency keys
+    this.assertSafeScope(scope);
 
     const payloadHash = this.computePayloadHash(payload);
     const now = new Date();
@@ -290,6 +311,14 @@ export class IdempotencyService {
     const responseBody = isString ? maybeBody : statusCodeOrBody;
 
     if (!scope.key || statusCode < 200 || statusCode >= 300) return;
+    if (
+      !scope.tenantId ||
+      scope.tenantId.toLowerCase() === "default" ||
+      !scope.userId ||
+      scope.userId.toLowerCase() === "anonymous"
+    ) {
+      return;
+    }
 
     const payloadHash = this.computePayloadHash(payload);
     const now = new Date();

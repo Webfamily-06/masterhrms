@@ -19,7 +19,7 @@ describe("Wave 4 Batch B — FIX-078, FIX-075, FIX-069, FIX-059", () => {
       "utf8"
     );
     expect(svc).toContain('updateData.status === "terminated" && existing.status !== "terminated"');
-    expect(svc).toContain("tx.deviceSession.updateMany");
+    expect(svc).toMatch(/tx\.deviceSession\.updateMany|revokeAllSessions\([^)]*dbClient:\s*tx/);
   });
 
   it("FIX-069: hr-attendance list endpoints enforce bounded take caps", () => {

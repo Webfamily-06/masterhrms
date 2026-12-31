@@ -144,23 +144,43 @@ export function sanitizeErrorMessage(
   return cleaned;
 }
 
+const ALWAYS_SCRUBBED_ERROR_KEYS = new Set([
+  "error",
+  "message",
+  "detail",
+  "details",
+  "reason",
+  "cause",
+  "debug",
+  "prismaError",
+]);
+
+const RUNTIME_5XX_LEAK_RE =
+  /Cannot read properties of (?:undefined|null)|is not a function|ENOENT|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i;
+
 /**
  * Recursively sanitizes error payload fields for HTTP 4xx/5xx JSON responses.
  */
 export function sanitizeApiErrorPayload(payload: unknown, statusCode: number, depth = 0): unknown {
-  if (statusCode < 400 || payload === null || payload === undefined || depth > 5) {
+  if (statusCode < 400 || payload === null || payload === undefined || depth > 8) {
     return payload;
   }
 
   if (typeof payload === "string") {
     return containsSensitiveErrorLeak(payload) ||
-      (statusCode >= 500 && /Cannot read properties of (?:undefined|null)|is not a function/i.test(payload))
+      (statusCode >= 500 && RUNTIME_5XX_LEAK_RE.test(payload))
       ? sanitizeErrorMessage(payload, statusCode)
       : payload;
   }
 
   if (Array.isArray(payload)) {
-    return payload.map((item) => sanitizeApiErrorPayload(item, statusCode, depth + 1));
+    let arrayMutated = false;
+    const mapped = payload.map((item) => {
+      const next = sanitizeApiErrorPayload(item, statusCode, depth + 1);
+      if (next !== item) arrayMutated = true;
+      return next;
+    });
+    return arrayMutated ? mapped : payload;
   }
 
   if (typeof payload !== "object") {
@@ -171,23 +191,35 @@ export function sanitizeApiErrorPayload(payload: unknown, statusCode: number, de
   let mutated = false;
   const clone: Record<string, unknown> = { ...obj };
 
-  for (const key of ["error", "message", "detail", "details"] as const) {
-    const val = clone[key];
-    if (typeof val === "string") {
-      if (containsSensitiveErrorLeak(val) || (statusCode >= 500 && /Cannot read properties of (?:undefined|null)|is not a function/i.test(val))) {
-        clone[key] = sanitizeErrorMessage(val, statusCode);
-        mutated = true;
-      }
-    } else if (val && typeof val === "object") {
-      clone[key] = sanitizeApiErrorPayload(val, statusCode, depth + 1);
-      mutated = true;
-    }
-  }
-
   // Never leak raw stack traces in API error bodies
   if ("stack" in clone) {
     delete clone.stack;
     mutated = true;
+  }
+
+  const keysToInspect =
+    statusCode >= 500
+      ? Object.keys(clone)
+      : Object.keys(clone).filter((k) => ALWAYS_SCRUBBED_ERROR_KEYS.has(k));
+
+  for (const key of keysToInspect) {
+    const val = clone[key];
+    if (typeof val === "string") {
+      if (
+        containsSensitiveErrorLeak(val) ||
+        (statusCode >= 500 &&
+          (RUNTIME_5XX_LEAK_RE.test(val) || key === "debug" || key === "prismaError"))
+      ) {
+        clone[key] = sanitizeErrorMessage(val, statusCode);
+        mutated = true;
+      }
+    } else if (val && typeof val === "object") {
+      const nextVal = sanitizeApiErrorPayload(val, statusCode, depth + 1);
+      if (nextVal !== val) {
+        clone[key] = nextVal;
+        mutated = true;
+      }
+    }
   }
 
   return mutated ? clone : payload;

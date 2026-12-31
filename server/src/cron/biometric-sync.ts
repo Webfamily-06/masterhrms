@@ -2,7 +2,7 @@ import net from "net";
 import { rawPrisma, prisma } from "../prisma";
 import { pullAttendanceLogsFromZkDevice } from "../services/zk-protocol";
 import { processBiometricPunch } from "../routes/biometric.routes";
-import { tenantStorage } from "../context/tenant-context";
+import { runWithTenantContext } from "../context/tenant-context";
 import { TenantConnectionManager } from "../services/tenant-connection-manager.service";
 import {
   SsrfGuardError,
@@ -544,11 +544,11 @@ export async function runBiometricAutoSync(
         const { client, strategy, status } =
           await connectionManager.getClientForTenant(tenantId);
 
-        await tenantStorage.run(
+        await runWithTenantContext(
           {
             tenantId,
-            userId: "system_cron_worker",
-            roles: ["system_cron_worker"],
+            userId: "system-cron",
+            roles: ["system"],
             status,
             tenancyStrategy: strategy,
             db: client,

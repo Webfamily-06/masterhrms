@@ -326,6 +326,8 @@ commonFlowsAuthRouter.get("/bootstrap", async (req: AuthRequest, res: Response) 
 });
 
 // ── 4. BUG REPORT ENDPOINTS ─────────────────────────────────────────────────
+const ALLOWED_BUG_SCREENSHOT_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
 // POST /api/v1/common/bug-reports/upload-screenshot
 commonFlowsAuthRouter.post(
   "/bug-reports/upload-screenshot",
@@ -336,15 +338,18 @@ commonFlowsAuthRouter.post(
       if (!file || !file.buffer || file.buffer.length === 0) {
         return res.status(400).json({ success: false, error: "Screenshot file is required." });
       }
-      const check = MediaService.validateImageBuffer(file.buffer, file.mimetype, file.originalname);
-      if (!check.isValid) {
+      const check = MediaService.validateImageBuffer(file.buffer, file.mimetype, file.originalname, {
+        allowSvg: false,
+      });
+      if (!check.isValid || !ALLOWED_BUG_SCREENSHOT_MIMES.has(check.mimeType)) {
         return res.status(400).json({
           success: false,
-          error: check.error || "Only PNG, JPG, JPEG, or WebP screenshots up to 5 MB are supported.",
+          code: "INVALID_SCREENSHOT_TYPE",
+          error: "Only PNG, JPG, JPEG, or WebP screenshots up to 5 MB are supported.",
         });
       }
 
-      const ext = check.extension || "png";
+      const ext = (check.extension || "png").replace(/^\.+/, "") || "png";
       const fileName = `bug-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
       const tenantScope = req.user?.tenantId ? String(req.user.tenantId).replace(/[^a-zA-Z0-9_-]/g, "") : "platform";
       const relPath = `private/bug-reports/${tenantScope}/${fileName}`;

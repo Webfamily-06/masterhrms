@@ -542,7 +542,58 @@ export function ChatRealtimeProvider({ children }: { children: React.ReactNode }
       chatRealtime.on('leave:updated', () => {
         invalidateCalendarSurface();
         void queryClientRef.current.invalidateQueries({ queryKey: ['ess-leave-overview'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['me-leaves'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['hr-unified-inbox'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-dashboard'] });
       }),
+
+      // GAP-M030 & P1-NOTIF-009: Cross-device notification, broadcast, maintenance, punch, settings & SOS realtime sync
+      ...[
+        'notification:new',
+        'notification:ack',
+        'notification:read',
+        'notification:unread',
+        'notification:read-all',
+        'notification:dismissed',
+        'notification:deleted',
+        'notification:cleared',
+      ].map((evt) =>
+        chatRealtime.on(evt, () => {
+          void queryClientRef.current.invalidateQueries({ queryKey: ['ess-notifications'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['platform-active-popups'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['hr-unified-inbox'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['ess-dashboard'] });
+        })
+      ),
+
+      ...['popup:new', 'maintenance:updated', 'announcement:published'].map((evt) =>
+        chatRealtime.on(evt, () => {
+          void queryClientRef.current.invalidateQueries({ queryKey: ['platform-active-popups'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['platform-active-broadcasts'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['ess-notifications'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['ess-dashboard'] });
+        })
+      ),
+
+      chatRealtime.on('punch:new', () => {
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-dashboard'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-attendance'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['hr-unified-inbox'] });
+      }),
+
+      chatRealtime.on('settings.updated', () => {
+        void queryClientRef.current.invalidateQueries({ queryKey: ['paydesk-notification-prefs'] });
+        void queryClientRef.current.invalidateQueries({ queryKey: ['ess-dashboard'] });
+      }),
+
+      ...['field:sos:triggered', 'field:sos:updated'].map((evt) =>
+        chatRealtime.on(evt, () => {
+          void queryClientRef.current.invalidateQueries({ queryKey: ['hr-field-sos'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['ess-notifications'] });
+          void queryClientRef.current.invalidateQueries({ queryKey: ['hr-unified-inbox'] });
+        })
+      ),
 
       // ── Incoming 1:1 & Group Calls ──
       ...['call:incoming', 'call.incoming'].map((evt) =>

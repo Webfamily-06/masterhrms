@@ -302,17 +302,30 @@ export async function registerDevicePushToken(
       const platform: 'ios' | 'android' = Platform.OS === 'ios' ? 'ios' : 'android';
       const appVersion = Constants.expoConfig?.version || '2.0.6';
 
+      // P0-NOTIF-007: Include userId + tenantId in push session metadata so switching user/tenant ALWAYS re-registers!
+      const { useAppStore } = await import('@/store/app-store');
+      const activeUser = useAppStore.getState().user;
+      const currentUserId = activeUser?.id || '';
+      const currentTenantId = activeUser?.tenantId || '';
+
       // Avoid duplicate POST /api/notifications/push/device-token storms (Android getDevicePushTokenAsync
-      // re-emits addPushTokenListener on every read); only re-POST if token/device changed or >12h old.
+      // re-emits addPushTokenListener on every read); only re-POST if token/device/user/tenant changed or >12h old.
       const [prevToken, prevMetaRaw] = await Promise.all([
         getSecureItem(REGISTERED_PUSH_TOKEN_KEY),
         getSecureItem(REGISTERED_PUSH_SESSION_KEY),
       ]);
       if (prevToken === token && prevMetaRaw && !options.force) {
         try {
-          const prevMeta = JSON.parse(prevMetaRaw) as { at?: number; deviceId?: string };
+          const prevMeta = JSON.parse(prevMetaRaw) as {
+            at?: number;
+            deviceId?: string;
+            userId?: string;
+            tenantId?: string;
+          };
           if (
             prevMeta.deviceId === deviceId &&
+            prevMeta.userId === currentUserId &&
+            prevMeta.tenantId === currentTenantId &&
             typeof prevMeta.at === 'number' &&
             Date.now() - prevMeta.at < 12 * 60 * 60 * 1000
           ) {
@@ -343,7 +356,12 @@ export async function registerDevicePushToken(
         setSecureItem(REGISTERED_PUSH_TOKEN_KEY, token),
         setSecureItem(
           REGISTERED_PUSH_SESSION_KEY,
-          JSON.stringify({ at: Date.now(), deviceId })
+          JSON.stringify({
+            userId: currentUserId,
+            tenantId: currentTenantId,
+            deviceId,
+            at: Date.now(),
+          })
         ),
       ]);
 
@@ -877,6 +895,56 @@ export function subscribePushNotificationTaps(
     const rawData = (response.notification.request.content.data || {}) as Record<string, unknown>;
     const upperType = parsed.type.toUpperCase();
 
+    if (upperType === 'CALL_CANCELLED') {
+      await dismissCallNotifications(Notifications, parsed.callId, reqId);
+      return;
+    }
+
+    // GAP-M042: Top-level cold-start hydration & authentication gate so AI_TASK_CHECKIN, CALL_INCOMING,
+    // chat, targetNotifId, and actionUrl taps wait cleanly until auth + RBAC context hydrate!
+    const { useAppStore } = await import('@/store/app-store');
+    const { resolveAuthorizedMobileDeepLink } = await import('@/utils/notification-deep-link');
+    const state = useAppStore.getState();
+
+    if (!state.token || !state.user?.authContextHydrated) {
+      let pendingRoute = '/ess/notifications';
+      if (
+        upperType === 'AI_TASK_CHECKIN' ||
+        actionId === AI_CHECKIN_ACTION_ON_TRACK ||
+        actionId === AI_CHECKIN_ACTION_DONE ||
+        actionId === AI_CHECKIN_ACTION_BLOCKED ||
+        actionId === AI_CHECKIN_ACTION_VOICE
+      ) {
+        const projectId = typeof rawData.projectId === 'string' ? rawData.projectId : '';
+        pendingRoute =
+          actionId === AI_CHECKIN_ACTION_VOICE
+            ? '/(tabs)/copilot?capture=voice'
+            : projectId
+              ? `/apps/projects/${encodeURIComponent(projectId)}`
+              : '/(tabs)/copilot?tab=digest';
+      } else if (upperType === 'CALL_INCOMING') {
+        pendingRoute = parsed.callId
+          ? `/chat?callId=${encodeURIComponent(parsed.callId)}`
+          : '/chat';
+      } else if (isChatNotification(parsed)) {
+        pendingRoute = parsed.threadId
+          ? `/chat/${encodeURIComponent(parsed.threadId)}`
+          : parsed.callId
+            ? `/chat?callId=${encodeURIComponent(parsed.callId)}`
+            : '/chat';
+      } else if (parsed.actionUrl) {
+        pendingRoute = parsed.actionUrl;
+      }
+      state.setPendingDeepLink(pendingRoute);
+      return;
+    }
+
+    // P1-NOTIF-006: Drop cross-tenant push notification taps cleanly
+    if (parsed.tenantContext && state.user.tenantId && parsed.tenantContext !== state.user.tenantId) {
+      router.push('/ess/notifications' as never);
+      return;
+    }
+
     if (
       upperType === 'AI_TASK_CHECKIN' ||
       actionId === AI_CHECKIN_ACTION_ON_TRACK ||
@@ -913,11 +981,6 @@ export function subscribePushNotificationTaps(
       router.push(
         (projectId ? `/apps/projects/${encodeURIComponent(projectId)}` : '/(tabs)/copilot?tab=digest') as never
       );
-      return;
-    }
-
-    if (upperType === 'CALL_CANCELLED') {
-      await dismissCallNotifications(Notifications, parsed.callId, reqId);
       return;
     }
 
@@ -978,42 +1041,21 @@ export function subscribePushNotificationTaps(
       }
     }
 
-    if (
-      parsed.actionUrl &&
-      (parsed.actionUrl.startsWith('/') ||
-        /^https?:\/\//i.test(parsed.actionUrl) ||
-        /^masterhrms:\/\//i.test(parsed.actionUrl))
-    ) {
-      const { useAppStore } = await import('@/store/app-store');
+    if (parsed.actionUrl) {
       const { isHrUser } = await import('@/utils/roles');
       const { resolveCalendarDeepLink } = await import('@/utils/calendar');
-      const state = useAppStore.getState();
-
-      // Defer cold-start / logged-out deep links safely until auth + RBAC context hydrate
-      if (!state.token || !state.user?.authContextHydrated) {
-        state.setPendingDeepLink(parsed.actionUrl);
-        return;
-      }
-
       const canUseHrRoutes = state.activeWorkspaceMode === 'hr' && isHrUser(state.user);
-
-      let safePath = parsed.actionUrl.startsWith('/super')
-        ? '/ess/notifications'
-        : resolveCalendarDeepLink(parsed.actionUrl, canUseHrRoutes);
-      if (safePath.startsWith('/projects')) {
-        const [, queryStr = ''] = safePath.split('?');
-        const sp = new URLSearchParams(queryStr);
-        const pid = sp.get('project');
-        const tab = sp.get('tab');
-        safePath = pid
-          ? `/apps/projects/${encodeURIComponent(pid)}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`
-          : '/apps/projects';
-      } else if (safePath.startsWith('/project-dashboard')) {
-        safePath = '/apps/projects';
-      } else if (safePath.startsWith('/timesheets')) {
-        safePath = '/ess/timesheet';
-      }
-      router.push(safePath as never);
+      const calendarResolved = parsed.actionUrl.startsWith('/')
+        ? resolveCalendarDeepLink(parsed.actionUrl, canUseHrRoutes)
+        : parsed.actionUrl;
+      const verdict = resolveAuthorizedMobileDeepLink(
+        calendarResolved,
+        parsed.tenantContext,
+        state.user,
+        state.activeWorkspaceMode,
+        state.mobileBootstrap
+      );
+      router.push(verdict.route as never);
     }
   };
 

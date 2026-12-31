@@ -3,14 +3,102 @@ import {
   createBoundedSecurityCache,
   isTokenRevokedInSecurityCache,
   revokeTokenInSecurityCache,
+  unrevokeTokenInSecurityCache,
   clearRevokedTokensForTest,
   getDefaultSecurityCacheStore,
 } from "../lib/security-cache";
 
 export const WORKSPACE_USER_ACCESS_GROUP = "user_access";
+const USER_DISABLED_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const DEVICE_REVOKED_CACHE_TTL_MS = 30_000;
+const DEVICE_REVOKED_NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function buildWorkspaceUserDisabledKey(userId: string): string {
   return `user_disabled:${userId}`;
+}
+
+export function buildDistributedUserDisabledCacheKey(tenantId: string, userId: string): string {
+  return `user_disabled:${tenantId}:${userId}`;
+}
+
+const deviceRevokedCache = createBoundedSecurityCache<string>({
+  namespace: "auth:device_revoked",
+  maxKeys: 20_000,
+  defaultTtlMs: DEVICE_REVOKED_CACHE_TTL_MS,
+  serialize: (v) => v,
+  deserialize: (raw) => raw,
+});
+
+export async function markDeviceUidRevokedInCache(
+  tenantId: string | null | undefined,
+  deviceUid: string | null | undefined,
+  revoked: boolean
+): Promise<void> {
+  const cleanTenant = String(tenantId || "").trim();
+  const cleanUid = String(deviceUid || "").trim();
+  if (!cleanTenant || !cleanUid) return;
+  const key = `${cleanTenant}:${cleanUid}`;
+  if (revoked) {
+    await deviceRevokedCache.setAsync(key, "1", DEVICE_REVOKED_NEGATIVE_TTL_MS);
+  } else {
+    await deviceRevokedCache.deleteAsync(key);
+  }
+}
+
+export async function isDeviceUidRevoked(
+  tenantId: string | null | undefined,
+  _userId: string | null | undefined,
+  deviceUid: string | null | undefined,
+  optionalEmployeeId?: string | null
+): Promise<boolean> {
+  const cleanTenant = String(tenantId || "").trim();
+  const cleanUid = String(deviceUid || "").trim();
+  if (!cleanTenant || !cleanUid) return false;
+  const cacheKey = `${cleanTenant}:${cleanUid}`;
+  try {
+    const cached = await deviceRevokedCache.getAsync(cacheKey);
+    if (cached === "1") return true;
+    if (cached === "0" && !optionalEmployeeId) return false;
+
+    const db = rawPrisma || prisma;
+    if (!db || typeof (db as any)?.employeeDeviceBinding?.findFirst !== "function") {
+      return false;
+    }
+    const revokedRow = await (db as any).employeeDeviceBinding.findFirst({
+      where: {
+        tenantId: cleanTenant,
+        deviceUid: cleanUid,
+        status: "revoked",
+        ...(optionalEmployeeId ? { employeeId: optionalEmployeeId } : {}),
+      },
+      select: { id: true },
+    });
+    if (revokedRow) {
+      await deviceRevokedCache.setAsync(cacheKey, "1", DEVICE_REVOKED_NEGATIVE_TTL_MS);
+      return true;
+    }
+    if (!optionalEmployeeId) {
+      await deviceRevokedCache.setAsync(cacheKey, "0", DEVICE_REVOKED_CACHE_TTL_MS);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export async function markWorkspaceUserDisabled(
+  tenantId: string | null | undefined,
+  userId: string | null | undefined,
+  disabled = true
+): Promise<void> {
+  if (!tenantId || !userId) return;
+  const distKey = buildDistributedUserDisabledCacheKey(tenantId, userId);
+  if (disabled) {
+    await revokeTokenInSecurityCache(distKey, USER_DISABLED_CACHE_TTL_SECONDS, tenantId);
+  } else {
+    await unrevokeTokenInSecurityCache(distKey, tenantId);
+  }
+  invalidateAuthCache(userId, tenantId);
 }
 
 export async function isWorkspaceUserDisabled(
@@ -19,6 +107,10 @@ export async function isWorkspaceUserDisabled(
 ): Promise<boolean> {
   if (!tenantId || !userId) return false;
   try {
+    const distKey = buildDistributedUserDisabledCacheKey(tenantId, userId);
+    if (await isTokenRevokedInSecurityCache(distKey, tenantId)) {
+      return true;
+    }
     const db = rawPrisma || prisma;
     if (!db?.setting?.findFirst) return false;
     const row = await db.setting.findFirst({
@@ -32,7 +124,11 @@ export async function isWorkspaceUserDisabled(
     });
     if (!row) return false;
     const val = row.valueJson as any;
-    return val === true || val?.disabled === true;
+    const disabled = val === true || val?.disabled === true;
+    if (disabled) {
+      await revokeTokenInSecurityCache(distKey, USER_DISABLED_CACHE_TTL_SECONDS, tenantId).catch(() => {});
+    }
+    return disabled;
   } catch {
     return false;
   }
@@ -44,7 +140,11 @@ export interface AuthAccountCacheRecord {
   deniedPermissions?: string[];
   permissionScopes?: Record<string, string>;
   permissionVersion?: number;
+  distributedUserPv?: string | null;
+  distributedTenantPv?: string | null;
   roleAssignment?: any;
+  aggregatedRoles?: Array<{ id: string; name: string; templateKey?: string | null; isActive: boolean }>;
+  aggregatedRolePermCodes?: string[];
   roleAssignmentLoaded?: boolean;
   isWorkspaceDisabled?: boolean;
   expiresAt: number;
@@ -80,6 +180,22 @@ export function getAuthSecurityCacheStats() {
 
 export { revokeTokenInSecurityCache, isTokenRevokedInSecurityCache };
 
+export async function bumpDistributedPermissionVersion(
+  userId?: string,
+  tenantId?: string
+): Promise<void> {
+  const store = getDefaultSecurityCacheStore();
+  try {
+    if (userId) {
+      await store.increment(`rbac:pv:${userId}`, 86_400);
+    } else if (tenantId) {
+      await store.increment(`rbac:tpv:${tenantId}`, 86_400);
+    }
+  } catch {
+    // Non-fatal fallback if distributed store is transiently unavailable
+  }
+}
+
 export function invalidateAuthCache(userId?: string, tenantId?: string) {
   invalidateAuthMeCache(userId, tenantId);
   if (!userId && !tenantId) {
@@ -88,9 +204,14 @@ export function invalidateAuthCache(userId?: string, tenantId?: string) {
     // Never clear revocations in production; reset between isolated test cases when running under test/Vitest
     if (process.env.NODE_ENV === "test" || process.env.VITEST) {
       clearRevokedTokensForTest();
+      deviceRevokedCache.clear();
+      void getDefaultSecurityCacheStore().deleteByPrefix?.("rbac:pv:").catch(() => {});
+      void getDefaultSecurityCacheStore().deleteByPrefix?.("rbac:tpv:").catch(() => {});
     }
     return;
   }
+  // P1-RBAC-002: Propagate cache invalidation across serverless/multi-node instances via distributed version counter
+  void bumpDistributedPermissionVersion(userId, tenantId);
   if (tenantId) {
     tenantModuleCache.delete(tenantId);
   } else {
@@ -116,6 +237,42 @@ import {
   isEffectivePermissionGranted,
 } from "../lib/permission-matcher";
 import { resolveAggregatedMultiRoleAssignment } from "../services/rbac/role-templates.service";
+import { AuditService } from "../services/audit.service";
+import { requestContextStorage } from "../lib/logger";
+
+function emitAuthSecurityAudit(req: Request, params: {
+  tenantId?: string | null;
+  actorId?: string | null;
+  actorEmail?: string | null;
+  action: string;
+  category: "auth" | "mfa" | "session" | "rbac" | "tenant_config" | "security_failure" | "admin";
+  outcome: "SUCCESS" | "FAILURE" | "DENIED";
+  severity?: "info" | "warn" | "high" | "critical";
+  entityType?: string;
+  entityId?: string | null;
+  ipAddress?: string | null;
+  metadata?: Record<string, any>;
+}): void {
+  try {
+    if (typeof (AuditService as any)?.logSecurityEvent !== "function") return;
+    const headers = (req as any)?.headers || {};
+    const fwd =
+      typeof headers["x-forwarded-for"] === "string"
+        ? headers["x-forwarded-for"].split(",")[0].trim()
+        : "";
+    const ipAddress = params.ipAddress ?? (fwd || (req as any)?.ip || (req as any)?.socket?.remoteAddress || null);
+    const userAgent = typeof headers["user-agent"] === "string" ? headers["user-agent"] : null;
+    void Promise.resolve(
+      (AuditService as any).logSecurityEvent({
+        ...params,
+        ipAddress,
+        userAgent,
+      })
+    ).catch(() => {});
+  } catch {
+    // Non-blocking best-effort audit emission
+  }
+}
 
 export interface AuthRequest extends Request {
   tenantId?: string;
@@ -302,6 +459,37 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       });
     }
 
+    // P2-SESS-006: Check distributed workspace user_disabled flag across all serverless nodes
+    const isSuperTokenOnly =
+      Array.isArray(decoded.roles) &&
+      decoded.roles.includes("super_admin") &&
+      !(decoded as any).isImpersonating;
+    if (
+      decoded.tenantId &&
+      !isSuperTokenOnly &&
+      (await isTokenRevokedInSecurityCache(
+        buildDistributedUserDisabledCacheKey(decoded.tenantId, userId),
+        decoded.tenantId
+      ))
+    ) {
+      emitAuthSecurityAudit(req, {
+        tenantId: decoded.tenantId,
+        actorId: userId,
+        actorEmail: decoded.email || null,
+        action: "ACCOUNT_DEACTIVATED",
+        category: "security_failure",
+        outcome: "DENIED",
+        severity: "warn",
+        entityType: "User",
+        entityId: userId,
+        metadata: { path: req.originalUrl, method: req.method, source: "distributed_cache" },
+      });
+      return res.status(403).json({
+        error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
+        code: "ACCOUNT_DEACTIVATED",
+      });
+    }
+
     const db = rawPrisma || prisma;
     const session = await db.deviceSession.findUnique({
       where: { id: decoded.sessionId },
@@ -346,10 +534,28 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     touchSession(session.id).catch(() => { });
 
     const cacheKey = `${userId}:${decoded.tenantId || "default"}`;
-    const cachedEntry = authAccountCache.get(cacheKey);
+    const securityStore = getDefaultSecurityCacheStore();
+    const [distUserPv, distTenantPv] = await Promise.all([
+      securityStore.get(`rbac:pv:${userId}`).catch(() => null),
+      decoded.tenantId
+        ? securityStore.get(`rbac:tpv:${decoded.tenantId}`).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const rawCachedEntry = authAccountCache.get(cacheKey);
+    const isCacheVersionFresh = Boolean(
+      rawCachedEntry &&
+        rawCachedEntry.expiresAt > Date.now() &&
+        (rawCachedEntry.distributedUserPv ?? null) === (distUserPv ?? null) &&
+        (rawCachedEntry.distributedTenantPv ?? null) === (distTenantPv ?? null)
+    );
+    const cachedEntry = isCacheVersionFresh ? rawCachedEntry : undefined;
+    if (rawCachedEntry && !isCacheVersionFresh) {
+      authAccountCache.delete(cacheKey);
+    }
+
     let account: any = null;
     let cachedPermissions: string[] | null = null;
-    if (cachedEntry && cachedEntry.expiresAt > Date.now()) {
+    if (cachedEntry) {
       account = cachedEntry.account;
       cachedPermissions = cachedEntry.userPermissions;
     } else {
@@ -376,6 +582,24 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       if (!isSuper && !isImpersonating) {
         // Strict isolation: non-super-admin tokens cannot access a foreign host workspace
         if (tenantId && tenantId !== resolvedTenant.id) {
+          emitAuthSecurityAudit(req, {
+            tenantId,
+            actorId: userId,
+            actorEmail: account.email,
+            action: "TENANT_HOST_MISMATCH",
+            category: "security_failure",
+            outcome: "DENIED",
+            severity: "high",
+            entityType: "Tenant",
+            entityId: resolvedTenant.id,
+            metadata: {
+              hostTenantId: resolvedTenant.id,
+              hostSlug: resolvedTenant.slug,
+              tokenTenantId: tenantId,
+              path: req.originalUrl,
+              method: req.method,
+            },
+          });
           return res.status(403).json({
             error: "Tenant host mismatch: Authenticated workspace does not match the requested host workspace.",
             code: "TENANT_HOST_MISMATCH",
@@ -388,6 +612,25 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         // Impersonated tokens must match the target host workspace
         const targetTenantId = decoded.tenantId || tenantId;
         if (targetTenantId && targetTenantId !== resolvedTenant.id) {
+          emitAuthSecurityAudit(req, {
+            tenantId: targetTenantId,
+            actorId: userId,
+            actorEmail: account.email,
+            action: "TENANT_HOST_MISMATCH",
+            category: "security_failure",
+            outcome: "DENIED",
+            severity: "high",
+            entityType: "Tenant",
+            entityId: resolvedTenant.id,
+            metadata: {
+              hostTenantId: resolvedTenant.id,
+              hostSlug: resolvedTenant.slug,
+              tokenTenantId: targetTenantId,
+              impersonation: true,
+              path: req.originalUrl,
+              method: req.method,
+            },
+          });
           return res.status(403).json({
             error: "Tenant host mismatch: Impersonation token is not valid for this host workspace.",
             code: "TENANT_HOST_MISMATCH",
@@ -475,10 +718,52 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     if (!isSuper && tenantId && !isPreflight && !isLogoutRoute) {
       const ipCheck = await checkTenantIpAccess(tenantId, req, isSuper);
       if (!ipCheck.allowed) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: userId,
+          actorEmail: account.email,
+          action: "TENANT_IP_RESTRICTED",
+          category: "security_failure",
+          outcome: "DENIED",
+          severity: "high",
+          entityType: "Tenant",
+          entityId: tenantId,
+          ipAddress: ipCheck.clientIp || null,
+          metadata: { path: req.originalUrl, method: req.method, reason: ipCheck.reason },
+        });
         return res.status(403).json({
           error: ipCheck.reason || "Access restricted by your organization's IP Restriction policy.",
           code: "TENANT_IP_RESTRICTED",
           clientIp: ipCheck.clientIp,
+        });
+      }
+    }
+
+    // P1-SESS-004: Enforce X-Device-Uid revocation fail-closed for tenant users
+    const rawDeviceUidHeader = req.headers["x-device-uid"];
+    const deviceUidHeader = Array.isArray(rawDeviceUidHeader)
+      ? String(rawDeviceUidHeader[0] || "").trim()
+      : typeof rawDeviceUidHeader === "string"
+        ? rawDeviceUidHeader.trim()
+        : "";
+    if (!isSuper && tenantId && deviceUidHeader && !isPreflight && !isLogoutRoute) {
+      const revokedDevice = await isDeviceUidRevoked(tenantId, userId, deviceUidHeader);
+      if (revokedDevice) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: userId,
+          actorEmail: account.email,
+          action: "DEVICE_REVOKED",
+          category: "security_failure",
+          outcome: "DENIED",
+          severity: "high",
+          entityType: "Device",
+          entityId: deviceUidHeader,
+          metadata: { path: req.originalUrl, method: req.method },
+        });
+        return res.status(403).json({
+          error: "This device has been revoked by your organization administrator.",
+          code: "DEVICE_REVOKED",
         });
       }
     }
@@ -492,6 +777,18 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         workspaceDisabled = await isWorkspaceUserDisabled(tenantId, userId);
       }
       if (workspaceDisabled) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: userId,
+          actorEmail: account.email,
+          action: "ACCOUNT_DEACTIVATED",
+          category: "security_failure",
+          outcome: "DENIED",
+          severity: "warn",
+          entityType: "User",
+          entityId: userId,
+          metadata: { path: req.originalUrl, method: req.method, source: "workspace_flag" },
+        });
         return res.status(403).json({
           error: "Your login account for this workspace has been deactivated. Please contact your administrator.",
           code: "ACCOUNT_DEACTIVATED",
@@ -501,10 +798,20 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
 
     req.tenantId = tenantId ?? undefined;
 
-    let userPermissions: string[] = cachedPermissions || (Array.isArray(decoded.permissions) ? [...decoded.permissions] : []);
-    let deniedPermissions: string[] = cachedEntry?.deniedPermissions || [];
-    let permissionScopes: Record<string, string> = cachedEntry?.permissionScopes || {};
+    // P1-RBAC-001: Never re-inject stale JWT `decoded.permissions` for tenant users!
+    // Preserve decoded.permissions fallback ONLY when tenantId is null (Super Admin platform context).
+    let userPermissions: string[] = cachedPermissions
+      ? [...cachedPermissions]
+      : !tenantId && Array.isArray(decoded.permissions)
+        ? [...decoded.permissions]
+        : [];
+    let deniedPermissions: string[] = cachedEntry?.deniedPermissions ? [...cachedEntry.deniedPermissions] : [];
+    let permissionScopes: Record<string, string> = cachedEntry?.permissionScopes ? { ...cachedEntry.permissionScopes } : {};
     let resolvedAssignment: any = cachedEntry?.roleAssignmentLoaded ? cachedEntry.roleAssignment : undefined;
+    let resolvedAggregatedRoles: Array<{ id: string; name: string; templateKey?: string | null; isActive: boolean }> =
+      cachedEntry?.aggregatedRoles ? [...cachedEntry.aggregatedRoles] : [];
+    let resolvedAggregatedPermCodes: string[] =
+      cachedEntry?.aggregatedRolePermCodes ? [...cachedEntry.aggregatedRolePermCodes] : [];
     let roleAssignmentLoaded = Boolean(cachedEntry?.roleAssignmentLoaded);
 
     if (!cachedPermissions && tenantId && userId) {
@@ -520,10 +827,12 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
             : Promise.resolve([]),
         ]);
         resolvedAssignment = aggregatedRoles.primaryAssignment;
+        resolvedAggregatedRoles = aggregatedRoles.roles;
+        resolvedAggregatedPermCodes = aggregatedRoles.permissionCodes;
         roleAssignmentLoaded = true;
         const roleCodes = aggregatedRoles.permissionCodes;
         const eff = resolveEffectivePermissions({
-          rolePermissions: Array.from(new Set([...userPermissions, ...roleCodes])),
+          rolePermissions: roleCodes,
           roleScopes: Object.keys(aggregatedRoles.permissionScopes).length > 0
             ? aggregatedRoles.permissionScopes
             : ((resolvedAssignment?.role as any)?.permissionScopes || undefined),
@@ -617,14 +926,23 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       );
     }
 
+    const effectivePermissionVersion = Number((account as any).permissionVersion ?? 1);
     const effectiveCacheKey = `${userId}:${tenantId || decoded.tenantId || "default"}`;
-    const cacheRecord = {
+    const effectiveTenantPv =
+      tenantId && tenantId !== decoded.tenantId
+        ? await securityStore.get(`rbac:tpv:${tenantId}`).catch(() => distTenantPv)
+        : distTenantPv;
+    const cacheRecord: AuthAccountCacheRecord = {
       account,
       userPermissions,
       deniedPermissions,
       permissionScopes,
-      permissionVersion: (account as any).permissionVersion ?? 1,
+      permissionVersion: effectivePermissionVersion,
+      distributedUserPv: distUserPv ?? null,
+      distributedTenantPv: effectiveTenantPv ?? null,
       roleAssignment: resolvedAssignment,
+      aggregatedRoles: resolvedAggregatedRoles,
+      aggregatedRolePermCodes: resolvedAggregatedPermCodes,
       roleAssignmentLoaded,
       isWorkspaceDisabled: workspaceDisabled,
       expiresAt: Date.now() + 60000,
@@ -648,7 +966,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       permissions: userPermissions,
       deniedPermissions,
       permissionScopes,
-      permissionVersion: (account as any).permissionVersion ?? 1,
+      permissionVersion: effectivePermissionVersion,
       isImpersonating: Boolean(isSuper && isImpersonating && tenantId),
       isSuperAdminImpersonating: Boolean(isSuper && isImpersonating && tenantId),
       profile: account.profile
@@ -659,6 +977,14 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         : undefined,
     };
     (req.user as any).id = userId;
+    const reqCtx = requestContextStorage.getStore();
+    if (reqCtx) {
+      if (tenantId) reqCtx.tenantId = tenantId;
+      if (userId) reqCtx.userId = userId;
+    }
+    if (!res.headersSent) {
+      res.setHeader("X-Permission-Version", String(effectivePermissionVersion));
+    }
     next();
   } catch (err: any) {
     if (["JsonWebTokenError", "TokenExpiredError", "NotBeforeError"].includes(err.name)) {
@@ -677,6 +1003,23 @@ export function requireRole(...allowedRoles: string[]) {
 
     const hasRole = req.user.roles.some((r) => allowedRoles.includes(r));
     if (!hasRole) {
+      emitAuthSecurityAudit(req, {
+        tenantId: req.user.tenantId || null,
+        actorId: req.user.userId || req.user.id || null,
+        actorEmail: req.user.email || null,
+        action: "RBAC_DENIED",
+        category: "rbac",
+        outcome: "DENIED",
+        severity: "warn",
+        entityType: "Route",
+        entityId: `${req.method} ${String(req.originalUrl || req.url || "").split("?")[0]}`.slice(0, 64),
+        metadata: {
+          allowedRoles,
+          userRoles: req.user.roles,
+          path: String(req.originalUrl || req.url || "").split("?")[0],
+          method: req.method,
+        },
+      });
       return res.status(403).json({ error: "Forbidden: Insufficient permissions" });
     }
 
@@ -730,6 +1073,24 @@ export function requirePermission(permissionCode: string) {
         }
 
         if (modEntry.disabledModules.has(moduleKey)) {
+          emitAuthSecurityAudit(req, {
+            tenantId,
+            actorId: req.user.userId || req.user.id || null,
+            actorEmail: req.user.email || null,
+            action: "RBAC_DENIED",
+            category: "rbac",
+            outcome: "DENIED",
+            severity: "warn",
+            entityType: "Permission",
+            entityId: permissionCode,
+            metadata: {
+              permissionCode,
+              reason: "MODULE_DISABLED",
+              moduleKey,
+              path: String(req.originalUrl || req.url || "").split("?")[0],
+              method: req.method,
+            },
+          });
           return res.status(403).json({
             error: "Forbidden: The " + moduleKey.toUpperCase() + " module is currently disabled for this workspace",
           });
@@ -741,6 +1102,22 @@ export function requirePermission(permissionCode: string) {
         ? req.user.deniedPermissions
         : [];
       if (userDeniedCodes.length > 0 && matchesPermissionCode(permissionCode, userDeniedCodes)) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: req.user.userId || req.user.id || null,
+          actorEmail: req.user.email || null,
+          action: "RBAC_EXPLICIT_DENY",
+          category: "rbac",
+          outcome: "DENIED",
+          severity: "warn",
+          entityType: "Permission",
+          entityId: permissionCode,
+          metadata: {
+            permissionCode,
+            path: String(req.originalUrl || req.url || "").split("?")[0],
+            method: req.method,
+          },
+        });
         return res.status(403).json({
           error: `Forbidden: Permission (${permissionCode}) is explicitly denied for your account`,
           code: "RBAC_EXPLICIT_DENY",
@@ -759,50 +1136,85 @@ export function requirePermission(permissionCode: string) {
         return next();
       }
 
-      // 3. Resolve User Role Assignment (reuse cached assignment from requireAuth when fresh)
+      // 3. Resolve User Role Assignment (reuse cached multi-role assignment from requireAuth when fresh)
       const cacheKey = `${req.user.userId}:${tenantId}`;
       const cachedAuth = authAccountCache.get(cacheKey);
       let assignment: any = null;
+      let aggregatedRoles: Array<{ id: string; name: string; templateKey?: string | null; isActive: boolean }> = [];
+      let aggregatedPermCodes: string[] = [];
+
       if (cachedAuth && cachedAuth.expiresAt > Date.now() && cachedAuth.roleAssignmentLoaded) {
         assignment = cachedAuth.roleAssignment;
+        aggregatedRoles = cachedAuth.aggregatedRoles || [];
+        aggregatedPermCodes = cachedAuth.aggregatedRolePermCodes || [];
       } else {
         try {
-          assignment = await db.userRoleAssignment.findUnique({
-            where: {
-              userId_tenantId: {
-                userId: req.user.userId,
-                tenantId,
-              },
-            },
-            include: {
-              role: {
-                include: {
-                  permissions: {
-                    include: { permission: true },
-                  },
-                },
-              },
-            },
-          });
+          // P1-RBAC-002: Load aggregated multi-role assignment on cache miss so secondary roles are never dropped
+          const aggregated = await resolveAggregatedMultiRoleAssignment(db, tenantId, req.user.userId);
+          assignment = aggregated.primaryAssignment;
+          aggregatedRoles = aggregated.roles;
+          aggregatedPermCodes = aggregated.permissionCodes;
           if (cachedAuth && cachedAuth.expiresAt > Date.now()) {
             cachedAuth.roleAssignment = assignment;
+            cachedAuth.aggregatedRoles = aggregatedRoles;
+            cachedAuth.aggregatedRolePermCodes = aggregatedPermCodes;
             cachedAuth.roleAssignmentLoaded = true;
           }
         } catch {
           assignment = null;
+          aggregatedRoles = [];
+          aggregatedPermCodes = [];
         }
       }
 
       // SEC-009: Deny-by-default RBAC enforcement.
       // Never bypass permission checks when role assignment is missing, inactive, or belongs to a different tenant.
-      if (!assignment || !assignment.role || !assignment.role.isActive) {
+      const hasAnyActiveMultiRole = aggregatedRoles.some((r) => r.isActive);
+      if ((!assignment || !assignment.role || !assignment.role.isActive) && !hasAnyActiveMultiRole) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: req.user.userId || req.user.id || null,
+          actorEmail: req.user.email || null,
+          action: "RBAC_DENIED",
+          category: "rbac",
+          outcome: "DENIED",
+          severity: "warn",
+          entityType: "Permission",
+          entityId: permissionCode,
+          metadata: {
+            permissionCode,
+            reason: "RBAC_NO_ACTIVE_ROLE",
+            path: String(req.originalUrl || req.url || "").split("?")[0],
+            method: req.method,
+          },
+        });
         return res.status(403).json({
           error: "Forbidden: No active role assigned in this workspace",
           code: "RBAC_NO_ACTIVE_ROLE",
         });
       }
 
-      if (assignment.tenantId !== tenantId || (assignment.role.tenantId && assignment.role.tenantId !== tenantId)) {
+      if (
+        assignment &&
+        (assignment.tenantId !== tenantId || (assignment.role?.tenantId && assignment.role.tenantId !== tenantId))
+      ) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: req.user.userId || req.user.id || null,
+          actorEmail: req.user.email || null,
+          action: "RBAC_DENIED",
+          category: "rbac",
+          outcome: "DENIED",
+          severity: "high",
+          entityType: "Permission",
+          entityId: permissionCode,
+          metadata: {
+            permissionCode,
+            reason: "RBAC_TENANT_MISMATCH",
+            path: String(req.originalUrl || req.url || "").split("?")[0],
+            method: req.method,
+          },
+        });
         return res.status(403).json({
           error: "Forbidden: Role assignment does not belong to the authenticated workspace",
           code: "RBAC_TENANT_MISMATCH",
@@ -810,21 +1222,41 @@ export function requirePermission(permissionCode: string) {
       }
 
       // 3b. Explicit DENY overrides were already checked in step 2b above.
-      // Workspace Admin role has full access within its own verified tenant (unless explicitly denied above)
-      if (assignment.role.name === "Workspace Admin") {
+      // Workspace Admin role (primary or secondary multi-role) has full access within its own verified tenant
+      const hasWorkspaceAdminRole =
+        assignment?.role?.name === "Workspace Admin" ||
+        aggregatedRoles.some((r) => r.isActive && r.name === "Workspace Admin");
+      if (hasWorkspaceAdminRole) {
         return next();
       }
 
-      // 4. Verify permission exists on role or active ALLOW overrides (including normalized resource & action aliases)
-      const rolePermCodes: string[] = Array.isArray(assignment.role.permissions)
+      // 4. Verify permission exists on primary/secondary roles or active ALLOW overrides (including normalized resource & action aliases)
+      const primaryRolePermCodes: string[] = Array.isArray(assignment?.role?.permissions)
         ? assignment.role.permissions.map((rp: any) => rp.permission?.code).filter(Boolean)
         : [];
       const effectiveGranted = Array.from(
-        new Set([...rolePermCodes, ...(req.user.permissions || [])])
+        new Set([...primaryRolePermCodes, ...aggregatedPermCodes, ...(req.user.permissions || [])])
       );
       const hasPerm = isEffectivePermissionGranted(permissionCode, effectiveGranted, userDeniedCodes);
 
       if (!hasPerm) {
+        emitAuthSecurityAudit(req, {
+          tenantId,
+          actorId: req.user.userId || req.user.id || null,
+          actorEmail: req.user.email || null,
+          action: "RBAC_DENIED",
+          category: "rbac",
+          outcome: "DENIED",
+          severity: "warn",
+          entityType: "Permission",
+          entityId: permissionCode,
+          metadata: {
+            permissionCode,
+            reason: "RBAC_PERMISSION_DENIED",
+            path: String(req.originalUrl || req.url || "").split("?")[0],
+            method: req.method,
+          },
+        });
         return res.status(403).json({
           error: "Forbidden: You do not have permission (" + permissionCode + ") to perform this action",
           code: "RBAC_PERMISSION_DENIED",

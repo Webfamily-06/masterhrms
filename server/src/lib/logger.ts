@@ -9,22 +9,43 @@ export interface RequestLogContext {
   spanId: string;
   tenantId?: string;
   userId?: string;
+  ipAddress?: string;
+  userAgent?: string;
 }
 
 export const requestContextStorage = new AsyncLocalStorage<RequestLogContext>();
 
-const REDACT_PATHS = [
+export const REDACT_PATHS = [
   "req.headers.authorization",
   "req.headers.cookie",
   'req.headers["x-pqc-signature"]',
   'req.headers["x-api-key"]',
   'req.headers["x-diag-token"]',
   'req.headers["x-metrics-token"]',
+  'req.headers["x-share-password"]',
   "res.headers[\"set-cookie\"]",
   "password",
   "*.password",
   "passwordHash",
   "*.passwordHash",
+  "newPassword",
+  "*.newPassword",
+  "currentPassword",
+  "*.currentPassword",
+  "temporaryPassword",
+  "*.temporaryPassword",
+  "otp",
+  "*.otp",
+  "otpCode",
+  "*.otpCode",
+  "mfaToken",
+  "*.mfaToken",
+  "resetToken",
+  "*.resetToken",
+  "backupCodes",
+  "*.backupCodes",
+  "twoFactorSecret",
+  "*.twoFactorSecret",
   "token",
   "*.token",
   "accessToken",
@@ -102,7 +123,17 @@ export function requestCorrelationMiddleware(req: Request, res: Response, next: 
   res.setHeader("traceparent", responseTraceparent);
 
   const startedAt = process.hrtime.bigint();
-  const ctx: RequestLogContext = { requestId, traceId, spanId };
+  const rawForwarded =
+    typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : "";
+  const rawIp = rawForwarded || req.ip || req.socket?.remoteAddress || "";
+  const ipAddress = rawIp ? rawIp.replace(/^::ffff:/, "").slice(0, 45) : undefined;
+  const userAgent =
+    typeof req.headers["user-agent"] === "string"
+      ? req.headers["user-agent"].slice(0, 255)
+      : undefined;
+  const ctx: RequestLogContext = { requestId, traceId, spanId, ipAddress, userAgent };
 
   requestContextStorage.run(ctx, () => {
     res.on("finish", () => {

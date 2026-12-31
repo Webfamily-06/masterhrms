@@ -14,6 +14,7 @@ import {
 } from "@/lib/permissions";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { api } from "@/lib/api";
+import { sanitizeNotificationUrl } from "@/lib/safe-notification-url";
 import { useQuery } from "@tanstack/react-query";
 import {
   Popover,
@@ -264,9 +265,9 @@ export function RealtimeNotificationDrawer() {
 
   const allNotificationsHref = isEmployeeOnly ? "/me/notifications" : "/hr/notifications";
 
-  // Hydrate notification preferences lazily when drawer opens
+  // Hydrate notification preferences lazily when drawer opens (HR / Admin only)
   useEffect(() => {
-    if (!open || prefsLoaded || !profile) return;
+    if (!open || prefsLoaded || !profile || isEmployeeOnly) return;
     let cancelled = false;
     (async () => {
       try {
@@ -432,39 +433,56 @@ export function RealtimeNotificationDrawer() {
   const handleActionNavigate = (n: RealtimeNotification, href: string) => {
     if (!n.read) markAsRead(n.id);
     setOpen(false);
-    if (/^https?:\/\//i.test(href)) {
-      window.open(href, "_blank", "noopener,noreferrer");
+    const checked = sanitizeNotificationUrl(href, {
+      isEmployeeOnly,
+      isSuperAdmin: isSuperAdminUser(profile),
+      fallbackUrl: allNotificationsHref,
+    });
+    if (!checked.safeUrl) return;
+    if (checked.isExternal) {
+      window.open(checked.safeUrl, "_blank", "noopener,noreferrer");
     } else {
-      router.push(href);
+      router.push(checked.safeUrl);
     }
   };
 
   const openPopupIfRich = (n: RealtimeNotification) => {
     if (!n.read) markAsRead(n.id);
     const meta = n.metadataJson || {};
-    if (meta.source === "platform_broadcast" || n.imageUrl || meta.displayMode === "popup" || meta.displayMode === "both") {
+    if (meta.source === "platform_broadcast" || meta.globalNotificationId || n.imageUrl || meta.displayMode === "popup" || meta.displayMode === "both") {
+      const requireAcknowledgement = Boolean(meta.requireAcknowledgement);
+      const acknowledgedAt = meta.acknowledgedAt || null;
+      const dismissible = requireAcknowledgement
+        ? Boolean(acknowledgedAt) && meta.allowDismiss !== false
+        : meta.allowDismiss !== false && meta.dismissible !== false;
+      const checkedCta = sanitizeNotificationUrl(meta.ctaUrl || meta.actionUrl || n.linkTo, {
+        isEmployeeOnly,
+        isSuperAdmin: isSuperAdminUser(profile),
+      });
       window.dispatchEvent(
         new CustomEvent("hrms:open-broadcast-popup", {
           detail: {
-            id: meta.broadcastId || n.id,
+            id: meta.globalNotificationId || meta.broadcastId || n.id,
             title: n.title,
             message: n.description,
             severity: meta.severity || (n.highPriority ? "critical" : "info"),
             category: meta.category || "announcement",
             displayMode: "popup",
             imageUrl: n.imageUrl || meta.imageUrl || null,
-            ctaLabel: meta.ctaLabel || null,
-            ctaUrl: meta.ctaUrl || n.linkTo || null,
-            dismissible: true,
+            ctaLabel: meta.ctaLabel || meta.actionLabel || null,
+            ctaUrl: checkedCta.safeUrl,
+            dismissible,
+            requireAcknowledgement,
+            acknowledgedAt,
             startsAt: meta.startsAt || n.timestamp,
-            endsAt: meta.endsAt || null,
+            endsAt: meta.endsAt || meta.expiresAt || null,
           },
         })
       );
       setOpen(false);
       return;
     }
-    const targetUrl = meta.ctaUrl || n.linkTo;
+    const targetUrl = meta.ctaUrl || meta.actionUrl || n.linkTo;
     if (targetUrl) {
       handleActionNavigate(n, targetUrl);
     }
@@ -527,9 +545,9 @@ export function RealtimeNotificationDrawer() {
                     }}
                     title="Mark as unread"
                     aria-label="Mark notification as unread"
-                    className="size-5 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
+                    className="min-h-11 min-w-11 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer"
                   >
-                    <Mail className="size-3" />
+                    <Mail className="size-3.5" />
                   </button>
                 )}
                 <button
@@ -540,9 +558,9 @@ export function RealtimeNotificationDrawer() {
                   }}
                   title="Remove notification"
                   aria-label="Remove notification"
-                  className="size-5 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                  className="min-h-11 min-w-11 rounded-md inline-flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
                 >
-                  <X className="size-3" />
+                  <X className="size-3.5" />
                 </button>
               </div>
             </div>
@@ -591,20 +609,20 @@ export function RealtimeNotificationDrawer() {
     );
   };
 
-  // FIX-045: Support canonical `{ success: true, data: [...] }` payload from /platform/notifications/retail-alerts
+  // FIX-045 & P1-NOTIF-003: Fetch retail operational alerts ONLY for authorized non-ESS users
   const {
     data: retailAlertsData,
     isLoading: retailAlertsLoading,
     isError: retailAlertsError,
   } = useQuery<{
-    data?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }>;
-    alerts?: Array<{ id: string; severity: string; title: string; message: string; linkTo: string }>;
+    data?: Array<{ id: string; severity: string; title: string; message: string; href?: string; linkTo?: string }>;
+    alerts?: Array<{ id: string; severity: string; title: string; message: string; href?: string; linkTo?: string }>;
   }>({
     queryKey: ["retail-operational-alerts"],
     queryFn: async () => {
       return await api.get("/platform/notifications/retail-alerts");
     },
-    enabled: open,
+    enabled: open && !isEmployeeOnly,
     staleTime: 30_000,
     retry: 1,
   });
@@ -659,7 +677,7 @@ export function RealtimeNotificationDrawer() {
                   variant="outline"
                   size="sm"
                   onClick={enablePushNotifications}
-                  className="h-5 text-[9px] px-1.5 text-primary border-primary/30 hover:bg-primary/10 cursor-pointer"
+                  className="min-h-11 min-w-11 text-[11px] px-2.5 text-primary border-primary/30 hover:bg-primary/10 cursor-pointer"
                 >
                   Enable Push
                 </Button>
@@ -672,9 +690,9 @@ export function RealtimeNotificationDrawer() {
                   variant="ghost"
                   size="sm"
                   onClick={markAllAsRead}
-                  className="h-7 text-[10px] gap-1 px-2 font-semibold text-primary"
+                  className="min-h-11 min-w-11 text-[11px] gap-1 px-2.5 font-semibold text-primary"
                 >
-                  <CheckCheck className="size-3" /> Mark read
+                  <CheckCheck className="size-3.5" /> Mark read
                 </Button>
               )}
               {hasReadNotifications && (
@@ -682,7 +700,7 @@ export function RealtimeNotificationDrawer() {
                   variant="ghost"
                   size="sm"
                   onClick={clearReadNotifications}
-                  className="h-7 text-[10px] px-2 font-semibold text-muted-foreground hover:text-foreground"
+                  className="min-h-11 min-w-11 text-[11px] px-2.5 font-semibold text-muted-foreground hover:text-foreground"
                   title="Clear read notifications"
                 >
                   Clear read
@@ -693,11 +711,11 @@ export function RealtimeNotificationDrawer() {
                   variant="ghost"
                   size="icon"
                   onClick={clearAllNotifications}
-                  className="size-7 text-muted-foreground hover:text-destructive"
+                  className="min-h-11 min-w-11 text-muted-foreground hover:text-destructive"
                   title="Clear all"
                   aria-label="Clear all notifications"
                 >
-                  <Trash2 className="size-3" />
+                  <Trash2 className="size-3.5" />
                 </Button>
               )}
             </div>
@@ -742,12 +760,16 @@ export function RealtimeNotificationDrawer() {
                     type="button"
                     onClick={() => {
                       setOpen(false);
-                      router.push(al.linkTo || "/manage-stock?tab=low-stock");
+                      const checked = sanitizeNotificationUrl(
+                        al.href || al.linkTo || "/manage-stock?tab=low-stock",
+                        { isEmployeeOnly, fallbackUrl: "/manage-stock?tab=low-stock" }
+                      );
+                      router.push(checked.safeUrl || "/manage-stock?tab=low-stock");
                     }}
-                    className="w-full text-left rounded-lg bg-background/80 hover:bg-background px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    className="w-full min-h-11 text-left rounded-lg bg-background/80 hover:bg-background px-2.5 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer"
                   >
                     <span className="truncate font-semibold">{al.title}</span>
-                    <ArrowRight className="size-3 shrink-0 text-amber-600" />
+                    <ArrowRight className="size-3.5 shrink-0 text-amber-600" />
                   </button>
                 ))}
               </div>
@@ -887,24 +909,28 @@ export function RealtimeNotificationDrawer() {
           )}
         </ScrollArea>
 
-        {/* Sticky Drawer Footer: Daily Email Summary Switch + View All Link */}
+        {/* Sticky Drawer Footer: HR Daily Email Summary Switch (hidden for ESS) + View All Link */}
         <div className="border-t border-border/75 bg-muted/30 px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <label className="flex items-center gap-2 cursor-pointer select-none min-w-0">
-            <Switch
-              checked={dailyEmailSummary}
-              disabled={savingPref}
-              onCheckedChange={handleToggleDailySummary}
-              aria-label="Email me a daily summary"
-            />
-            <span className="text-[11px] font-medium text-foreground truncate">
-              Email me a daily summary
-            </span>
-          </label>
+          {!isEmployeeOnly ? (
+            <label className="flex items-center gap-2 cursor-pointer select-none min-w-0 min-h-11">
+              <Switch
+                checked={dailyEmailSummary}
+                disabled={savingPref}
+                onCheckedChange={handleToggleDailySummary}
+                aria-label="Email me a daily summary"
+              />
+              <span className="text-xs font-medium text-foreground truncate">
+                Email me a daily summary
+              </span>
+            </label>
+          ) : (
+            <span className="text-xs text-muted-foreground">Personal inbox</span>
+          )}
 
           <Link
             href={allNotificationsHref}
             onClick={() => setOpen(false)}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline shrink-0 whitespace-nowrap"
+            className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-primary hover:underline shrink-0 whitespace-nowrap"
           >
             View all notifications
             <ArrowRight className="size-3" />

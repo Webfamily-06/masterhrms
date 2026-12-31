@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { isHrAdminActor, isWorkspaceAdminActor } from "../middleware/domain-rbac.middleware";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { VapidService } from "../services/vapid.service";
@@ -322,9 +323,33 @@ pushRouter.post("/test", requireAuth, async (req: AuthRequest, res: Response) =>
       });
     }
 
+    const isHrOrAdmin = isHrAdminActor(req) || isWorkspaceAdminActor(req);
+    const isSuper = (req.user?.roles || []).some((r) => String(r).toLowerCase() === "super_admin");
+    const defaultUrl = isHrOrAdmin ? "/hr/notifications" : "/me/notifications";
+
+    const rawUrlCandidate = req.body?.actionUrl ?? req.body?.url ?? req.body?.linkTo;
+    let customUrl = defaultUrl;
+    if (typeof rawUrlCandidate === "string" && rawUrlCandidate.trim().length > 0) {
+      const trimmed = rawUrlCandidate.trim();
+      const isSafeRelative =
+        trimmed.startsWith("/") &&
+        !trimmed.startsWith("//") &&
+        !/[\r\n\0]/.test(trimmed) &&
+        !/^\/\\/.test(trimmed);
+      if (isSafeRelative) {
+        const lower = trimmed.toLowerCase();
+        if (lower.startsWith("/super") && !isSuper) {
+          customUrl = defaultUrl;
+        } else if (lower.startsWith("/hr") && !isHrOrAdmin) {
+          customUrl = "/me/notifications";
+        } else {
+          customUrl = trimmed;
+        }
+      }
+    }
+
     const customTitle = req.body?.title || "MasterHRMS Platform Notification";
     const customBody = req.body?.body || req.body?.message || "This is a verified test push notification from MasterHRMS.";
-    const customUrl = req.body?.actionUrl || req.body?.url || req.body?.linkTo || "/hr/notifications";
 
     const testPayload = {
       type: "NOTIFICATION_NEW",

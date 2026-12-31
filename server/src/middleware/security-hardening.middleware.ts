@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { AuditService } from "../services/audit.service";
 
 /**
  * Standard HTTP Security Headers Middleware (PENTEST-005 Hardened).
@@ -8,8 +9,8 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   // 1. Prevent MIME-type sniffing
   res.setHeader("X-Content-Type-Options", "nosniff");
 
-  // 2. Clickjacking protection (disallow framing except from same origin)
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  // 2. Clickjacking protection (aligned with CSP frame-ancestors 'none')
+  res.setHeader("X-Frame-Options", "DENY");
 
   // 3. Strict Content-Security-Policy for API responses (PT-HDR-01)
   if (!res.getHeader("Content-Security-Policy")) {
@@ -38,6 +39,57 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   // 8. Remove identifying headers
   res.removeHeader("X-Powered-By");
 
+  next();
+}
+
+const PROTOTYPE_POLLUTION_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_SANITIZE_DEPTH = 20;
+
+/**
+ * P1-API-007: Recursively strips dangerous prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+ * from parsed JSON objects, query strings, and route params in-place without corrupting Buffer payloads.
+ */
+export function stripPrototypePollutionKeys<T>(value: T, depth = 0): T {
+  if (depth > MAX_SANITIZE_DEPTH || value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Buffer.isBuffer(value) || value instanceof Date || value instanceof RegExp) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      stripPrototypePollutionKeys(value[i], depth + 1);
+    }
+    return value;
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
+      delete obj[key];
+      continue;
+    }
+    stripPrototypePollutionKeys(obj[key], depth + 1);
+  }
+  return value;
+}
+
+/**
+ * Express middleware mounted right after body parsers to block prototype-pollution payloads globally.
+ */
+export function prototypePollutionSanitizerMiddleware(
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): void {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    stripPrototypePollutionKeys(req.body);
+  }
+  if (req.query && typeof req.query === "object") {
+    stripPrototypePollutionKeys(req.query);
+  }
+  if (req.params && typeof req.params === "object") {
+    stripPrototypePollutionKeys(req.params);
+  }
   next();
 }
 
@@ -164,6 +216,36 @@ export function createRateLimiter(options: RateLimitOptions) {
 
     if (count > max) {
       res.setHeader("Retry-After", resetSeconds.toString());
+      if (typeof (AuditService as any)?.logSecurityEvent === "function") {
+        const authUser = (req as any).user;
+        const fwd =
+          typeof req.headers["x-forwarded-for"] === "string"
+            ? req.headers["x-forwarded-for"].split(",")[0].trim()
+            : "";
+        void (AuditService as any)
+          .logSecurityEvent({
+            tenantId: authUser?.tenantId || (req as any).tenantId || null,
+            actorId: authUser?.userId || authUser?.id || null,
+            actorEmail: authUser?.email || null,
+            action: "RATE_LIMIT_EXCEEDED",
+            category: "security_failure",
+            outcome: "DENIED",
+            severity: "warn",
+            entityType: "RateLimit",
+            entityId: prefix,
+            ipAddress: fwd || req.ip || req.socket?.remoteAddress || null,
+            userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+            metadata: {
+              prefix,
+              count,
+              max,
+              retryAfter: resetSeconds,
+              path: String(req.originalUrl || req.url || "").split("?")[0],
+              method: req.method,
+            },
+          })
+          .catch(() => {});
+      }
       return res.status(429).json({
         error: message || "Too many requests. Please try again later.",
         code: "RATE_LIMIT_EXCEEDED",
@@ -186,11 +268,12 @@ export const authCredentialAccountLimiter = createRateLimiter({
   max: Number(process.env.AUTH_CRED_PER_ACCOUNT_MAX || 15),
   keyGenerator: (req) => {
     const ip = req.ip || req.socket.remoteAddress || "anon";
-    const email = String((req.body as any)?.email || (req.body as any)?.mfaToken || "")
+    const body = (req.body as any) || {};
+    const identifier = String(body.email || body.phone || body.mfaToken || "")
       .trim()
       .toLowerCase()
       .slice(0, 120);
-    return email ? `${ip}:${email}` : `${ip}:no_email`;
+    return identifier ? `${ip}:${identifier}` : `${ip}:no_email`;
   },
   message: "Too many login attempts for this account. Please wait 60 seconds before trying again.",
 });

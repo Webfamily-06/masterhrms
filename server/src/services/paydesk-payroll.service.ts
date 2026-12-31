@@ -10,6 +10,16 @@ import { assertOpenPeriodForPosting } from "./fiscal-period.service";
 import { getCurrentFinancialYear, getFinancialYearFromPeriod } from "../utils/financial-year";
 import { sendMail } from "./email/mail-delivery.service";
 import { generatePayslipPdfBuffer } from "../routes/hr-payroll.routes";
+import { isEffectivePermissionGranted, matchesPermissionCode } from "../lib/permission-matcher";
+
+export interface GlobalSearchActor {
+  userId?: string | null;
+  employeeId?: string | null;
+  roles?: string[];
+  workspaceRole?: string | null;
+  permissions?: string[];
+  deniedPermissions?: string[];
+}
 
 const db: any = rawPrisma || prisma;
 const PAYROLL_APPROVER_ROLES = ["hr_admin", "super_admin"] as const;
@@ -197,6 +207,13 @@ const DEFAULT_GL_MAPPINGS = [
   { componentKey: "OTHER_DEDUCTIONS", componentLabel: "Other Payroll Deductions Payable", glAccountCode: "2039", glAccountName: "Other Payroll Deductions Payable", entryType: "credit", splitByCostCenter: false },
 ];
 
+const ESS_QUICK_SEARCH_ACTIONS = [
+  { id: "act-ess-payslips", title: "My Payslips", subtitle: "View & download your published payslips", href: "/me/payslips", category: "actions", keywords: ["payslip", "salary", "pay", "download"], essSafe: true },
+  { id: "act-ess-leave", title: "My Leave & Time Off", subtitle: "Check leave balances and submit time off requests", href: "/me/leave", category: "actions", keywords: ["leave", "pto", "vacation", "time off"], essSafe: true },
+  { id: "act-ess-expenses", title: "My Expense Claims", subtitle: "Track and submit expense reimbursements", href: "/me/expenses", category: "actions", keywords: ["expense", "claim", "reimbursement", "receipt"], essSafe: true },
+  { id: "act-ess-todo", title: "My Tasks & To-Do", subtitle: "Manage personal checklists and due dates", href: "/me/todo", category: "actions", keywords: ["task", "todo", "checklist", "reminder"], essSafe: true },
+];
+
 const QUICK_SEARCH_ACTIONS = [
   { id: "act-home", title: "Payroll Command Center", subtitle: "Overview, pay day countdown & readiness", href: "/hr/payroll/dashboard", category: "actions", keywords: ["home", "dashboard", "payroll", "overview"] },
   { id: "act-run", title: "Run Monthly Payroll", subtitle: "Calculate, review variance & approve cycle", href: "/hr/payroll/runs", category: "actions", keywords: ["run", "payroll", "cycle", "calculate"] },
@@ -229,12 +246,13 @@ export class PaydeskPayrollService {
   }
 
   // =========================================================================
-  // 1. GLOBAL SEARCH
+  // 1. GLOBAL SEARCH (GAP-M058 / P1-RBAC-000: Strict Actor RBAC & Ownership Scoping)
   // =========================================================================
   public static async globalSearch(
     tenantId: string,
     queryRaw: string,
-    categoryRaw?: string
+    categoryRaw?: string,
+    actor?: GlobalSearchActor
   ) {
     const q = String(queryRaw || "").trim();
     const qLower = q.toLowerCase();
@@ -244,8 +262,69 @@ export class PaydeskPayrollService {
       category === c ||
       (c === "employees" && category === "people");
 
+    const actorUserId = actor?.userId ? String(actor.userId).trim() : null;
+    const actorEmployeeId = actor?.employeeId ? String(actor.employeeId).trim() : null;
+    const roles = (actor?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+    const wsRole = String(actor?.workspaceRole || "").toLowerCase().trim();
+    const perms = actor?.permissions || [];
+    const denied = actor?.deniedPermissions || [];
+
+    const isSuper = roles.includes("super_admin");
+    const isAdminOrPayrollRole =
+      isSuper ||
+      roles.some((r) =>
+        [
+          "tenant_admin",
+          "workspace_admin",
+          "admin",
+          "owner",
+          "hr_admin",
+          "hr_manager",
+          "payroll_admin",
+          "payroll_manager",
+          "payroll_officer",
+        ].includes(r)
+      ) ||
+      [
+        "workspace admin",
+        "tenant admin",
+        "administrator",
+        "owner",
+        "hr admin",
+        "hr manager",
+        "payroll admin",
+        "payroll manager",
+        "payroll officer",
+      ].includes(wsRole);
+
+    const isPayrollDenied =
+      !isSuper &&
+      denied.length > 0 &&
+      (matchesPermissionCode("hrm.payroll.view", denied) ||
+        matchesPermissionCode("hrm.payrolls.view", denied));
+
+    const canViewPayroll =
+      Boolean(actor) &&
+      !isPayrollDenied &&
+      (isAdminOrPayrollRole ||
+        isEffectivePermissionGranted("hrm.payroll.view", perms, denied) ||
+        isEffectivePermissionGranted("hrm.payrolls.view", perms, denied));
+
+    const isHrDenied =
+      !isSuper &&
+      denied.length > 0 &&
+      matchesPermissionCode("hrm.employees.view", denied);
+
+    const canViewHr =
+      Boolean(actor) &&
+      !isHrDenied &&
+      (isAdminOrPayrollRole ||
+        roles.includes("hr") ||
+        wsRole === "hr" ||
+        isEffectivePermissionGranted("hrm.employees.view", perms, denied));
+
     const [employees, runs, payslips, loans, expenses, contractors, tasks] = await Promise.all([
-      wants("employees")
+      wants("employees") && canViewHr
         ? db.employee.findMany({
             where: {
               tenantId,
@@ -275,17 +354,20 @@ export class PaydeskPayrollService {
             orderBy: { firstName: "asc" },
           })
         : [],
-      wants("runs")
+      wants("runs") && canViewPayroll
         ? db.payrollRun.findMany({
             where: { tenantId },
             orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
             take: 24,
           })
         : [],
-      wants("payslips")
+      wants("payslips") && (canViewPayroll || actorEmployeeId)
         ? db.payslip.findMany({
             where: {
               tenantId,
+              ...(!canViewPayroll
+                ? { employeeId: actorEmployeeId!, isPublished: true }
+                : {}),
               ...(q
                 ? {
                     employee: {
@@ -305,24 +387,29 @@ export class PaydeskPayrollService {
             take: 8,
           })
         : [],
-      wants("loans")
+      wants("loans") && (canViewPayroll || actorEmployeeId)
         ? db.employeeLoan.findMany({
             where: {
               tenantId,
+              ...(!canViewPayroll ? { employeeId: actorEmployeeId! } : {}),
               ...(q
                 ? {
                     OR: [
                       { loanType: { contains: q, mode: "insensitive" } },
                       { reason: { contains: q, mode: "insensitive" } },
-                      {
-                        employee: {
-                          OR: [
-                            { firstName: { contains: q, mode: "insensitive" } },
-                            { lastName: { contains: q, mode: "insensitive" } },
-                            { employeeCode: { contains: q, mode: "insensitive" } },
-                          ],
-                        },
-                      },
+                      ...(canViewPayroll
+                        ? [
+                            {
+                              employee: {
+                                OR: [
+                                  { firstName: { contains: q, mode: "insensitive" } },
+                                  { lastName: { contains: q, mode: "insensitive" } },
+                                  { employeeCode: { contains: q, mode: "insensitive" } },
+                                ],
+                              },
+                            },
+                          ]
+                        : []),
                     ],
                   }
                 : {}),
@@ -334,10 +421,11 @@ export class PaydeskPayrollService {
             take: 6,
           })
         : [],
-      wants("expenses")
+      wants("expenses") && (canViewPayroll || actorEmployeeId)
         ? db.expenseClaim.findMany({
             where: {
               tenantId,
+              ...(!canViewPayroll ? { employeeId: actorEmployeeId! } : {}),
               ...(q
                 ? {
                     OR: [
@@ -355,7 +443,7 @@ export class PaydeskPayrollService {
             take: 6,
           })
         : [],
-      wants("contractors")
+      wants("contractors") && canViewPayroll
         ? db.contractorProfile.findMany({
             where: {
               tenantId,
@@ -374,11 +462,12 @@ export class PaydeskPayrollService {
             take: 6,
           })
         : [],
-      wants("tasks") && typeof db.workspaceTodo?.findMany === "function"
+      wants("tasks") && actorUserId && typeof db.workspaceTodo?.findMany === "function"
         ? db.workspaceTodo
             .findMany({
               where: {
                 tenantId,
+                userId: actorUserId,
                 ...(q
                   ? {
                       OR: [
@@ -403,15 +492,21 @@ export class PaydeskPayrollService {
       })
       .slice(0, 6);
 
+    const candidateActions = canViewPayroll
+      ? [...QUICK_SEARCH_ACTIONS, ...ESS_QUICK_SEARCH_ACTIONS]
+      : ESS_QUICK_SEARCH_ACTIONS.filter((a) => !a.href.startsWith("/hr/payroll"));
+
     const actions = wants("actions")
-      ? QUICK_SEARCH_ACTIONS.filter((a) => {
-          if (!qLower) return true;
-          return (
-            a.title.toLowerCase().includes(qLower) ||
-            a.subtitle.toLowerCase().includes(qLower) ||
-            a.keywords.some((k) => k.includes(qLower))
-          );
-        }).slice(0, 8)
+      ? candidateActions
+          .filter((a) => {
+            if (!qLower) return true;
+            return (
+              a.title.toLowerCase().includes(qLower) ||
+              a.subtitle.toLowerCase().includes(qLower) ||
+              a.keywords.some((k) => k.includes(qLower))
+            );
+          })
+          .slice(0, 8)
       : [];
 
     return {
@@ -422,7 +517,9 @@ export class PaydeskPayrollService {
         title: `${e.firstName} ${e.lastName}`.trim(),
         subtitle: `${e.employeeCode} · ${e.position || e.department?.name || e.email}`,
         status: e.status,
-        href: `/hr/payroll/employee-salaries?employeeId=${e.id}`,
+        href: canViewPayroll
+          ? `/hr/payroll/employee-salaries?employeeId=${e.id}`
+          : `/hr/employees/${e.id}`,
       })),
       runs: filteredRuns.map((r: any) => ({
         id: r.id,
@@ -436,21 +533,27 @@ export class PaydeskPayrollService {
         title: `${p.employee?.firstName || ""} ${p.employee?.lastName || ""}`.trim() || p.employeeId,
         subtitle: `Payslip ${String(p.periodMonth).padStart(2, "0")}/${p.periodYear} · Net ${round2(p.netSalary)}`,
         status: p.deliveryStatus || p.status,
-        href: `/hr/payroll/payslips?payslipId=${p.id}`,
+        href: canViewPayroll
+          ? `/hr/payroll/payslips?payslipId=${p.id}`
+          : `/me/payslips?payslipId=${p.id}`,
       })),
       loans: loans.map((l: any) => ({
         id: l.id,
         title: `${l.loanType} Loan · ${l.employee?.firstName || ""} ${l.employee?.lastName || ""}`.trim(),
         subtitle: `Outstanding ${round2(l.outstandingBalance)} · EMI ${round2(l.monthlyEmi)}`,
         status: l.status,
-        href: `/hr/payroll/reimbursements-loans?tab=loans`,
+        href: canViewPayroll
+          ? `/hr/payroll/reimbursements-loans?tab=loans`
+          : `/me/loans`,
       })),
       expenses: expenses.map((ex: any) => ({
         id: ex.id,
         title: `${ex.claimCode} · ${ex.title}`,
         subtitle: `${ex.merchant} · ${round2(ex.amount)}`,
         status: ex.status,
-        href: `/hr/payroll/reimbursements-loans?tab=reimbursements`,
+        href: canViewPayroll
+          ? `/hr/payroll/reimbursements-loans?tab=reimbursements`
+          : `/me/expenses`,
       })),
       contractors: contractors.map((c: any) => ({
         id: c.id,
@@ -5086,102 +5189,13 @@ export class PaydeskPayrollService {
   }
 
   public static async getNotificationPreferences(tenantId: string, userId: string) {
-    const key = `notif_prefs:${userId}`;
-    const saved = await db.setting.findFirst({
-      where: { scope: "TENANT", scopeId: tenantId, key },
-    });
-    const defaults = {
-      payrollCutoffReminder: true,
-      payrollApprovalNeeded: true,
-      disbursementSettled: true,
-      disbursementFailureAlert: true,
-      statutoryDueReminder: true,
-      dailyEmailSummary: true,
-      emailDailySummary: true,
-      autopilotDailyDigest: true,
-      payslipBounceAlert: true,
-      channels: {
-        email: true,
-        inApp: true,
-        whatsapp: false,
-        push: true,
-      },
-      quietHoursStart: "21:00",
-      quietHoursEnd: "08:00",
-    };
-    const savedObj =
-      saved?.valueJson && typeof saved.valueJson === "object"
-        ? (saved.valueJson as Record<string, any>)
-        : {};
-    const resolvedDigest =
-      typeof savedObj.dailyEmailSummary === "boolean"
-        ? savedObj.dailyEmailSummary
-        : typeof savedObj.emailDailySummary === "boolean"
-          ? savedObj.emailDailySummary
-          : typeof savedObj.autopilotDailyDigest === "boolean"
-            ? savedObj.autopilotDailyDigest
-            : true;
-    return {
-      ...defaults,
-      ...savedObj,
-      dailyEmailSummary: resolvedDigest,
-      emailDailySummary: resolvedDigest,
-      autopilotDailyDigest: resolvedDigest,
-    };
+    const { NotificationPreferenceService } = await import("./notification-preference.service");
+    return NotificationPreferenceService.getPreferences(tenantId, userId);
   }
 
   public static async updateNotificationPreferences(tenantId: string, userId: string, body: any) {
-    const key = `notif_prefs:${userId}`;
-    const current = await this.getNotificationPreferences(tenantId, userId);
-    const hasDigestPatch =
-      typeof body?.dailyEmailSummary === "boolean" ||
-      typeof body?.emailDailySummary === "boolean" ||
-      typeof body?.autopilotDailyDigest === "boolean";
-    const resolvedDigest =
-      typeof body?.dailyEmailSummary === "boolean"
-        ? body.dailyEmailSummary
-        : typeof body?.emailDailySummary === "boolean"
-          ? body.emailDailySummary
-          : typeof body?.autopilotDailyDigest === "boolean"
-            ? body.autopilotDailyDigest
-            : current.dailyEmailSummary;
-    const merged = {
-      ...current,
-      ...body,
-      ...(hasDigestPatch
-        ? {
-            dailyEmailSummary: resolvedDigest,
-            emailDailySummary: resolvedDigest,
-            autopilotDailyDigest: resolvedDigest,
-          }
-        : {}),
-      channels: {
-        ...(current.channels || {}),
-        ...(body.channels || {}),
-      },
-      updatedAt: new Date().toISOString(),
-    };
-
-    const existing = await db.setting.findFirst({ where: { scope: "TENANT", scopeId: tenantId, key } });
-    if (existing) {
-      await db.setting.update({
-        where: { id: existing.id },
-        data: { valueJson: merged, updatedBy: userId, version: { increment: 1 } },
-      });
-    } else {
-      await db.setting.create({
-        data: {
-          scope: "TENANT",
-          scopeId: tenantId,
-          group: "user_notifications",
-          key,
-          valueJson: merged,
-          valueType: "json",
-          updatedBy: userId,
-        },
-      });
-    }
-    return merged;
+    const { NotificationPreferenceService } = await import("./notification-preference.service");
+    return NotificationPreferenceService.updatePreferences(tenantId, userId, body);
   }
 
   // Cost centers helper CRUD so UI can configure cost centers cleanly

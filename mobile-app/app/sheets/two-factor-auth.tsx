@@ -351,6 +351,8 @@ export default function TwoFactorAuthSheet() {
                   placeholder="Enter 6-digit code from app"
                   placeholderTextColor={theme.textMuted}
                   keyboardType="number-pad"
+                  textContentType="oneTimeCode"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   style={[
                     styles.input,
@@ -395,6 +397,8 @@ export default function TwoFactorAuthSheet() {
                       placeholder="123456"
                       placeholderTextColor={theme.textMuted}
                       keyboardType="number-pad"
+                      textContentType="oneTimeCode"
+                      autoComplete="one-time-code"
                       maxLength={6}
                       style={[
                         styles.input,
@@ -448,6 +452,8 @@ export default function TwoFactorAuthSheet() {
                       placeholderTextColor={theme.textMuted}
                       secureTextEntry={disableMode === 'password'}
                       keyboardType={disableMode === 'totp' ? 'number-pad' : 'default'}
+                      textContentType={disableMode === 'totp' ? 'oneTimeCode' : 'password'}
+                      autoComplete={disableMode === 'totp' ? 'one-time-code' : 'current-password'}
                       maxLength={disableMode === 'totp' ? 6 : undefined}
                       autoCapitalize="none"
                       style={[

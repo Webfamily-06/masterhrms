@@ -1,4 +1,5 @@
 import { prisma, rawPrisma } from "../prisma.js";
+import { runWithTenantContext } from "../context/tenant-context.js";
 import { ReportingManagerChangeService } from "../services/reporting-manager-change.service.js";
 
 export interface ReportingManagerCronOptions {
@@ -50,47 +51,59 @@ export async function runReportingManagerChangeScheduler(
     result.tenantsEvaluated = tenantIds.length;
 
     for (const tenantId of tenantIds) {
-      try {
-        const dueTransfers = await db.employeeTransfer.findMany({
-          where: {
-            tenantId,
-            status: "APPROVED",
-            effectiveDate: { lte: referenceDate },
-            reason: { contains: "[MANAGER_CHANGE" },
-          },
-          include: {
-            employee: {
-              select: { id: true, firstName: true, lastName: true, employeeCode: true },
-            },
-          },
-        });
-
-        result.changesEvaluated += dueTransfers.length;
-
-        for (const transfer of dueTransfers) {
+      await runWithTenantContext(
+        {
+          tenantId,
+          userId: "system-cron",
+          roles: ["system"],
+          status: "ACTIVE",
+          tenancyStrategy: "SHARED_SCHEMA",
+          db,
+        },
+        async () => {
           try {
-            await ReportingManagerChangeService.applyManagerChange({
-              tenantId,
-              actorUserId: "scheduler",
-              transferId: transfer.id,
-              dbOverride: db,
+            const dueTransfers = await db.employeeTransfer.findMany({
+              where: {
+                tenantId,
+                status: "APPROVED",
+                effectiveDate: { lte: referenceDate },
+                reason: { contains: "[MANAGER_CHANGE" },
+              },
+              include: {
+                employee: {
+                  select: { id: true, firstName: true, lastName: true, employeeCode: true },
+                },
+              },
             });
-            result.changesApplied++;
-          } catch (appErr: any) {
-            console.error(
-              `[ReportingManagerCron] Error applying transfer #${transfer.id} for employee ${transfer.employeeId}:`,
-              appErr.message
-            );
-            result.failures.push({
-              transferId: transfer.id,
-              employeeId: transfer.employeeId,
-              error: appErr.message || "Unknown error applying manager change",
-            });
+
+            result.changesEvaluated += dueTransfers.length;
+
+            for (const transfer of dueTransfers) {
+              try {
+                await ReportingManagerChangeService.applyManagerChange({
+                  tenantId,
+                  actorUserId: "scheduler",
+                  transferId: transfer.id,
+                  dbOverride: db,
+                });
+                result.changesApplied++;
+              } catch (appErr: any) {
+                console.error(
+                  `[ReportingManagerCron] Error applying transfer #${transfer.id} for employee ${transfer.employeeId}:`,
+                  appErr.message
+                );
+                result.failures.push({
+                  transferId: transfer.id,
+                  employeeId: transfer.employeeId,
+                  error: appErr.message || "Unknown error applying manager change",
+                });
+              }
+            }
+          } catch (tenantErr: any) {
+            console.error(`[ReportingManagerCron] Tenant evaluation error (${tenantId}):`, tenantErr.message);
           }
         }
-      } catch (tenantErr: any) {
-        console.error(`[ReportingManagerCron] Tenant evaluation error (${tenantId}):`, tenantErr.message);
-      }
+      );
     }
   } catch (err: any) {
     console.error("[ReportingManagerCron] Fatal scheduler execution error:", err.message);

@@ -104,6 +104,21 @@ const SERVER_EVENTS = [
   'calendar:deleted',
   'calendar:synced',
   'leave:updated',
+  'punch:new',
+  'notification:new',
+  'notification:ack',
+  'notification:read',
+  'notification:unread',
+  'notification:read-all',
+  'notification:dismissed',
+  'notification:deleted',
+  'notification:cleared',
+  'popup:new',
+  'maintenance:updated',
+  'announcement:published',
+  'settings.updated',
+  'field:sos:triggered',
+  'field:sos:updated',
   'meeting:upcoming:sync',
   'call:error',
   'call:busy',
@@ -298,50 +313,64 @@ class ChatRealtimeBus {
 
     const baseUrl = getApiBaseUrl();
 
-    // 1. Socket.IO primary transport (WebSocket)
-    try {
-      const sock = io(baseUrl, {
-        auth: { token: creds.token },
-        transports: ['websocket', 'polling'],
-        reconnection: true,
-        reconnectionAttempts: Infinity,
-        reconnectionDelay: 1500,
-        reconnectionDelayMax: 15000,
-        timeout: 10000,
-      });
+    // GAP-M030: Check /api/pusher/config FIRST so serverless backends (socketIoEnabled: false)
+    // skip Socket.IO cleanly instead of looping 404 reconnect errors!
+    const realtimeCfg = await chatApi.getPusherConfig().catch(() => ({
+      enabled: false,
+      key: null,
+      cluster: null,
+      socketIoEnabled: true,
+    }));
+    if (!this.currentCreds || this.currentCreds.userId !== creds.userId) {
+      return;
+    }
 
-      sock.on('connect', () => {
-        this.setStatus('connected');
-        sock.emit('join-tenant', creds.tenantId);
-        for (const tid of this.joinedThreads) {
-          sock.emit('chat:join', { threadId: tid });
+    // 1. Socket.IO primary transport (WebSocket) — ONLY when server advertises socketIoEnabled !== false
+    if (realtimeCfg.socketIoEnabled !== false) {
+      try {
+        const sock = io(baseUrl, {
+          auth: { token: creds.token },
+          transports: ['websocket', 'polling'],
+          reconnection: true,
+          reconnectionAttempts: Infinity,
+          reconnectionDelay: 1500,
+          reconnectionDelayMax: 15000,
+          timeout: 10000,
+        });
+
+        sock.on('connect', () => {
+          this.setStatus('connected');
+          sock.emit('join-tenant', creds.tenantId);
+          for (const tid of this.joinedThreads) {
+            sock.emit('chat:join', { threadId: tid });
+          }
+          this.dispatch('__reconnected', { transport: 'socket.io' });
+        });
+
+        sock.on('disconnect', () => {
+          if (!this.pusher) {
+            this.setStatus('reconnecting');
+          }
+        });
+
+        sock.on('connect_error', () => {
+          if (!this.pusher) {
+            this.setStatus('reconnecting');
+          }
+        });
+
+        for (const evt of SERVER_EVENTS) {
+          sock.on(evt, (data: unknown) => this.dispatch(evt, data));
         }
-        this.dispatch('__reconnected', { transport: 'socket.io' });
-      });
 
-      sock.on('disconnect', () => {
-        if (!this.pusher) {
-          this.setStatus('reconnecting');
-        }
-      });
-
-      sock.on('connect_error', () => {
-        if (!this.pusher) {
-          this.setStatus('reconnecting');
-        }
-      });
-
-      for (const evt of SERVER_EVENTS) {
-        sock.on(evt, (data: unknown) => this.dispatch(evt, data));
+        this.socket = sock;
+      } catch {
+        // Fallback to Pusher below
       }
-
-      this.socket = sock;
-    } catch {
-      // Fallback to Pusher below
     }
 
     // 2. Pusher Channels secondary/serverless transport
-    void this.initPusher(creds);
+    void this.initPusher(creds, realtimeCfg);
 
     // 3. 30s presence heartbeat while foregrounded
     this.presenceTimer = setInterval(() => {
@@ -394,13 +423,16 @@ class ChatRealtimeBus {
     });
   }
 
-  private async initPusher(creds: { token: string; userId: string; tenantId: string }) {
+  private async initPusher(
+    creds: { token: string; userId: string; tenantId: string },
+    preloadedCfg?: { enabled: boolean; key: string | null; cluster: string | null; authEndpoint?: string }
+  ) {
     try {
       if (this.pusherRetryTimer) {
         clearTimeout(this.pusherRetryTimer);
         this.pusherRetryTimer = null;
       }
-      const cfg = await chatApi.getPusherConfig();
+      const cfg = preloadedCfg ?? (await chatApi.getPusherConfig());
       if (!cfg.enabled || !cfg.key || !cfg.cluster) return;
       if (!this.currentCreds || this.currentCreds.userId !== creds.userId) return;
 

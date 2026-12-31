@@ -3,6 +3,8 @@ import { getIO, broadcastToTenant } from "../socket";
 import { sendSubscriptionLifecycleEmail, getDynamicEmailConfig } from "../lib/email";
 import { getBaseDomain, getSuperAdminUrl, getWorkspaceUrl } from "../lib/workspace-host";
 import { WhatsAppTemplateService } from "./whatsapp-template.service";
+import { revokeAllTenantSessions } from "./device-session.service";
+import { invalidateAuthCache } from "../middleware/auth";
 
 export interface SuspendTenantOptions {
   tenantId: string;
@@ -64,6 +66,71 @@ export async function handleTenantSuspension(options: SuspendTenantOptions): Pro
     getIO()?.in(`tenant:${tenantId}`).disconnectSockets(true);
   } catch (err: any) {
     console.warn(`[handleTenantSuspension] socket disconnect warning: ${err.message}`);
+  }
+
+  // 2b. P2-SESS-006: Revoke non-admin/employee active DeviceSessions for the suspended tenant
+  // (populating distributed revokedTokenCache) while preserving Tenant Owner / Workspace Admin
+  // billing recovery access on fresh sign-in.
+  try {
+    const [wsAdminAssignments, superRoles] = await Promise.all([
+      typeof (db as any)?.userRoleAssignment?.findMany === "function"
+        ? db.userRoleAssignment
+            .findMany({
+              where: {
+                tenantId,
+                role: {
+                  name: {
+                    in: [
+                      "Workspace Admin",
+                      "Tenant Admin",
+                      "Organization Admin",
+                      "Owner",
+                      "Administrator",
+                    ],
+                  },
+                },
+              },
+              select: { userId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      typeof (db as any)?.userRole?.findMany === "function"
+        ? db.userRole
+            .findMany({
+              where: { tenantId, role: "super_admin" },
+              select: { userId: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const ownerAdminUserIds = new Set<string>(
+      [
+        ...(wsAdminAssignments || []).map((a: any) => a.userId),
+        ...(superRoles || []).map((r: any) => r.userId),
+      ].filter(Boolean)
+    );
+
+    // Fallback for legacy tenants without explicit WorkspaceRoleAssignment: preserve earliest hr_admin owner
+    if (ownerAdminUserIds.size === 0 && typeof (db as any)?.userRole?.findFirst === "function") {
+      const legacyOwner = await db.userRole
+        .findFirst({
+          where: { tenantId, role: "hr_admin" },
+          orderBy: { createdAt: "asc" },
+          select: { userId: true },
+        })
+        .catch(() => null);
+      if (legacyOwner?.userId) {
+        ownerAdminUserIds.add(legacyOwner.userId);
+      }
+    }
+
+    await revokeAllTenantSessions(tenantId, {
+      excludeUserIds: Array.from(ownerAdminUserIds),
+    });
+    invalidateAuthCache(undefined, tenantId);
+  } catch (err: any) {
+    console.warn(`[handleTenantSuspension] session revocation warning: ${err?.message}`);
   }
 
   // 3. Broadcast real-time event to workspace

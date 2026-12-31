@@ -1,7 +1,42 @@
 import { Request, Response, NextFunction } from "express";
 import { getJwtExpiresInMs } from "./jwt";
-import { isOriginAllowed } from "./cors-origin";
+import { isOriginAllowed, isSameHostOrigin, resolveTrustedRequestHost } from "./cors-origin";
 import { getBaseDomain } from "./workspace-host";
+import { AuditService } from "../services/audit.service";
+
+function emitCsrfBlockedAudit(
+  req: Request,
+  code: string,
+  extra?: Record<string, any>
+): void {
+  if (typeof (AuditService as any)?.logSecurityEvent !== "function") return;
+  const authUser = (req as any).user;
+  const fwd =
+    typeof req.headers["x-forwarded-for"] === "string"
+      ? req.headers["x-forwarded-for"].split(",")[0].trim()
+      : "";
+  void (AuditService as any)
+    .logSecurityEvent({
+      tenantId: authUser?.tenantId || (req as any).tenantId || null,
+      actorId: authUser?.userId || authUser?.id || null,
+      actorEmail: authUser?.email || null,
+      action: "CSRF_BLOCKED",
+      category: "security_failure",
+      outcome: "DENIED",
+      severity: "high",
+      entityType: "CsrfGuard",
+      entityId: code,
+      ipAddress: fwd || req.ip || req.socket?.remoteAddress || null,
+      userAgent: typeof req.headers["user-agent"] === "string" ? req.headers["user-agent"] : null,
+      metadata: {
+        code,
+        method: req.method,
+        path: String(req.originalUrl || req.url || "").split("?")[0],
+        ...extra,
+      },
+    })
+    .catch(() => {});
+}
 
 export const AUTH_ACCESS_COOKIE = "hrms_auth_token";
 export const AUTH_REFRESH_COOKIE = "hrms_refresh_token";
@@ -189,6 +224,69 @@ export function setAuthCookies(
   }
 }
 
+export function extractRequestAuthToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  const rawBearer =
+    authHeader && authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+  if (rawBearer && rawBearer !== "null" && rawBearer !== "undefined") {
+    return rawBearer;
+  }
+  const cookies = (req as any).cookies as Record<string, string> | undefined;
+  const cookieToken =
+    cookies?.[AUTH_ACCESS_COOKIE] ||
+    cookies?.auth_token ||
+    cookies?.token ||
+    "";
+  return cookieToken && cookieToken !== "null" && cookieToken !== "undefined"
+    ? cookieToken.trim()
+    : null;
+}
+
+/**
+ * Stores the original Administrator / Super Admin JWT in a strict HttpOnly backup cookie
+ * during impersonation so browsers never store raw privileged JWTs in JS-readable localStorage.
+ */
+export function setImpersonationBackupCookie(
+  res: Response,
+  backupToken: string | null | undefined,
+  req?: Request
+): void {
+  const clean = typeof backupToken === "string" ? backupToken.trim() : "";
+  if (!clean) return;
+  const secure = shouldUseSecureCookie(req);
+  const sameSite = resolveSameSite();
+  const domain = resolveCookieDomain(req);
+  if (domain) {
+    res.clearCookie(IMPERSONATION_BACKUP_COOKIE, { path: "/", httpOnly: true, secure, sameSite });
+  }
+  res.cookie(IMPERSONATION_BACKUP_COOKIE, clean, {
+    httpOnly: true,
+    secure,
+    sameSite,
+    path: "/",
+    maxAge: Math.max(60_000, getJwtExpiresInMs()),
+    ...(domain ? { domain } : {}),
+  });
+}
+
+export function clearImpersonationBackupCookie(res: Response, req?: Request): void {
+  const secure = shouldUseSecureCookie(req);
+  const sameSite = resolveSameSite();
+  const domain = resolveCookieDomain(req);
+  res.clearCookie(IMPERSONATION_BACKUP_COOKIE, { path: "/", httpOnly: true, secure, sameSite });
+  if (domain) {
+    res.clearCookie(IMPERSONATION_BACKUP_COOKIE, {
+      path: "/",
+      httpOnly: true,
+      secure,
+      sameSite,
+      domain,
+    });
+  }
+}
+
 export function clearAuthCookies(res: Response, req?: Request): void {
   const secure = shouldUseSecureCookie(req);
   const sameSite = resolveSameSite();
@@ -210,6 +308,40 @@ export function clearAuthCookies(res: Response, req?: Request): void {
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+/**
+ * P1-API-002: Explicit anchored allowlist of HMAC / signature-verified inbound webhooks,
+ * hardware biometric push endpoints, SAML IdP POST ACS, and OAuth callbacks exempt from
+ * browser cookie CSRF verification.
+ * Admin CRUD routes such as `/api/v1/webhook`, `/api/v1/addons/webhook`, and
+ * `/api/v1/outbound-webhooks` are intentionally NOT matched and remain CSRF-protected.
+ */
+export const CSRF_EXEMPT_INBOUND_PATTERNS: RegExp[] = [
+  /^\/api(?:\/v1)?\/webhooks\/(?:razorpay|razorpayx|zoom|whatsapp|meta|stripe|github|slack)(?:\/[a-zA-Z0-9._-]+)?\/?$/i,
+  /^\/api(?:\/v1)?\/payments\/razorpay\/webhook\/?$/i,
+  /^\/api(?:\/v1)?\/payments\/orchestrator\/webhook\/[a-zA-Z0-9._-]+\/?$/i,
+  /^\/api(?:\/v1)?\/billing\/webhook\/?$/i,
+  /^\/api(?:\/v1)?\/(?:payroll\/disbursement|bank-disbursement)\/webhooks\/razorpayx\/?$/i,
+  /^\/api(?:\/v1)?\/public\/whatsapp-ess(?:\/webhook)?\/?$/i,
+  /^\/api(?:\/v1)?\/alerts\/whatsapp\/webhook\/[a-zA-Z0-9._-]+\/?$/i,
+  /^\/api(?:\/v1)?\/video-conferencing\/webhooks\/[a-zA-Z0-9._-]+\/?$/i,
+  /^\/api(?:\/v1)?\/(?:shopify|woocommerce)\/webhooks\/orders\/?$/i,
+  /^\/api(?:\/v1)?\/hr\/zoom-meetings\/webhook\/?$/i,
+  /^\/iclock\/.+$/i,
+  /^\/api(?:\/v1)?\/public\/biometric\/(?:push|server-time|device-sync-bundle|matrix\/push)\/?$/i,
+  /^\/api(?:\/v1)?\/biometric\/matrix\/push\/?$/i,
+  /^\/api(?:\/v1)?\/saml\/acs\/?$/i,
+  /^\/(?:api(?:\/v1)?\/)?[a-z0-9-]+\/oauth\/callback\/?$/i,
+];
+
+export function isCsrfExemptInboundPath(rawPath: string): boolean {
+  const path = String(rawPath || "").split("?")[0];
+  if (!path || path.includes("..") || path.includes("\\") || path.includes("\0")) {
+    return false;
+  }
+  const normalized = path.replace(/\/{2,}/g, "/");
+  return CSRF_EXEMPT_INBOUND_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function extractOriginFromReferer(referer?: string): string | null {
   if (!referer) return null;
   try {
@@ -230,13 +362,9 @@ export function csrfCookieProtectionMiddleware(req: Request, res: Response, next
     return next();
   }
 
-  // Webhook/public callback endpoints signed by HMAC/provider signatures are exempt
-  const path = req.path || "";
-  if (
-    path.includes("/webhook") ||
-    path.includes("/iclock/") ||
-    path.includes("/oauth/callback")
-  ) {
+  // Only explicitly allowlisted HMAC/provider-signed inbound callbacks are exempt from CSRF
+  const reqPath = req.path || req.originalUrl || "";
+  if (isCsrfExemptInboundPath(reqPath)) {
     return next();
   }
 
@@ -254,6 +382,7 @@ export function csrfCookieProtectionMiddleware(req: Request, res: Response, next
 
   const secFetchSite = String(req.headers["sec-fetch-site"] || "").toLowerCase();
   if (secFetchSite === "cross-site") {
+    emitCsrfBlockedAudit(req, "CSRF_CROSS_SITE_BLOCKED", { secFetchSite });
     return res.status(403).json({
       error: "Cross-site cookie mutation blocked by CSRF policy.",
       code: "CSRF_CROSS_SITE_BLOCKED",
@@ -271,23 +400,23 @@ export function csrfCookieProtectionMiddleware(req: Request, res: Response, next
     if (secFetchSite === "same-origin" || secFetchSite === "same-site") {
       return next();
     }
+    emitCsrfBlockedAudit(req, "CSRF_ORIGIN_REQUIRED", { secFetchSite: secFetchSite || null });
     return res.status(403).json({
       error: "Missing Origin or Referer header on cookie-authenticated mutation.",
       code: "CSRF_ORIGIN_REQUIRED",
     });
   }
 
-  // Allow exact same-host origin (e.g. localhost/custom tenant domain) or allowlisted CORS origin
-  const reqHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
-  let candidateHost = "";
-  try {
-    candidateHost = new URL(candidateOrigin).host.toLowerCase();
-  } catch {}
-
-  if ((reqHost && candidateHost === reqHost) || isOriginAllowed(candidateOrigin)) {
+  // P1-API-002: Only trust X-Forwarded-Host when verified; otherwise fall back to Host
+  const trustedReqHost = resolveTrustedRequestHost(req.headers);
+  if (isSameHostOrigin(candidateOrigin, trustedReqHost) || isOriginAllowed(candidateOrigin)) {
     return next();
   }
 
+  emitCsrfBlockedAudit(req, "CSRF_ORIGIN_FORBIDDEN", {
+    origin: candidateOrigin,
+    trustedReqHost,
+  });
   return res.status(403).json({
     error: "Untrusted Origin/Referer on cookie-authenticated mutation.",
     code: "CSRF_ORIGIN_FORBIDDEN",

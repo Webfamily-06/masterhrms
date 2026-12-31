@@ -250,6 +250,7 @@ export function filterHRSidebar(
     isSuperAdmin?: boolean;
     isHrAdmin?: boolean;
     permissions?: string[];
+    deniedPermissions?: string[];
     activeAddonSlugs?: string[];
     isAddonActive?: (slug: string) => boolean;
     isCoreModuleActive?: (coreKey: string) => boolean;
@@ -264,6 +265,7 @@ export function filterHRSidebar(
     isSuperAdmin = false,
     isHrAdmin = false,
     permissions = [],
+    deniedPermissions = [],
     activeAddonSlugs = [],
     isAddonActive,
     isCoreModuleActive,
@@ -271,7 +273,12 @@ export function filterHRSidebar(
   } = context;
 
   function hasMappedHrPermission(requiredPerm: string): boolean {
-    if (isSuperAdmin || isWorkspaceAdmin) return true;
+    if (isSuperAdmin) return true;
+    // Explicit user-level DENY always overrides admin/role grants
+    if (deniedPermissions.length > 0 && matchesPermissionCode(requiredPerm, deniedPermissions)) {
+      return false;
+    }
+    if (isWorkspaceAdmin) return true;
     if (matchesPermissionCode(requiredPerm, permissions)) return true;
 
     // Legacy fallback ONLY when HR role has no granular DB permissions synced yet

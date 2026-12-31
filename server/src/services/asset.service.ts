@@ -730,18 +730,49 @@ export class AssetService {
   static async requestAsset(
     tenantId: string,
     employeeId: string,
-    data: { categoryName: string; itemName: string; quantity?: number; purpose: string; priority?: string }
+    data: {
+      categoryName?: string;
+      itemName?: string;
+      assetType?: string;
+      title?: string;
+      quantity?: number;
+      purpose?: string;
+      reason?: string;
+      notes?: string;
+      priority?: string;
+      urgency?: string;
+    }
   ) {
+    const raw = (data || {}) as Record<string, unknown>;
+    const categoryName = String(raw.categoryName ?? raw.assetType ?? raw.title ?? "").trim();
+    const itemName = String(raw.itemName ?? raw.title ?? raw.assetType ?? categoryName).trim();
+    const purpose = String(raw.purpose ?? raw.reason ?? raw.notes ?? "").trim();
+    const rawPriority = String(raw.priority ?? raw.urgency ?? "medium").trim().toLowerCase();
+    const priority =
+      rawPriority === "normal"
+        ? "medium"
+        : ["low", "medium", "high", "urgent", "critical"].includes(rawPriority)
+          ? rawPriority
+          : "medium";
+    const parsedQty = Number(raw.quantity ?? 1);
+    const quantity = Number.isFinite(parsedQty) && parsedQty >= 1 ? Math.min(Math.floor(parsedQty), 100) : 1;
+
+    if (!categoryName || !itemName || !purpose) {
+      const err: any = new Error("categoryName, itemName, and purpose are required.");
+      err.status = 400;
+      throw err;
+    }
+
     const db = getTenantDb();
     return await db.assetRequest.create({
       data: {
         tenantId,
         employeeId,
-        categoryName: data.categoryName,
-        itemName: data.itemName,
-        quantity: data.quantity ?? 1,
-        purpose: data.purpose,
-        priority: data.priority || "medium",
+        categoryName,
+        itemName,
+        quantity,
+        purpose,
+        priority,
         status: "pending",
       },
     });

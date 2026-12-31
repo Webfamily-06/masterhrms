@@ -13,6 +13,8 @@ export type FileAction =
   | "view"
   | "download"
   | "preview"
+  | "comment"
+  | "edit"
   | "upload"
   | "rename"
   | "move"
@@ -35,6 +37,8 @@ const ACTION_REQUIRED_PERMISSION: Record<FileAction, AclPermission> = {
   view: "VIEWER",
   download: "VIEWER",
   preview: "VIEWER",
+  comment: "EDITOR",
+  edit: "EDITOR",
   upload: "EDITOR",
   rename: "EDITOR",
   move: "EDITOR",
@@ -75,11 +79,21 @@ export class FileAclService {
       throw err;
     }
 
-    // Tenant check
-    if (!isSuper && file.tenantId && file.tenantId !== tenantId) {
-      const err: any = new Error("Item not found.");
-      err.status = 404;
-      throw err;
+    // Tenant & Platform Isolation Check (P1-TENANT-001)
+    if (!isSuper) {
+      if (!file.tenantId) {
+        if (file.isPublic) {
+          return { permission: "VIEWER", file };
+        }
+        const err: any = new Error("Item not found.");
+        err.status = 404;
+        throw err;
+      }
+      if (file.tenantId !== tenantId) {
+        const err: any = new Error("Item not found.");
+        err.status = 404;
+        throw err;
+      }
     }
 
     // 1. Super Admin or Tenant Admin has full OWNER permissions
@@ -91,7 +105,7 @@ export class FileAclService {
     }
 
     // 2. Direct File Ownership
-    if (file.ownerId === userId || file.uploadedBy === userId || !file.tenantId) {
+    if (file.ownerId === userId || file.uploadedBy === userId) {
       return { permission: "OWNER", file };
     }
 

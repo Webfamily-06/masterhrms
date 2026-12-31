@@ -8,6 +8,7 @@ import { PushSubscriptionStore } from "../push-subscription.store";
 import { NativePushStore } from "../native-push.store";
 import { FcmHttpV1Client, NativePushDispatcher } from "../native-push-dispatcher.service";
 import { EmailOutboxService } from "../email-outbox.service";
+import { NotificationPreferenceService } from "../notification-preference.service";
 import { AudienceResolverService } from "./audience-resolver.service";
 import {
   escapeHtml,
@@ -86,7 +87,7 @@ export class GlobalNotificationQueueService {
    * Checks real runtime configuration status of all notification channels.
    * Never misreports an unconfigured provider as active.
    */
-  public static getChannelHealth() {
+  public static getChannelHealth(livePusherConfig?: { enabled: boolean; key?: string; appId?: string } | null) {
     const fcmCreds = FcmHttpV1Client.loadCredentials();
     const vapid = VapidService.getVapidKeys();
     const smtpConfigured = Boolean(
@@ -94,7 +95,15 @@ export class GlobalNotificationQueueService {
         process.env.EMAIL_FROM
     );
     const socketActive = Boolean(getIO());
-    const pusherEnabled = process.env.PUSHER_ENABLED === "true" && Boolean(process.env.PUSHER_SECRET);
+    const resolvedPusher = livePusherConfig ?? PusherService.getCachedConfig();
+    const pusherEnabled = resolvedPusher
+      ? Boolean(resolvedPusher.enabled)
+      : Boolean(
+          process.env.PUSHER_ENABLED !== "false" &&
+            (process.env.PUSHER_APP_ID || process.env.VITE_PUSHER_APP_ID) &&
+            (process.env.PUSHER_KEY || process.env.VITE_PUSHER_KEY) &&
+            (process.env.PUSHER_SECRET || process.env.VITE_PUSHER_SECRET)
+        );
 
     return {
       inApp: {
@@ -143,6 +152,14 @@ export class GlobalNotificationQueueService {
   }
 
   /**
+   * Async channel health query that inspects live PusherService.getConfig() (including DB settings).
+   */
+  public static async getChannelHealthAsync() {
+    const livePusher = await PusherService.getConfig().catch(() => null);
+    return this.getChannelHealth(livePusher);
+  }
+
+  /**
    * Enqueues asynchronous fan-out for a GlobalNotification.
    * Returns immediately once status is set to `queued`; background task processes in chunks.
    */
@@ -177,6 +194,7 @@ export class GlobalNotificationQueueService {
     deliveriesCreated: number;
     delivered: number;
     accepted: number;
+    queued: number;
     failed: number;
     retrying: number;
   }> {
@@ -187,6 +205,7 @@ export class GlobalNotificationQueueService {
         deliveriesCreated: 0,
         delivered: 0,
         accepted: 0,
+        queued: 0,
         failed: 0,
         retrying: 0,
       };
@@ -204,6 +223,7 @@ export class GlobalNotificationQueueService {
           deliveriesCreated: 0,
           delivered: 0,
           accepted: 0,
+          queued: 0,
           failed: 0,
           retrying: 0,
         };
@@ -321,6 +341,7 @@ export class GlobalNotificationQueueService {
 
       let delivered = 0;
       let accepted = 0;
+      let queued = 0;
       let failed = 0;
       let retrying = 0;
 
@@ -337,7 +358,8 @@ export class GlobalNotificationQueueService {
         );
         for (const res of results) {
           if (res === "delivered") delivered++;
-          else if (res === "accepted") accepted++;
+          else if (res === "provider_accepted" || res === "accepted") accepted++;
+          else if (res === "queued" || res === "provider_queued") queued++;
           else if (res === "retrying") retrying++;
           else if (res === "failed" || res === "dead_letter") failed++;
         }
@@ -374,6 +396,7 @@ export class GlobalNotificationQueueService {
         deliveriesCreated: deliveryInputs.length,
         delivered,
         accepted,
+        queued,
         failed,
         retrying,
       };
@@ -429,6 +452,46 @@ export class GlobalNotificationQueueService {
       data: { status: "processing", attempts: attempt, lastAttemptAt: now },
     });
 
+    // P0-NOTIF-005: Enforce unified notification preferences & quiet hours before dispatching any channel
+    const prefCheck = await NotificationPreferenceService.shouldDeliver({
+      tenantId: delivery.tenantId,
+      userId: delivery.userId,
+      channel: delivery.channel,
+      category: notif.category,
+      priority: notif.priority,
+      isMandatory: Boolean(displayCfg.requireAcknowledgement),
+    });
+    if (!prefCheck.allowed) {
+      await prisma.globalNotificationDelivery.update({
+        where: { id: delivery.id },
+        data: {
+          status: "skipped_preferences",
+          deliveredAt: null,
+          failureReason: `Suppressed by user notification preferences (${prefCheck.reason || "opt_out"}).`,
+          nextRetryAt: null,
+        },
+      });
+      return "skipped_preferences";
+    }
+
+    const syncRecipientDeliveryStatus = async (
+      nextStatus: "queued" | "provider_accepted" | "provider_queued" | "failed"
+    ) => {
+      if (!delivery.recipientId) return;
+      const currentStatus = String(rec?.deliveryStatus || "").toLowerCase();
+      // Never downgrade a confirmed delivered recipient, nor overwrite provider_accepted with failed from a secondary channel
+      if (currentStatus === "delivered") return;
+      if (nextStatus === "failed" && (currentStatus === "provider_accepted" || currentStatus === "provider_queued")) {
+        return;
+      }
+      await prisma.globalNotificationRecipient
+        .update({
+          where: { id: delivery.recipientId },
+          data: { deliveryStatus: nextStatus },
+        })
+        .catch(() => {});
+    };
+
     try {
       // ── 1. IN-APP NOTIFICATION CENTER ──
       if (delivery.channel === "in_app") {
@@ -458,6 +521,7 @@ export class GlobalNotificationQueueService {
                 requireAcknowledgement: Boolean(displayCfg.requireAcknowledgement),
                 allowDismiss: displayCfg.allowDismiss !== false,
                 pinAnnouncement: Boolean(displayCfg.pinAnnouncement),
+                contentVersion: Number((displayCfg as any)?.contentVersion || 1),
                 expiresAt: notif.expiresAt ? new Date(notif.expiresAt).toISOString() : null,
                 maintenance: (maint || null) as any,
               },
@@ -465,9 +529,10 @@ export class GlobalNotificationQueueService {
           });
           inAppId = created.id;
 
+          // P0-NOTIF-001: DB insert/emit is queued (pending client receipt) — NOT confirmed delivered!
           await prisma.globalNotificationRecipient.update({
             where: { id: delivery.recipientId },
-            data: { inAppNotificationId: created.id, deliveryStatus: "delivered" },
+            data: { inAppNotificationId: created.id, deliveryStatus: "queued" },
           });
 
           const rtPayload = {
@@ -503,19 +568,20 @@ export class GlobalNotificationQueueService {
           ).catch(() => {});
         }
 
+        // P0-NOTIF-001: Mark queued (deliveredAt: null) until client confirms receipt via inbox fetch / read / acknowledge
         await prisma.globalNotificationDelivery.update({
           where: { id: delivery.id },
           data: {
-            status: "delivered",
+            status: "queued",
             provider: "internal",
             devicePlatform: "all",
             providerMessageId: inAppId,
-            deliveredAt: new Date(),
+            deliveredAt: null,
             failureReason: null,
             nextRetryAt: null,
           },
         });
-        return "delivered";
+        return "queued";
       }
 
       // ── 2. IN-APP POPUP EVENT ──
@@ -532,6 +598,7 @@ export class GlobalNotificationQueueService {
           actionLabel: notif.actionLabel || null,
           actionUrl: safeActionUrl,
           displayConfig: displayCfg,
+          contentVersion: Number((displayCfg as any)?.contentVersion || 1),
           maintenance: maint || null,
           expiresAt: notif.expiresAt ? new Date(notif.expiresAt).toISOString() : null,
         };
@@ -546,18 +613,19 @@ export class GlobalNotificationQueueService {
           popupPayload
         ).catch(() => {});
 
+        // P0-NOTIF-001: Fire-and-forget emit is queued (deliveredAt: null); only markPopupShown confirms delivered!
         await prisma.globalNotificationDelivery.update({
           where: { id: delivery.id },
           data: {
-            status: "delivered",
+            status: "queued",
             provider: "internal",
             devicePlatform: "all",
-            deliveredAt: new Date(),
+            deliveredAt: null,
             failureReason: null,
             nextRetryAt: null,
           },
         });
-        return "delivered";
+        return "queued";
       }
 
       // ── 3. MOBILE PUSH (FCM HTTP v1 / EXPO — COMPACT VERSIONED NON-PII PAYLOAD) ──
@@ -570,6 +638,7 @@ export class GlobalNotificationQueueService {
               status: "skipped",
               provider: "fcm_expo",
               devicePlatform: "none",
+              deliveredAt: null,
               failureReason: "No active registered mobile push devices for user in this tenant.",
               nextRetryAt: null,
             },
@@ -605,15 +674,15 @@ export class GlobalNotificationQueueService {
         const ticketId = pushRes.details.find((d) => d.ticketId)?.ticketId || null;
 
         if (pushRes.sent > 0) {
-          // NOTE: Provider acceptance !== confirmed device receipt — label accurately as `accepted`!
+          // P0-NOTIF-001: Provider acceptance !== confirmed device receipt — label accurately as `provider_accepted` with deliveredAt: null!
           await prisma.globalNotificationDelivery.update({
             where: { id: delivery.id },
             data: {
-              status: "accepted",
+              status: "provider_accepted",
               provider: providers || "fcm_expo",
               devicePlatform: platforms.slice(0, 20) || "mobile",
               providerMessageId: ticketId,
-              deliveredAt: new Date(),
+              deliveredAt: null,
               failureReason:
                 pushRes.failed > 0
                   ? `${pushRes.sent} device(s) accepted by push provider, ${pushRes.failed} failed`
@@ -621,13 +690,18 @@ export class GlobalNotificationQueueService {
               nextRetryAt: null,
             },
           });
-          return "accepted";
+          await syncRecipientDeliveryStatus("provider_accepted");
+          return "provider_accepted";
         }
 
         const errMsg =
           pushRes.details.map((d) => d.error).filter(Boolean).join("; ") ||
           "Push provider rejected all device tokens";
-        return await this.markDeliveryFailureOrRetry(delivery, attempt, errMsg, providers || "fcm_expo", platforms);
+        const failStatus = await this.markDeliveryFailureOrRetry(delivery, attempt, errMsg, providers || "fcm_expo", platforms);
+        if (failStatus === "dead_letter" || failStatus === "failed") {
+          await syncRecipientDeliveryStatus("failed");
+        }
+        return failStatus;
       }
 
       // ── 4. WEB PUSH (VAPID RFC 8291/8292) ──
@@ -640,6 +714,7 @@ export class GlobalNotificationQueueService {
               status: "skipped",
               provider: "vapid",
               devicePlatform: "web",
+              deliveredAt: null,
               failureReason: "No active browser Web Push subscription for user.",
               nextRetryAt: null,
             },
@@ -686,21 +761,27 @@ export class GlobalNotificationQueueService {
         }
 
         if (sent > 0) {
+          // P0-NOTIF-001: Web Push relay acceptance is provider_accepted (deliveredAt: null)
           await prisma.globalNotificationDelivery.update({
             where: { id: delivery.id },
             data: {
-              status: "accepted",
+              status: "provider_accepted",
               provider: "vapid",
               devicePlatform: "web",
-              deliveredAt: new Date(),
+              deliveredAt: null,
               failureReason: null,
               nextRetryAt: null,
             },
           });
-          return "accepted";
+          await syncRecipientDeliveryStatus("provider_accepted");
+          return "provider_accepted";
         }
 
-        return await this.markDeliveryFailureOrRetry(delivery, attempt, lastErr || "Web Push failed", "vapid", "web");
+        const failStatus = await this.markDeliveryFailureOrRetry(delivery, attempt, lastErr || "Web Push failed", "vapid", "web");
+        if (failStatus === "dead_letter" || failStatus === "failed") {
+          await syncRecipientDeliveryStatus("failed");
+        }
+        return failStatus;
       }
 
       // ── 5. EMAIL (DURABLE EMAIL OUTBOX — ONLY WHEN SMTP CONFIGURED) ──
@@ -713,6 +794,7 @@ export class GlobalNotificationQueueService {
               status: "skipped",
               provider: "smtp",
               devicePlatform: "email",
+              deliveredAt: null,
               failureReason: !health.email.configured
                 ? "Email service is not configured."
                 : "Recipient has no email address.",
@@ -756,19 +838,21 @@ export class GlobalNotificationQueueService {
           metadata: { globalNotificationId: notif.id, recipientId: delivery.recipientId },
         });
 
+        // P0-NOTIF-001: Outbox queue !== SMTP delivery — mark provider_queued with deliveredAt: null!
         await prisma.globalNotificationDelivery.update({
           where: { id: delivery.id },
           data: {
-            status: "accepted",
+            status: "provider_queued",
             provider: "smtp",
             devicePlatform: "email",
             providerMessageId: outboxRes.eventId,
-            deliveredAt: new Date(),
+            deliveredAt: null,
             failureReason: null,
             nextRetryAt: null,
           },
         });
-        return "accepted";
+        await syncRecipientDeliveryStatus("provider_queued");
+        return "provider_queued";
       }
 
       return "skipped";
@@ -837,10 +921,13 @@ export class GlobalNotificationQueueService {
       statusMap.set(row.status, row._count._all);
     }
 
-    const deliveredCount = (statusMap.get("delivered") || 0) + (statusMap.get("accepted") || 0);
+    // P0-NOTIF-001: Keep confirmed `delivered` strictly separate from provider acceptance / queued rows
+    const deliveredCount = statusMap.get("delivered") || 0;
+    const acceptedCount = (statusMap.get("provider_accepted") || 0) + (statusMap.get("accepted") || 0);
     const failedCount = (statusMap.get("failed") || 0) + (statusMap.get("dead_letter") || 0);
     const pendingCount =
       (statusMap.get("queued") || 0) +
+      (statusMap.get("provider_queued") || 0) +
       (statusMap.get("processing") || 0) +
       (statusMap.get("retrying") || 0);
     const readCount = recipientCounts.filter((r) => Boolean(r.readAt)).length;
@@ -855,45 +942,67 @@ export class GlobalNotificationQueueService {
     if (notif.status !== "cancelled" && notif.status !== "expired" && notif.status !== "draft") {
       if (notif.expiresAt && notif.expiresAt.getTime() <= Date.now()) {
         finalStatus = "expired";
-      } else if (pendingCount > 0) {
+      } else if (pendingCount > 0 && acceptedCount === 0 && deliveredCount === 0) {
         finalStatus = "published";
       } else {
         finalStatus = "active";
       }
     }
 
-    await prisma.globalNotification.update({
-      where: { id: notificationId },
-      data: {
-        status: finalStatus,
-        targetTenantCount: tenantCount,
-        targetUserCount: userCount,
-        deliveredCount,
-        failedCount,
-        pendingCount,
-        readCount,
-        acknowledgedCount,
-      },
-    });
+    // GAP-M004: Update aggregate counters WITHOUT touching `updated_at` so mobile dismissedKeys never invalidate on every recipient read/ack!
+    if (typeof (prisma as any).$executeRaw === "function") {
+      await (prisma as any).$executeRaw`
+        UPDATE "global_notifications"
+        SET "status" = ${finalStatus},
+            "target_tenant_count" = ${tenantCount},
+            "target_user_count" = ${userCount},
+            "delivered_count" = ${deliveredCount},
+            "failed_count" = ${failedCount},
+            "pending_count" = ${pendingCount},
+            "read_count" = ${readCount},
+            "acknowledged_count" = ${acknowledgedCount}
+        WHERE "id" = ${notificationId}
+      `;
+    } else {
+      await prisma.globalNotification.update({
+        where: { id: notificationId },
+        data: {
+          status: finalStatus,
+          targetTenantCount: tenantCount,
+          targetUserCount: userCount,
+          deliveredCount,
+          failedCount,
+          pendingCount,
+          readCount,
+          acknowledgedCount,
+        },
+      });
+    }
   }
 
   /**
-   * Emits maintenance status update realtime event to affected tenants.
+   * Emits maintenance status update realtime event to affected tenants via BOTH Socket.IO and Pusher.
    */
   public static emitMaintenanceUpdate(
     notificationId: string,
     lifecycleStatus: string,
     tenantIds?: string[]
   ): void {
-    const io = getIO();
-    if (!io) return;
     const payload = { notificationId, lifecycleStatus, updatedAt: new Date().toISOString() };
+    const io = getIO();
+    if (io) {
+      if (tenantIds && tenantIds.length > 0) {
+        for (const tid of tenantIds) {
+          io.to(`tenant:${tid}`).emit("maintenance:updated", payload);
+        }
+      } else {
+        io.emit("maintenance:updated", payload);
+      }
+    }
     if (tenantIds && tenantIds.length > 0) {
       for (const tid of tenantIds) {
-        io.to(`tenant:${tid}`).emit("maintenance:updated", payload);
+        void PusherService.triggerTenantEvent(tid, "maintenance:updated", payload).catch(() => {});
       }
-    } else {
-      io.emit("maintenance:updated", payload);
     }
   }
 
@@ -1010,7 +1119,7 @@ export class GlobalNotificationQueueService {
       });
       const res = await this.executeSingleDelivery(del.notification, del, tenant?.name || "Workspace");
       touchedCampaigns.add(del.notificationId);
-      if (res === "delivered" || res === "accepted") succeeded++;
+      if (res === "delivered" || res === "provider_accepted" || res === "accepted" || res === "provider_queued" || res === "queued") succeeded++;
       if (res === "dead_letter") deadLettered++;
     }
 

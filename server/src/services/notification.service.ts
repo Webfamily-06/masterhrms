@@ -7,6 +7,7 @@ import { VapidService } from "./vapid.service";
 import { PushSubscriptionStore } from "./push-subscription.store";
 import { NativePushStore } from "./native-push.store";
 import { NativePushDispatcher } from "./native-push-dispatcher.service";
+import { NotificationPreferenceService } from "./notification-preference.service";
 
 export interface CreateNotificationParams {
   tenantId: string;
@@ -28,19 +29,31 @@ export class NotificationService {
   public static async createNotification(params: CreateNotificationParams): Promise<any> {
     const tenantCtx = getTenantContext();
     const db: any = tenantCtx?.db || rawPrisma;
-    const targetUserId = params.userId || params.recipientUserId || "system";
+    // P1-NOTIF-002: Reject/skip when neither userId nor recipientUserId is valid (never fall back to "system" FK crash!)
+    const targetUserId = String(params.userId || params.recipientUserId || "").trim();
+    if (!targetUserId || targetUserId.toLowerCase() === "system") {
+      console.warn(
+        `[NotificationService] Skipping notification "${params.title}" — missing valid target userId.`
+      );
+      return null;
+    }
 
-    // 1. Idempotency check for event reminders (occurrence-aware for recurring series) & Todo reminders
+    const effectiveIdempotencyKey =
+      (typeof params.idempotencyKey === "string" && params.idempotencyKey.trim()) ||
+      (typeof params.metadata?.idempotencyKey === "string" && params.metadata.idempotencyKey.trim()) ||
+      null;
+
+    // 1. Idempotency check for event reminders (occurrence-aware for recurring series), Todo reminders, & top-level idempotencyKey
     if (
       (params.metadata?.eventId && params.metadata?.reminderId) ||
-      params.metadata?.idempotencyKey
+      effectiveIdempotencyKey
     ) {
       try {
         const recentNotifications = await db.notification.findMany({
           where: {
             tenantId: params.tenantId,
             userId: targetUserId,
-            module: params.type || "CALENDAR_REMINDER",
+            ...(params.type ? { module: params.type } : {}),
             createdAt: {
               gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
             },
@@ -64,8 +77,8 @@ export class NotificationService {
         const existingDuplicate = (recentNotifications || []).find((n: any) => {
           const meta = n.metadataJson;
           if (!meta) return false;
-          if (params.metadata?.idempotencyKey && meta.idempotencyKey) {
-            return meta.idempotencyKey === params.metadata.idempotencyKey;
+          if (effectiveIdempotencyKey && meta.idempotencyKey) {
+            return meta.idempotencyKey === effectiveIdempotencyKey;
           }
           if (params.metadata?.eventId && params.metadata?.reminderId) {
             const baseMatch =
@@ -94,6 +107,13 @@ export class NotificationService {
       }
     }
 
+    const persistedMetadata = effectiveIdempotencyKey
+      ? {
+          ...(params.metadata && typeof params.metadata === "object" ? params.metadata : {}),
+          idempotencyKey: effectiveIdempotencyKey,
+        }
+      : params.metadata ?? null;
+
     const notification = await db.notification.create({
       data: {
         tenantId: params.tenantId,
@@ -103,38 +123,31 @@ export class NotificationService {
         module: params.type || "SYSTEM",
         channel: "IN_APP",
         linkTo: params.actionUrl ?? null,
-        metadataJson: params.metadata ?? null,
+        metadataJson: persistedMetadata,
       },
     });
 
-    // Realtime push to the user's private room with comprehensive payload.
-    // Pusher remains available when this process does not own a Socket.IO
-    // instance (for example a scheduler/worker process).
+    // Realtime push strictly to the user's private room (never leak private notification metadata to tenant broadcast room).
     const payload = {
-        id: notification.id,
-        tenantId: notification.tenantId,
-        userId: notification.userId,
-        title: notification.title,
-        body: notification.body,
-        description: notification.body,
-        module: notification.module,
-        type: notification.module,
-        channel: notification.channel,
-        linkTo: notification.linkTo,
-        metadataJson: notification.metadataJson,
-        createdAt: notification.createdAt,
-        timestamp: notification.createdAt,
-        read: Boolean(notification.readAt),
+      id: notification.id,
+      tenantId: notification.tenantId,
+      userId: notification.userId,
+      title: notification.title,
+      body: notification.body,
+      description: notification.body,
+      module: notification.module,
+      type: notification.module,
+      channel: notification.channel,
+      linkTo: notification.linkTo,
+      metadataJson: notification.metadataJson,
+      createdAt: notification.createdAt,
+      timestamp: notification.createdAt,
+      read: Boolean(notification.readAt),
     };
 
     const io = getIO();
     if (io) {
       io.to(`user:${targetUserId}`).emit("notification:new", payload);
-      io.to(`tenant:${params.tenantId}`).emit("tenant:notification", {
-        userId: targetUserId,
-        notificationId: notification.id,
-      });
-
     }
     // Socket.IO is the primary in-app transport. Pusher is the resilient
     // secondary transport used by clients that are subscribed to the private
@@ -190,6 +203,19 @@ export class NotificationService {
    */
   public static async dispatchWebPush(tenantId: string, userId: string, payload: any): Promise<{ sent: number; failed: number }> {
     try {
+      // P0-NOTIF-005: Respect unified notification preferences & quiet hours before dispatching Web Push
+      const prefDecision = await NotificationPreferenceService.shouldDeliver({
+        tenantId,
+        userId,
+        channel: "web_push",
+        category: payload?.metadata?.category || payload?.category || payload?.module,
+        priority: payload?.metadata?.priority || payload?.priority,
+        isMandatory: Boolean(payload?.metadata?.requireAcknowledgement || payload?.isMandatory),
+      });
+      if (!prefDecision.allowed) {
+        return { sent: 0, failed: 0 };
+      }
+
       const subscriptions = await PushSubscriptionStore.getActiveSubscriptions(tenantId, userId);
       if (!subscriptions || subscriptions.length === 0) {
         return { sent: 0, failed: 0 };
@@ -277,6 +303,19 @@ export class NotificationService {
     payload: any
   ): Promise<{ sent: number; failed: number }> {
     try {
+      // P0-NOTIF-005: Respect unified notification preferences & quiet hours before dispatching Native Push
+      const prefDecision = await NotificationPreferenceService.shouldDeliver({
+        tenantId,
+        userId,
+        channel: "mobile_push",
+        category: payload?.metadata?.category || payload?.category || payload?.module,
+        priority: payload?.metadata?.priority || payload?.priority,
+        isMandatory: Boolean(payload?.metadata?.requireAcknowledgement || payload?.isMandatory),
+      });
+      if (!prefDecision.allowed) {
+        return { sent: 0, failed: 0 };
+      }
+
       const tokens = await NativePushStore.getActiveDeviceTokens(tenantId, userId);
       if (!tokens || tokens.length === 0) {
         return { sent: 0, failed: 0 };
@@ -382,6 +421,31 @@ export class NotificationService {
     return { notifications, total, unreadCount };
   }
 
+  private static emitLifecycleSync(
+    tenantId: string,
+    userId: string,
+    eventName:
+      | "notification:read"
+      | "notification:unread"
+      | "notification:read-all"
+      | "notification:dismissed"
+      | "notification:deleted"
+      | "notification:cleared",
+    payload: Record<string, any>
+  ): void {
+    const eventPayload = {
+      ...payload,
+      tenantId,
+      userId,
+      timestamp: new Date().toISOString(),
+    };
+    const io = getIO();
+    if (io) {
+      io.to(`user:${userId}`).emit(eventName, eventPayload);
+    }
+    void PusherService.triggerUserEvent(tenantId, userId, eventName, eventPayload).catch(() => {});
+  }
+
   /**
    * Marks a specific notification as read.
    */
@@ -409,9 +473,27 @@ export class NotificationService {
           userId,
           OR: [{ notificationId }, { inAppNotificationId: notificationId }],
         },
-        data: { readAt: now },
+        data: { readAt: now, deliveryStatus: "delivered" },
       })
       .catch(() => {});
+    // Confirm in_app delivery on receipt/read (P0-NOTIF-001)
+    await (rawPrisma as any).globalNotificationDelivery
+      ?.updateMany?.({
+        where: {
+          tenantId,
+          userId,
+          channel: "in_app",
+          status: { in: ["queued", "processing", "retrying"] },
+          OR: [{ notificationId }, { providerMessageId: notificationId }],
+        },
+        data: { status: "delivered", deliveredAt: now },
+      })
+      .catch(() => {});
+    this.emitLifecycleSync(tenantId, userId, "notification:read", {
+      id: notificationId,
+      notificationId,
+      readAt: now.toISOString(),
+    });
     return res;
   }
 
@@ -444,6 +526,10 @@ export class NotificationService {
         data: { readAt: null },
       })
       .catch(() => {});
+    this.emitLifecycleSync(tenantId, userId, "notification:unread", {
+      id: notificationId,
+      notificationId,
+    });
     return res;
   }
 
@@ -470,9 +556,23 @@ export class NotificationService {
           userId,
           readAt: null,
         },
-        data: { readAt: now },
+        data: { readAt: now, deliveryStatus: "delivered" },
       })
       .catch(() => {});
+    await (rawPrisma as any).globalNotificationDelivery
+      ?.updateMany?.({
+        where: {
+          tenantId,
+          userId,
+          channel: "in_app",
+          status: { in: ["queued", "processing", "retrying"] },
+        },
+        data: { status: "delivered", deliveredAt: now },
+      })
+      .catch(() => {});
+    this.emitLifecycleSync(tenantId, userId, "notification:read-all", {
+      readAt: now.toISOString(),
+    });
     return res;
   }
 
@@ -503,6 +603,10 @@ export class NotificationService {
         data: { deletedAt: now, dismissedAt: now },
       })
       .catch(() => {});
+    this.emitLifecycleSync(tenantId, userId, "notification:deleted", {
+      id: notificationId,
+      notificationId,
+    });
     return res;
   }
 
@@ -530,19 +634,61 @@ export class NotificationService {
         data: { deletedAt: now, dismissedAt: now },
       })
       .catch(() => {});
+    this.emitLifecycleSync(tenantId, userId, "notification:cleared", {
+      scope: "read",
+    });
     return res;
   }
 
   /**
-   * Clears (deletes) all notifications for an authenticated user in their tenant.
+   * Clears (deletes) all non-mandatory notifications for an authenticated user in their tenant.
+   * P1-NOTIF-004: Protects unacknowledged mandatory GlobalNotificationRecipient rows so clearAll
+   * can NEVER bypass mandatory acknowledgement requirements.
    */
   public static async clearAll(tenantId: string, userId: string): Promise<any> {
     const db = getTenantDb();
     const now = new Date();
+
+    const protectedRecipientIds: string[] = [];
+    const protectedInAppIds: string[] = [];
+
+    try {
+      const pendingGlobalRecs = await (rawPrisma as any).globalNotificationRecipient?.findMany?.({
+        where: {
+          tenantId,
+          userId,
+          deletedAt: null,
+          acknowledgedAt: null,
+        },
+        select: {
+          id: true,
+          inAppNotificationId: true,
+          notification: {
+            select: {
+              displayConfigJson: true,
+            },
+          },
+        },
+      });
+
+      for (const rec of Array.isArray(pendingGlobalRecs) ? pendingGlobalRecs : []) {
+        const dc = (rec?.notification?.displayConfigJson as any) || {};
+        if (dc.requireAcknowledgement) {
+          protectedRecipientIds.push(rec.id);
+          if (rec.inAppNotificationId) {
+            protectedInAppIds.push(rec.inAppNotificationId);
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully if globalNotificationRecipient is unavailable in a unit mock
+    }
+
     const res = await db.notification.deleteMany({
       where: {
         tenantId,
         userId,
+        ...(protectedInAppIds.length > 0 ? { id: { notIn: protectedInAppIds } } : {}),
       },
     });
     await (rawPrisma as any).globalNotificationRecipient
@@ -551,10 +697,18 @@ export class NotificationService {
           tenantId,
           userId,
           deletedAt: null,
+          ...(protectedRecipientIds.length > 0
+            ? { id: { notIn: protectedRecipientIds } }
+            : {}),
         },
         data: { deletedAt: now, dismissedAt: now },
       })
       .catch(() => {});
+
+    this.emitLifecycleSync(tenantId, userId, "notification:cleared", {
+      scope: "all",
+      protectedMandatoryCount: protectedRecipientIds.length,
+    });
     return res;
   }
 }

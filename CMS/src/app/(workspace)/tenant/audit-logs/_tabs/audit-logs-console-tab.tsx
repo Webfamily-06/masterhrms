@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -89,6 +90,45 @@ function downloadCsvFile(filename: string, headers: string[], rows: unknown[][])
   URL.revokeObjectURL(url);
 }
 
+const PRESET_AUDIT_ACTIONS = [
+  "AUTH_LOGIN_SUCCESS",
+  "AUTH_LOGIN_FAILED",
+  "AUTH_LOCKOUT",
+  "AUTH_LOGOUT",
+  "PASSWORD_CHANGED",
+  "PASSWORD_RESET_REQUESTED",
+  "PASSWORD_RESET_COMPLETED",
+  "ADMIN_PASSWORD_RESET",
+  "SESSION_REVOKED",
+  "SESSIONS_REVOKED_ALL",
+  "REFRESH_TOKEN_REUSE_DETECTED",
+  "MFA_VERIFY_FAILED",
+  "RBAC_DENIED",
+  "RBAC_EXPLICIT_DENY",
+  "ROLE_DELETED",
+  "USER_DISABLED",
+  "USER_ENABLED",
+  "USER_DELETED",
+  "TENANT_SETTINGS_UPDATED",
+  "TENANT_BRAND_UPDATED",
+  "TENANT_IP_RESTRICTED",
+  "TENANT_HOST_MISMATCH",
+  "RATE_LIMIT_EXCEEDED",
+];
+
+const PRESET_AUDIT_ENTITIES = [
+  "User",
+  "Session",
+  "DeviceSession",
+  "WorkspaceRole",
+  "Permission",
+  "TenantSystemSettings",
+  "TenantBranding",
+  "Tenant",
+  "Employee",
+  "MediaFile",
+];
+
 export default function TenantAuditLogsConsoleTab({
   forcedTab,
 }: {
@@ -114,11 +154,14 @@ export default function TenantAuditLogsConsoleTab({
     }
   }, [forcedTab]);
 
-  // Admin Audit Logs state
+  // Admin Audit Logs state (server-side pagination & filtering — P1-AUDIT-008)
   const [auditSearchInput, setAuditSearchInput] = useState("");
   const [appliedAuditSearch, setAppliedAuditSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("all");
   const [entityFilter, setEntityFilter] = useState("all");
+  const [outcomeFilter, setOutcomeFilter] = useState("all");
+  const [auditDateFrom, setAuditDateFrom] = useState("");
+  const [auditDateTo, setAuditDateTo] = useState("");
   const [auditPage, setAuditPage] = useState(1);
   const [auditPerPage, setAuditPerPage] = useState(25);
   const [selectedAuditLog, setSelectedAuditLog] = useState<AdminAuditLogItem | null>(null);
@@ -133,21 +176,64 @@ export default function TenantAuditLogsConsoleTab({
   const [sortKey, setSortKey] = useState<"user" | "ip" | "role" | "time">("time");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
-  // 1. Admin Audit Logs (M-P1-04: surfaces all tenant administrative audit records in core tier)
+  // 1. Admin Audit Logs (P1-AUDIT-008: server-side pagination, search, outcome, & dateFrom/dateTo filters)
   const {
     data: auditData,
     isLoading: isAuditLoading,
     isFetching: isAuditFetching,
     refetch: refetchAudit,
-  } = useQuery<{ logs: AdminAuditLogItem[]; total: number }>({
-    queryKey: ["tenant-admin-audit-logs"],
+  } = useQuery<{
+    logs: AdminAuditLogItem[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>({
+    queryKey: [
+      "tenant-admin-audit-logs",
+      auditPage,
+      auditPerPage,
+      appliedAuditSearch,
+      actionFilter,
+      entityFilter,
+      outcomeFilter,
+      auditDateFrom,
+      auditDateTo,
+    ],
     queryFn: async () => {
-      const res: any = await api.get("/workspace/audit-logs?limit=500");
+      const params: Record<string, string | number> = {
+        page: auditPage,
+        limit: auditPerPage,
+      };
+      if (appliedAuditSearch.trim()) params.search = appliedAuditSearch.trim();
+      if (actionFilter !== "all") params.action = actionFilter;
+      if (entityFilter !== "all") params.entityType = entityFilter;
+      if (outcomeFilter !== "all") params.outcome = outcomeFilter;
+      if (auditDateFrom) params.dateFrom = new Date(`${auditDateFrom}T00:00:00.000Z`).toISOString();
+      if (auditDateTo) params.dateTo = new Date(`${auditDateTo}T23:59:59.999Z`).toISOString();
+
+      const res: any = await api.get("/workspace/audit-logs", { params });
       const raw = res?.data || res || {};
-      const logs = Array.isArray(raw.logs) ? raw.logs : Array.isArray(raw) ? raw : [];
+      const logs = Array.isArray(raw.logs)
+        ? raw.logs
+        : Array.isArray(res?.logs)
+          ? res.logs
+          : Array.isArray(raw)
+            ? raw
+            : [];
+      const total = Number(raw.total ?? res?.total ?? logs.length);
+      const pageNum = Number(raw.page ?? res?.page ?? auditPage);
+      const limitNum = Number(raw.limit ?? res?.limit ?? auditPerPage);
+      const totalPagesNum = Math.max(
+        1,
+        Number(raw.totalPages ?? res?.totalPages ?? Math.ceil(total / Math.max(1, limitNum)))
+      );
       return {
         logs,
-        total: Number(raw.total ?? logs.length),
+        total,
+        page: pageNum,
+        limit: limitNum,
+        totalPages: totalPagesNum,
       };
     },
   });
@@ -172,51 +258,39 @@ export default function TenantAuditLogsConsoleTab({
     refetchIntervalInBackground: false,
   });
 
-  const allAuditLogs = auditData?.logs || [];
-  const totalAuditCount = auditData?.total ?? allAuditLogs.length;
+  const paginatedAuditLogs = auditData?.logs || [];
+  const totalAuditCount = auditData?.total ?? paginatedAuditLogs.length;
 
   const uniqueActions = useMemo(
-    () => Array.from(new Set(allAuditLogs.map((l) => l.action).filter(Boolean))).sort(),
-    [allAuditLogs]
+    () =>
+      Array.from(
+        new Set([...PRESET_AUDIT_ACTIONS, ...paginatedAuditLogs.map((l) => l.action).filter(Boolean)])
+      ).sort(),
+    [paginatedAuditLogs]
   );
 
   const uniqueEntities = useMemo(
     () =>
       Array.from(
-        new Set(allAuditLogs.map((l) => l.entityType).filter((x): x is string => Boolean(x)))
+        new Set([
+          ...PRESET_AUDIT_ENTITIES,
+          ...paginatedAuditLogs.map((l) => l.entityType).filter((x): x is string => Boolean(x)),
+        ])
       ).sort(),
-    [allAuditLogs]
+    [paginatedAuditLogs]
   );
 
-  const filteredAuditLogs = useMemo(() => {
-    const q = appliedAuditSearch.trim().toLowerCase();
-    return allAuditLogs.filter((log) => {
-      if (actionFilter !== "all" && String(log.action || "").toLowerCase() !== actionFilter.toLowerCase()) {
-        return false;
-      }
-      if (entityFilter !== "all" && String(log.entityType || "").toLowerCase() !== entityFilter.toLowerCase()) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        String(log.action || "").toLowerCase().includes(q) ||
-        String(log.entityType || "").toLowerCase().includes(q) ||
-        String(log.entityId || "").toLowerCase().includes(q) ||
-        String(log.actorEmail || "").toLowerCase().includes(q) ||
-        String(log.ipAddress || "").toLowerCase().includes(q)
-      );
-    });
-  }, [allAuditLogs, appliedAuditSearch, actionFilter, entityFilter]);
-
-  const auditTotalPages = Math.max(1, Math.ceil(filteredAuditLogs.length / auditPerPage));
+  const auditTotalPages = auditData?.totalPages ?? Math.max(1, Math.ceil(totalAuditCount / auditPerPage));
   const safeAuditPage = Math.min(auditPage, auditTotalPages);
-  const paginatedAuditLogs = filteredAuditLogs.slice(
-    (safeAuditPage - 1) * auditPerPage,
-    safeAuditPage * auditPerPage
-  );
-  const auditStartIdx = filteredAuditLogs.length === 0 ? 0 : (safeAuditPage - 1) * auditPerPage + 1;
-  const auditEndIdx = Math.min(safeAuditPage * auditPerPage, filteredAuditLogs.length);
-  const activeAuditFilterCount = (actionFilter !== "all" ? 1 : 0) + (entityFilter !== "all" ? 1 : 0);
+  const auditStartIdx = totalAuditCount === 0 ? 0 : (safeAuditPage - 1) * auditPerPage + 1;
+  const auditEndIdx = Math.min(safeAuditPage * auditPerPage, totalAuditCount);
+  const activeAuditFilterCount =
+    (actionFilter !== "all" ? 1 : 0) +
+    (entityFilter !== "all" ? 1 : 0) +
+    (outcomeFilter !== "all" ? 1 : 0) +
+    (auditDateFrom ? 1 : 0) +
+    (auditDateTo ? 1 : 0) +
+    (appliedAuditSearch.trim() ? 1 : 0);
 
   const allItems = loginData?.items || [];
 
@@ -276,14 +350,14 @@ export default function TenantAuditLogsConsoleTab({
   const handleExportCsv = () => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (activeTab === "admin-audit") {
-      if (filteredAuditLogs.length === 0) {
+      if (paginatedAuditLogs.length === 0) {
         toast.info("No admin audit log records match the current filters to export.");
         return;
       }
       downloadCsvFile(
-        `tenant-admin-audit-logs-${dateStamp}.csv`,
+        `tenant-admin-audit-logs-p${safeAuditPage}-${dateStamp}.csv`,
         ["Timestamp", "Action", "Entity Type", "Entity ID", "Actor Email", "Actor ID", "IP Address", "Details"],
-        filteredAuditLogs.map((log) => [
+        paginatedAuditLogs.map((log) => [
           log.createdAt,
           log.action,
           log.entityType || "",
@@ -294,7 +368,7 @@ export default function TenantAuditLogsConsoleTab({
           log.afterJson ? JSON.stringify(log.afterJson) : "",
         ])
       );
-      toast.success(`Exported ${filteredAuditLogs.length} admin audit log records to CSV.`);
+      toast.success(`Exported ${paginatedAuditLogs.length} admin audit log records to CSV.`);
       return;
     }
 
@@ -468,19 +542,38 @@ export default function TenantAuditLogsConsoleTab({
                 </Select>
 
                 <Select
+                  value={outcomeFilter}
+                  onValueChange={(v) => {
+                    setOutcomeFilter(v);
+                    setAuditPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-11 w-[144px] text-xs">
+                    <SelectValue placeholder="All Outcomes" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Outcomes</SelectItem>
+                    <SelectItem value="SUCCESS">Success</SelectItem>
+                    <SelectItem value="FAILURE">Failure</SelectItem>
+                    <SelectItem value="DENIED">Denied</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
                   value={String(auditPerPage)}
                   onValueChange={(v) => {
                     setAuditPerPage(Number(v));
                     setAuditPage(1);
                   }}
                 >
-                  <SelectTrigger className="h-9 w-[124px] text-xs">
+                  <SelectTrigger className="h-11 w-[132px] text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="10">10 per page</SelectItem>
                     <SelectItem value="25">25 per page</SelectItem>
                     <SelectItem value="50">50 per page</SelectItem>
+                    <SelectItem value="100">100 per page</SelectItem>
                   </SelectContent>
                 </Select>
 
@@ -492,16 +585,43 @@ export default function TenantAuditLogsConsoleTab({
                     onClick={() => {
                       setActionFilter("all");
                       setEntityFilter("all");
+                      setOutcomeFilter("all");
+                      setAuditDateFrom("");
+                      setAuditDateTo("");
                       setAuditSearchInput("");
                       setAppliedAuditSearch("");
                       setAuditPage(1);
                     }}
-                    className="h-9 text-xs text-rose-600 hover:bg-rose-500/10"
+                    className="h-11 text-xs text-rose-600 hover:bg-rose-500/10"
                   >
                     Reset
                   </Button>
                 )}
               </div>
+            </div>
+
+            {/* Date Range Filter Row (server-side dateFrom / dateTo) */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted-foreground font-medium">Date Range:</span>
+              <DatePickerInput
+                aria-label="Audit from date"
+                value={auditDateFrom}
+                onChange={(e) => {
+                  setAuditDateFrom(e.target.value);
+                  setAuditPage(1);
+                }}
+                className="h-11 w-auto text-xs bg-background"
+              />
+              <span className="text-muted-foreground">to</span>
+              <DatePickerInput
+                aria-label="Audit to date"
+                value={auditDateTo}
+                onChange={(e) => {
+                  setAuditDateTo(e.target.value);
+                  setAuditPage(1);
+                }}
+                className="h-11 w-auto text-xs bg-background"
+              />
             </div>
 
             {/* Admin Audit Logs Table */}
@@ -596,16 +716,16 @@ export default function TenantAuditLogsConsoleTab({
             {/* Admin Audit Logs Pagination Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/60 text-xs text-muted-foreground">
               <span>
-                Showing {auditStartIdx} to {auditEndIdx} of {filteredAuditLogs.length} filtered records ({totalAuditCount} total)
+                Showing {auditStartIdx} to {auditEndIdx} of {totalAuditCount} records (Page {safeAuditPage} of {auditTotalPages})
               </span>
               <div className="inline-flex items-center gap-1">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={safeAuditPage <= 1}
+                  disabled={safeAuditPage <= 1 || isAuditFetching}
                   onClick={() => setAuditPage((p) => Math.max(1, p - 1))}
-                  className="h-8 text-xs"
+                  className="h-11 text-xs"
                 >
                   <i className="ph ph-caret-left mr-1" />
                   Previous
@@ -618,9 +738,10 @@ export default function TenantAuditLogsConsoleTab({
                       type="button"
                       size="sm"
                       variant={pNum === safeAuditPage ? "default" : "outline"}
+                      disabled={isAuditFetching}
                       onClick={() => setAuditPage(pNum)}
                       className={cn(
-                        "h-8 w-8 p-0 text-xs",
+                        "h-11 min-w-11 p-0 text-xs",
                         pNum === safeAuditPage && "bg-primary hover:bg-primary/90 text-primary-foreground border-primary"
                       )}
                     >
@@ -631,9 +752,9 @@ export default function TenantAuditLogsConsoleTab({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={safeAuditPage >= auditTotalPages}
+                  disabled={safeAuditPage >= auditTotalPages || isAuditFetching}
                   onClick={() => setAuditPage((p) => Math.min(auditTotalPages, p + 1))}
-                  className="h-8 text-xs"
+                  className="h-11 text-xs"
                 >
                   Next
                   <i className="ph ph-caret-right ml-1" />

@@ -14,6 +14,7 @@ import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { getOrCreateStableDeviceUid } from '@/services/storage';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatCurrency, formatShortDate, statusTone } from './helpers';
@@ -130,14 +131,16 @@ export function EssFieldOpsPanel({ initialTab }: { initialTab?: string } = {}) {
   });
 
   const bindDeviceMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.registerEmployeeDevice({
-        deviceUid: `${Platform.OS}-${String(Platform.Version)}-${Date.now().toString(36).slice(-4)}`,
+    mutationFn: async () => {
+      const deviceUid = await getOrCreateStableDeviceUid();
+      return hrmsApi.registerEmployeeDevice({
+        deviceUid,
         deviceName: Platform.OS === 'ios' ? 'iPhone' : Platform.OS === 'android' ? 'Android Handset' : 'Web Client',
         platform: Platform.OS,
         osVersion: String(Platform.Version),
         appVersion: '2.0.6',
-      }),
+      });
+    },
     onSuccess: () => {
       void notifySuccess();
       setBanner({ tone: 'success', text: 'Device UID registered with workspace security.' });

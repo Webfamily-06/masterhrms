@@ -5,11 +5,13 @@ import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/aut
 import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail, OTP_EXPIRY_MINUTES } from "../lib/otp";
 import { STRONG_PASSWORD_REGEX } from "../lib/password-policy";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
+import { authCredentialRateLimiter } from "../middleware/security-hardening.middleware";
 import { sendEmailVerificationEmail } from "../lib/email";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import { issueHybridSessionToken } from "../lib/jwt";
 import { setAuthCookies } from "../lib/auth-cookies";
-import { createDeviceSession } from "../services/device-session.service";
+import * as deviceSessionService from "../services/device-session.service";
+const { createDeviceSession } = deviceSessionService;
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
 import { getWorkspaceUrl } from "../lib/workspace-host";
 import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
@@ -329,7 +331,7 @@ const VerifyInviteOtpSchema = z.object({
   code: z.string().trim().min(4).max(10),
 });
 
-tenantOnboardingRouter.post("/invitation/:token/verify-email", async (req: Request, res: Response) => {
+tenantOnboardingRouter.post("/invitation/:token/verify-email", ...authCredentialRateLimiter, async (req: Request, res: Response) => {
   try {
     const rawToken = String(req.params.token || "").trim();
     const parsed = VerifyInviteOtpSchema.safeParse(req.body);
@@ -393,7 +395,7 @@ const SetupPasswordSchema = z.object({
   confirmPassword: z.string().min(8).max(128),
 });
 
-tenantOnboardingRouter.post("/setup-password", async (req: Request, res: Response) => {
+tenantOnboardingRouter.post("/setup-password", ...authCredentialRateLimiter, async (req: Request, res: Response) => {
   try {
     const parsed = SetupPasswordSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -444,6 +446,9 @@ tenantOnboardingRouter.post("/setup-password", async (req: Request, res: Respons
       data: { passwordHash },
     });
 
+    if (Object.keys(deviceSessionService).includes("revokeAllSessions")) {
+      await deviceSessionService.revokeAllSessions(record.userId).catch(() => {});
+    }
     await markInvitationTokenUsed(tokenHash, record.userId);
 
     const nowIso = new Date().toISOString();

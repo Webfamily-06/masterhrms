@@ -44,8 +44,13 @@ import { paydeskApi, type GlobalSearchResponse } from '@/services/paydesk-api';
 import { useAppStore } from '@/store/app-store';
 import { FontFamily, Radius, Spacing, type ThemeMode } from '@/theme/tokens';
 import { impactLight, notifySuccess } from '@/utils/haptics';
-import { isCoreModuleEnabled } from '@/utils/permissions';
-import { isHrUser } from '@/utils/roles';
+import {
+  canAccessHrModule,
+  hasPermission,
+  isCoreModuleEnabled,
+  isWorkspaceAdmin,
+} from '@/utils/permissions';
+import { isHrUser, isManagerUser } from '@/utils/roles';
 
 type SearchCategoryKey = 'all' | 'people' | 'tasks' | 'payslips' | 'actions';
 
@@ -632,23 +637,45 @@ export default function GlobalSearchScreen() {
     );
   }, [debouncedQuery, systemCommands]);
 
-  // Merge canonical Quick Actions with server actions, filtering by query
+  // Merge canonical Quick Actions with server actions, strictly RBAC-filtered (GAP-M058 / P1-RBAC-000)
   const filteredActions = useMemo<QuickActionItem[]>(() => {
     const qLower = debouncedQuery.toLowerCase();
     const projectsEnabled = isCoreModuleEnabled(user, 'projects');
+    const canCompanySetup = isHrUser(user) || isWorkspaceAdmin(user);
+    const canCreateProject =
+      projectsEnabled &&
+      (hasPermission(user, 'project.projects.create') || isHrUser(user) || isManagerUser(user));
+    const canAccessTimesheets = isManagerUser(user) || canAccessHrModule(user, 'timesheets');
+    const canAccessPayroll = canAccessHrModule(user, 'payroll');
+    const canAccessApprovals = canAccessHrModule(user, 'approvals');
+
     const baseList = QUICK_ACTIONS.filter((a) => {
-      if (!canAccessHr && (a.href === '/hr/payroll' || a.href === '/hr/approvals' || a.href === '/hr/timesheets')) {
-        return false;
-      }
-      if (!projectsEnabled && (a.id === 'projects-portfolio' || a.id === 'create-project')) {
-        return false;
-      }
+      const hrefStr = String(a.href || '');
+      if (hrefStr === '/sheets/company-setup') return canCompanySetup;
+      if (hrefStr === '/sheets/create-project' || a.id === 'create-project') return canCreateProject;
+      if (a.id === 'projects-portfolio' && !projectsEnabled) return false;
+      if (hrefStr === '/hr/timesheets') return canAccessTimesheets;
+      if (hrefStr.startsWith('/hr/payroll')) return canAccessPayroll;
+      if (hrefStr.startsWith('/hr/approvals')) return canAccessApprovals;
+      if (hrefStr.startsWith('/hr/')) return canAccessHr;
       return true;
     });
 
     const merged: QuickActionItem[] = [...baseList];
     const seenLabels = new Set(merged.map((a) => a.label.toLowerCase()));
     for (const srv of activeNormalized.serverActions) {
+      const srvHref = String(srv.href || '');
+      if (srvHref === '/sheets/company-setup' && !canCompanySetup) continue;
+      if (srvHref === '/sheets/create-project' && !canCreateProject) continue;
+      if (srvHref.startsWith('/hr/')) {
+        if (srvHref === '/hr/timesheets') {
+          if (!canAccessTimesheets) continue;
+        } else if (srvHref.startsWith('/hr/payroll')) {
+          if (!canAccessPayroll) continue;
+        } else if (!canAccessHr) {
+          continue;
+        }
+      }
       if (!seenLabels.has(srv.label.toLowerCase())) {
         seenLabels.add(srv.label.toLowerCase());
         merged.push(srv);
@@ -691,7 +718,7 @@ export default function GlobalSearchScreen() {
         candidates.push({ id: `rec-${term}`, label: term, kind: 'Recent' });
       }
     }
-    for (const act of QUICK_ACTIONS) {
+    for (const act of filteredActions) {
       if (act.label.toLowerCase().includes(qLower)) {
         candidates.push({ id: `qact-${act.id}`, label: act.label, kind: 'Shortcut' });
       }
@@ -710,7 +737,7 @@ export default function GlobalSearchScreen() {
         return true;
       })
       .slice(0, 4);
-  }, [query, recentSearches, activeNormalized.tasks]);
+  }, [query, recentSearches, filteredActions, activeNormalized.tasks]);
 
   const isLoadingResults =
     hasQuery &&

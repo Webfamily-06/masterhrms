@@ -833,11 +833,88 @@ export function useRealtimeSocket() {
       invalidateCalendarQueries();
     }
 
+    function syncInvalidateInboxQueries() {
+      qc.invalidateQueries({ queryKey: ["hr-notifications-list"] });
+      qc.invalidateQueries({ queryKey: ["me-notifications-list"] });
+      qc.invalidateQueries({ queryKey: ["platform-notification-detail"] });
+      qc.invalidateQueries({ queryKey: ["platform-active-broadcasts"] });
+      qc.invalidateQueries({ queryKey: ["platform-active-popups"] });
+    }
+
+    function onNotificationRead(data: any) {
+      const id = data?.id || data?.notificationId;
+      if (!id) return;
+      broadcastNotifications(
+        memoryNotifications.map((n) =>
+          n.id === id || n.metadataJson?.globalNotificationId === id ? { ...n, read: true } : n
+        )
+      );
+      syncInvalidateInboxQueries();
+    }
+
+    function onNotificationUnread(data: any) {
+      const id = data?.id || data?.notificationId;
+      if (!id) return;
+      broadcastNotifications(
+        memoryNotifications.map((n) =>
+          n.id === id || n.metadataJson?.globalNotificationId === id ? { ...n, read: false } : n
+        )
+      );
+      syncInvalidateInboxQueries();
+    }
+
+    function onNotificationReadAll() {
+      broadcastNotifications(memoryNotifications.map((n) => ({ ...n, read: true })));
+      syncInvalidateInboxQueries();
+    }
+
+    function onNotificationDismissed(data: any) {
+      const id = data?.id || data?.notificationId;
+      if (id) {
+        broadcastNotifications(
+          memoryNotifications.filter(
+            (n) => n.id !== id && n.metadataJson?.globalNotificationId !== id && n.metadataJson?.broadcastId !== id
+          )
+        );
+      }
+      syncInvalidateInboxQueries();
+    }
+
+    function onNotificationDeleted(data: any) {
+      const id = data?.id || data?.notificationId;
+      if (!id) return;
+      broadcastNotifications(
+        memoryNotifications.filter(
+          (n) => n.id !== id && n.metadataJson?.globalNotificationId !== id
+        )
+      );
+      syncInvalidateInboxQueries();
+    }
+
+    function onNotificationCleared(data: any) {
+      const scope = data?.scope;
+      if (scope === "read") {
+        broadcastNotifications(memoryNotifications.filter((n) => !n.read));
+      } else {
+        // Re-fetch from server when clear-all runs so protected mandatory notifications stay visible
+        broadcastNotifications(
+          memoryNotifications.filter((n) => Boolean(n.metadataJson?.requireAcknowledgement && !n.metadataJson?.acknowledgedAt))
+        );
+      }
+      syncInvalidateInboxQueries();
+    }
+
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("punch:new", onNewPunch);
     socket.on("leave:updated", onLeaveUpdated);
     socket.on("notification:new", onNotification);
+    socket.on("notification:read", onNotificationRead);
+    socket.on("notification:unread", onNotificationUnread);
+    socket.on("notification:read-all", onNotificationReadAll);
+    socket.on("notification:dismissed", onNotificationDismissed);
+    socket.on("notification:deleted", onNotificationDeleted);
+    socket.on("notification:cleared", onNotificationCleared);
     socket.on("announcement:published", onAnnouncementPublished);
     socket.on("call:incoming", onIncomingCallBgAlert);
     socket.on("group-call:incoming", onIncomingGroupCallBgAlert);
@@ -903,6 +980,12 @@ export function useRealtimeSocket() {
           if (currentUserId) {
             userChannel = pusherClient.subscribe(`private-user-${currentUserId}`);
             userChannel.bind("notification:new", onNotification);
+            userChannel.bind("notification:read", onNotificationRead);
+            userChannel.bind("notification:unread", onNotificationUnread);
+            userChannel.bind("notification:read-all", onNotificationReadAll);
+            userChannel.bind("notification:dismissed", onNotificationDismissed);
+            userChannel.bind("notification:deleted", onNotificationDeleted);
+            userChannel.bind("notification:cleared", onNotificationCleared);
             // Forward EVERY realtime event (calls, group meetings, chat) — Pusher is the only realtime transport
             // on serverless deployments, so any event missing from a hard-coded list was silently dropped.
             const bindDecoded =
@@ -913,6 +996,12 @@ export function useRealtimeSocket() {
 
             const directlyHandled = new Set([
               "notification:new",
+              "notification:read",
+              "notification:unread",
+              "notification:read-all",
+              "notification:dismissed",
+              "notification:deleted",
+              "notification:cleared",
               "calendar:reminder-due",
               "calendar:event-shared",
               "calendar:event-revoked",
@@ -1013,6 +1102,12 @@ export function useRealtimeSocket() {
       socket.off("punch:new", onNewPunch);
       socket.off("leave:updated", onLeaveUpdated);
       socket.off("notification:new", onNotification);
+      socket.off("notification:read", onNotificationRead);
+      socket.off("notification:unread", onNotificationUnread);
+      socket.off("notification:read-all", onNotificationReadAll);
+      socket.off("notification:dismissed", onNotificationDismissed);
+      socket.off("notification:deleted", onNotificationDeleted);
+      socket.off("notification:cleared", onNotificationCleared);
       socket.off("announcement:published", onAnnouncementPublished);
       socket.off("call:incoming", onIncomingCallBgAlert);
       socket.off("group-call:incoming", onIncomingGroupCallBgAlert);

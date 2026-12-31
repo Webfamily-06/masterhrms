@@ -62,6 +62,7 @@ function ActivityLogsPage() {
   const [monthFilter, setMonthFilter] = useState("ALL");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [isExporting, setIsExporting] = useState(false);
   const [selectedLogForDetails, setSelectedLogForDetails] = useState<ActivityLogItem | null>(null);
 
   const dateRange = useMemo(() => {
@@ -92,7 +93,7 @@ function ActivityLogsPage() {
           limit: String(pageSize),
         });
         if (selectedEntityType !== "all") params.append("entityType", selectedEntityType);
-        if (search.trim()) params.append("action", search.trim());
+        if (search.trim()) params.append("search", search.trim());
         if (dateRange.dateFrom) params.append("dateFrom", dateRange.dateFrom);
         if (dateRange.dateTo) params.append("dateTo", dateRange.dateTo);
 
@@ -129,16 +130,35 @@ function ActivityLogsPage() {
     totalPages: (logsResponse as any)?.totalPages || 1,
   };
 
-  // FIX-086: Pass active search, entityType, and dateRange filters to CSV export endpoint
-  const handleExportCsv = () => {
-    const params = new URLSearchParams();
-    if (search.trim()) params.set("search", search.trim());
-    if (selectedEntityType && selectedEntityType !== "all") params.set("entityType", selectedEntityType);
-    if (dateRange.dateFrom) params.set("dateFrom", dateRange.dateFrom);
-    if (dateRange.dateTo) params.set("dateTo", dateRange.dateTo);
-    const qs = params.toString();
-    window.open(`/api/activity-logs/export/csv${qs ? `?${qs}` : ""}`, "_blank");
-    toast.success("Downloading filtered RFC 4180 Activity Log CSV export...");
+  // P1-AUDIT-008: Authenticated blob download using consistent `search` filter (works with Bearer & cross-origin sessions)
+  const handleExportCsv = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set("search", search.trim());
+      if (selectedEntityType && selectedEntityType !== "all") params.set("entityType", selectedEntityType);
+      if (dateRange.dateFrom) params.set("dateFrom", dateRange.dateFrom);
+      if (dateRange.dateTo) params.set("dateTo", dateRange.dateTo);
+
+      const blob = await api.get<Blob>("/activity-logs/export/csv", {
+        params: Object.fromEntries(params.entries()),
+        responseType: "blob",
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `activity_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(objectUrl);
+      toast.success("Downloaded filtered RFC 4180 Activity Log CSV export.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to export activity logs CSV.");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const ENTITY_OPTIONS = [
@@ -161,10 +181,12 @@ function ActivityLogsPage() {
             </Badge></>} actions={<><Button
           size="sm"
           variant="outline"
-          className="font-bold gap-1.5 self-start sm:self-auto text-xs"
+          className="font-bold gap-1.5 self-start sm:self-auto text-xs min-h-11 px-4"
           onClick={handleExportCsv}
+          disabled={isExporting}
         >
-          <ExcelIcon className="size-4" /> Export CSV (RFC 4180)
+          {isExporting ? <Loader2 className="size-4 animate-spin" /> : <ExcelIcon className="size-4" />}
+          {isExporting ? "Exporting..." : "Export CSV (RFC 4180)"}
         </Button></>} />
 
       {/* Filter Bar */}

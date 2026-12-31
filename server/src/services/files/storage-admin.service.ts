@@ -789,6 +789,7 @@ export class StorageAdminService {
    * Authoritative chronological audit trail of recent file and storage activities.
    */
   public static async getStorageActivity(tenantId: string, limit = 25) {
+    const safeLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 50)), 200);
     const activities = await prisma.fileActivity.findMany({
       where: {
         file: { tenantId },
@@ -806,7 +807,7 @@ export class StorageAdminService {
         },
       },
       orderBy: { createdAt: "desc" },
-      take: limit,
+      take: safeLimit,
     });
 
     return activities.map((act) => ({

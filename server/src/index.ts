@@ -286,6 +286,7 @@ import { EmailOutboxService } from "./services/email-outbox.service";
 import { MailBackgroundWorker } from "./services/email/mail-background-worker.service";
 import {
   securityHeadersMiddleware,
+  prototypePollutionSanitizerMiddleware,
   authRateLimiter,
   globalApiRateLimiter,
   publicApiRateLimiter,
@@ -349,6 +350,7 @@ import { verticalsOperationsRouter } from "./routes/verticals-operations.routes"
 import { verticalsPacksRouter } from "./routes/verticals-packs.routes";
 
 const app = express();
+app.disable("x-powered-by");
 const PORT = process.env.PORT || 4000;
 const HOST = process.env.HOST || "0.0.0.0";
 let isShuttingDown = false;
@@ -378,7 +380,12 @@ app.use(backgroundTaskMiddleware);
 
 app.use(securityHeadersMiddleware);
 
-import { allowedOrigins, isOriginAllowed, isSameHostOrigin } from "./lib/cors-origin";
+import {
+  allowedOrigins,
+  isOriginAllowed,
+  isSameHostOrigin,
+  resolveTrustedRequestHost,
+} from "./lib/cors-origin";
 export { isOriginAllowed };
 
 app.use(
@@ -387,7 +394,7 @@ app.use(
     if (!origin) {
       return callback(null, { origin: true, credentials: true });
     }
-    const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+    const reqHost = resolveTrustedRequestHost(req.headers);
     if (isOriginAllowed(origin) || isSameHostOrigin(origin, reqHost)) {
       return callback(null, { origin: true, credentials: true });
     }
@@ -398,7 +405,7 @@ app.use(
 // Explicit 403 response for disallowed origin if origin header was sent and rejected
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const reqHost = req.headers["x-forwarded-host"] || req.headers.host;
+  const reqHost = resolveTrustedRequestHost(req.headers);
   if (origin && !isOriginAllowed(origin) && !isSameHostOrigin(origin, reqHost)) {
     return res.status(403).json({
       error: "CORS origin forbidden",
@@ -453,6 +460,9 @@ app.use(
   })
 );
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// P1-API-007: Recursively strip prototype-pollution keys (__proto__, constructor, prototype) globally
+app.use(prototypePollutionSanitizerMiddleware);
 
 // Global API Error Sanitizer: strip raw Prisma invocation frames and local filesystem paths from 4xx/5xx JSON payloads
 app.use(apiErrorSanitizerMiddleware);
@@ -536,7 +546,10 @@ app.use(
       if (!relPath || relPath.includes("..")) {
         return res.status(404).json({ error: "File not found" });
       }
-      const blob = await MediaService.fetchMediaBlobByRelativePath(relPath);
+      const blob = await MediaService.fetchMediaBlobByRelativePath(
+        relPath,
+        (req as any).verifiedUploadTenantId
+      );
       if (!blob) {
         return res.status(404).json({ error: "File not found" });
       }
@@ -761,7 +774,8 @@ app.get(["/api/health/queues", "/health/queues"], (req, res, next) => {
 // Temporary diagnostics endpoint (protected by x-diag-token header)
 app.get(["/api/health/diag", "/health/diag"], (req, res) => {
   const diagToken = process.env.DIAG_TOKEN;
-  if (!diagToken || req.headers["x-diag-token"] !== diagToken) {
+  const headerToken = typeof req.headers["x-diag-token"] === "string" ? req.headers["x-diag-token"] : "";
+  if (!diagToken || !headerToken || !timingSafeEqualString(headerToken, diagToken)) {
     return res.status(403).json({ error: "Forbidden" });
   }
   return res.status(200).json({

@@ -8,11 +8,13 @@ import {
   SsrfGuardError,
   type DnsLookupFn,
 } from "./security/ssrf-guard.service";
+import * as authMiddleware from "../middleware/auth";
 import {
   invalidateAuthCache,
   WORKSPACE_USER_ACCESS_GROUP,
   buildWorkspaceUserDisabledKey,
 } from "../middleware/auth";
+import { revokeAllSessions } from "./device-session.service";
 
 const getDb = () => (rawPrisma || proxiedPrisma) as any;
 
@@ -2658,15 +2660,14 @@ export class SupergroupsService {
           })
           .catch(() => {});
 
-        if (db.deviceSession?.updateMany) {
-          await db.deviceSession
-            .updateMany({
-              where: { userId: emp.userId, revoked: false },
-              data: { revoked: true, revokedAt: new Date() },
-            })
-            .catch(() => {});
-        }
+        try {
+          const markDisabledFn = (authMiddleware as any).markWorkspaceUserDisabled;
+          if (typeof markDisabledFn === "function") {
+            await Promise.resolve(markDisabledFn(tenantId, emp.userId, true)).catch(() => {});
+          }
+        } catch {}
         invalidateAuthCache(emp.userId, tenantId);
+        await Promise.resolve(revokeAllSessions(emp.userId, tenantId, { dbClient: db })).catch(() => 0);
       }
       return deprovisionAction;
     } else {
@@ -2681,6 +2682,12 @@ export class SupergroupsService {
             },
           })
           .catch(() => {});
+        try {
+          const markDisabledFn = (authMiddleware as any).markWorkspaceUserDisabled;
+          if (typeof markDisabledFn === "function") {
+            await Promise.resolve(markDisabledFn(tenantId, emp.userId, false)).catch(() => {});
+          }
+        } catch {}
         invalidateAuthCache(emp.userId, tenantId);
       }
       return "active";

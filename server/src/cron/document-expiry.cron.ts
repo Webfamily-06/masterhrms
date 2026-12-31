@@ -1,4 +1,5 @@
 import { prisma, rawPrisma } from "../prisma.js";
+import { runWithTenantContext } from "../context/tenant-context.js";
 import { DocumentExpiryService } from "../services/document-expiry.service.js";
 
 export interface DocumentExpiryCronOptions {
@@ -55,89 +56,101 @@ export async function runDocumentExpiryCron(
 
     result.tenantsEvaluated = tenantIds.length;
 
-    // 2. Iterate each tenant
+    // 2. Iterate each tenant inside isolated TenantContext
     for (const tenantId of tenantIds) {
-      try {
-        // Find all documents with expiryDate not superseded/rejected
-        const candidateDocs = await db.companyDocument.findMany({
-          where: {
-            tenantId,
-            expiryDate: { not: null },
-            status: { notIn: ["superseded", "rejected"] },
-          },
-          include: {
-            employee: {
-              select: {
-                id: true,
-                userId: true,
-                firstName: true,
-                lastName: true,
-              },
-            },
-          },
-        });
-
-        result.documentsChecked += candidateDocs.length;
-
-        for (const doc of candidateDocs) {
+      await runWithTenantContext(
+        {
+          tenantId,
+          userId: "system-cron",
+          roles: ["system"],
+          status: "ACTIVE",
+          tenancyStrategy: "SHARED_SCHEMA",
+          db,
+        },
+        async () => {
           try {
-            const classification = DocumentExpiryService.classifyDocument(doc, referenceDate);
-
-            // A. Auto-transition to 'expired' if past due and not marked as expired yet
-            if (classification.isExpired && doc.status !== "expired") {
-              await db.companyDocument.update({
-                where: { id: doc.id },
-                data: {
-                  status: "expired",
-                },
-              });
-              result.documentsExpired++;
-            }
-
-            // B. Determine milestone notification stage
-            let milestoneStage: "30_days" | "15_days" | "7_days" | "expired" | null = null;
-            if (classification.isExpired) {
-              milestoneStage = "expired";
-            } else if (classification.daysRemaining !== null) {
-              if (classification.daysRemaining <= 7 && classification.daysRemaining >= 0) {
-                milestoneStage = "7_days";
-              } else if (classification.daysRemaining <= 15 && classification.daysRemaining > 7) {
-                milestoneStage = "15_days";
-              } else if (classification.daysRemaining <= 30 && classification.daysRemaining > 15) {
-                milestoneStage = "30_days";
-              }
-            }
-
-            // C. Dispatch notification idempotently if matching milestone
-            if (milestoneStage && classification.daysRemaining !== null) {
-              const dispatchRes = await DocumentExpiryService.dispatchExpiryNotification({
+            // Find all documents with expiryDate not superseded/rejected
+            const candidateDocs = await db.companyDocument.findMany({
+              where: {
                 tenantId,
-                document: doc,
-                stage: milestoneStage,
-                daysRemaining: classification.daysRemaining,
-                dbOverride: db,
-              });
+                expiryDate: { not: null },
+                status: { notIn: ["superseded", "rejected"] },
+              },
+              include: {
+                employee: {
+                  select: {
+                    id: true,
+                    userId: true,
+                    firstName: true,
+                    lastName: true,
+                  },
+                },
+              },
+            });
 
-              if (dispatchRes.dispatched) {
-                result.notificationsDispatched++;
-              } else if (dispatchRes.alreadyProcessed) {
-                result.alreadyProcessedCount++;
+            result.documentsChecked += candidateDocs.length;
+
+            for (const doc of candidateDocs) {
+              try {
+                const classification = DocumentExpiryService.classifyDocument(doc, referenceDate);
+
+                // A. Auto-transition to 'expired' if past due and not marked as expired yet
+                if (classification.isExpired && doc.status !== "expired") {
+                  await db.companyDocument.update({
+                    where: { id: doc.id },
+                    data: {
+                      status: "expired",
+                    },
+                  });
+                  result.documentsExpired++;
+                }
+
+                // B. Determine milestone notification stage
+                let milestoneStage: "30_days" | "15_days" | "7_days" | "expired" | null = null;
+                if (classification.isExpired) {
+                  milestoneStage = "expired";
+                } else if (classification.daysRemaining !== null) {
+                  if (classification.daysRemaining <= 7 && classification.daysRemaining >= 0) {
+                    milestoneStage = "7_days";
+                  } else if (classification.daysRemaining <= 15 && classification.daysRemaining > 7) {
+                    milestoneStage = "15_days";
+                  } else if (classification.daysRemaining <= 30 && classification.daysRemaining > 15) {
+                    milestoneStage = "30_days";
+                  }
+                }
+
+                // C. Dispatch notification idempotently if matching milestone
+                if (milestoneStage && classification.daysRemaining !== null) {
+                  const dispatchRes = await DocumentExpiryService.dispatchExpiryNotification({
+                    tenantId,
+                    document: doc,
+                    stage: milestoneStage,
+                    daysRemaining: classification.daysRemaining,
+                    dbOverride: db,
+                  });
+
+                  if (dispatchRes.dispatched) {
+                    result.notificationsDispatched++;
+                  } else if (dispatchRes.alreadyProcessed) {
+                    result.alreadyProcessedCount++;
+                  }
+                }
+              } catch (docErr: any) {
+                result.errors.push({
+                  tenantId,
+                  documentId: doc.id,
+                  error: docErr.message,
+                });
               }
             }
-          } catch (docErr: any) {
+          } catch (tenantErr: any) {
             result.errors.push({
               tenantId,
-              documentId: doc.id,
-              error: docErr.message,
+              error: tenantErr.message,
             });
           }
         }
-      } catch (tenantErr: any) {
-        result.errors.push({
-          tenantId,
-          error: tenantErr.message,
-        });
-      }
+      );
     }
   } catch (err: any) {
     result.success = false;

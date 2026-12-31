@@ -24,7 +24,14 @@ export async function resolveTenantContext(
       return res.status(401).json({ error: "Unauthorized: Missing authentication context." });
     }
 
-    const tenantId = user.tenantId;
+    const isPlatformSuper = Boolean(
+      user.roles?.includes("super_admin") && !(user as any).isImpersonating
+    );
+    const tenantId =
+      user.tenantId ||
+      (isPlatformSuper && typeof req.query?.tenantId === "string" && req.query.tenantId.trim()
+        ? req.query.tenantId.trim()
+        : undefined);
     if (!tenantId) {
       return res.status(403).json({ error: "Forbidden: Missing tenant context." });
     }
@@ -109,4 +116,67 @@ export async function resolveTenantContext(
       code: err.code || "TENANT_RESOLUTION_ERROR",
     });
   }
+}
+
+/**
+ * Hybrid Tenant Context Middleware for routers that serve BOTH tenant workspaces
+ * AND Super Admin platform-mode operations (e.g. files, settings, media, storage, company-profile).
+ *
+ * - All non-super users (including impersonation sessions) ALWAYS go through `resolveTenantContext`.
+ * - Super Admins WITH a `tenantId` (or explicit `?tenantId=` query) go through `resolveTenantContext`
+ *   so tenant-scoped Prisma models run inside a verified `AsyncLocalStorage` context.
+ * - Platform-mode Super Admins (`roles.includes("super_admin") && !isImpersonating`) WITHOUT a
+ *   `tenantId` pass through to platform-scoped handlers without breaking platform operations.
+ */
+export async function resolveTenantContextOrPlatformSuper(
+  req: TenantContextRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void | Response> {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ error: "Unauthorized: Missing authentication context." });
+  }
+
+  const isPlatformSuper = Boolean(
+    user.roles?.includes("super_admin") && !(user as any).isImpersonating
+  );
+
+  if (isPlatformSuper && !user.tenantId) {
+    const queryTenantId =
+      typeof req.query?.tenantId === "string" && req.query.tenantId.trim().length > 0
+        ? req.query.tenantId.trim()
+        : null;
+    if (!queryTenantId) {
+      return next();
+    }
+    try {
+      const connectionManager = TenantConnectionManager.getInstance();
+      const { client, strategy, status } = await connectionManager.getClientForTenant(queryTenantId);
+      const context: TenantContext = {
+        tenantId: queryTenantId,
+        userId: user.userId || (user as any).id,
+        roles: user.roles || [],
+        status,
+        tenancyStrategy: strategy,
+        db: client,
+      };
+      req.tenantContext = context;
+      return tenantStorage.run(context, () => {
+        next();
+      });
+    } catch (err: any) {
+      const status = err.status || 500;
+      const sanitizedMessage = String(err.message || "Failed to resolve workspace context.").replace(
+        /mysql:\/\/.*?@/g,
+        "mysql://[REDACTED]@"
+      );
+      return res.status(status).json({
+        error: sanitizedMessage,
+        code: err.code || "TENANT_RESOLUTION_ERROR",
+      });
+    }
+  }
+
+  return resolveTenantContext(req, res, next);
 }

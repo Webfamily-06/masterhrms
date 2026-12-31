@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
+import { ActiveSessionsCard } from "@/components/profile/active-sessions-card";
 import { AnimatedFileUpload } from "@/components/file-upload";
 import { AnimatedOtpVerification } from "@/components/otp-verification";
 import { PasswordStrengthField } from "@/components/password-strength";
@@ -34,7 +35,12 @@ export default function ProfileSettingsPage() {
   const [showPasswords, setShowPasswords] = useState(false);
 
   // Two-Factor Authentication state
-  const [totpSetup, setTotpSetup] = useState<{ qrCode?: string; secret?: string } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{
+    qrCode?: string;
+    secret?: string;
+    backupCodes?: string[];
+  } | null>(null);
+  const [confirmedBackupCodes, setConfirmedBackupCodes] = useState<string[] | null>(null);
   const [totpVerifyCode, setTotpVerifyCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
@@ -167,9 +173,9 @@ export default function ProfileSettingsPage() {
   // 3. Request Email OTP & Change Password
   const requestOtpMutation = useMutation({
     mutationFn: async () => {
-      if (!currentPassword.trim()) throw new Error("Enter your current password first.");
+      if (!currentPassword) throw new Error("Enter your current password first.");
       return await api.post("/auth/change-password/request-otp", {
-        currentPassword: currentPassword.trim(),
+        currentPassword,
       });
     },
     onSuccess: (res: any) => {
@@ -184,13 +190,17 @@ export default function ProfileSettingsPage() {
 
   const changePasswordMutation = useMutation({
     mutationFn: async () => {
-      if (!currentPassword.trim()) throw new Error("Current Password is required.");
-      if (newPassword.trim().length < 6) throw new Error("New Password must be at least 6 characters.");
+      if (!currentPassword) throw new Error("Current Password is required.");
+      if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(newPassword)) {
+        throw new Error(
+          "New Password must be 8–128 characters and include uppercase, lowercase, a number, and a special character."
+        );
+      }
       if (newPassword !== confirmPassword) throw new Error("New Password and Confirm Password do not match.");
       if (!otpCode.trim()) throw new Error("Please click 'Send OTP' and enter the 6-digit email verification code.");
       return await api.post("/auth/change-password", {
-        currentPassword: currentPassword.trim(),
-        newPassword: newPassword.trim(),
+        currentPassword,
+        newPassword,
         otp: otpCode.trim(),
       });
     },
@@ -212,9 +222,11 @@ export default function ProfileSettingsPage() {
     mutationFn: async () => api.post("/auth/2fa/totp/initiate", {}),
     onSuccess: (res: any) => {
       const raw = res?.data || res || {};
+      setConfirmedBackupCodes(null);
       setTotpSetup({
         qrCode: raw.qrCode || raw.qrCodeDataUrl,
         secret: raw.secret || raw.manualEntryKey,
+        backupCodes: Array.isArray(raw.backupCodes) ? raw.backupCodes : [],
       });
       toast.success("Secret key generated. Scan the QR code with Google Authenticator.");
     },
@@ -228,10 +240,13 @@ export default function ProfileSettingsPage() {
       if (totpVerifyCode.trim().length < 6) {
         throw new Error("Enter the 6-digit code from Google Authenticator.");
       }
-      return await api.post("/auth/2fa/totp/confirm", { code: totpVerifyCode.trim() });
+      return await api.post("/auth/2fa/totp/confirm", { token: totpVerifyCode.trim() });
     },
     onSuccess: () => {
-      toast.success("Two-Factor Authentication enabled.");
+      toast.success("Two-Factor Authentication enabled. Save your one-time backup codes below.");
+      if (totpSetup?.backupCodes && totpSetup.backupCodes.length > 0) {
+        setConfirmedBackupCodes(totpSetup.backupCodes);
+      }
       setTotpSetup(null);
       setTotpVerifyCode("");
       invalidateAll();
@@ -243,24 +258,55 @@ export default function ProfileSettingsPage() {
 
   const disable2faMutation = useMutation({
     mutationFn: async () => {
-      if (!disablePassword.trim() && !disableCode.trim()) {
+      if (!disablePassword && !disableCode.trim()) {
         throw new Error("Enter your account password or a 6-digit authenticator code to disable 2FA.");
       }
       return await api.post("/auth/2fa/disable", {
-        password: disablePassword.trim() || undefined,
-        code: disableCode.trim() || undefined,
+        currentPassword: disablePassword || undefined,
+        currentTotp: disableCode.trim() || undefined,
       });
     },
     onSuccess: () => {
       toast.success("Two-Factor Authentication disabled.");
       setDisablePassword("");
       setDisableCode("");
+      setConfirmedBackupCodes(null);
       invalidateAll();
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to disable 2FA.");
     },
   });
+
+  const copyBackupCodes = async (codes: string[]) => {
+    try {
+      await navigator.clipboard?.writeText(codes.join("\n"));
+      toast.success("Backup recovery codes copied.");
+    } catch {
+      toast.error("Unable to copy backup codes. Please download or save them manually.");
+    }
+  };
+
+  const downloadBackupCodes = (codes: string[]) => {
+    const content = [
+      "MasterHRMS Two-Factor Authentication Backup Recovery Codes",
+      `Generated: ${new Date().toISOString()}`,
+      "Each recovery code can be used once if you lose access to your authenticator device.",
+      "",
+      ...codes,
+      "",
+    ].join("\n");
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "masterhrms-2fa-backup-codes.txt";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("Backup recovery codes downloaded.");
+  };
 
   if (isLoading) {
     return (
@@ -519,6 +565,9 @@ export default function ProfileSettingsPage() {
         </Card>
       </div>
 
+      {/* Active Devices & Sessions */}
+      <ActiveSessionsCard />
+
       {/* Linked Social Accounts Card (Google, Facebook, LinkedIn, Apple Direct Sign-In) */}
       <LinkedAccountsCard />
 
@@ -539,7 +588,56 @@ export default function ProfileSettingsPage() {
           )}
         </div>
 
-        <CardContent className="p-8">
+        <CardContent className="p-8 space-y-6">
+          {confirmedBackupCodes && confirmedBackupCodes.length > 0 && (
+            <div className="max-w-lg mx-auto rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+              <div>
+                <p className="text-sm font-bold text-foreground">
+                  Save Your One-Time Backup Recovery Codes
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Each single-use code lets you recover your account if you lose your authenticator app. Store them safely — they will not be shown again.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-2 font-mono text-sm">
+                {confirmedBackupCodes.map((code) => (
+                  <div
+                    key={code}
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-center font-semibold tracking-wider text-foreground select-all"
+                  >
+                    {code}
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void copyBackupCodes(confirmedBackupCodes)}
+                  className="min-h-11 text-xs"
+                >
+                  Copy All
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => downloadBackupCodes(confirmedBackupCodes)}
+                  className="min-h-11 text-xs"
+                >
+                  Download .txt
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setConfirmedBackupCodes(null)}
+                  className="min-h-11 text-xs"
+                >
+                  I have saved these codes
+                </Button>
+              </div>
+            </div>
+          )}
+
           {is2faEnabled ? (
             <form
               onSubmit={(e) => {
@@ -649,8 +747,11 @@ export default function ProfileSettingsPage() {
                   onVerify={async (code) => {
                     setTotpVerifyCode(code);
                     try {
-                      await api.post("/auth/2fa/totp/confirm", { code: code.trim() });
-                      toast.success("Two-Factor Authentication enabled!");
+                      await api.post("/auth/2fa/totp/confirm", { token: code.trim() });
+                      toast.success("Two-Factor Authentication enabled! Save your backup codes below.");
+                      if (totpSetup?.backupCodes && totpSetup.backupCodes.length > 0) {
+                        setConfirmedBackupCodes(totpSetup.backupCodes);
+                      }
                       setTotpSetup(null);
                       setTotpVerifyCode("");
                       invalidateAll();

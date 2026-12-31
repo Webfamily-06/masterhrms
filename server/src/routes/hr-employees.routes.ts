@@ -1,5 +1,6 @@
 import { Router, Response, NextFunction } from "express";
 import { requireAuth, requirePermission, requireRole, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { revokeAllSessions } from "../services/device-session.service";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { rawPrisma } from "../prisma";
 import { requireWithinLimit } from "../middleware/limits";
@@ -492,13 +493,9 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
     let revokedSessions = 0;
     if (["inactive", "terminated", "resigned", "suspended"].includes(normalizedStatus)) {
       const userIds = matched.map((m: any) => m.userId).filter(Boolean);
-      if (userIds.length > 0) {
-        const rev = await rawPrisma.deviceSession.updateMany({
-          where: { userId: { in: userIds }, revoked: false },
-          data: { revoked: true },
-        });
-        revokedSessions = rev.count;
-        for (const uid of userIds) invalidateAuthCache(uid, tenantId);
+      for (const uid of userIds) {
+        revokedSessions += await revokeAllSessions(uid);
+        invalidateAuthCache(uid, tenantId);
       }
     }
 
@@ -548,13 +545,9 @@ hrEmployeesRouter.post("/bulk-delete", requireAuth, requireHrEmployeeAdmin, asyn
     // PARTIAL-003 / SREM-001 parity: revoke all active DeviceSessions immediately upon bulk deactivation
     let revokedSessions = 0;
     const userIds = matched.map((m: any) => m.userId).filter(Boolean);
-    if (userIds.length > 0) {
-      const rev = await rawPrisma.deviceSession.updateMany({
-        where: { userId: { in: userIds }, revoked: false },
-        data: { revoked: true },
-      });
-      revokedSessions = rev.count;
-      for (const uid of userIds) invalidateAuthCache(uid, tenantId);
+    for (const uid of userIds) {
+      revokedSessions += await revokeAllSessions(uid);
+      invalidateAuthCache(uid, tenantId);
     }
 
     const isPartial = notFoundIds.length > 0;

@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -6,6 +7,7 @@ export const STORAGE_KEYS = {
   AUTH_TOKEN: 'mhrms_auth_token',
   REFRESH_TOKEN: 'mhrms_refresh_token',
   SESSION_ID: 'mhrms_session_id',
+  DEVICE_UID: 'mhrms_device_uid',
   USER_PROFILE: 'mhrms_user_profile',
   TENANT_INFO: 'mhrms_tenant_info',
   ONBOARDING_DONE: 'mhrms_onboarding_v2_done',
@@ -168,4 +170,57 @@ export async function getJsonItem<T>(key: string): Promise<T | null> {
 
 export async function removeItem(key: string): Promise<void> {
   await AsyncStorage.removeItem(key);
+}
+
+let cachedStableDeviceUid: string | null = null;
+let inFlightDeviceUidPromise: Promise<string> | null = null;
+
+function generateCryptographicUuid(): string {
+  try {
+    if (typeof Crypto?.randomUUID === 'function') {
+      return Crypto.randomUUID();
+    }
+  } catch {
+    // Fall through to Web Crypto API
+  }
+  if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else if (typeof Crypto?.getRandomBytes === 'function') {
+    bytes.set(Crypto.getRandomBytes(16));
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/**
+ * P1-SESS-004 / GAP-M026: Returns a single stable per-installation Device UID persisted in
+ * expo-secure-store (never regenerated from ephemeral timestamps).
+ */
+export async function getOrCreateStableDeviceUid(): Promise<string> {
+  if (cachedStableDeviceUid) return cachedStableDeviceUid;
+  if (inFlightDeviceUidPromise) return inFlightDeviceUidPromise;
+
+  inFlightDeviceUidPromise = (async () => {
+    try {
+      const existing = await getSecureItem(STORAGE_KEYS.DEVICE_UID);
+      if (existing && existing.trim().length >= 8) {
+        cachedStableDeviceUid = existing.trim();
+        return cachedStableDeviceUid;
+      }
+      const created = generateCryptographicUuid();
+      await setSecureItem(STORAGE_KEYS.DEVICE_UID, created).catch(() => {});
+      cachedStableDeviceUid = created;
+      return created;
+    } finally {
+      inFlightDeviceUidPromise = null;
+    }
+  })();
+
+  return inFlightDeviceUidPromise;
 }

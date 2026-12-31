@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireTenantAdmin } from "../lib/super-audit";
+import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
 import { prisma } from "../prisma";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
@@ -24,6 +25,12 @@ import {
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 
 export const alertsRouter = Router();
+
+// P1-RBAC-004: Restrict outbound WhatsApp/SMS dispatch & simulation strictly to HR / Tenant Admins
+const requireAlertsMessagingAdmin = requireHrOrAdmin({
+  allowedPermissions: ["hrm.communications.manage", "tenant.integrations.manage"],
+  deniedMessage: "Forbidden: HR or Tenant Administrator privileges are required for outbound alerts.",
+});
 
 function timingSafeSecretEqual(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -91,7 +98,7 @@ alertsRouter.post("/test", requireAuth, resolveTenantContext, requireTenantAdmin
  * POST /api/alerts/whatsapp/send
  * Dispatch outbound WhatsApp message (Meta Cloud API or verified sandbox gateway)
  */
-alertsRouter.post("/whatsapp/send", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp/send", requireAuth, resolveTenantContext, requireAlertsMessagingAdmin, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -225,7 +232,7 @@ alertsRouter.post("/whatsapp/send", requireAuth, resolveTenantContext, requireEn
 });
 
 // POST /api/alerts/whatsapp (Resilient Outbound WhatsApp Queue Worker)
-alertsRouter.post("/whatsapp", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp", requireAuth, resolveTenantContext, requireAlertsMessagingAdmin, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -282,7 +289,7 @@ alertsRouter.post("/whatsapp", requireAuth, resolveTenantContext, requireEntitle
  * POST /api/alerts/whatsapp/simulate
  * Process inbound keyword from WhatsApp user and generate live data-backed reply
  */
-alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requireAlertsMessagingAdmin, requireEntitlement("whatsapp-alerts"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -296,11 +303,20 @@ alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requi
     let replyText = "";
 
     if (kw.includes("PAYSLIP") || kw.includes("SALARY")) {
-      const payslip = await prisma.payslip.findFirst({
-        where: { payrollRun: { tenantId } },
-        include: { employee: true },
-        orderBy: { createdAt: "desc" },
-      });
+      // P1-RBAC-004: Scope simulated payslip lookup strictly to caller's own employeeId (never arbitrary tenant employee!)
+      const callerEmp = req.user?.userId
+        ? await prisma.employee.findFirst({
+            where: { tenantId, userId: req.user.userId },
+            select: { id: true },
+          })
+        : null;
+      const payslip = callerEmp
+        ? await prisma.payslip.findFirst({
+            where: { tenantId, employeeId: callerEmp.id, isPublished: true },
+            include: { employee: true },
+            orderBy: { createdAt: "desc" },
+          })
+        : null;
       if (payslip) {
         replyText = `*Latest Payslip Details*:\nEmployee: ${payslip.employee?.firstName || "Staff"} ${payslip.employee?.lastName || ""}\nNet Salary: ₹${Number(payslip.netSalary).toLocaleString()}\nPeriod: ${payslip.createdAt.toISOString().slice(0, 7)}\nView online in Master ERP portal.`;
       } else {
@@ -523,7 +539,7 @@ alertsRouter.post("/gateway/test", requireAuth, resolveTenantContext, requireTen
  * POST /api/alerts/sms/send
  * Dispatch outbound SMS through the unified Messaging Gateway
  */
-alertsRouter.post("/sms/send", requireAuth, requireEntitlement("sms-gateway"), async (req: AuthRequest, res: Response) => {
+alertsRouter.post("/sms/send", requireAuth, resolveTenantContext, requireAlertsMessagingAdmin, requireEntitlement("sms-gateway"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

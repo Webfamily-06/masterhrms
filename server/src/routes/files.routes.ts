@@ -13,10 +13,11 @@ import path from "path";
 import fs from "fs";
 import express from "express";
 import { requireAuth } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { FilesService } from "../services/files/files.service";
 import { FileAclService } from "../services/files/file-acl.service";
 import { FileTeamService } from "../services/files/file-team.service";
-import { UploadSessionService } from "../services/files/upload-session.service";
+import { UploadSessionService, MAX_PRESIGNED_UPLOAD_BYTES } from "../services/files/upload-session.service";
 import { validateWorkspaceUploadBuffer, WORKSPACE_ALLOWED_EXTENSIONS, WORKSPACE_BLOCKED_EXTENSIONS } from "../services/storage/file-validator";
 import { FileInvariantsService } from "../services/files/file-invariants.service";
 import { QuotaService } from "../services/files/quota.service";
@@ -47,6 +48,27 @@ const upload = multer({
 
 
 export const filesRouter = Router();
+
+// P1-TENANT-002: Bind request-scoped TenantContext on all authenticated file routes
+// (preserving HMAC-signed local upload/stream endpoints that validate cryptographic signatures)
+filesRouter.use((req, res, next) => {
+  if (
+    (req.method === "GET" && req.path === "/stream") ||
+    (req.method === "PUT" && /^\/uploads\/[^/]+\/binary$/.test(req.path))
+  ) {
+    return next();
+  }
+  return requireAuth(req as any, res, (authErr?: any) => {
+    if (authErr) return next(authErr);
+    const isPlatformSuper = Boolean(
+      (req as any).user?.roles?.includes("super_admin") && !(req as any).user?.isImpersonating
+    );
+    if (isPlatformSuper && !(req as any).user?.tenantId && !req.query?.tenantId) {
+      return next();
+    }
+    return resolveTenantContext(req as any, res, next);
+  });
+});
 
 function getAuthContext(req: any) {
   const isSuper = req.user?.roles?.includes("super_admin") || false;
@@ -418,8 +440,15 @@ filesRouter.post("/uploads", requireAuth, async (req: any, res: Response) => {
       });
     }
 
-    if (!sizeBytes || typeof sizeBytes !== "number" || sizeBytes <= 0) {
+    if (!sizeBytes || typeof sizeBytes !== "number" || !Number.isFinite(sizeBytes) || sizeBytes <= 0) {
       return res.status(400).json({ error: "A valid positive sizeBytes number is required." });
+    }
+
+    if (sizeBytes > MAX_PRESIGNED_UPLOAD_BYTES) {
+      return res.status(413).json({
+        error: `File size exceeds the maximum allowed upload size (${Math.round(MAX_PRESIGNED_UPLOAD_BYTES / (1024 * 1024))} MB).`,
+        code: "FILE_TOO_LARGE",
+      });
     }
 
     const session = await UploadSessionService.initiateSession({
@@ -505,16 +534,18 @@ filesRouter.put(
         return res.status(403).json({ error: "Storage key does not match upload file ID." });
       }
 
-      if (Buffer.isBuffer(req.body)) {
-        const binaryCheck = validateWorkspaceUploadBuffer(
-          req.body,
-          path.basename(key),
-          typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
-          100 * 1024 * 1024
-        );
-        if (!binaryCheck.isValid) {
-          return res.status(400).json({ error: binaryCheck.error || "Invalid upload payload", code: "INVALID_UPLOAD" });
-        }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return res.status(400).json({
+          error: "A non-empty binary payload is required.",
+          code: "INVALID_BINARY_BODY",
+        });
+      }
+
+      if (req.body.length > MAX_PRESIGNED_UPLOAD_BYTES) {
+        return res.status(413).json({
+          error: `File size exceeds the maximum allowed upload size (${Math.round(MAX_PRESIGNED_UPLOAD_BYTES / (1024 * 1024))} MB).`,
+          code: "FILE_TOO_LARGE",
+        });
       }
 
       const storageProvider = StorageProviderFactory.getLocalProvider();
@@ -525,6 +556,7 @@ filesRouter.put(
         }
 
         // 4. Tenant session consistency check
+        let sessionFileName = path.basename(key);
         try {
           const session = await prisma.fileUploadSession.findUnique({
             where: { id },
@@ -536,9 +568,44 @@ filesRouter.put(
             if (keyParts[0] === "tenant" && session.tenantId && session.tenantId !== keyParts[1]) {
               return res.status(403).json({ error: "Cross-tenant upload attempt detected." });
             }
+            if (session.name) {
+              sessionFileName = session.name;
+            }
           }
         } catch {
           // Continue if database session table is not in test context
+        }
+
+        // 5. Magic-byte / executable / active-markup validation
+        const hasExt = Boolean(path.extname(sessionFileName));
+        if (hasExt) {
+          const binaryCheck = validateWorkspaceUploadBuffer(
+            req.body,
+            sessionFileName,
+            typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
+            MAX_PRESIGNED_UPLOAD_BYTES
+          );
+          if (!binaryCheck.isValid) {
+            return res.status(400).json({ error: binaryCheck.error || "Invalid upload payload", code: "INVALID_UPLOAD" });
+          }
+        } else {
+          const buf = req.body as Buffer;
+          const headText = buf.subarray(0, Math.min(buf.length, 512)).toString("utf8").toLowerCase();
+          const isExecutableOrActive =
+            (buf.length >= 2 && buf[0] === 0x4d && buf[1] === 0x5a) ||
+            (buf.length >= 4 && buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) ||
+            headText.startsWith("#!/") ||
+            headText.includes("<?php") ||
+            headText.includes("<script") ||
+            headText.includes("<!doctype html") ||
+            headText.includes("<html") ||
+            headText.includes("<svg");
+          if (isExecutableOrActive) {
+            return res.status(400).json({
+              error: "Executable, script, HTML, or SVG payloads are strictly prohibited.",
+              code: "INVALID_UPLOAD",
+            });
+          }
         }
 
         if (storageProvider.uploadBuffer) {
@@ -931,11 +998,23 @@ filesRouter.post("/restore", requireAuth, async (req: any, res: Response) => {
  */
 filesRouter.post("/purge", requireAuth, async (req: any, res: Response) => {
   try {
-    const { isSuper, tenantId, userId, userRoles } = getAuthContext(req);
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
     const ids: string[] = req.body.ids || (req.body.id ? [req.body.id] : []);
     const emptyTrash = Boolean(req.body.emptyTrash);
 
-    const effectiveTenantId = tenantId || (req.body.tenantId ? String(req.body.tenantId) : null);
+    // P1-TENANT-004: Only Super Admin may specify req.body.tenantId; non-super callers strictly use authenticated tenantId
+    if (!isSuper && req.body.tenantId && String(req.body.tenantId) !== tenantId) {
+      return res.status(403).json({
+        error: "Forbidden: Cross-tenant purge is not permitted.",
+        code: "CROSS_TENANT_PURGE_FORBIDDEN",
+      });
+    }
+    const effectiveTenantId = isSuper
+      ? (req.body.tenantId ? String(req.body.tenantId) : tenantId)
+      : tenantId;
+    if (!isSuper && !effectiveTenantId) {
+      return res.status(403).json({ error: "Forbidden: Valid workspace context is required." });
+    }
     let targetIds = ids;
     if (emptyTrash) {
       if (!effectiveTenantId) {
@@ -979,13 +1058,30 @@ filesRouter.post("/purge", requireAuth, async (req: any, res: Response) => {
     }
 
     let purgedCount = 0;
+    let firstAuthError: { status: number; message: string } | null = null;
     for (const id of targetIds) {
       try {
+        await FileAclService.verifyPermission({
+          fileId: id,
+          tenantId: effectiveTenantId,
+          userId,
+          action: "purge",
+          isSuper,
+          userRoles,
+          userPermissions,
+        });
         await FilesService.deleteItemPermanently({ id, tenantId: effectiveTenantId, userId, isSuper });
         purgedCount++;
       } catch (e: any) {
+        if (!firstAuthError && (e?.status === 403 || e?.status === 404)) {
+          firstAuthError = { status: e.status, message: e.message || "Item not found or access denied." };
+        }
         console.warn(`[Purge] Failed to permanently delete item ${id}:`, e?.message || e);
       }
+    }
+
+    if (purgedCount === 0 && firstAuthError) {
+      return res.status(firstAuthError.status).json({ error: firstAuthError.message });
     }
 
     return res.json({
@@ -1045,9 +1141,30 @@ filesRouter.get("/stream", async (req: Request, res: Response) => {
 
       if (!fs.existsSync(filePath)) {
         const cleanKey = key.replace(/^[/\\]+/, "");
+        const keyParts = cleanKey.split("/").filter(Boolean);
+        // P1-TENANT-006: Resolve verified tenantId from MediaFile metadata (or signed storage key prefix)
+        const mediaRecord = await (rawPrisma || prisma).mediaFile
+          .findFirst({
+            where: {
+              OR: [
+                { filePath: cleanKey },
+                { filePath: `files/${cleanKey}` },
+                { url: `/uploads/${cleanKey}` },
+              ],
+            },
+            select: { tenantId: true },
+          })
+          .catch(() => null);
+        const verifiedTenantId: string | null =
+          mediaRecord !== null
+            ? mediaRecord.tenantId
+            : keyParts[0] === "tenant" && keyParts[1]
+              ? keyParts[1]
+              : null;
+
         const blob =
-          (await MediaService.fetchMediaBlobByRelativePath(`files/${cleanKey}`)) ||
-          (await MediaService.fetchMediaBlobByRelativePath(cleanKey));
+          (await MediaService.fetchMediaBlobByRelativePath(`files/${cleanKey}`, verifiedTenantId)) ||
+          (await MediaService.fetchMediaBlobByRelativePath(cleanKey, verifiedTenantId));
         if (!blob) {
           return res.status(404).json({ error: "Physical file asset not found." });
         }
@@ -1840,12 +1957,18 @@ filesRouter.post("/links", requireAuth, async (req: any, res: Response) => {
  */
 filesRouter.get("/links", requireAuth, async (req: any, res: Response) => {
   try {
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
     const { entityType, entityId } = req.query;
     if (!entityType || !entityId) {
       return res.status(400).json({ error: "entityType and entityId are required." });
     }
 
-    const links = await FileLinkService.getLinksByEntity(String(entityType), String(entityId));
+    const links = await FileLinkService.getLinksByEntity(
+      tenantId,
+      String(entityType),
+      String(entityId),
+      { isSuper, userId, userRoles, userPermissions }
+    );
     return res.json({ links });
   } catch (err: any) {
     console.error("[Get File Links Error]:", err);
@@ -1859,10 +1982,17 @@ filesRouter.get("/links", requireAuth, async (req: any, res: Response) => {
  */
 filesRouter.delete("/links/:id", requireAuth, async (req: any, res: Response) => {
   try {
-    const { isSuper, userId } = getAuthContext(req);
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
     const { id } = req.params;
 
-    const success = await FileLinkService.removeLink(id, userId, isSuper);
+    const success = await FileLinkService.removeLink(
+      tenantId,
+      id,
+      userId,
+      isSuper,
+      userRoles,
+      userPermissions
+    );
     return res.json({ success });
   } catch (err: any) {
     console.error("[Delete File Link Error]:", err);
@@ -1970,15 +2100,25 @@ filesRouter.get("/nodes/:id/rich-preview", requireAuth, async (req: any, res: Re
  */
 filesRouter.get("/nodes/:id/annotations", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId } = getAuthContext(req);
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
     const { id } = req.params;
     const version = req.query.version ? parseInt(String(req.query.version), 10) : undefined;
+
+    await FileAclService.verifyPermission({
+      fileId: id,
+      tenantId,
+      userId,
+      action: "view",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
 
     const annotations = await DocumentAnnotationService.getAnnotations(tenantId, id, version);
     return res.json({ annotations });
   } catch (err: any) {
     console.error("[Get Annotations Error]:", err);
-    return res.status(500).json({ error: err.message || "Failed to load annotations." });
+    return res.status(err.status || 500).json({ error: err.message || "Failed to load annotations." });
   }
 });
 
@@ -1988,9 +2128,19 @@ filesRouter.get("/nodes/:id/annotations", requireAuth, async (req: any, res: Res
  */
 filesRouter.post("/nodes/:id/annotations", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId, userId } = getAuthContext(req);
+    const { isSuper, tenantId, userId, userRoles, userPermissions } = getAuthContext(req);
     const { id } = req.params;
     const { pageNumber, coordinates, content, color, fileVersion } = req.body;
+
+    await FileAclService.verifyPermission({
+      fileId: id,
+      tenantId,
+      userId,
+      action: "comment",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
 
     const annotation = await DocumentAnnotationService.createAnnotation(tenantId!, userId!, {
       fileId: id,
@@ -2004,7 +2154,7 @@ filesRouter.post("/nodes/:id/annotations", requireAuth, async (req: any, res: Re
     return res.status(201).json({ annotation });
   } catch (err: any) {
     console.error("[Create Annotation Error]:", err);
-    return res.status(400).json({ error: err.message || "Failed to create annotation." });
+    return res.status(err.status || 400).json({ error: err.message || "Failed to create annotation." });
   }
 });
 
@@ -2014,11 +2164,29 @@ filesRouter.post("/nodes/:id/annotations", requireAuth, async (req: any, res: Re
  */
 filesRouter.patch("/annotations/:annotationId", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId, userId, isSuper } = getAuthContext(req);
+    const { tenantId, userId, isSuper, userRoles, userPermissions } = getAuthContext(req);
     const { annotationId } = req.params;
 
+    const existingAnnotation = await (prisma as any).documentAnnotation.findFirst({
+      where: { id: annotationId, ...(isSuper ? {} : { tenantId: tenantId! }) },
+      select: { id: true, fileId: true, tenantId: true },
+    });
+    if (!existingAnnotation) {
+      return res.status(404).json({ error: "Annotation not found." });
+    }
+
+    await FileAclService.verifyPermission({
+      fileId: existingAnnotation.fileId,
+      tenantId: isSuper ? existingAnnotation.tenantId : tenantId,
+      userId,
+      action: "edit",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
+
     const updated = await DocumentAnnotationService.updateAnnotation(
-      tenantId!,
+      (isSuper ? existingAnnotation.tenantId : tenantId)!,
       annotationId,
       userId!,
       req.body,
@@ -2027,7 +2195,7 @@ filesRouter.patch("/annotations/:annotationId", requireAuth, async (req: any, re
 
     return res.json({ annotation: updated });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || "Failed to update annotation." });
+    return res.status(err.status || 400).json({ error: err.message || "Failed to update annotation." });
   }
 });
 
@@ -2037,13 +2205,36 @@ filesRouter.patch("/annotations/:annotationId", requireAuth, async (req: any, re
  */
 filesRouter.delete("/annotations/:annotationId", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId, userId, isSuper } = getAuthContext(req);
+    const { tenantId, userId, isSuper, userRoles, userPermissions } = getAuthContext(req);
     const { annotationId } = req.params;
 
-    const result = await DocumentAnnotationService.deleteAnnotation(tenantId!, annotationId, userId!, isSuper);
+    const existingAnnotation = await (prisma as any).documentAnnotation.findFirst({
+      where: { id: annotationId, ...(isSuper ? {} : { tenantId: tenantId! }) },
+      select: { id: true, fileId: true, tenantId: true },
+    });
+    if (!existingAnnotation) {
+      return res.status(404).json({ error: "Annotation not found." });
+    }
+
+    await FileAclService.verifyPermission({
+      fileId: existingAnnotation.fileId,
+      tenantId: isSuper ? existingAnnotation.tenantId : tenantId,
+      userId,
+      action: "edit",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
+
+    const result = await DocumentAnnotationService.deleteAnnotation(
+      (isSuper ? existingAnnotation.tenantId : tenantId)!,
+      annotationId,
+      userId!,
+      isSuper
+    );
     return res.json(result);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || "Failed to delete annotation." });
+    return res.status(err.status || 400).json({ error: err.message || "Failed to delete annotation." });
   }
 });
 
@@ -2053,14 +2244,37 @@ filesRouter.delete("/annotations/:annotationId", requireAuth, async (req: any, r
  */
 filesRouter.post("/annotations/:annotationId/replies", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId, userId } = getAuthContext(req);
+    const { tenantId, userId, isSuper, userRoles, userPermissions } = getAuthContext(req);
     const { annotationId } = req.params;
     const { content } = req.body;
 
-    const reply = await DocumentAnnotationService.addReply(tenantId!, annotationId, userId!, content);
+    const existingAnnotation = await (prisma as any).documentAnnotation.findFirst({
+      where: { id: annotationId, ...(isSuper ? {} : { tenantId: tenantId! }) },
+      select: { id: true, fileId: true, tenantId: true },
+    });
+    if (!existingAnnotation) {
+      return res.status(404).json({ error: "Annotation not found." });
+    }
+
+    await FileAclService.verifyPermission({
+      fileId: existingAnnotation.fileId,
+      tenantId: isSuper ? existingAnnotation.tenantId : tenantId,
+      userId,
+      action: "comment",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
+
+    const reply = await DocumentAnnotationService.addReply(
+      (isSuper ? existingAnnotation.tenantId : tenantId)!,
+      annotationId,
+      userId!,
+      content
+    );
     return res.status(201).json({ reply });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || "Failed to add reply." });
+    return res.status(err.status || 400).json({ error: err.message || "Failed to add reply." });
   }
 });
 
@@ -2070,13 +2284,40 @@ filesRouter.post("/annotations/:annotationId/replies", requireAuth, async (req: 
  */
 filesRouter.delete("/annotations/replies/:replyId", requireAuth, async (req: any, res: Response) => {
   try {
-    const { tenantId, userId, isSuper } = getAuthContext(req);
+    const { tenantId, userId, isSuper, userRoles, userPermissions } = getAuthContext(req);
     const { replyId } = req.params;
 
-    const result = await DocumentAnnotationService.deleteReply(tenantId!, replyId, userId!, isSuper);
+    const existingReply = await (prisma as any).documentAnnotationReply.findFirst({
+      where: { id: replyId, ...(isSuper ? {} : { tenantId: tenantId! }) },
+      select: {
+        id: true,
+        tenantId: true,
+        annotation: { select: { fileId: true, tenantId: true } },
+      },
+    });
+    if (!existingReply?.annotation?.fileId) {
+      return res.status(404).json({ error: "Reply not found." });
+    }
+
+    await FileAclService.verifyPermission({
+      fileId: existingReply.annotation.fileId,
+      tenantId: isSuper ? existingReply.annotation.tenantId : tenantId,
+      userId,
+      action: "edit",
+      isSuper,
+      userRoles,
+      userPermissions,
+    });
+
+    const result = await DocumentAnnotationService.deleteReply(
+      (isSuper ? existingReply.tenantId : tenantId)!,
+      replyId,
+      userId!,
+      isSuper
+    );
     return res.json(result);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || "Failed to delete reply." });
+    return res.status(err.status || 400).json({ error: err.message || "Failed to delete reply." });
   }
 });
 

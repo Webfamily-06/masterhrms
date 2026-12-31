@@ -11,9 +11,8 @@ import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { getApiBaseUrl } from '@/services/env';
+import { apiUpload } from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
-import { getSecureItem, STORAGE_KEYS } from '@/services/storage';
 import { Radius } from '@/theme/tokens';
 import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -31,6 +30,10 @@ const SEVERITIES: Array<{ id: BugReportSeverity; label: string }> = [
   { id: 'high', label: 'High' },
   { id: 'critical', label: 'Critical' },
 ];
+
+const MAX_BUG_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+const ALLOWED_SCREENSHOT_MIMES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+const ALLOWED_SCREENSHOT_EXT_RE = /\.(png|jpe?g|webp)$/i;
 
 export default function BugReportSheet() {
   const theme = useAppTheme();
@@ -58,14 +61,31 @@ export default function BugReportSheet() {
 
   const handleUploadScreenshot = async (picked: PickedProofAttachment) => {
     setErrorMsg(null);
+    const cleanMime = String(picked.mimeType || '').trim().toLowerCase();
+    const cleanName = String(picked.name || '').trim();
+    if (typeof picked.size === 'number' && picked.size > MAX_BUG_SCREENSHOT_BYTES) {
+      const msg = 'Screenshot must be 5 MB or smaller.';
+      setErrorMsg(msg);
+      throw new Error(msg);
+    }
+    if (
+      (cleanMime && !ALLOWED_SCREENSHOT_MIMES.has(cleanMime)) ||
+      (!cleanMime && cleanName && !ALLOWED_SCREENSHOT_EXT_RE.test(cleanName))
+    ) {
+      const msg = 'Only PNG, JPEG, or WebP screenshots are supported.';
+      setErrorMsg(msg);
+      throw new Error(msg);
+    }
+
     setUploadingShot(true);
     try {
-      const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
-      const base = getApiBaseUrl().replace(/\/+$/, '');
       const fd = new FormData();
       const sourceUri = picked.uri || picked.dataUrl;
       if (Platform.OS === 'web') {
         const blob = await fetch(sourceUri).then((r) => r.blob());
+        if (blob.size > MAX_BUG_SCREENSHOT_BYTES) {
+          throw new Error('Screenshot must be 5 MB or smaller.');
+        }
         fd.append('screenshot', blob, picked.name || `bug-${Date.now()}.png`);
       } else {
         fd.append('screenshot', {
@@ -75,13 +95,11 @@ export default function BugReportSheet() {
         } as unknown as Blob);
       }
 
-      const resp = await fetch(`${base}/api/v1/common/bug-reports/upload-screenshot`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        body: fd,
-      });
-      const json = (await resp.json().catch(() => null)) as { data?: { screenshotUrl?: string }; error?: string } | null;
-      if (!resp.ok || !json?.data?.screenshotUrl) {
+      const json = await apiUpload<{ data?: { screenshotUrl?: string }; error?: string }>(
+        '/api/v1/common/bug-reports/upload-screenshot',
+        fd
+      );
+      if (!json?.data?.screenshotUrl) {
         throw new Error(json?.error || 'Screenshot upload failed');
       }
       setScreenshotUrl(json.data.screenshotUrl);
@@ -121,6 +139,7 @@ export default function BugReportSheet() {
         diagnostics,
       });
       setSubmittedRef(res.referenceId);
+      await queryClient.invalidateQueries({ queryKey: ['my-bug-reports'] });
       void notifySuccess();
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to submit bug report right now.');

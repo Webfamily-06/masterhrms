@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
 import { SettingsService, normalizeScopeId } from "../services/settings/settings.service";
 import { SettingScopeType } from "../services/settings/settings-registry";
@@ -13,6 +14,17 @@ import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = proxiedPrisma;
 
 export const settingsRouter = Router();
+
+// P1-TENANT-002: Enforce request-scoped TenantContext (preserving Super Admin platform-mode access)
+settingsRouter.use(requireAuth, (req: AuthRequest, res, next) => {
+  const isPlatformSuper = Boolean(
+    req.user?.roles?.includes("super_admin") && !(req.user as any)?.isImpersonating
+  );
+  if (isPlatformSuper && !req.user?.tenantId && !req.query?.tenantId) {
+    return next();
+  }
+  return resolveTenantContext(req as any, res, next);
+});
 
 const requireSettingsAdminGuard = requireWorkspaceAdminRoleGuard({
   allowedPermissions: ["tenant.settings.manage", "settings.manage"],

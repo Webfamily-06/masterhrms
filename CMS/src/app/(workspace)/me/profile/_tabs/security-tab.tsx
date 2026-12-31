@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, clearToken } from "@/lib/api";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { LinkedAccountsCard } from "@/components/profile/linked-accounts-card";
-import { ShieldCheck, KeyRound, Eye, EyeOff, Loader2, QrCode, CheckCircle2, Lock } from "lucide-react";
+import { ActiveSessionsCard } from "@/components/profile/active-sessions-card";
+import {
+  ShieldCheck,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Loader2,
+  QrCode,
+  CheckCircle2,
+  Lock,
+  Copy,
+  Download,
+} from "lucide-react";
 
 export default function MeProfileSecurityTab() {
   const qc = useQueryClient();
@@ -24,7 +36,12 @@ export default function MeProfileSecurityTab() {
   const [showPwd, setShowPwd] = useState(false);
 
   // TOTP 2FA State
-  const [totpSetup, setTotpSetup] = useState<{ qrCode?: string; secret?: string } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{
+    qrCode?: string;
+    secret?: string;
+    backupCodes?: string[];
+  } | null>(null);
+  const [confirmedBackupCodes, setConfirmedBackupCodes] = useState<string[] | null>(null);
   const [totpVerifyCode, setTotpVerifyCode] = useState("");
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
@@ -44,15 +61,17 @@ export default function MeProfileSecurityTab() {
   const is2faEnabled = Boolean(twoFaStatus?.twoFactorEnabled);
 
   const pwdChecks = {
-    length: newPassword.length >= 8,
+    length: newPassword.length >= 8 && newPassword.length <= 128,
     upper: /[A-Z]/.test(newPassword),
+    lower: /[a-z]/.test(newPassword),
     number: /[0-9]/.test(newPassword),
-    special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(newPassword),
+    special: /[^A-Za-z0-9]/.test(newPassword),
   };
   const pwdValid =
-    Boolean(currentPassword.trim()) &&
+    Boolean(currentPassword) &&
     pwdChecks.length &&
     pwdChecks.upper &&
+    pwdChecks.lower &&
     pwdChecks.number &&
     pwdChecks.special &&
     newPassword === confirmPassword &&
@@ -60,9 +79,9 @@ export default function MeProfileSecurityTab() {
 
   const requestOtpMutation = useMutation({
     mutationFn: async () => {
-      if (!currentPassword.trim()) throw new Error("Enter your current password first.");
+      if (!currentPassword) throw new Error("Enter your current password first.");
       return api.post("/auth/change-password/request-otp", {
-        currentPassword: currentPassword.trim(),
+        currentPassword,
       });
     },
     onSuccess: (res: any) => {
@@ -82,13 +101,31 @@ export default function MeProfileSecurityTab() {
         newPassword,
         otp: otpCode.trim(),
       }),
-    onSuccess: () => {
-      toast.success("Password updated successfully.");
+    onSuccess: (res: any) => {
+      const payload = res?.data || res || {};
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
       setOtpCode("");
       setOtpInfo(null);
+      if (payload.requireRelogin !== false) {
+        toast.success(
+          payload.message || "Password updated! Signing you out — please sign in with your new password."
+        );
+        clearToken();
+        try {
+          localStorage.removeItem("auth_token");
+          localStorage.removeItem("token");
+          localStorage.removeItem("master_hrms_token");
+          localStorage.removeItem("hrms_tenant_impersonation_active");
+          localStorage.removeItem("hrms_tenant_admin_backup_token");
+        } catch {}
+        window.setTimeout(() => {
+          window.location.href = "/login";
+        }, 900);
+        return;
+      }
+      toast.success("Password updated successfully.");
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.error || err?.message || "Failed to update password.");
@@ -99,9 +136,11 @@ export default function MeProfileSecurityTab() {
     mutationFn: async () => api.post("/auth/2fa/totp/initiate", {}),
     onSuccess: (res: any) => {
       const raw = res?.data || res || {};
+      setConfirmedBackupCodes(null);
       setTotpSetup({
         qrCode: raw.qrCode || raw.qrCodeDataUrl,
         secret: raw.secret || raw.manualEntryKey,
+        backupCodes: Array.isArray(raw.backupCodes) ? raw.backupCodes : [],
       });
       toast.success("2FA secret generated. Scan the QR code with your authenticator app.");
     },
@@ -115,10 +154,13 @@ export default function MeProfileSecurityTab() {
       if (totpVerifyCode.trim().length < 6) {
         throw new Error("Enter the 6-digit code from your authenticator app.");
       }
-      return api.post("/auth/2fa/totp/confirm", { code: totpVerifyCode.trim() });
+      return api.post("/auth/2fa/totp/confirm", { token: totpVerifyCode.trim() });
     },
     onSuccess: () => {
-      toast.success("Two-Factor Authentication enabled.");
+      toast.success("Two-Factor Authentication enabled. Save your one-time backup codes below.");
+      if (totpSetup?.backupCodes && totpSetup.backupCodes.length > 0) {
+        setConfirmedBackupCodes(totpSetup.backupCodes);
+      }
       setTotpSetup(null);
       setTotpVerifyCode("");
       qc.invalidateQueries({ queryKey: ["auth-2fa-status"] });
@@ -132,18 +174,19 @@ export default function MeProfileSecurityTab() {
 
   const disable2faMutation = useMutation({
     mutationFn: async () => {
-      if (!disablePassword.trim() && !disableCode.trim()) {
+      if (!disablePassword && !disableCode.trim()) {
         throw new Error("Enter your password or 6-digit authenticator code to disable 2FA.");
       }
       return api.post("/auth/2fa/disable", {
-        password: disablePassword.trim() || undefined,
-        code: disableCode.trim() || undefined,
+        currentPassword: disablePassword || undefined,
+        currentTotp: disableCode.trim() || undefined,
       });
     },
     onSuccess: () => {
       toast.success("Two-Factor Authentication disabled.");
       setDisablePassword("");
       setDisableCode("");
+      setConfirmedBackupCodes(null);
       qc.invalidateQueries({ queryKey: ["auth-2fa-status"] });
       qc.invalidateQueries({ queryKey: ["auth-me-profile"] });
       qc.invalidateQueries({ queryKey: ["current-session-user"] });
@@ -152,6 +195,36 @@ export default function MeProfileSecurityTab() {
       toast.error(err?.response?.data?.error || err?.message || "Failed to disable 2FA.");
     },
   });
+
+  const copyBackupCodes = async (codes: string[]) => {
+    try {
+      await navigator.clipboard?.writeText(codes.join("\n"));
+      toast.success("Backup recovery codes copied to clipboard.");
+    } catch {
+      toast.error("Unable to copy backup codes automatically. Please download or record them manually.");
+    }
+  };
+
+  const downloadBackupCodes = (codes: string[]) => {
+    const content = [
+      "MasterHRMS Two-Factor Authentication Backup Recovery Codes",
+      `Generated: ${new Date().toISOString()}`,
+      "Each code can be used once if you lose access to your authenticator app.",
+      "",
+      ...codes,
+      "",
+    ].join("\n");
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "masterhrms-2fa-backup-codes.txt";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("Backup recovery codes downloaded.");
+  };
 
   return (
     <div className="space-y-6">
@@ -209,20 +282,24 @@ export default function MeProfileSecurityTab() {
                   type={showPwd ? "text" : "password"}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Min 8 chars, uppercase, number & symbol"
+                  placeholder="Min 8 chars, upper, lower, number & symbol"
                   autoComplete="new-password"
+                  className="text-base min-h-11"
                 />
-                <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
-                  <span className={pwdChecks.length ? "text-emerald-600 font-medium" : "text-muted-foreground"}>
+                <div className="flex flex-wrap gap-2 pt-1 text-xs">
+                  <span className={pwdChecks.length ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
                     {pwdChecks.length ? "✓" : "○"} 8+ chars
                   </span>
-                  <span className={pwdChecks.upper ? "text-emerald-600 font-medium" : "text-muted-foreground"}>
+                  <span className={pwdChecks.upper ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
                     {pwdChecks.upper ? "✓" : "○"} Uppercase
                   </span>
-                  <span className={pwdChecks.number ? "text-emerald-600 font-medium" : "text-muted-foreground"}>
+                  <span className={pwdChecks.lower ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
+                    {pwdChecks.lower ? "✓" : "○"} Lowercase
+                  </span>
+                  <span className={pwdChecks.number ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
                     {pwdChecks.number ? "✓" : "○"} Number
                   </span>
-                  <span className={pwdChecks.special ? "text-emerald-600 font-medium" : "text-muted-foreground"}>
+                  <span className={pwdChecks.special ? "text-emerald-700 dark:text-emerald-400 font-medium" : "text-muted-foreground"}>
                     {pwdChecks.special ? "✓" : "○"} Symbol
                   </span>
                 </div>
@@ -251,9 +328,9 @@ export default function MeProfileSecurityTab() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={!currentPassword.trim() || requestOtpMutation.isPending}
+                    disabled={!currentPassword || requestOtpMutation.isPending}
                     onClick={() => requestOtpMutation.mutate()}
-                    className="text-xs"
+                    className="text-xs min-h-11"
                   >
                     {requestOtpMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
                     Send Email OTP
@@ -262,10 +339,12 @@ export default function MeProfileSecurityTab() {
                 <Input
                   id="sec-email-otp"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={6}
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   placeholder="Enter 6-digit OTP"
+                  className="text-base min-h-11"
                 />
                 {otpInfo?.maskedEmail && (
                   <p className="text-[11px] text-emerald-600">
@@ -309,6 +388,57 @@ export default function MeProfileSecurityTab() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {confirmedBackupCodes && confirmedBackupCodes.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Save Your One-Time Backup Recovery Codes
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Store these codes in a password manager or secure vault. Each code works once if you lose access to your authenticator device and will not be shown again.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 font-mono text-sm">
+                  {confirmedBackupCodes.map((code) => (
+                    <div
+                      key={code}
+                      className="rounded-lg border border-border bg-background px-3 py-2 text-center font-semibold tracking-wider text-foreground select-all"
+                    >
+                      {code}
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void copyBackupCodes(confirmedBackupCodes)}
+                    className="min-h-11 gap-1.5"
+                  >
+                    <Copy className="size-4" />
+                    Copy All
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => downloadBackupCodes(confirmedBackupCodes)}
+                    className="min-h-11 gap-1.5"
+                  >
+                    <Download className="size-4" />
+                    Download .txt
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setConfirmedBackupCodes(null)}
+                    className="min-h-11"
+                  >
+                    I have saved these codes
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {is2faEnabled ? (
               <div className="space-y-4">
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex items-start gap-2.5 text-xs">
@@ -328,23 +458,27 @@ export default function MeProfileSecurityTab() {
                   </p>
                   <Input
                     type="password"
+                    autoComplete="current-password"
                     value={disablePassword}
                     onChange={(e) => setDisablePassword(e.target.value)}
                     placeholder="Current password"
+                    className="text-base min-h-11"
                   />
                   <Input
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     value={disableCode}
                     onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     placeholder="Or enter 6-digit authenticator code"
+                    className="text-base min-h-11"
                   />
                   <Button
                     type="button"
                     variant="destructive"
-                    size="sm"
                     disabled={disable2faMutation.isPending}
                     onClick={() => disable2faMutation.mutate()}
+                    className="min-h-11"
                   >
                     {disable2faMutation.isPending && <Loader2 className="size-3.5 mr-1.5 animate-spin" />}
                     Disable 2FA
@@ -361,7 +495,7 @@ export default function MeProfileSecurityTab() {
                       className="size-44 rounded-lg border border-border bg-white p-2"
                     />
                     {totpSetup.secret && (
-                      <p className="text-[11px] font-mono text-muted-foreground break-all text-center">
+                      <p className="text-xs font-mono text-muted-foreground break-all text-center">
                         Manual key: <strong className="text-foreground">{totpSetup.secret}</strong>
                       </p>
                     )}
@@ -374,10 +508,12 @@ export default function MeProfileSecurityTab() {
                   <Input
                     id="sec-totp-code"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     value={totpVerifyCode}
                     onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     placeholder="Enter 6-digit code"
+                    className="text-base min-h-11"
                   />
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -386,11 +522,12 @@ export default function MeProfileSecurityTab() {
                     variant="primary"
                     disabled={totpVerifyCode.trim().length < 6 || confirm2faMutation.isPending}
                     onClick={() => confirm2faMutation.mutate()}
+                    className="min-h-11"
                   >
                     {confirm2faMutation.isPending && <Loader2 className="size-4 mr-1.5 animate-spin" />}
                     Verify &amp; Enable 2FA
                   </Button>
-                  <Button type="button" variant="outline" onClick={() => setTotpSetup(null)}>
+                  <Button type="button" variant="outline" onClick={() => setTotpSetup(null)} className="min-h-11">
                     Cancel
                   </Button>
                 </div>
@@ -419,6 +556,8 @@ export default function MeProfileSecurityTab() {
           </CardContent>
         </Card>
       </div>
+
+      <ActiveSessionsCard />
 
       <LinkedAccountsCard returnPath="/me/profile?tab=security" />
     </div>

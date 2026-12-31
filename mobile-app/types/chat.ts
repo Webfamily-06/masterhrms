@@ -480,6 +480,7 @@ export interface PusherClientConfig {
   key: string | null;
   cluster: string | null;
   authEndpoint?: string;
+  socketIoEnabled?: boolean;
 }
 
 // ── RBAC & Group Permission Helpers (Mirroring server/src/services/chat.service.ts) ──

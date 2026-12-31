@@ -284,9 +284,13 @@ function Super06AuthContent() {
       const mfaPayload = {
         mfaToken,
         code: cleanCode,
+        portal: 'super' as const,
       };
       const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
-      const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
+      const res = await api.post(
+        '/auth/2fa/verify-login',
+        pqcEnvelope ? { pqcEnvelope, portal: 'super' } : mfaPayload
+      );
 
       const roles: string[] = res.roles || res.user?.roles || [];
       if (!roles.includes('super_admin')) {
@@ -346,7 +350,11 @@ function Super06AuthContent() {
     if (!resetToken && (!otpCode || otpCode.length < 6)) {
       return toast.error('Please enter the 6-digit verification code.');
     }
-    if (password.length < 8) return toast.error('Password must be at least 8 characters.');
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(password)) {
+      return toast.error(
+        'Password must be 8–128 characters and include uppercase, lowercase, a number, and a special character.'
+      );
+    }
     if (password !== confirmPassword) return toast.error('Passwords do not match.');
 
     setLoading(true);
@@ -515,9 +523,12 @@ function Super06AuthContent() {
                 onVerify={async (code) => {
                   setFormError(null);
                   try {
-                    const mfaPayload = { mfaToken, code };
+                    const mfaPayload = { mfaToken, code, portal: 'super' as const };
                     const { pqcEnvelope } = await sealPqcAuthPayload(mfaPayload);
-                    const res = await api.post('/auth/2fa/verify-login', pqcEnvelope ? { pqcEnvelope } : mfaPayload);
+                    const res = await api.post(
+                      '/auth/2fa/verify-login',
+                      pqcEnvelope ? { pqcEnvelope, portal: 'super' } : mfaPayload
+                    );
                     const roles: string[] = res.roles || res.user?.roles || [];
                     if (!roles.includes('super_admin')) {
                       clearToken();

@@ -19,11 +19,13 @@ export interface JwtPayload {
   pqcAlg?: "ML-DSA-65";
   pqcKid?: string;
   pqcSigHash?: string;
-  /** Impersonation (super-admin acting as tenant user) claims. */
+  /** Impersonation (super-admin or tenant-admin acting as user) claims. */
   isImpersonating?: boolean;
   impersonatorUserId?: string;
   impersonatorEmail?: string;
   impersonatorRole?: string;
+  impersonationType?: "super_admin" | "tenant_admin";
+  impersonatorSessionId?: string;
   permissions?: string[];
   /** FIX-016: Restricted read-only session issued exclusively to exited employees with alumni_access. */
   alumniOnly?: boolean;
@@ -102,15 +104,18 @@ export function verifyToken(token: string): JwtPayload {
   }
   return jwt.verify(token, getJwtSecret(), {
     algorithms: ["HS256"],
+    clockTolerance: 30,
   }) as JwtPayload;
 }
 
 export interface MfaChallengePayload {
+  jti?: string;
   purpose: "2fa-login";
   userId: string;
   email: string;
   tenantId?: string;
   method: "totp" | "email";
+  portal?: "super" | "tenant";
   trustDevice?: boolean;
   /** FIX-082: Preserve rememberMe choice cryptographically across 2FA verification step */
   rememberMe?: boolean;
@@ -122,6 +127,7 @@ export type MfaTokenInput = Omit<MfaChallengePayload, "purpose" | "method"> &
 export function generateMfaToken(input: MfaTokenInput): string {
   const payload: MfaChallengePayload = {
     ...input,
+    jti: input.jti || crypto.randomUUID(),
     purpose: "2fa-login",
     method: input.method || "email",
   };
@@ -134,6 +140,7 @@ export function generateMfaToken(input: MfaTokenInput): string {
 export function verifyMfaToken(token: string): MfaChallengePayload {
   const decoded = jwt.verify(token, getJwtSecret(), {
     algorithms: ["HS256"],
+    clockTolerance: 30,
   }) as MfaChallengePayload;
   if (decoded.purpose !== "2fa-login" || !decoded.userId) {
     throw new Error("Invalid MFA verification token");

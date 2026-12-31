@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
 import { resolveTenantContext } from "../../middleware/tenant-context.middleware";
 import { requireEntitlement } from "../../middleware/entitlements";
+import { authCredentialRateLimiter } from "../../middleware/security-hardening.middleware";
 import { TwoFactorService } from "./two-factor.service";
 
 export const twoFactorRouter = Router();
@@ -27,7 +28,7 @@ twoFactorRouter.get("/status", async (req: AuthRequest, res: Response) => {
  * POST /api/two-factor-auth/setup
  * Initiates TOTP setup, generating QR code, secret, and backup codes.
  */
-twoFactorRouter.post("/setup", async (req: AuthRequest, res: Response) => {
+twoFactorRouter.post("/setup", ...authCredentialRateLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.userId;
     const tenantId = req.user?.tenantId || (req as any).tenantId;
@@ -49,7 +50,7 @@ twoFactorRouter.post("/setup", async (req: AuthRequest, res: Response) => {
  * POST /api/two-factor-auth/confirm
  * Confirms setup with initial 6-digit TOTP code and activates 2FA.
  */
-twoFactorRouter.post("/confirm", async (req: AuthRequest, res: Response) => {
+twoFactorRouter.post("/confirm", ...authCredentialRateLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const rawCode = req.body?.code ?? req.body?.token;
     if (!rawCode) {
@@ -82,7 +83,7 @@ twoFactorRouter.post("/confirm", async (req: AuthRequest, res: Response) => {
  * POST /api/two-factor-auth/verify
  * Validates a TOTP or backup code for session challenge / step-up auth.
  */
-twoFactorRouter.post("/verify", async (req: AuthRequest, res: Response) => {
+twoFactorRouter.post("/verify", ...authCredentialRateLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const rawCode = req.body?.code ?? req.body?.token;
     if (!rawCode) {
@@ -122,7 +123,7 @@ twoFactorRouter.post("/verify", async (req: AuthRequest, res: Response) => {
  * POST /api/two-factor-auth/backup-codes/regenerate
  * Regenerates 8 fresh backup recovery codes. Requires current TOTP code.
  */
-twoFactorRouter.post("/backup-codes/regenerate", async (req: AuthRequest, res: Response) => {
+twoFactorRouter.post("/backup-codes/regenerate", ...authCredentialRateLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const { code } = req.body;
     if (!code) {
@@ -154,7 +155,7 @@ twoFactorRouter.post("/backup-codes/regenerate", async (req: AuthRequest, res: R
  * POST /api/two-factor-auth/disable
  * Disables 2FA on the account. Requires current TOTP code.
  */
-twoFactorRouter.post("/disable", async (req: AuthRequest, res: Response) => {
+twoFactorRouter.post("/disable", ...authCredentialRateLimiter, async (req: AuthRequest, res: Response) => {
   try {
     const { code } = req.body;
     if (!code) {

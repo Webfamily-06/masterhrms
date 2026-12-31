@@ -5,10 +5,15 @@ import { Href, Stack, usePathname, useRouter, type ErrorBoundaryProps } from 'ex
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CompassOtterErrorView } from '@/components/ui/compass-otter-error-view';
 import { evaluateMobileRouteAccess } from '@/utils/navigation-registry';
+import { resolveAuthorizedMobileDeepLink } from '@/utils/notification-deep-link';
 import { DarkTheme as NavDarkTheme, DefaultTheme as NavDefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import NetInfo from '@react-native-community/netinfo';
-import { registerSystemInterceptHandler } from '@/services/api';
+import {
+  registerPermissionVersionChangeHandler,
+  registerSystemInterceptHandler,
+  resetObservedPermissionVersion,
+} from '@/services/api';
 import { hrmsApi } from '@/services/hrms-api';
 import { appQueryClient } from '@/services/query-client';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -72,6 +77,7 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 registerSignOutCleanup(() => {
+  resetObservedPermissionVersion();
   useChatStore.getState().resetChatState();
   useDynamicIslandStore.getState().resetDynamicIslandState();
   usePeekGestureStore.getState().resetPeekState();
@@ -161,11 +167,8 @@ export default function RootLayout() {
     if (pathname === '/sheets/workspace-config') return;
 
     if (!token) {
-      if (
-        pathname.startsWith('/apps/calendar') ||
-        pathname.startsWith('/hr/meetings') ||
-        pathname.startsWith('/ess/meetings')
-      ) {
+      // GAP-M042: Preserve ALL authenticated route prefixes in pendingDeepLink so cold-start taps never get dropped
+      if (pathname !== '/(tabs)/home' && pathname !== '/home') {
         setPendingDeepLink(pathname);
       }
       router.replace('/auth/login');
@@ -191,19 +194,14 @@ export default function RootLayout() {
     if (!hydrated || !token || !user?.authContextHydrated || isLocked || !pendingDeepLink) return;
     const targetRaw = pendingDeepLink;
     setPendingDeepLink(null);
-    const canUseHrRoutes = activeWorkspaceMode === 'hr' && isHrUser(user);
-    const resolved = targetRaw.startsWith('/super')
-      ? '/ess/notifications'
-      : resolveCalendarDeepLink(targetRaw, canUseHrRoutes);
-    const base = resolved.split('?')[0];
-    if (base.startsWith('/hr') || base.startsWith('/ess') || base.startsWith('/apps')) {
-      const verdict = evaluateMobileRouteAccess(base, user, mobileBootstrap);
-      if (!verdict.allowed) {
-        router.push('/ess/notifications' as Href);
-        return;
-      }
-    }
-    router.push(resolved as Href);
+    const verdict = resolveAuthorizedMobileDeepLink(
+      targetRaw,
+      user.tenantId,
+      user,
+      activeWorkspaceMode,
+      mobileBootstrap
+    );
+    router.push(verdict.route as Href);
   }, [
     hydrated,
     token,
@@ -253,7 +251,25 @@ export default function RootLayout() {
       }
       router.replace(`/system-status?mode=${payload.mode}` as Href);
     });
-    return () => registerSystemInterceptHandler(null);
+    registerPermissionVersionChangeHandler(() => {
+      const state = useAppStore.getState();
+      if (!state.token || !state.isOnline) return;
+      void Promise.allSettled([hrmsApi.getAuthMe(), hrmsApi.getMobileBootstrap()]).then(
+        ([meRes, bootRes]) => {
+          if (meRes.status === 'fulfilled') {
+            void state.mergeAuthMe(meRes.value);
+          }
+          if (bootRes.status === 'fulfilled') {
+            appQueryClient.setQueryData(['mobile-bootstrap'], bootRes.value);
+            void state.setMobileBootstrap(bootRes.value);
+          }
+        }
+      );
+    });
+    return () => {
+      registerSystemInterceptHandler(null);
+      registerPermissionVersionChangeHandler(null);
+    };
   }, [router, setSystemStatus]);
 
   useEffect(() => {
@@ -508,10 +524,7 @@ export default function RootLayout() {
             <Stack.Screen name="apps/tickets" options={{ title: 'Support Tickets' }} />
             <Stack.Screen name="apps/ticket-detail" options={{ title: 'Ticket Thread' }} />
             <Stack.Screen name="ess/[module]" options={{ title: 'Employee Service' }} />
-            <Stack.Screen name="hr/index" options={{ title: 'HR Command Hub' }} />
-            <Stack.Screen name="hr/timesheets" options={{ title: 'Timesheet Approvals' }} />
-            <Stack.Screen name="hr/[module]" options={{ title: 'HR Management' }} />
-            <Stack.Screen name="hr/employees/[id]" options={{ title: 'Employee Profile' }} />
+            <Stack.Screen name="hr" options={{ headerShown: false }} />
             <Stack.Screen name="talento/attendance-status" options={{ title: 'Attendance Status' }} />
             <Stack.Screen name="talento/[section]" options={{ title: 'Workspace Settings' }} />
             <Stack.Screen
@@ -747,6 +760,19 @@ export default function RootLayout() {
                 headerShown: Platform.OS === 'ios',
                 animation: Platform.OS === 'ios' ? 'default' : 'fade',
                 sheetAllowedDetents: [0.8, 1.0],
+                sheetGrabberVisible: true,
+                sheetCornerRadius: 28,
+                contentStyle: { backgroundColor: 'transparent' },
+              }}
+            />
+            <Stack.Screen
+              name="sheets/active-sessions"
+              options={{
+                title: 'Active Devices & Sessions',
+                presentation: Platform.OS === 'ios' ? 'formSheet' : 'transparentModal',
+                headerShown: Platform.OS === 'ios',
+                animation: Platform.OS === 'ios' ? 'default' : 'fade',
+                sheetAllowedDetents: [0.76, 1.0],
                 sheetGrabberVisible: true,
                 sheetCornerRadius: 28,
                 contentStyle: { backgroundColor: 'transparent' },

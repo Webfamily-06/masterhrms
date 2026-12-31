@@ -75,6 +75,7 @@ export type ProfileWithRoles = {
   isAlumniMode?: boolean;
   twoFactorEnabled?: boolean;
   isImpersonating?: boolean;
+  impersonationType?: "super_admin" | "tenant_admin" | null;
   impersonatorEmail?: string | null;
   requiresOnboarding?: boolean;
   onboardingStatus?: string | null;
@@ -111,11 +112,17 @@ function useSessionQuery(options?: { required?: boolean }) {
         queryClient.removeQueries({ queryKey: SESSION_USER_QUERY_KEY });
       }
     };
+    const onPermissionsUpdated = () => {
+      queryClient.invalidateQueries({ queryKey: SESSION_USER_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ["workspace-bootstrap"] });
+    };
     window.addEventListener("storage", syncAuth);
     window.addEventListener("auth-token-changed", syncAuth);
+    window.addEventListener("hrms:permissions-updated", onPermissionsUpdated);
     return () => {
       window.removeEventListener("storage", syncAuth);
       window.removeEventListener("auth-token-changed", syncAuth);
+      window.removeEventListener("hrms:permissions-updated", onPermissionsUpdated);
     };
   }, [queryClient, options?.required]);
 
@@ -224,6 +231,7 @@ export function useCurrentProfile(
       isAlumniMode: Boolean(rawUser.isAlumniMode),
       twoFactorEnabled: Boolean(rawUser.twoFactorEnabled),
       isImpersonating: Boolean(rawUser.isImpersonating),
+      impersonationType: rawUser.impersonationType ?? null,
       impersonatorEmail: rawUser.impersonatorEmail ?? null,
       requiresOnboarding: Boolean(rawUser.requiresOnboarding),
       onboardingStatus: rawUser.onboardingStatus ?? null,

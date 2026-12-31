@@ -1,6 +1,12 @@
 import { Platform } from 'react-native';
+import * as Crypto from 'expo-crypto';
 import { getApiBaseUrl } from './env';
-import { getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
+import { getOrCreateStableDeviceUid, getSecureItem, setSecureItem, STORAGE_KEYS } from './storage';
+import {
+  buildChallengeProofHeaders,
+  buildStaticMobileAttestationHeaders,
+  resolveTurnstileActionForPath,
+} from '@/utils/mobile-attestation';
 
 export class ApiError extends Error {
   status: number;
@@ -39,9 +45,40 @@ type SystemInterceptHandler = (payload: {
 }) => void;
 
 let systemInterceptHandler: SystemInterceptHandler | null = null;
+let permissionVersionChangeHandler: ((version: string) => void) | null = null;
+let lastObservedPermissionVersion: string | null = null;
+let lastPermissionRefreshAt = 0;
 
 export function registerSystemInterceptHandler(handler: SystemInterceptHandler | null): void {
   systemInterceptHandler = handler;
+}
+
+export function registerPermissionVersionChangeHandler(
+  handler: ((version: string) => void) | null
+): void {
+  permissionVersionChangeHandler = handler;
+}
+
+export function resetObservedPermissionVersion(): void {
+  lastObservedPermissionVersion = null;
+}
+
+function handlePermissionVersionHeader(
+  headers: Headers | undefined,
+  skipAuth?: boolean
+): void {
+  if (skipAuth || !headers) return;
+  const pv = (headers.get('X-Permission-Version') || headers.get('x-permission-version') || '').trim();
+  if (!pv) return;
+  if (lastObservedPermissionVersion !== null && lastObservedPermissionVersion !== pv) {
+    lastObservedPermissionVersion = pv;
+    if (permissionVersionChangeHandler && Date.now() - lastPermissionRefreshAt > 1500) {
+      lastPermissionRefreshAt = Date.now();
+      permissionVersionChangeHandler(pv);
+    }
+  } else if (lastObservedPermissionVersion === null) {
+    lastObservedPermissionVersion = pv;
+  }
 }
 
 function notifySystemIntercept(status: number, code?: string, message?: string, skipAuth?: boolean): void {
@@ -58,20 +95,64 @@ function notifySystemIntercept(status: number, code?: string, message?: string, 
     systemInterceptHandler({ mode: 'maintenance', code, message });
     return;
   }
+  if (status === 403 && code === 'DEVICE_REVOKED') {
+    systemInterceptHandler({ mode: 'session_expired', code, message });
+    return;
+  }
   if (status === 401 && !skipAuth && !String(code || '').startsWith('MAIL_')) {
     systemInterceptHandler({ mode: 'session_expired', code, message });
   }
 }
 
+let cachedDeviceUidHeader: string | null = null;
+
+async function resolveCachedDeviceUid(): Promise<string | null> {
+  if (cachedDeviceUidHeader) return cachedDeviceUidHeader;
+  try {
+    const uid = await getOrCreateStableDeviceUid();
+    if (uid) {
+      cachedDeviceUidHeader = uid;
+      return uid;
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return null;
+}
+
 let inFlightRefresh: Promise<string | null> | null = null;
 
-async function tryRefreshAuthToken(baseUrl: string): Promise<string | null> {
+function generateCryptographicIdempotencyKey(): string {
+  try {
+    if (typeof Crypto?.randomUUID === 'function') {
+      return `mob-${Crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fall through to Web Crypto API
+  }
+  if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.randomUUID === 'function') {
+    return `mob-${globalThis.crypto.randomUUID()}`;
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis !== 'undefined' && typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else if (typeof Crypto?.getRandomBytes === 'function') {
+    bytes.set(Crypto.getRandomBytes(16));
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `mob-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export async function tryRefreshAuthToken(baseUrl: string = getApiBaseUrl()): Promise<string | null> {
   if (inFlightRefresh) return inFlightRefresh;
   inFlightRefresh = (async () => {
     try {
-      const [refreshToken, sessionId] = await Promise.all([
+      const [refreshToken, sessionId, deviceUid] = await Promise.all([
         getSecureItem(STORAGE_KEYS.REFRESH_TOKEN),
         getSecureItem(STORAGE_KEYS.SESSION_ID),
+        resolveCachedDeviceUid(),
       ]);
       if (!refreshToken || !sessionId) return null;
       const resp = await fetch(`${baseUrl}/api/v1/auth/refresh`, {
@@ -81,6 +162,7 @@ async function tryRefreshAuthToken(baseUrl: string): Promise<string | null> {
           Accept: 'application/json',
           'x-client-platform': 'mobile',
           'x-mobile-app': 'true',
+          ...(deviceUid ? { 'X-Device-Uid': deviceUid } : {}),
         },
         body: JSON.stringify({ refreshToken, sessionId }),
       });
@@ -105,6 +187,42 @@ async function tryRefreshAuthToken(baseUrl: string): Promise<string | null> {
   return inFlightRefresh;
 }
 
+async function resolveMobileAttestationHeaders(
+  baseUrl: string,
+  normalizedPath: string,
+  method: string
+): Promise<Record<string, string>> {
+  if (method !== 'POST') return {};
+  const action = resolveTurnstileActionForPath(normalizedPath);
+  if (!action) return {};
+
+  const staticKey = String(process.env.EXPO_PUBLIC_MOBILE_ATTESTATION_KEY || '').trim();
+  if (staticKey) {
+    return buildStaticMobileAttestationHeaders(staticKey, normalizedPath);
+  }
+
+  try {
+    const resp = await fetch(`${baseUrl}/api/v1/auth/mobile-attestation/challenge`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-client-platform': 'mobile',
+        'x-mobile-app': 'true',
+      },
+      body: JSON.stringify({ action, path: normalizedPath }),
+    });
+    if (!resp.ok) return {};
+    const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+    if (typeof data?.token === 'string' && typeof data?.challenge === 'string') {
+      return buildChallengeProofHeaders(data.token, data.challenge, action);
+    }
+  } catch {
+    // Non-fatal fallback for local dev or offline environments
+  }
+  return {};
+}
+
 export async function apiRequest<T = unknown>(
   path: string,
   options: ApiRequestOptions = {}
@@ -118,22 +236,31 @@ export async function apiRequest<T = unknown>(
 
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const method = String(options.method || 'GET').toUpperCase();
+  const attestationHeaders = await resolveMobileAttestationHeaders(baseUrl, normalizedPath, method);
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     Accept: 'application/json',
     'x-client-platform': 'mobile',
     'x-mobile-app': 'true',
+    ...attestationHeaders,
     ...(options.headers || {}),
   };
 
-  // CHK-07.06: Auto-attach stable Idempotency-Key on critical mutating mobile requests (preserved across 401 refresh retries)
-  if (
-    (method === 'POST' || method === 'PUT' || method === 'PATCH') &&
-    !headers['Idempotency-Key'] &&
-    !headers['X-Idempotency-Key'] &&
+  // CHK-07.06 & P1-API-010: Auto-attach stable cryptographic Idempotency-Key on critical mutating mobile requests
+  // and preserve the exact same key across 401 refresh retries.
+  const existingIdempotencyKey =
+    headers['Idempotency-Key'] ||
+    headers['X-Idempotency-Key'] ||
+    headers['idempotency-key'] ||
+    headers['x-idempotency-key'];
+  const resolvedIdempotencyKey =
+    existingIdempotencyKey ||
+    ((method === 'POST' || method === 'PUT' || method === 'PATCH') &&
     /\/(payroll|disburse|billing|payments|ewa\/drawdown|sales|expenses|leave|assets|invoices)/i.test(normalizedPath)
-  ) {
-    headers['Idempotency-Key'] = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      ? generateCryptographicIdempotencyKey()
+      : undefined);
+  if (resolvedIdempotencyKey && !existingIdempotencyKey) {
+    headers['Idempotency-Key'] = resolvedIdempotencyKey;
   }
 
   if (options.tenantSlug) {
@@ -141,9 +268,15 @@ export async function apiRequest<T = unknown>(
   }
 
   if (!options.skipAuth) {
-    const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
+    const [token, deviceUid] = await Promise.all([
+      getSecureItem(STORAGE_KEYS.AUTH_TOKEN),
+      resolveCachedDeviceUid(),
+    ]);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
+    }
+    if (deviceUid && !headers['X-Device-Uid'] && !headers['x-device-uid']) {
+      headers['X-Device-Uid'] = deviceUid;
     }
   }
 
@@ -159,6 +292,8 @@ export async function apiRequest<T = unknown>(
           : undefined,
       signal: controller.signal,
     });
+
+    handlePermissionVersionHeader(response.headers, options.skipAuth);
 
     const text = await response.text();
     let parsed: Record<string, unknown> | null = null;
@@ -177,6 +312,7 @@ export async function apiRequest<T = unknown>(
           _retried: true,
           headers: {
             ...(options.headers || {}),
+            ...(resolvedIdempotencyKey ? { 'Idempotency-Key': resolvedIdempotencyKey } : {}),
             Authorization: `Bearer ${refreshedToken}`,
           },
         });
@@ -220,9 +356,29 @@ export async function getAuthHeaders(extra?: Record<string, string>): Promise<Re
     'x-mobile-app': 'true',
     ...(extra || {}),
   };
-  const token = await getSecureItem(STORAGE_KEYS.AUTH_TOKEN);
-  if (token) {
+  const [token, deviceUid, tenantRaw] = await Promise.all([
+    getSecureItem(STORAGE_KEYS.AUTH_TOKEN),
+    resolveCachedDeviceUid(),
+    getSecureItem(STORAGE_KEYS.TENANT_INFO),
+  ]);
+  if (token && !headers.Authorization && !headers.authorization) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  if (deviceUid && !headers['X-Device-Uid'] && !headers['x-device-uid']) {
+    headers['X-Device-Uid'] = deviceUid;
+  }
+  if (tenantRaw) {
+    try {
+      const parsed = JSON.parse(tenantRaw) as { slug?: string; id?: string };
+      if (typeof parsed?.slug === 'string' && parsed.slug.trim() && !headers['x-tenant-slug'] && !headers['X-Tenant-Slug']) {
+        headers['x-tenant-slug'] = parsed.slug.trim();
+      }
+      if (typeof parsed?.id === 'string' && parsed.id.trim() && !headers['x-tenant-id'] && !headers['X-Tenant-Id']) {
+        headers['x-tenant-id'] = parsed.id.trim();
+      }
+    } catch {
+      // Ignore malformed stored tenant metadata
+    }
   }
   return headers;
 }
@@ -230,6 +386,7 @@ export async function getAuthHeaders(extra?: Record<string, string>): Promise<Re
 export interface ApiUploadOptions {
   method?: 'POST' | 'PUT' | 'PATCH';
   headers?: Record<string, string>;
+  tenantSlug?: string;
   timeoutMs?: number;
   onProgress?: (percent: number) => void;
   _retried?: boolean;
@@ -313,7 +470,10 @@ export async function apiUpload<T = unknown>(
   const timeoutMs = options.timeoutMs ?? 120000;
 
   // IMPORTANT: Never set Content-Type manually on FormData so XHR/fetch attaches the multipart boundary
-  const headers = await getAuthHeaders(options.headers);
+  const headers = await getAuthHeaders({
+    ...(options.tenantSlug ? { 'x-tenant-slug': options.tenantSlug } : {}),
+    ...(options.headers || {}),
+  });
   delete headers['Content-Type'];
   delete headers['content-type'];
 
@@ -367,6 +527,8 @@ export async function apiUpload<T = unknown>(
       body: formData,
       signal: controller.signal,
     });
+    handlePermissionVersionHeader(response.headers, false);
+
     const text = await response.text();
     options.onProgress?.(100);
     return await handleUploadResponse(response.status, text);

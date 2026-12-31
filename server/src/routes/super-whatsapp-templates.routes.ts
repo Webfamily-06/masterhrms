@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { superAuditMiddleware } from "../lib/super-audit";
 import { resolveWhatsAppGatewayConfig } from "../services/whatsapp-platform.service";
 import {
   DEFAULT_PLATFORM_WHATSAPP_TEMPLATES,
@@ -9,7 +10,11 @@ import {
 } from "../services/whatsapp-template.service";
 
 export const superWhatsappTemplatesRouter = Router();
-superWhatsappTemplatesRouter.use(requireAuth, requireSuperAdmin);
+superWhatsappTemplatesRouter.use(
+  requireAuth,
+  requireSuperAdmin,
+  superAuditMiddleware("super_whatsapp_templates")
+);
 
 /**
  * GET /api/super/whatsapp-templates

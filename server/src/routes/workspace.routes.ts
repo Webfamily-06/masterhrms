@@ -4,14 +4,29 @@ import fs from "fs";
 import path from "path";
 import { hashPasswordQueued } from "../lib/password-worker-pool";
 import nodemailer from "nodemailer";
-import { prisma } from "../prisma";
+import { prisma, rawPrisma } from "../prisma";
+import * as authMiddleware from "../middleware/auth";
 import {
   requireAuth,
   AuthRequest,
   invalidateAuthCache,
   WORKSPACE_USER_ACCESS_GROUP,
   buildWorkspaceUserDisabledKey,
+  isWorkspaceUserDisabled,
 } from "../middleware/auth";
+import {
+  setAuthCookies,
+  setImpersonationBackupCookie,
+  clearImpersonationBackupCookie,
+  extractRequestAuthToken,
+  IMPERSONATION_BACKUP_COOKIE,
+} from "../lib/auth-cookies";
+import { isTokenRevokedInSecurityCache } from "../lib/security-cache";
+import {
+  STRONG_PASSWORD_REGEX,
+  STRONG_PASSWORD_MESSAGE,
+  generateStrongTemporaryPassword,
+} from "../lib/password-policy";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { ERP_MODULES } from "../lib/erp-modules";
 import { resolveCoreModuleKey } from "../lib/core-modules";
@@ -20,8 +35,8 @@ import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.servic
 import { getWorkspacePolicy } from "../services/workspace-policy.service";
 import { SettingsService, encryptSecret } from "../services/settings/settings.service";
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
-import { generateToken } from "../lib/jwt";
-import { createDeviceSession, revokeAllSessions } from "../services/device-session.service";
+import { generateToken, verifyToken } from "../lib/jwt";
+import { createDeviceSession, revokeSession, revokeAllSessions } from "../services/device-session.service";
 import {
   extractClientIp,
   invalidateTenantIpCache,
@@ -39,6 +54,7 @@ import {
   normalizeScopeLevel,
 } from "../lib/permission-matcher";
 import { AuditService } from "../services/audit.service";
+import { redactAuditPayload } from "../lib/audit-redaction";
 import { requireEntitlement } from "../middleware/entitlements";
 import { verifyRazorpayPayment } from "../services/gateway-verification.service";
 import { getUploadsRoot } from "../services/media/media.service";
@@ -62,6 +78,7 @@ import {
   type HrEmailEventKey,
 } from "../services/hr-workflow-email.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { broadcastToUser } from "../socket";
 
 export const workspaceRouter = Router();
 
@@ -1111,15 +1128,34 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
       }
     }
 
-    // Bump permissionVersion for all assigned users in this role and invalidate auth cache
+    // Bump permissionVersion for ALL primary + secondary multi-role holders in this role and invalidate auth cache
     // @bounded-exception: mutation-batch-or-cascade — Internal PUT /roles/:id (userRoleAssignment) requires complete scoped set for transactional/business integrity
-    const assignedUsers = await prisma.userRoleAssignment.findMany({
-      where: { roleId: id, tenantId },
-      select: { userId: true },
-    });
-    if (assignedUsers.length > 0) {
+    const [assignedUsers, multiRoleSettings] = await Promise.all([
+      prisma.userRoleAssignment.findMany({
+        where: { roleId: id, tenantId },
+        select: { userId: true },
+      }),
+      prisma.setting
+        .findMany({
+          where: { scope: "TENANT", scopeId: tenantId, group: "multi_role_assignments" },
+          select: { key: true, valueJson: true },
+        })
+        .catch(() => []),
+    ]);
+    const secondaryUserIds = (multiRoleSettings || [])
+      .filter((row: any) => {
+        const ids = Array.isArray((row.valueJson as any)?.roleIds) ? (row.valueJson as any).roleIds : [];
+        return ids.includes(id);
+      })
+      .map((row: any) => String(row.key || "").trim())
+      .filter(Boolean);
+    const affectedUserIds = Array.from(
+      new Set([...assignedUsers.map((u) => u.userId), ...secondaryUserIds])
+    );
+
+    if (affectedUserIds.length > 0) {
       await prisma.user.updateMany({
-        where: { id: { in: assignedUsers.map((u) => u.userId) } },
+        where: { id: { in: affectedUserIds } },
         data: { permissionVersion: { increment: 1 } },
       }).catch(() => { });
     }
@@ -1138,8 +1174,18 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
       },
     }).catch(() => { });
 
-    // Invalidate auth cache for this workspace so updated permissions take effect immediately
+    // Invalidate auth cache for this workspace and all affected primary + secondary multi-role users immediately
     invalidateAuthCache(undefined, tenantId);
+    for (const uid of affectedUserIds) {
+      invalidateAuthCache(uid, tenantId);
+      try {
+        broadcastToUser(uid, "rbac:permissions_updated", {
+          tenantId,
+          roleId: id,
+          reason: "role_updated",
+        });
+      } catch { }
+    }
 
     return res.json({ message: "Role updated successfully" });
   } catch (err: any) {
@@ -1201,7 +1247,16 @@ workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, async (req:
       });
     });
 
-    validUserIds.forEach((uid) => invalidateAuthCache(uid, tenantId));
+    validUserIds.forEach((uid) => {
+      invalidateAuthCache(uid, tenantId);
+      try {
+        broadcastToUser(uid, "rbac:permissions_updated", {
+          tenantId,
+          roleId: role.id,
+          reason: "role_assigned",
+        });
+      } catch { }
+    });
 
     await AuditService.logMutation({
       tenantId,
@@ -1263,12 +1318,53 @@ workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, a
       });
     }
 
+    // P1-RBAC-002: Also strip removed role from secondary multi_role_assignments setting so revoked role does not linger
+    const existingMultiSetting = await prisma.setting
+      .findFirst({
+        where: { scope: "TENANT", scopeId: tenantId, group: "multi_role_assignments", key: userId },
+      })
+      .catch(() => null);
+    if (existingMultiSetting) {
+      const currentIds: string[] = Array.isArray((existingMultiSetting.valueJson as any)?.roleIds)
+        ? (existingMultiSetting.valueJson as any).roleIds.map((r: any) => String(r))
+        : [];
+      const remainingIds = currentIds.filter((rid) => rid !== role.id);
+      if (remainingIds.length === 0) {
+        await prisma.setting.delete({ where: { id: existingMultiSetting.id } }).catch(() => { });
+      } else if (remainingIds.length !== currentIds.length) {
+        await prisma.setting
+          .update({
+            where: { id: existingMultiSetting.id },
+            data: {
+              valueJson: {
+                ...(existingMultiSetting.valueJson as any),
+                primaryRoleId:
+                  (existingMultiSetting.valueJson as any)?.primaryRoleId === role.id
+                    ? remainingIds[0]
+                    : (existingMultiSetting.valueJson as any)?.primaryRoleId || remainingIds[0],
+                roleIds: remainingIds,
+                updatedBy: req.user?.userId || "SYSTEM",
+                updatedAt: new Date().toISOString(),
+              },
+            },
+          })
+          .catch(() => { });
+      }
+    }
+
     await prisma.user.update({
       where: { id: userId },
       data: { permissionVersion: { increment: 1 } },
     }).catch(() => { });
 
     invalidateAuthCache(userId, tenantId);
+    try {
+      broadcastToUser(userId, "rbac:permissions_updated", {
+        tenantId,
+        roleId: role.id,
+        reason: "role_removed",
+      });
+    } catch { }
 
     await AuditService.logMutation({
       tenantId,
@@ -1471,6 +1567,12 @@ workspaceRouter.put("/users/:userId/permission-overrides", requireWorkspaceAdmin
     });
 
     invalidateAuthCache(userId, tenantId);
+    try {
+      broadcastToUser(userId, "rbac:permissions_updated", {
+        tenantId,
+        reason: "overrides_updated",
+      });
+    } catch { }
 
     await AuditService.logMutation({
       tenantId,
@@ -1584,6 +1686,28 @@ workspaceRouter.delete("/roles/:id", requireWorkspaceAdminGuard, async (req: Aut
 
     await prisma.rolePermission.deleteMany({ where: { roleId: id } });
     await prisma.workspaceRole.delete({ where: { id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user!.userId || req.user!.id || null,
+      actorEmail: req.user!.email || null,
+      action: "ROLE_DELETED",
+      entityType: "WorkspaceRole",
+      entityId: id,
+      oldState: {
+        id: role.id,
+        name: role.name,
+        description: role.description,
+        isSystem: role.isSystem,
+        isActive: role.isActive,
+      },
+      newState: null,
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      outcome: "SUCCESS",
+      category: "rbac",
+      severity: "high",
+    });
 
     // Invalidate auth cache for this workspace so deleted role takes effect immediately
     invalidateAuthCache(undefined, tenantId);
@@ -2529,7 +2653,44 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
           updatedBy: req.user!.userId || req.user!.id || null,
         },
       });
-      await revokeAllSessions(userId).catch(() => { });
+      try {
+        const markDisabledFn = (authMiddleware as any).markWorkspaceUserDisabled;
+        if (typeof markDisabledFn === "function") {
+          await Promise.resolve(markDisabledFn(tenantId, userId, true)).catch(() => { });
+        } else {
+          invalidateAuthCache(userId, tenantId);
+        }
+      } catch {
+        invalidateAuthCache(userId, tenantId);
+      }
+      await Promise.resolve(revokeAllSessions(userId)).catch(() => { });
+      if (typeof AuditService?.logMutation === "function") {
+        await Promise.resolve(
+          AuditService.logMutation({
+            tenantId,
+            actorId: req.user!.userId || req.user!.id || null,
+            actorEmail: req.user!.email || null,
+            action: "USER_DISABLED",
+            entityType: "User",
+            entityId: userId,
+            oldState: {
+              loginStatus: "enabled",
+              email: profile.user?.email || profile.email,
+              fullName: profile.fullName,
+            },
+            newState: {
+              loginStatus: "disabled",
+              disabled: true,
+              sessionsRevoked: true,
+            },
+            ipAddress: req.ip || null,
+            userAgent: typeof req.get === "function" ? (req.get("user-agent") || null) : null,
+            outcome: "SUCCESS",
+            category: "admin",
+            severity: "high",
+          })
+        ).catch(() => { });
+      }
     } else if (loginStatus === "enabled") {
       // M-P0-17: Clear the disabled status flag while preserving existing RBAC role assignments intact
       await prisma.setting.deleteMany({
@@ -2540,6 +2701,16 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
           key: buildWorkspaceUserDisabledKey(userId),
         },
       });
+      try {
+        const markDisabledFn = (authMiddleware as any).markWorkspaceUserDisabled;
+        if (typeof markDisabledFn === "function") {
+          await Promise.resolve(markDisabledFn(tenantId, userId, false)).catch(() => { });
+        } else {
+          invalidateAuthCache(userId, tenantId);
+        }
+      } catch {
+        invalidateAuthCache(userId, tenantId);
+      }
       const existingTenantRole = await prisma.userRole.findFirst({ where: { userId, tenantId } });
       if (!existingTenantRole) {
         // Legacy-disabled account recovery: derive legacy role from preserved WorkspaceRoleAssignment
@@ -2579,6 +2750,32 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
             ? "manager"
             : "employee";
         await prisma.userRole.create({ data: { userId, tenantId, role: restoredLegacyRole } });
+      }
+      if (typeof AuditService?.logMutation === "function") {
+        await Promise.resolve(
+          AuditService.logMutation({
+            tenantId,
+            actorId: req.user!.userId || req.user!.id || null,
+            actorEmail: req.user!.email || null,
+            action: "USER_ENABLED",
+            entityType: "User",
+            entityId: userId,
+            oldState: {
+              loginStatus: "disabled",
+              email: profile.user?.email || profile.email,
+              fullName: profile.fullName,
+            },
+            newState: {
+              loginStatus: "enabled",
+              disabled: false,
+            },
+            ipAddress: req.ip || null,
+            userAgent: typeof req.get === "function" ? (req.get("user-agent") || null) : null,
+            outcome: "SUCCESS",
+            category: "admin",
+            severity: "info",
+          })
+        ).catch(() => { });
       }
     }
 
@@ -2659,9 +2856,17 @@ workspaceRouter.post("/users/:userId/reset-password", requireWorkspaceAdminGuard
       return res.status(403).json({ error: "Cannot reset password of Super-Admin account" });
     }
 
-    const tempPassword = newPassword && typeof newPassword === "string" && newPassword.trim().length >= 6
-      ? newPassword.trim()
-      : `Pass#${Math.random().toString(36).slice(2, 8).toUpperCase()}${Math.floor(10 + Math.random() * 90)}`;
+    // P1-SESS-002: Enforce STRONG_PASSWORD_REGEX on admin-supplied passwords and use CSPRNG for temporary passwords
+    let tempPassword: string;
+    if (newPassword !== undefined && newPassword !== null && String(newPassword).trim().length > 0) {
+      const candidate = String(newPassword).trim();
+      if (!STRONG_PASSWORD_REGEX.test(candidate)) {
+        return res.status(400).json({ error: STRONG_PASSWORD_MESSAGE });
+      }
+      tempPassword = candidate;
+    } else {
+      tempPassword = generateStrongTemporaryPassword();
+    }
 
     const passwordHash = await hashPasswordQueued(tempPassword);
 
@@ -2670,7 +2875,33 @@ workspaceRouter.post("/users/:userId/reset-password", requireWorkspaceAdminGuard
       data: { passwordHash },
     });
 
+    // P1-SESS-002: Immediately revoke all active sessions & invalidate auth cache on admin password reset
+    await revokeAllSessions(userId).catch(() => {});
     invalidateAuthCache(userId, tenantId);
+
+    // P1-AUDIT-003: Audit admin password reset WITHOUT ever logging the password value
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user!.userId || req.user!.id || null,
+      actorEmail: req.user!.email || null,
+      action: "ADMIN_PASSWORD_RESET",
+      entityType: "User",
+      entityId: userId,
+      oldState: {
+        targetUserId: userId,
+        targetEmail: profile.user?.email || profile.email || null,
+      },
+      newState: {
+        passwordResetByAdmin: true,
+        sessionsRevoked: true,
+        customPasswordSupplied: Boolean(newPassword && String(newPassword).trim()),
+      },
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      outcome: "SUCCESS",
+      category: "admin",
+      severity: "high",
+    });
 
     return res.json({
       message: "Password updated successfully",
@@ -2747,15 +2978,28 @@ workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, asyn
       userAgent: req.get("user-agent") || "Tenant Admin Login-As",
     });
 
+    const currentAdminToken = extractRequestAuthToken(req);
+
+    // P1-RBAC-001: Do NOT embed stale `permissions` array into the signed JWT; rely on live DB resolution in requireAuth.
+    // Record tenant admin impersonation provenance cleanly on the token.
     const token = generateToken({
       userId: profile.user.id,
       email: profile.user.email,
       tenantId,
       roles: effectiveRoles as any,
-      permissions: permissionCodes,
       sessionId: session.sessionId,
       isImpersonating: true,
+      impersonatorUserId: actorId,
+      impersonatorEmail: req.user?.email || null,
+      impersonationType: "tenant_admin",
+      impersonatorSessionId: req.user?.sessionId,
     } as any);
+
+    // P1-SESS-003: Keep Tenant Admin JWT in HttpOnly backup cookie & set impersonated HttpOnly auth cookie
+    if (currentAdminToken) {
+      setImpersonationBackupCookie(res, currentAdminToken, req);
+    }
+    setAuthCookies(res, token, null, req);
 
     await prisma.auditLog
       .create({
@@ -2816,6 +3060,137 @@ workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, asyn
 });
 
 // -------------------------------------------------------------
+// 11.3c POST /api/workspace/users/leave-impersonation - Exit Tenant Admin Login-As-User
+// P1-SESS-003: Verifies HttpOnly hrms_impersonation_backup cookie, restores Tenant Admin cookie,
+// clears backup cookie, and revokes the temporary impersonation DeviceSession.
+// -------------------------------------------------------------
+workspaceRouter.post("/users/leave-impersonation", async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user!.tenantId!;
+    const rawBackupToken = (req as any).cookies?.[IMPERSONATION_BACKUP_COOKIE];
+    const backupToken = typeof rawBackupToken === "string" ? rawBackupToken.trim() : "";
+
+    if (!backupToken) {
+      return res.status(400).json({
+        error: "No active Tenant Admin impersonation backup session found.",
+        code: "IMPERSONATION_BACKUP_MISSING",
+      });
+    }
+
+    let decodedBackup: any;
+    try {
+      decodedBackup = verifyToken(backupToken);
+    } catch {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(401).json({
+        error: "Backup administrator session has expired or is invalid. Please sign in again.",
+        code: "IMPERSONATION_BACKUP_INVALID",
+      });
+    }
+
+    const adminUserId = decodedBackup?.userId || decodedBackup?.id;
+    const backupSessionId = decodedBackup?.sessionId;
+    if (!adminUserId || !backupSessionId) {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(401).json({
+        error: "Invalid backup administrator session payload.",
+        code: "IMPERSONATION_BACKUP_INVALID",
+      });
+    }
+
+    if (decodedBackup.tenantId && decodedBackup.tenantId !== tenantId) {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(403).json({
+        error: "Backup session does not belong to this workspace.",
+        code: "IMPERSONATION_TENANT_MISMATCH",
+      });
+    }
+
+    if (req.user?.impersonatorUserId && req.user.impersonatorUserId !== adminUserId) {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(403).json({
+        error: "Backup session does not match the original impersonator.",
+        code: "IMPERSONATION_ACTOR_MISMATCH",
+      });
+    }
+
+    if (await isTokenRevokedInSecurityCache(backupSessionId, tenantId)) {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(401).json({
+        error: "Backup administrator session has been revoked. Please sign in again.",
+        code: "SESSION_REVOKED",
+      });
+    }
+
+    const dbClient = rawPrisma || prisma;
+    if (typeof (dbClient as any)?.deviceSession?.findUnique === "function") {
+      const backupSession = await dbClient.deviceSession.findUnique({
+        where: { id: backupSessionId },
+        select: { id: true, userId: true, revoked: true, expiresAt: true },
+      });
+      if (
+        !backupSession ||
+        backupSession.revoked ||
+        backupSession.userId !== adminUserId ||
+        (backupSession.expiresAt && backupSession.expiresAt < new Date())
+      ) {
+        clearImpersonationBackupCookie(res, req);
+        return res.status(401).json({
+          error: "Backup administrator session is no longer active. Please sign in again.",
+          code: "SESSION_REVOKED",
+        });
+      }
+    }
+
+    if (await isWorkspaceUserDisabled(tenantId, adminUserId)) {
+      clearImpersonationBackupCookie(res, req);
+      return res.status(403).json({
+        error: "Backup administrator account has been deactivated.",
+        code: "ACCOUNT_DEACTIVATED",
+      });
+    }
+
+    // Revoke the temporary impersonation DeviceSession so it can never be replayed
+    const impersonationSessionId = req.user?.sessionId;
+    if (impersonationSessionId && impersonationSessionId !== backupSessionId) {
+      await revokeSession(impersonationSessionId, req.user!.userId).catch(() => {});
+    }
+
+    setAuthCookies(res, backupToken, null, req);
+    clearImpersonationBackupCookie(res, req);
+    invalidateAuthCache(req.user!.userId, tenantId);
+    invalidateAuthCache(adminUserId, tenantId);
+
+    await prisma.auditLog
+      .create({
+        data: {
+          tenantId,
+          actorId: adminUserId,
+          actorEmail: decodedBackup.email || null,
+          action: "TENANT_ADMIN_LEAVE_IMPERSONATION",
+          entityType: "User",
+          entityId: req.user!.userId,
+          ipAddress: extractClientIp(req),
+          afterJson: {
+            revokedImpersonationSessionId: impersonationSessionId || null,
+            restoredSessionId: backupSessionId,
+          },
+        },
+      })
+      .catch(() => {});
+
+    return res.json({
+      success: true,
+      token: backupToken,
+      returnPath: "/tenant/users",
+      message: "Returned to Tenant Admin portal.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to exit user impersonation." });
+  }
+});
+
+// -------------------------------------------------------------
 // 11.4 DELETE /api/workspace/users/:userId - Remove User from workspace
 // -------------------------------------------------------------
 workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
@@ -2841,6 +3216,9 @@ workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req:
       return res.status(403).json({ error: "Cannot remove Super-Admin from workspace" });
     }
 
+    // P1-SESS-002: Immediately revoke all active sessions for the removed user before unlinking/deleting
+    await revokeAllSessions(userId).catch(() => {});
+
     // Unlink any associated employees
     await prisma.employee.updateMany({
       where: { userId, tenantId },
@@ -2865,6 +3243,26 @@ workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req:
     }
 
     invalidateAuthCache(userId, tenantId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user!.userId || req.user!.id || null,
+      actorEmail: req.user!.email || null,
+      action: "USER_DELETED",
+      entityType: "User",
+      entityId: userId,
+      oldState: {
+        userId,
+        email: profile.user?.email || profile.email || null,
+        fullName: profile.fullName || null,
+      },
+      newState: null,
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      outcome: "SUCCESS",
+      category: "admin",
+      severity: "high",
+    });
 
     return res.json({ message: "User removed from workspace successfully" });
   } catch (err: any) {
@@ -3511,6 +3909,22 @@ workspaceRouter.put("/settings/brand", requireWorkspaceAdminGuard, async (req: A
       },
     });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id || null,
+      actorEmail: req.user?.email || null,
+      action: "TENANT_BRAND_UPDATED",
+      entityType: "TenantBranding",
+      entityId: tenantId,
+      oldState: previousContent,
+      newState: content,
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      outcome: "SUCCESS",
+      category: "tenant_config",
+      severity: "info",
+    });
+
     return res.json({
       success: true,
       message: "Branding settings saved successfully.",
@@ -3732,7 +4146,14 @@ workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthR
     const search = String(req.query.search || "").trim();
     const action = String(req.query.action || "").trim();
     const entityType = String(req.query.entityType || "").trim();
-    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+    const actorId = String(req.query.actorId || "").trim();
+    const dateFromRaw = String(req.query.dateFrom || req.query.from || "").trim();
+    const dateToRaw = String(req.query.dateTo || req.query.to || "").trim();
+    const outcomeRaw = String(req.query.outcome || "").trim().toUpperCase();
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const skip = (page - 1) * limit;
 
     const where: any = { tenantId };
     if (action && action !== "all") {
@@ -3741,25 +4162,67 @@ workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthR
     if (entityType && entityType !== "all") {
       where.entityType = { contains: entityType, mode: "insensitive" };
     }
+    if (actorId && actorId !== "all") {
+      where.actorId = actorId;
+    }
+    if (dateFromRaw || dateToRaw) {
+      const createdAtFilter: Record<string, Date> = {};
+      if (dateFromRaw) {
+        const parsedFrom = new Date(dateFromRaw);
+        if (!Number.isNaN(parsedFrom.getTime())) createdAtFilter.gte = parsedFrom;
+      }
+      if (dateToRaw) {
+        const parsedTo = new Date(dateToRaw);
+        if (!Number.isNaN(parsedTo.getTime())) createdAtFilter.lte = parsedTo;
+      }
+      if (Object.keys(createdAtFilter).length > 0) {
+        where.createdAt = createdAtFilter;
+      }
+    }
+    if (outcomeRaw && outcomeRaw !== "ALL" && ["SUCCESS", "FAILURE", "DENIED"].includes(outcomeRaw)) {
+      where.afterJson = { path: ["outcome"], equals: outcomeRaw };
+    }
     if (search) {
       where.OR = [
         { actorEmail: { contains: search, mode: "insensitive" } },
         { action: { contains: search, mode: "insensitive" } },
         { entityType: { contains: search, mode: "insensitive" } },
         { entityId: { contains: search, mode: "insensitive" } },
+        { ipAddress: { contains: search, mode: "insensitive" } },
       ];
     }
 
-    const [logs, total] = await Promise.all([
+    const [rawLogs, total] = await Promise.all([
       prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: "desc" },
+        skip,
         take: limit,
       }),
       prisma.auditLog.count({ where }),
     ]);
 
-    return res.json({ success: true, data: { logs, total } });
+    // P1-AUDIT-002: Defense-in-depth read-time deep redaction on all JSON payload fields
+    const logs = (rawLogs || []).map((row: any) => ({
+      ...row,
+      beforeJson: redactAuditPayload(row.beforeJson),
+      afterJson: redactAuditPayload(row.afterJson),
+      ...(row.oldState !== undefined ? { oldState: redactAuditPayload(row.oldState) } : {}),
+      ...(row.newState !== undefined ? { newState: redactAuditPayload(row.newState) } : {}),
+      ...(row.metadata !== undefined ? { metadata: redactAuditPayload(row.metadata) } : {}),
+    }));
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+
+    return res.json({
+      success: true,
+      logs,
+      total,
+      page,
+      limit,
+      totalPages,
+      data: { logs, total, page, limit, totalPages },
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch tenant audit logs." });
   }
@@ -4616,22 +5079,23 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
       ).catch(() => { });
     }
 
-    // Audit log
-    await prisma.auditLog
-      .create({
-        data: {
-          tenantId,
-          actorId: req.user?.userId || null,
-          actorEmail: req.user?.email || null,
-          action: `SETTINGS_UPDATE_${section.toUpperCase()}`,
-          entityType: "TenantSystemSettings",
-          entityId: section,
-          afterJson: section === "email" ? { ...mergedVal, password: "***" } : mergedVal,
-          ipAddress: req.ip || null,
-          userAgent: req.get("user-agent") || null,
-        },
-      })
-      .catch(() => { });
+    // P1-AUDIT-003: Audited through AuditService with full write-time secret redaction & before/after diff
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id || null,
+      actorEmail: req.user?.email || null,
+      action: "TENANT_SETTINGS_UPDATED",
+      entityType: "TenantSystemSettings",
+      entityId: section,
+      oldState: (existing?.valueJson as Record<string, any>) ?? null,
+      newState: mergedVal,
+      metadata: { section },
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      outcome: "SUCCESS",
+      category: "tenant_config",
+      severity: ["security", "ip_restriction", "email"].includes(section) ? "high" : "info",
+    });
 
     invalidateTenantCaches(tenantId);
 

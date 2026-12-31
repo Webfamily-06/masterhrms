@@ -148,13 +148,15 @@ describe("Wave 0 Security Hotfixes (FIX-001 to FIX-011)", () => {
     expect(STRONG_PASSWORD_REGEX.test("weak")).toBe(false);
 
     const authSrc = fs.readFileSync(path.join(ROOT, "server/src/routes/auth.routes.ts"), "utf8");
-    expect(authSrc).toContain('requireTurnstile("forgot_password", { allowLegacyMobileHeader: true })');
-    expect(authSrc).toContain('requireTurnstile("verify_reset_otp", { allowLegacyMobileHeader: true })');
+    expect(authSrc).toContain('requireTurnstile("forgot_password")');
+    expect(authSrc).toContain('requireTurnstile("verify_reset_otp")');
+    expect(authSrc).not.toContain("allowLegacyMobileHeader: true");
     expect(authSrc).toContain('requireTurnstile("resend_verification")');
     expect(authSrc).toContain("data.newPassword === data.confirmPassword");
 
     const turnstileMwSrc = fs.readFileSync(path.join(ROOT, "server/src/middleware/turnstile.middleware.ts"), "utf8");
-    expect(turnstileMwSrc).toContain('process.env.NODE_ENV !== "production" || allowLegacyMobileHeader');
+    expect(turnstileMwSrc).toContain('process.env.NODE_ENV !== "production"');
+    expect(turnstileMwSrc).not.toContain('process.env.NODE_ENV !== "production" || allowLegacyMobileHeader');
 
     const unifiedSrc = fs.readFileSync(path.join(ROOT, "CMS/src/components/auth/UnifiedAuthPage.tsx"), "utf8");
     expect(unifiedSrc).toContain('action="forgot_password"');

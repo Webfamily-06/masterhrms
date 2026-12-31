@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, getAuthToken, setToken } from "@/lib/api";
+import { api, setToken } from "@/lib/api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
@@ -171,7 +171,7 @@ export default function TenantUsersPage() {
     staleTime: 60_000,
   });
 
-  // 1. Login As User Mutation
+  // 1. Login As User Mutation (P1-SESS-003: relies on HttpOnly hrms_impersonation_backup cookie — zero JWTs in localStorage)
   const loginAsMutation = useMutation({
     mutationFn: async (user: WorkspaceUserItem) => {
       const res: any = await api.post(`/workspace/users/${user.id}/login-as`, {});
@@ -179,27 +179,25 @@ export default function TenantUsersPage() {
     },
     onSuccess: ({ res, user }) => {
       const nextToken = res?.token;
-      if (!nextToken) {
+      if (!nextToken && !res?.success) {
         toast.error("Failed to create impersonation session.");
         return;
       }
-      const currentAdminToken =
-        getAuthToken() ||
-        localStorage.getItem("auth_token") ||
-        localStorage.getItem("token") ||
-        localStorage.getItem("master_hrms_token") ||
-        "";
-      if (currentAdminToken) {
-        localStorage.setItem("hrms_tenant_admin_backup_token", currentAdminToken);
-      }
-      localStorage.setItem("hrms_tenant_impersonation_active", "true");
-      localStorage.setItem("hrms_tenant_impersonated_user_name", user.fullName || user.email);
-      localStorage.setItem("hrms_tenant_impersonated_user_email", user.email || "");
+      try {
+        sessionStorage.setItem("hrms_impersonation_active", "tenant");
+        sessionStorage.setItem("hrms_tenant_impersonated_user_name", user.fullName || user.email);
+        sessionStorage.setItem("hrms_tenant_impersonated_user_email", user.email || "");
+        // Purge any legacy localStorage JWT keys so admin/user tokens never live in JS-readable storage
+        localStorage.removeItem("hrms_tenant_admin_backup_token");
+        localStorage.removeItem("hrms_tenant_impersonation_active");
+        localStorage.removeItem("auth_token");
+        localStorage.removeItem("token");
+        localStorage.removeItem("master_hrms_token");
+      } catch {}
 
-      setToken(nextToken);
-      localStorage.setItem("auth_token", nextToken);
-      localStorage.setItem("token", nextToken);
-      localStorage.setItem("master_hrms_token", nextToken);
+      if (nextToken) {
+        setToken(nextToken);
+      }
 
       toast.success(`Logged in as ${user.fullName}. Use "Back to Tenant Portal" to return.`);
       window.location.href = res?.redirectTo || "/me/dashboard";

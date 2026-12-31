@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
+import { tryRefreshAuthToken } from '@/services/api';
 import { getApiBaseUrl } from '@/services/env';
 import { getSecureItem, STORAGE_KEYS } from '@/services/storage';
 
@@ -62,7 +63,14 @@ export async function downloadAuthenticatedFile(
     if (tenantId) headers['x-tenant-id'] = tenantId;
 
     if (Platform.OS === 'web') {
-      const resp = await fetch(url, { headers });
+      let resp = await fetch(url, { headers });
+      if (resp.status === 401) {
+        const refreshedToken = await tryRefreshAuthToken(baseUrl);
+        if (refreshedToken) {
+          headers.Authorization = `Bearer ${refreshedToken}`;
+          resp = await fetch(url, { headers });
+        }
+      }
       if (!resp.ok) {
         let serverMsg = `Download failed (HTTP ${resp.status}).`;
         try {
@@ -90,7 +98,15 @@ export async function downloadAuthenticatedFile(
       return { ok: false, fileName, error: 'Device cache directory is unavailable.' };
     }
     const targetUri = `${dir}${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const res = await FileSystem.downloadAsync(url, targetUri, { headers });
+    let res = await FileSystem.downloadAsync(url, targetUri, { headers });
+    if (res.status === 401) {
+      await FileSystem.deleteAsync(res.uri, { idempotent: true }).catch(() => {});
+      const refreshedToken = await tryRefreshAuthToken(baseUrl);
+      if (refreshedToken) {
+        headers.Authorization = `Bearer ${refreshedToken}`;
+        res = await FileSystem.downloadAsync(url, targetUri, { headers });
+      }
+    }
     if (res.status < 200 || res.status >= 300) {
       let serverMsg = `Download failed (HTTP ${res.status}).`;
       try {

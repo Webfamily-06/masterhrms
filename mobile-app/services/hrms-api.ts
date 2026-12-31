@@ -1,4 +1,5 @@
 import { ApiError, apiRequest, apiUpload, unwrapData } from './api';
+import { getApiBaseUrl } from './env';
 import { resolveDeviceTimeZone } from '@/utils/calendar';
 import { serializeLocalDateTimeWithOffset } from '@/utils/attendance-timestamp';
 import {
@@ -113,6 +114,19 @@ export interface MailFormAttachmentInput {
   uri?: string;
   contentBase64?: string;
   mimeType?: string;
+}
+
+export interface WorkspaceRoleSummary {
+  id: string;
+  name: string;
+  label?: string;
+  description?: string | null;
+  isActive: boolean;
+  isSystem: boolean;
+  templateKey?: string | null;
+  usersCount: number;
+  permissionsCount: number;
+  permissionCodes: string[];
 }
 
 export interface DashboardPayload {
@@ -688,7 +702,9 @@ export interface PlatformBroadcastItem {
   startsAt?: string;
   endsAt?: string | null;
   updatedAt?: string;
+  contentVersion?: number;
   acknowledgedAt?: string | null;
+  dismissedAt?: string | null;
 }
 
 export interface MobileSupportTicket {
@@ -1198,6 +1214,72 @@ export const hrmsApi = {
     });
   },
 
+  async getActiveSessions() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/auth/sessions');
+    const data = unwrapData<Record<string, unknown>>(res, res);
+    const list = Array.isArray(data.sessions) ? data.sessions : [];
+    return list.map((item) => {
+      const row = item as Record<string, unknown>;
+      return {
+        id: String(row.id || ''),
+        deviceType: typeof row.deviceType === 'string' ? row.deviceType : 'desktop',
+        browser: typeof row.browser === 'string' ? row.browser : null,
+        operatingSystem: typeof row.operatingSystem === 'string' ? row.operatingSystem : null,
+        ipAddress: typeof row.ipAddress === 'string' ? row.ipAddress : null,
+        country: typeof row.country === 'string' ? row.country : null,
+        city: typeof row.city === 'string' ? row.city : null,
+        createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
+        lastActiveAt: typeof row.lastActiveAt === 'string' ? row.lastActiveAt : null,
+        expiresAt: typeof row.expiresAt === 'string' ? row.expiresAt : null,
+        isCurrent: Boolean(row.isCurrent),
+      };
+    });
+  },
+
+  async revokeSession(sessionId: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  async revokeAllSessions(exceptCurrent = true) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/sessions/revoke-all', {
+      method: 'POST',
+      body: { exceptCurrent },
+    });
+  },
+
+  async getMySecurityActivity(limit = 20) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 30);
+    const res = await apiRequest<Record<string, unknown>>(
+      `/api/v1/auth/security-activity?limit=${safeLimit}`
+    );
+    const data = unwrapData<Record<string, unknown>>(res, res);
+    const list = Array.isArray(data.activities) ? data.activities : [];
+    return list.map((item) => {
+      const row = item as Record<string, unknown>;
+      return {
+        id: String(row.id || ''),
+        source:
+          row.source === 'login_history' || row.source === 'platform_audit'
+            ? row.source
+            : ('audit_log' as const),
+        action: String(row.action || 'SECURITY_EVENT'),
+        category: typeof row.category === 'string' ? row.category : 'auth',
+        outcome: typeof row.outcome === 'string' ? row.outcome : 'SUCCESS',
+        severity: typeof row.severity === 'string' ? row.severity : 'info',
+        ipAddress: typeof row.ipAddress === 'string' ? row.ipAddress : null,
+        userAgent: typeof row.userAgent === 'string' ? row.userAgent : null,
+        browser: typeof row.browser === 'string' ? row.browser : null,
+        os: typeof row.os === 'string' ? row.os : null,
+        deviceType: typeof row.deviceType === 'string' ? row.deviceType : null,
+        location: typeof row.location === 'string' ? row.location : null,
+        createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
+      };
+    });
+  },
+
   async forgotPassword(email: string) {
     return apiRequest<Record<string, unknown>>('/api/v1/auth/forgot-password', {
       method: 'POST',
@@ -1232,6 +1314,14 @@ export const hrmsApi = {
       '/api/v1/auth/oauth/config',
       { skipAuth: true, timeoutMs: 6000 }
     );
+  },
+
+  async exchangeHandoff(code: string) {
+    return apiRequest<Record<string, unknown>>('/api/v1/auth/exchange-handoff', {
+      method: 'POST',
+      skipAuth: true,
+      body: { code: code.trim(), client: 'mobile' },
+    });
   },
 
   async verifyEmailCode(email: string, code: string) {
@@ -4209,15 +4299,25 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['requests', 'items']);
   },
 
-  async createMyDocumentRequest(payload: { title: string; documentType?: string; notes?: string }) {
+  async createMyDocumentRequest(payload: {
+    title?: string;
+    documentType?: string;
+    letterType?: string;
+    purpose?: string;
+    reason?: string;
+    notes?: string;
+  }) {
+    const letterType = (payload.letterType || payload.documentType || payload.title || 'General Letter').trim();
+    const purpose = (payload.purpose || payload.reason || payload.notes || payload.title || 'Employee Request').trim();
     return apiRequest<Record<string, unknown>>('/api/v1/me/documents/requests', {
       method: 'POST',
       body: {
-        title: payload.title,
-        documentType: payload.documentType || payload.title,
-        letterType: payload.documentType || payload.title,
+        title: (payload.title || letterType).trim(),
+        documentType: (payload.documentType || letterType).trim(),
+        letterType,
+        purpose,
         notes: payload.notes || '',
-        reason: payload.notes || payload.title,
+        reason: payload.reason || purpose,
       },
     });
   },
@@ -4227,14 +4327,33 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['requests', 'items']);
   },
 
-  async createMyAssetRequest(payload: { assetType?: string; title?: string; reason: string; urgency?: string }) {
+  async createMyAssetRequest(payload: {
+    categoryName?: string;
+    itemName?: string;
+    assetType?: string;
+    title?: string;
+    purpose?: string;
+    reason?: string;
+    notes?: string;
+    priority?: string;
+    urgency?: string;
+    quantity?: number;
+  }) {
+    const categoryName = (payload.categoryName || payload.assetType || payload.title || 'Laptop').trim();
+    const itemName = (payload.itemName || payload.title || payload.assetType || categoryName).trim();
+    const purpose = (payload.purpose || payload.reason || payload.notes || itemName).trim();
+    const rawPriority = String(payload.priority || payload.urgency || 'medium').trim().toLowerCase();
+    const priority = rawPriority === 'normal' ? 'medium' : rawPriority;
     return apiRequest<Record<string, unknown>>('/api/v1/me/assets/requests', {
       method: 'POST',
       body: {
-        assetType: payload.assetType || payload.title || 'Laptop',
-        title: payload.title || payload.assetType || 'Asset Request',
-        reason: payload.reason,
-        urgency: payload.urgency || 'normal',
+        categoryName,
+        itemName,
+        purpose,
+        notes: payload.notes || purpose,
+        priority,
+        urgency: payload.urgency || priority,
+        quantity: payload.quantity ?? 1,
       },
     });
   },
@@ -5387,14 +5506,38 @@ export const hrmsApi = {
   },
 
   async uploadPersonalFile(
-    file: { uri: string; name: string; mimeType?: string; sizeBytes?: number },
+    file: { uri: string; name: string; mimeType?: string; sizeBytes?: number; size?: number },
     parentId?: string | null
   ) {
-    const sizeBytes = file.sizeBytes && file.sizeBytes > 0 ? file.sizeBytes : 1024;
+    let resolvedBlob: Blob | null = null;
+    let sizeBytes =
+      typeof file.sizeBytes === 'number' && file.sizeBytes > 0
+        ? file.sizeBytes
+        : typeof file.size === 'number' && file.size > 0
+          ? file.size
+          : 0;
+    if (!sizeBytes && file.uri) {
+      try {
+        const binRes = await fetch(file.uri);
+        resolvedBlob = await binRes.blob();
+        if (resolvedBlob.size > 0) {
+          sizeBytes = resolvedBlob.size;
+        }
+      } catch {
+        // Fallback only when local URI cannot be pre-measured
+      }
+    }
+    if (!sizeBytes) {
+      sizeBytes = 1024;
+    }
+
     const session = await apiRequest<{
+      sessionId?: string;
+      fileId?: string;
       uploadId?: string;
       id?: string;
       uploadUrl?: string;
+      headers?: Record<string, string>;
     }>('/api/v1/files/uploads', {
       method: 'POST',
       body: {
@@ -5404,17 +5547,24 @@ export const hrmsApi = {
         folderId: parentId || null,
       },
     });
-    const uploadId = String(session.uploadId || session.id || '');
+    const uploadId = String(session.sessionId || session.fileId || session.uploadId || session.id || '').trim();
     if (!uploadId) {
       throw new Error('Server did not issue a file upload session.');
     }
-    const targetUrl = String(session.uploadUrl || '');
+    const rawUploadUrl = String(session.uploadUrl || '').trim();
+    const targetUrl = rawUploadUrl
+      ? /^https?:\/\//i.test(rawUploadUrl)
+        ? rawUploadUrl
+        : `${getApiBaseUrl().replace(/\/+$/, '')}${rawUploadUrl.startsWith('/') ? rawUploadUrl : `/${rawUploadUrl}`}`
+      : '';
     if (targetUrl) {
-      const binRes = await fetch(file.uri);
-      const blob = await binRes.blob();
+      const blob = resolvedBlob || (await (await fetch(file.uri)).blob());
       const putResp = await fetch(targetUrl, {
         method: 'PUT',
-        headers: { 'Content-Type': file.mimeType || 'application/octet-stream' },
+        headers: {
+          ...(session.headers || {}),
+          'Content-Type': file.mimeType || 'application/octet-stream',
+        },
         body: blob,
       });
       if (!putResp.ok) {
@@ -5455,15 +5605,30 @@ export const hrmsApi = {
     });
   },
 
+  async getSuggestionBoxCategories() {
+    const res = await apiRequest<Record<string, unknown>>('/api/suggestion-box/categories');
+    return asArray<Record<string, unknown>>(res, ['categories', 'data', 'items']);
+  },
+
   async getMyFeedback() {
     const res = await apiRequest<Record<string, unknown>>('/api/suggestion-box/suggestions');
     return asArray<Record<string, unknown>>(res, ['suggestions', 'data', 'items']);
   },
 
-  async submitMyFeedback(payload: { title: string; description: string; isAnonymous?: boolean }) {
+  async submitMyFeedback(payload: {
+    title: string;
+    description: string;
+    categoryId: string;
+    isAnonymous?: boolean;
+  }) {
     return apiRequest<Record<string, unknown>>('/api/suggestion-box/suggestions', {
       method: 'POST',
-      body: payload,
+      body: {
+        title: payload.title,
+        description: payload.description,
+        categoryId: payload.categoryId,
+        isAnonymous: Boolean(payload.isAnonymous),
+      },
     });
   },
 
@@ -6183,10 +6348,13 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['alerts', 'sos', 'data', 'items']);
   },
 
-  async resolveHrFieldSos(id: string) {
+  async resolveHrFieldSos(
+    id: string,
+    payload?: { status?: 'acknowledged' | 'resolved' | 'open'; resolutionNotes?: string }
+  ) {
     return apiRequest<Record<string, unknown>>(
       `/api/v1/field-ops/sos/${encodeURIComponent(id)}/resolve`,
-      { method: 'PATCH', body: {} }
+      { method: 'PATCH', body: payload || { status: 'resolved' } }
     );
   },
 
@@ -6433,6 +6601,33 @@ export const hrmsApi = {
       method: 'POST',
       body: planId ? { planId } : {},
     });
+  },
+
+  // ── Workspace Roles (RBAC Live Directory — GAP-M041) ─────────────────────
+  async getWorkspaceRoles(): Promise<WorkspaceRoleSummary[]> {
+    const res = await apiRequest<unknown>('/api/workspace/roles');
+    const unwrapped = unwrapData<unknown>(res, res);
+    const list = Array.isArray(unwrapped)
+      ? unwrapped
+      : unwrapped && typeof unwrapped === 'object' && Array.isArray((unwrapped as Record<string, unknown>).roles)
+        ? ((unwrapped as Record<string, unknown>).roles as unknown[])
+        : [];
+    return list
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((r) => ({
+        id: String(r.id || ''),
+        name: String(r.name || 'Role'),
+        label: typeof r.label === 'string' ? r.label : undefined,
+        description: typeof r.description === 'string' ? r.description : null,
+        isActive: r.isActive !== false,
+        isSystem: Boolean(r.isSystem),
+        templateKey: typeof r.templateKey === 'string' ? r.templateKey : null,
+        usersCount: Number(r.usersCount ?? 0) || 0,
+        permissionsCount: Number(r.permissionsCount ?? (Array.isArray(r.permissionCodes) ? r.permissionCodes.length : 0)) || 0,
+        permissionCodes: Array.isArray(r.permissionCodes)
+          ? r.permissionCodes.map((c) => String(c || '')).filter(Boolean)
+          : [],
+      }));
   },
 
   mapLoginUser(raw: Record<string, unknown>, fallbackEmail: string): UserSession {
