@@ -37,9 +37,11 @@ import {
 } from "lucide-react";
 
 function escapeCsv(val: any): string {
-  const str = String(val ?? "");
-  if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-  return str;
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 export default function HrTrainingReportPage() {

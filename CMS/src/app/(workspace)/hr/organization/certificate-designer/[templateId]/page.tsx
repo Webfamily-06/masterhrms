@@ -67,6 +67,7 @@ import QRCode from "qrcode";
 import { resolveClientCertificateVerificationUrl } from "@/lib/certificate-verification-resolver";
 import { getCertificateAssetPreviewUrl } from "@/lib/certificate-asset-resolver";
 import { EmptyState } from "@/components/system-states/empty-state";
+import { getAuthHeaders } from "@/lib/api";
 
 // Curated fonts supported both in browser rendering and PDFKit vector output
 const FONT_FAMILIES = [
@@ -195,9 +196,9 @@ export default function CertificateDesignerPage() {
   const { data: brandingData } = useQuery({
     queryKey: ["certificate-studio-branding-assets"],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/branding", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) return { assets: [] };
       return res.json();
@@ -208,9 +209,9 @@ export default function CertificateDesignerPage() {
   const { data: previewContextData } = useQuery({
     queryKey: ["certificate-studio-preview-context"],
     queryFn: async () => {
-      const token = typeof window !== "undefined" ? (localStorage.getItem("hrms_auth_token") || localStorage.getItem("token")) : null;
       const res = await fetch("/api/certificate-studio/preview-context", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) return null;
       return res.json();
@@ -220,9 +221,9 @@ export default function CertificateDesignerPage() {
   const { data: primaryLogoData } = useQuery({
     queryKey: ["certificate-studio-primary-logo"],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/branding/primary-logo", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) return { primaryLogo: null };
       return res.json();
@@ -310,9 +311,9 @@ export default function CertificateDesignerPage() {
     queryKey: ["cms-certificate-template", templateId],
     enabled: !!templateId,
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/templates/${templateId}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) throw new Error("Failed to load template.");
       return res.json();
@@ -949,7 +950,6 @@ export default function CertificateDesignerPage() {
   // Save Design Mutation
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const designJson = {
         canvas: {
           width: canvasWidth,
@@ -963,10 +963,8 @@ export default function CertificateDesignerPage() {
 
       const res = await fetch(`/api/certificate-studio/templates/${templateId}/save-design`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
+        credentials: "include",
+        headers: getAuthHeaders(),
         body: JSON.stringify({ designJson })
       });
       if (!res.ok) {
@@ -986,10 +984,10 @@ export default function CertificateDesignerPage() {
   const publishMutation = useMutation({
     mutationFn: async () => {
       await saveMutation.mutateAsync();
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/templates/${templateId}/publish`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) {
         const err = await res.json();
@@ -1009,7 +1007,6 @@ export default function CertificateDesignerPage() {
   const generatePreviewPdf = async () => {
     try {
       setIsPdfLoading(true);
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const designJson = {
         canvas: { width: canvasWidth, height: canvasHeight, orientation, backgroundColor: "#FFFFFF" },
         elements
@@ -1017,10 +1014,8 @@ export default function CertificateDesignerPage() {
 
       const res = await fetch("/api/certificate-studio/templates/preview-pdf", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
+        credentials: "include",
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           designJson,
           sampleData: {

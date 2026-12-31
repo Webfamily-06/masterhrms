@@ -86,6 +86,10 @@ function getInitials(name?: string): string {
   return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "U";
 }
 
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
+const STRONG_PASSWORD_ERROR =
+  "Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol.";
+
 function getDisplayRole(u: WorkspaceUserItem): string {
   if (u.assignedRole?.name) return u.assignedRole.name;
   const legacy = u.legacyRoles?.[0];
@@ -93,7 +97,7 @@ function getDisplayRole(u: WorkspaceUserItem): string {
   return legacy.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export default function TenantUsersPage() {
+export default function TenantUsersPage({ embedded = true }: { embedded?: boolean } = {}) {
   const queryClient = useQueryClient();
 
   // View, Search, Filter & Pagination State
@@ -141,7 +145,13 @@ export default function TenantUsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceUserItem | null>(null);
 
   // Data Queries
-  const { data: users = [], isLoading } = useQuery<WorkspaceUserItem[]>({
+  const {
+    data: users = [],
+    isLoading,
+    isError: isUsersError,
+    error: usersError,
+    refetch: refetchUsers,
+  } = useQuery<WorkspaceUserItem[]>({
     queryKey: ["tenant-workspace-users"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/users");
@@ -214,8 +224,8 @@ export default function TenantUsersPage() {
       if (!createForm.email.trim() || !createForm.email.includes("@")) {
         throw new Error("Valid Email is required.");
       }
-      if (createForm.password.trim().length < 6) {
-        throw new Error("Password must be at least 6 characters.");
+      if (!STRONG_PASSWORD_REGEX.test(createForm.password.trim())) {
+        throw new Error(STRONG_PASSWORD_ERROR);
       }
       const created: any = await api.post("/workspace/users", {
         fullName: createForm.fullName.trim(),
@@ -302,8 +312,8 @@ export default function TenantUsersPage() {
   const changePasswordMutation = useMutation({
     mutationFn: async () => {
       if (!passwordTarget) return;
-      if (newPassword.trim().length < 6) {
-        throw new Error("Password must be at least 6 characters.");
+      if (!STRONG_PASSWORD_REGEX.test(newPassword.trim())) {
+        throw new Error(STRONG_PASSWORD_ERROR);
       }
       if (newPassword !== confirmPassword) {
         throw new Error("Passwords do not match.");
@@ -413,35 +423,90 @@ export default function TenantUsersPage() {
 
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
-      <PageHeader
-        title="Manage Users"
-        description="Manage workspace user accounts, roles, login status, passwords, and direct user portal access."
-        actions={
+      {!embedded ? (
+        <PageHeader
+          title="Manage Users"
+          description="Manage workspace user accounts, roles, login status, passwords, and direct user portal access."
+          actions={
+            <div className="flex items-center gap-2">
+              <Link href="/tenant/audit-logs">
+                <Button aria-label="Login & Activity History"
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="min-h-11 min-w-11"
+                  title="Login & Activity History"
+                >
+                  <i className="ph ph-clock-counter-clockwise text-base" />
+                </Button>
+              </Link>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setCreateOpen(true)}
+                className="min-h-11 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shadow-xs"
+                title="Add User"
+              >
+                <i className="ph-bold ph-plus text-sm" />
+                Add User
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            {filteredUsers.length} workspace account{filteredUsers.length === 1 ? "" : "s"}
+          </p>
           <div className="flex items-center gap-2">
             <Link href="/tenant/audit-logs">
-              <Button aria-label="Login & Activity History"
+              <Button
+                aria-label="Login & Activity History"
                 type="button"
                 variant="outline"
-                size="icon"
-                className="h-9 w-9"
+                size="sm"
+                className="min-h-11 gap-1.5 text-xs"
                 title="Login & Activity History"
               >
                 <i className="ph ph-clock-counter-clockwise text-base" />
+                Login History
               </Button>
             </Link>
             <Button
               type="button"
               size="sm"
               onClick={() => setCreateOpen(true)}
-              className="h-9 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shadow-xs"
+              className="min-h-11 px-4 bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 shadow-xs"
               title="Add User"
             >
               <i className="ph-bold ph-plus text-sm" />
               Add User
             </Button>
           </div>
-        }
-      />
+        </div>
+      )}
+
+      {isUsersError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+        >
+          <span className="font-medium">
+            {(usersError as any)?.response?.data?.error ||
+              (usersError as any)?.message ||
+              "Failed to load workspace users. Please try again."}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetchUsers()}
+            className="min-h-11 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold"
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
         <CardContent className="p-4 space-y-5">

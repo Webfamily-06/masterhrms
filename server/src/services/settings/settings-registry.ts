@@ -1644,13 +1644,15 @@ export const SETTINGS_REGISTRY: Record<string, SettingDefinition> = {
     key: "hr.employee_id.location_prefix",
     group: "hr",
     label: "Location / Branch Prefix Source",
-    help: "Enter 'AUTO' to use first 3 characters of branch/location name or branch code, or specify a custom prefix.",
+    help: "Enter 'NONE' to omit location prefix, 'AUTO' to use first 3 characters of branch/location name or branch code, or specify a custom prefix.",
     type: "string",
     default: "NONE",
     scopes: ["PLATFORM", "TENANT"],
     validation: (val) => {
-      if (typeof val !== "string" || val.trim().length === 0) return { valid: false, error: "Location prefix is required" };
-      if (!/^[A-Za-z0-9_-]{1,10}$/.test(val.trim())) return { valid: false, error: "Location prefix must be 1-10 alphanumeric characters" };
+      if (typeof val !== "string") return { valid: false, error: "Location prefix must be a string" };
+      const trimmed = val.trim();
+      if (trimmed.length === 0) return { valid: true };
+      if (!/^[A-Za-z0-9_-]{1,10}$/.test(trimmed)) return { valid: false, error: "Location prefix must be 1-10 alphanumeric characters (or 'NONE' / 'AUTO')" };
       return { valid: true };
     },
     applyStrategy: "INSTANT",

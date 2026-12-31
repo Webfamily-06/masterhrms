@@ -114,13 +114,21 @@ const handleGetLeaveRequests = async (req: AuthRequest, res: Response) => {
       if (!selfEmp) {
         return res.json(pagination.isPaginated ? formatPaginatedResponse([], 0, pagination) : []);
       }
-      if (req.user?.roles?.includes("manager")) {
-        andConditions.push({
-          OR: [{ employeeId: selfEmp.id }, { employee: { managerId: selfEmp.id } }],
+      if (employeeId && employeeId !== "all" && String(employeeId) !== selfEmp.id) {
+        const targetEmp = await rawPrisma.employee.findFirst({
+          where: { id: String(employeeId), tenantId },
+          select: { id: true, managerId: true },
         });
-      } else {
-        andConditions.push({ employeeId: selfEmp.id });
+        if (!targetEmp || targetEmp.managerId !== selfEmp.id) {
+          return res.status(403).json({
+            error: "Forbidden: You can only view leave requests for yourself or your direct reports.",
+          });
+        }
       }
+      // Enforce actual reporting hierarchy (employee.managerId === selfEmp.id) regardless of role label
+      andConditions.push({
+        OR: [{ employeeId: selfEmp.id }, { employee: { managerId: selfEmp.id } }],
+      });
     }
 
     if (employeeId && employeeId !== "all") {
@@ -165,7 +173,7 @@ const handleGetLeaveRequests = async (req: AuthRequest, res: Response) => {
           leaveType: true,
         },
         orderBy: { [sortField]: pagination.sortType },
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : { take: resolveSafeTake(req) }),
       }),
     ]);
 
@@ -194,6 +202,7 @@ const handleCreateLeaveRequest = async (req: AuthRequest, res: Response) => {
     const isLeaveAdmin = LeaveService.isElevatedHrUser(req.user?.roles);
 
     let targetEmployeeId = employeeId;
+    let targetEmployeeStatus: string | null = null;
     if (!isLeaveAdmin) {
       const ownEmp = await rawPrisma.employee.findFirst({
         where: { tenantId, userId: req.user!.userId },
@@ -204,6 +213,7 @@ const handleCreateLeaveRequest = async (req: AuthRequest, res: Response) => {
           .json({ error: "Forbidden: You may only apply for leave for yourself." });
       }
       targetEmployeeId = ownEmp.id;
+      targetEmployeeStatus = ownEmp.status || null;
     } else if (!targetEmployeeId) {
       const emp = await rawPrisma.employee.findFirst({
         where: { tenantId, userId: req.user!.userId },
@@ -212,6 +222,28 @@ const handleCreateLeaveRequest = async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ error: "Employee record not found for current user." });
       }
       targetEmployeeId = emp.id;
+      targetEmployeeStatus = emp.status || null;
+    } else {
+      const emp = await rawPrisma.employee.findFirst({
+        where: { id: targetEmployeeId, tenantId },
+        select: { id: true, status: true },
+      });
+      if (!emp) {
+        return res.status(404).json({ error: "Employee record not found in this organization." });
+      }
+      targetEmployeeStatus = emp.status || null;
+    }
+
+    if (
+      targetEmployeeStatus &&
+      ["terminated", "inactive", "exited", "separated"].includes(
+        String(targetEmployeeStatus).toLowerCase().trim()
+      )
+    ) {
+      return res.status(403).json({
+        error: `Terminated or inactive employees (status: ${targetEmployeeStatus}) cannot submit leave requests.`,
+        code: "INACTIVE_EMPLOYEE_FORBIDDEN",
+      });
     }
 
     if (!leaveTypeId || !startDate || !endDate) {
@@ -250,7 +282,8 @@ async function handleLeaveStatusUpdate(req: AuthRequest, res: Response) {
     if (!tenantId) return;
 
     const { id } = req.params;
-    const { status, rejectReason, comments, reason } = req.body;
+    const { status, rejectReason, comments, remarks, comment, reason } = req.body;
+    const resolvedComments = comments ?? remarks ?? comment ?? rejectReason ?? reason;
 
     if (!["approved", "rejected", "cancelled"].includes(status)) {
       return res
@@ -271,17 +304,37 @@ async function handleLeaveStatusUpdate(req: AuthRequest, res: Response) {
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
       });
-      const isOwner = selfEmp && existing.employeeId === selfEmp.id;
-      const isDirectManager = selfEmp && existing.employee.managerId === selfEmp.id;
+      const isOwner = Boolean(selfEmp && existing.employeeId === selfEmp.id);
+      const isDirectManager = Boolean(selfEmp && existing.employee.managerId === selfEmp.id);
       if (!isOwner && !isAdmin && !isDirectManager) {
         return res.status(403).json({ error: "Forbidden: Not authorized to cancel this request." });
+      }
+
+      const canCancelPastApproved = !isOwner && (isAdmin || isDirectManager);
+      if (existing.status === "approved" && !canCancelPastApproved) {
+        const todayUtc = new Date();
+        todayUtc.setUTCHours(0, 0, 0, 0);
+        const startUtc = new Date(existing.startDate);
+        startUtc.setUTCHours(0, 0, 0, 0);
+        if (startUtc < todayUtc) {
+          return res.status(400).json({
+            error:
+              "Approved leave that has already started cannot be self-cancelled. Please ask HR or your reporting manager to reverse it.",
+            code: "PAST_APPROVED_LEAVE_REQUIRES_HR_REVERSAL",
+          });
+        }
       }
 
       const cancelled = await LeaveService.cancelApplication(
         tenantId,
         id,
         req.user!.userId,
-        reason || rejectReason || comments || "Cancelled"
+        reason ?? rejectReason ?? comments ?? remarks ?? comment ?? "Cancelled",
+        {
+          actorRoles: req.user?.roles,
+          allowPastApprovedCancellation: canCancelPastApproved,
+          isSelfCancellation: isOwner,
+        }
       );
       return res.json(cancelled);
     }
@@ -292,7 +345,7 @@ async function handleLeaveStatusUpdate(req: AuthRequest, res: Response) {
       id,
       action,
       req.user!.userId,
-      comments || rejectReason || reason,
+      resolvedComments,
       req.user?.roles
     );
     return res.json(updated);
@@ -345,18 +398,38 @@ const handleLeaveCancellation = async (req: AuthRequest, res: Response) => {
       where: { tenantId, userId: req.user?.userId },
       select: { id: true },
     });
-    const isOwner = selfEmp && existing.employeeId === selfEmp.id;
-    const isDirectManager = selfEmp && existing.employee.managerId === selfEmp.id;
+    const isOwner = Boolean(selfEmp && existing.employeeId === selfEmp.id);
+    const isDirectManager = Boolean(selfEmp && existing.employee.managerId === selfEmp.id);
 
     if (!isOwner && !isAdmin && !isDirectManager) {
       return res.status(403).json({ error: "Forbidden: You can only cancel your own leave requests." });
+    }
+
+    const canCancelPastApproved = !isOwner && (isAdmin || isDirectManager);
+    if (existing.status === "approved" && !canCancelPastApproved) {
+      const todayUtc = new Date();
+      todayUtc.setUTCHours(0, 0, 0, 0);
+      const startUtc = new Date(existing.startDate);
+      startUtc.setUTCHours(0, 0, 0, 0);
+      if (startUtc < todayUtc) {
+        return res.status(400).json({
+          error:
+            "Approved leave that has already started cannot be self-cancelled. Please ask HR or your reporting manager to reverse it.",
+          code: "PAST_APPROVED_LEAVE_REQUIRES_HR_REVERSAL",
+        });
+      }
     }
 
     const request = await LeaveService.cancelApplication(
       tenantId,
       id,
       req.user!.userId,
-      req.body?.reason || "Cancelled"
+      req.body?.reason ?? req.body?.comments ?? req.body?.remarks ?? req.body?.comment ?? "Cancelled",
+      {
+        actorRoles: req.user?.roles,
+        allowPastApprovedCancellation: canCancelPastApproved,
+        isSelfCancellation: isOwner,
+      }
     );
     return res.json(request);
   } catch (err: any) {

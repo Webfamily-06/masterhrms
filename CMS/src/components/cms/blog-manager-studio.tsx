@@ -89,7 +89,7 @@ const DEFAULT_CATEGORIES: BlogCategory[] = [
   { id: 'cat-3', name: 'Workforce AI', slug: 'workforce-ai', description: 'Generative AI, talent analytics, and automated decision workflows.' },
   { id: 'cat-4', name: 'Supply Chain & Operations', slug: 'supply-chain-operations', description: 'Procurement, inventory tracking, and warehouse logistics.' },
   { id: 'cat-5', name: 'Compliance & HRMS', slug: 'compliance-hrms', description: 'Labor laws, audits, privacy standards, and statutory filings.' },
-  { id: 'cat-6', name: 'Financial Ledgers', slug: 'financial-ledgers', description: 'Double-entry ledgers, reconciliation, and automated invoicing.' },
+  { id: 'cat-6', name: 'Automation Insights', slug: 'automation-insights', description: 'Automated operational playbooks, schedulers, and routine elimination.' },
 ];
 
 const DEFAULT_TAGS: BlogTag[] = [
@@ -108,6 +108,13 @@ export function BlogManagerStudio() {
 
   useEffect(() => {
     setResolvedDomain(getResolvedPublicDomain());
+    if (typeof window !== 'undefined') {
+      const catParam = new URLSearchParams(window.location.search).get('category');
+      if (catParam) {
+        setSelectedCat(catParam);
+        setCurrentPage(1);
+      }
+    }
   }, []);
 
   // View & Filter State
@@ -120,39 +127,14 @@ export function BlogManagerStudio() {
   const pageSize = 8;
 
   // Dialog State
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isTagModalOpen, setIsTagModalOpen] = useState(false);
-  const [editingBlog, setEditingBlog] = useState<CmsPage | null>(null);
   const [deletingBlog, setDeletingBlog] = useState<CmsPage | null>(null);
 
   // Category & Tag Form State
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
   const [newTagName, setNewTagName] = useState('');
-
-  // Blog Editor Form State
-  const [form, setForm] = useState({
-    title: '',
-    slug: '',
-    excerpt: '',
-    category: 'ERP Systems',
-    tags: [] as string[],
-    author: 'Master ERP Editorial',
-    readTime: '5 min read',
-    coverImage: '',
-    coverImageAlt: '',
-    body: '',
-    published: true,
-    publishedAt: new Date().toISOString().split('T')[0],
-    seoTitle: '',
-    seoDescription: '',
-    canonicalUrl: '',
-    socialImage: '',
-  });
-
-  const [tagInput, setTagInput] = useState('');
-  const [editorTab, setEditorTab] = useState<'content' | 'seo' | 'preview'>('content');
 
   // 1. Fetch Categories
   const { data: categories = DEFAULT_CATEGORIES } = useQuery<BlogCategory[]>({
@@ -191,15 +173,11 @@ export function BlogManagerStudio() {
   });
 
   // 3. Fetch Blogs from shared CMS Pages
-  const { data: pages = [], isLoading, refetch } = useQuery<CmsPage[]>({
+  const { data: pages = [], isLoading, isError: isBlogsError, error: blogsError, refetch } = useQuery<CmsPage[]>({
     queryKey: ['cms-pages'],
     queryFn: async () => {
-      try {
-        const list = await api.get('/cms/pages');
-        return unwrapArray<CmsPage>(list);
-      } catch {
-        return [];
-      }
+      const list = await api.get('/cms/pages');
+      return unwrapArray<CmsPage>(list);
     },
   });
 
@@ -246,64 +224,6 @@ export function BlogManagerStudio() {
       setNewTagName('');
     },
     onError: (err: any) => toast.error(err.message || 'Failed to update tags'),
-  });
-
-  // Blog Save Mutation
-  const saveBlogMutation = useMutation({
-    mutationFn: async () => {
-      if (!form.title.trim()) throw new Error('Blog title is required');
-
-      const rawSlug = form.slug || form.title.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
-      const cleanSlug = rawSlug.replace(/^blog-/, '');
-      const finalSlug = `blog-${cleanSlug}`;
-
-      const contentObj = {
-        category: form.category,
-        tags: form.tags,
-        author: form.author,
-        readTime: form.readTime,
-        coverImage: form.coverImage,
-        coverImageAlt: form.coverImageAlt,
-        body: form.body,
-        excerpt: form.excerpt,
-        publishedAt: form.publishedAt,
-        seoTitle: form.seoTitle || form.title,
-        seoDescription: form.seoDescription || form.excerpt,
-        canonicalUrl: form.canonicalUrl || `/blog/${cleanSlug}`,
-        socialImage: form.socialImage || form.coverImage,
-        hero: {
-          title: form.title,
-          eyebrow: form.category,
-          subtitle: form.excerpt,
-        },
-      };
-
-      if (editingBlog) {
-        await api.put(`/cms/pages/${finalSlug}`, {
-          title: form.title,
-          slug: finalSlug,
-          meta_description: form.seoDescription || form.excerpt,
-          content: contentObj,
-          published: form.published,
-        });
-      } else {
-        await api.post('/cms/pages', {
-          title: form.title,
-          slug: finalSlug,
-          meta_description: form.seoDescription || form.excerpt,
-          content: contentObj,
-          published: form.published,
-        });
-      }
-    },
-    onSuccess: () => {
-      toast.success(editingBlog ? 'Blog article updated successfully!' : 'New blog created & published to CMS!');
-      qc.invalidateQueries({ queryKey: ['super-dedicated-blogs'] });
-      qc.invalidateQueries({ queryKey: ['cms-pages'] });
-      qc.invalidateQueries({ queryKey: ['public-resources-articles'] });
-      setIsEditorOpen(false);
-    },
-    onError: (e: Error) => toast.error(e.message),
   });
 
   // Blog Delete Mutation
@@ -365,29 +285,6 @@ export function BlogManagerStudio() {
     }
   }
 
-  function handleAddTag(tag: string) {
-    const trimmed = tag.trim();
-    if (!trimmed) return;
-    if (!form.tags.includes(trimmed)) {
-      setForm((p) => ({ ...p, tags: [...p.tags, trimmed] }));
-    }
-    setTagInput('');
-  }
-
-  function handleRemoveTag(tag: string) {
-    setForm((p) => ({ ...p, tags: p.tags.filter((t) => t !== tag) }));
-  }
-
-  function handleCoverImageFile(file: File) {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const base64 = ev.target?.result as string;
-      setForm((p) => ({ ...p, coverImage: base64 }));
-      toast.success(`Image "${file.name}" uploaded successfully!`);
-    };
-    reader.readAsDataURL(file);
-  }
-
   function handleAddCategorySubmit() {
     const trimmed = newCatName.trim();
     if (!trimmed) return toast.error('Category name required');
@@ -426,24 +323,6 @@ export function BlogManagerStudio() {
       slug: trimmed.toLowerCase().replace(/[^a-z0-9]/g, '-'),
     };
     tagMutation.mutate([...tags, newT]);
-  }
-
-  function handleInsertMarkdown(prefix: string, suffix: string = '') {
-    const textarea = document.getElementById('blog-editor-body') as HTMLTextAreaElement | null;
-    if (!textarea) {
-      setForm((p) => ({ ...p, body: p.body + `${prefix}text${suffix}` }));
-      return;
-    }
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const selectedText = textarea.value.substring(start, end) || 'text';
-    const replacement = `${prefix}${selectedText}${suffix}`;
-    const newBody = textarea.value.substring(0, start) + replacement + textarea.value.substring(end);
-    setForm((p) => ({ ...p, body: newBody }));
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
-    }, 10);
   }
 
   return (
@@ -564,6 +443,14 @@ export function BlogManagerStudio() {
       </Card>
 
       {/* Main Content: List or Grid */}
+      {isBlogsError && (
+        <Card className="p-4 border-destructive/30 bg-destructive/5 flex items-center justify-between gap-3">
+          <div className="text-xs text-destructive">
+            <strong>Failed to load blog posts:</strong> {(blogsError as any)?.message || 'Request failed'}
+          </div>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+        </Card>
+      )}
       {isLoading ? (
         <div className="py-24 grid place-items-center bg-card rounded-xl border border-border/60">
           <div className="flex flex-col items-center gap-3">
@@ -890,561 +777,6 @@ export function BlogManagerStudio() {
           </div>
         </Card>
       )}
-
-      {/* ── Reference A: Blog Settings & Publication Editor Dialog ─── */}
-      <Dialog open={isEditorOpen} onOpenChange={setIsEditorOpen}>
-        <DialogContent className="max-w-6xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-          <DialogHeader className="border-b border-slate-200 dark:border-slate-800 pb-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pr-6">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-lg bg-primary/10 text-primary">
-                  <BookOpen className="size-5" />
-                </div>
-                <div>
-                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
-                    {editingBlog ? 'Blog Settings — Edit Article' : 'Blog Settings — Create Article'}
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                    Two-column publication studio for article details, media, taxonomies, and schedule.
-                  </DialogDescription>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2.5 self-end sm:self-auto">
-                {/* Editor vs Live Preview Tab Switch */}
-                <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditorTab('content')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                      editorTab === 'content'
-                        ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Editor Layout
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorTab('preview')}
-                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                      editorTab === 'preview'
-                        ? 'bg-primary text-primary-foreground shadow-xs'
-                        : 'text-muted-foreground hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Live Preview
-                  </button>
-                </div>
-
-                <Button
-                  size="sm"
-                  onClick={() => saveBlogMutation.mutate()}
-                  disabled={saveBlogMutation.isPending}
-                  className="gap-1.5 text-xs h-8"
-                >
-                  {saveBlogMutation.isPending ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                  Save Article
-                </Button>
-              </div>
-            </div>
-          </DialogHeader>
-
-          {/* TAB 1: REFERENCE A TWO-COLUMN EDITOR LAYOUT */}
-          {editorTab === 'content' ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start mt-4">
-              {/* ── LEFT COLUMN: WIDER EDITOR COLUMN (8 Cols) ─── */}
-              <div className="lg:col-span-8 space-y-6">
-                {/* Card 1: Blog Details Card */}
-                <Card className="p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-5">
-                  <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        Blog Details
-                      </h3>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Configure title, permalink slug, rich body content, and cover assets.
-                      </p>
-                    </div>
-                    <Badge variant="outline"className="text-[11px]">
-                      Markdown Enabled
-                    </Badge>
-                  </div>
-
-                  {/* Blog Title */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="blog-title-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Blog Title <span className="text-destructive">*</span>
-                    </Label>
-                    <Input
-                      id="blog-title-input"
-                      value={form.title}
-                      onChange={(e) => {
-                        const title = e.target.value;
-                        setForm((p) => ({
-                          ...p,
-                          title,
-                          slug: p.slug || title.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, ''),
-                        }));
-                      }}
-                      placeholder="e.g. 5 AI Skills Transforming Enterprise Payroll & Statutory Compliance"
-                      className="h-10 text-sm font-medium border-slate-200 dark:border-slate-800 focus-visible:ring-primary"
-                    />
-                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span>Public URL preview:</span>
-                      <span className="text-primary font-medium">/blog/{form.slug ||'your-slug-here'}</span>
-                    </div>
-                  </div>
-
-                  {/* URL Slug */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="blog-slug-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Permalink Slug <span className="text-destructive">*</span>
-                    </Label>
-                    <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 h-9">
-                      <span className="tabular-nums text-xs text-slate-500 shrink-0">{resolvedDomain}/blog/</span>
-                      <input
-                        id="blog-slug-input"
-                        value={form.slug}
-                        onChange={(e) => setForm((p) => ({ ...p, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-') }))}
-                        placeholder="ai-skills-enterprise-payroll"
-                        className="bg-transparent border-0 outline-none w-full text-xs text-slate-900 dark:text-slate-100 pl-1"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Rich-Text / Markdown Editor with Toolbar */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Label htmlFor="blog-editor-body" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Article Content (Rich-Text Markdown)
-                      </Label>
-                      <span className="text-[11px] text-muted-foreground">Word count: {form.body ? form.body.trim().split(/\s+/).length : 0}</span>
-                    </div>
-
-                    <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-background">
-                      {/* Editor Toolbar */}
-                      <div className="flex items-center gap-1 p-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 overflow-x-auto">
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('**', '**')}
-                          title="Bold"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Bold className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('*', '*')}
-                          title="Italic"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Italic className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('~~', '~~')}
-                          title="Strikethrough"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Strikethrough className="size-3.5" />
-                        </button>
-
-                        <div className="h-4 w-px bg-slate-200 dark:border-slate-800 mx-1 shrink-0" />
-
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('# ', '')}
-                          title="Heading 1"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Heading1 className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('## ', '')}
-                          title="Heading 2"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Heading2 className="size-3.5" />
-                        </button>
-
-                        <div className="h-4 w-px bg-slate-200 dark:border-slate-800 mx-1 shrink-0" />
-
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('1. ', '')}
-                          title="Numbered List"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <ListOrdered className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('> ', '')}
-                          title="Quote"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Quote className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('```\n', '\n```')}
-                          title="Code Block"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Code className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleInsertMarkdown('[', '](https://)')}
-                          title="Hyperlink"
-                          className="h-7 w-7 rounded flex items-center justify-center text-muted-foreground hover:bg-slate-200 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          <Link2 className="size-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Content Area */}
-                      <Textarea
-                        id="blog-editor-body"
-                        value={form.body}
-                        onChange={(e) => setForm((p) => ({ ...p, body: e.target.value }))}
-                        rows={14}
-                        placeholder="Write or paste your article content here in Markdown syntax (# Heading, **bold**, lists, code blocks, quotes)..."
-                        className="border-0 shadow-none rounded-none text-xs leading-relaxed focus-visible:ring-0 p-3.5 resize-y bg-transparent"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Cover Image Drop Zone */}
-                  <div className="space-y-2.5">
-                    <Label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <ImageIcon className="size-3.5 text-primary" /> Featured Cover Image
-                      </span>
-                      {form.coverImage && (
-                        <button
-                          type="button"
-                          onClick={() => setForm((p) => ({ ...p, coverImage: '' }))}
-                          className="text-[11px] text-destructive hover:underline"
-                        >
-                          Remove image
-                        </button>
-                      )}
-                    </Label>
-
-                    {form.coverImage && (
-                      <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-900/5">
-                        <img
-                          src={form.coverImage}
-                          alt="Cover Preview"
-                          className="w-full h-48 object-cover"
-                        />
-                      </div>
-                    )}
-
-                    <AnimatedFileUpload
-                      variant="compact"
-                      title={form.coverImage ? 'Replace Cover Image' : 'Upload Cover Image'}
-                      subtitle="PNG, JPG, or WebP up to 5MB (1200×630 recommended)"
-                      badgeLabel="Cover Image"
-                      accept="image/*"
-                      maxSizeBytes={5 * 1024 * 1024}
-                      multiple={false}
-                      currentFileUrl={form.coverImage || null}
-                      currentFileName={
-                        form.coverImage
-                          ? form.coverImage.startsWith('data:')
-                            ? 'Uploaded cover image'
-                            : form.coverImage.split('/').pop()?.split('?')[0] || 'Cover image'
-                          : null
-                      }
-                      onClearCurrent={
-                        form.coverImage ? () => setForm((p) => ({ ...p, coverImage: '' })) : undefined
-                      }
-                      onFileSelect={handleCoverImageFile}
-                      onRemoveFile={() => setForm((p) => ({ ...p, coverImage: '' }))}
-                    />
-
-                    {/* Direct Image URL input */}
-                    <div className="flex items-center gap-2 pt-1">
-                      <span className="text-[11px] text-muted-foreground shrink-0">Or enter image URL:</span>
-                      <Input
-                        value={form.coverImage}
-                        onChange={(e) => setForm((p) => ({ ...p, coverImage: e.target.value }))}
-                        placeholder="https://images.unsplash.com/photo-..."
-                        className="h-8 text-xs border-slate-200 dark:border-slate-800"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Short Summary / Excerpt */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="blog-excerpt-input" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Summary / Excerpt
-                    </Label>
-                    <Textarea
-                      id="blog-excerpt-input"
-                      value={form.excerpt}
-                      onChange={(e) => setForm((p) => ({ ...p, excerpt: e.target.value }))}
-                      rows={2}
-                      placeholder="Brief 1-2 sentence synopsis shown on blog cards and search listings..."
-                      className="text-xs border-slate-200 dark:border-slate-800 resize-none"
-                    />
-                  </div>
-                </Card>
-              </div>
-
-              {/* ── RIGHT COLUMN: NARROWER SETTINGS COLUMN (4 Cols) ─── */}
-              <div className="lg:col-span-4 space-y-5">
-                {/* 1. Blog Status Card */}
-                <Card className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Blog Status
-                    </h4>
-                    <Badge
-                      variant={form.published ? 'default' : 'secondary'}
-                      className={`text-[10px] uppercase font-semibold tracking-wider ${
-                        form.published ? 'bg-emerald-600 hover:bg-emerald-600 text-white' : ''
-                      }`}
-                    >
-                      {form.published ? 'Published' : 'Draft'}
-                    </Badge>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="status-toggle-card" className="text-xs font-medium cursor-pointer">
-                        Live Visibility
-                      </Label>
-                      <p className="text-[11px] text-slate-500">
-                        {form.published ? 'Article is visible to everyone' : 'Only admins can view in preview'}
-                      </p>
-                    </div>
-                    <Switch
-                      id="status-toggle-card"
-                      checked={form.published}
-                      onCheckedChange={(val) => setForm((p) => ({ ...p, published: val }))}
-                    />
-                  </div>
-                </Card>
-
-                {/* 2. Category Card */}
-                <Card className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Category
-                    </h4>
-                    <span className="text-[11px] text-primary cursor-pointer hover:underline" onClick={() => setIsCategoryModalOpen(true)}>
-                      + Manage
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5 pt-1">
-                    <Label className="text-xs text-muted-foreground">Select Primary Category</Label>
-                    <Select
-                      value={form.category}
-                      onValueChange={(val) => setForm((p) => ({ ...p, category: val }))}
-                    >
-                      <SelectTrigger className="h-9 text-xs border-slate-200 dark:border-slate-800 w-full">
-                        <SelectValue placeholder="Select Category" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {categories.map((c) => (
-                          <SelectItem key={c.id} value={c.name} className="text-xs">
-                            {c.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </Card>
-
-                {/* 3. Tags Card */}
-                <Card className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-3">
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Tags
-                    </h4>
-                    <span className="text-[11px] text-muted-foreground">{form.tags.length} selected</span>
-                  </div>
-
-                  <div className="space-y-2 pt-1">
-                    <div className="flex flex-wrap items-center gap-1.5 min-h-[36px] p-2 border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50/50 dark:bg-slate-800/40">
-                      {form.tags.map((tag) => (
-                        <Badge key={tag} variant="secondary" className="gap-1 text-[11px] py-0.5 px-2 bg-primary/10 text-primary border-primary/20">
-                          #{tag}
-                          <X className="size-3 cursor-pointer hover:text-destructive" onClick={() => handleRemoveTag(tag)} />
-                        </Badge>
-                      ))}
-                      <Input
-                        value={tagInput}
-                        onChange={(e) => setTagInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ',') {
-                            e.preventDefault();
-                            handleAddTag(tagInput);
-                          }
-                        }}
-                        placeholder="Add tag and hit Enter..."
-                        className="border-0 shadow-none h-6 text-xs flex-1 min-w-[120px] focus-visible:ring-0 p-0 bg-transparent"
-                      />
-                    </div>
-
-                    {/* Quick Suggestions from existing tags */}
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {tags.slice(0, 5).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => handleAddTag(t.name)}
-                          className="text-[10px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
-                        >
-                          +{t.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </Card>
-
-                {/* 4. Publish Schedule & Author Card */}
-                <Card className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-3">
-                  <div className="border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      Publish Schedule & Author
-                    </h4>
-                  </div>
-
-                  <div className="space-y-3 pt-1">
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
-                        <Calendar className="size-3.5 text-primary" /> Publish Date
-                      </Label>
-                      <DatePickerInput
-                        value={form.publishedAt}
-                        onChange={(e) => setForm((p) => ({ ...p, publishedAt: e.target.value }))}
-                        className="h-9 text-xs border-slate-200 dark:border-slate-800"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
-                        <User className="size-3.5 text-primary" /> Author / Byline
-                      </Label>
-                      <Input
-                        value={form.author}
-                        onChange={(e) => setForm((p) => ({ ...p, author: e.target.value }))}
-                        placeholder="Master ERP Editorial"
-                        className="h-9 text-xs border-slate-200 dark:border-slate-800"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
-                        <Clock className="size-3.5 text-primary" /> Estimated Read Time
-                      </Label>
-                      <Input
-                        value={form.readTime}
-                        onChange={(e) => setForm((p) => ({ ...p, readTime: e.target.value }))}
-                        placeholder="e.g. 5 min read"
-                        className="h-9 text-xs border-slate-200 dark:border-slate-800"
-                      />
-                    </div>
-                  </div>
-                </Card>
-
-                {/* 5. SEO & Google Snippet Card */}
-                <Card className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs rounded-xl space-y-3">
-                  <div className="border-b border-slate-100 dark:border-slate-800 pb-2.5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                      SEO & Search Snippet
-                    </h4>
-                  </div>
-
-                  <div className="space-y-2.5 pt-1">
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground">SEO Meta Title</Label>
-                      <Input
-                        value={form.seoTitle}
-                        onChange={(e) => setForm((p) => ({ ...p, seoTitle: e.target.value }))}
-                        placeholder={form.title || 'Search title'}
-                        className="h-9 text-xs border-slate-200 dark:border-slate-800"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <Label className="text-xs text-muted-foreground">Meta Description</Label>
-                      <Textarea
-                        value={form.seoDescription}
-                        onChange={(e) => setForm((p) => ({ ...p, seoDescription: e.target.value }))}
-                        rows={2}
-                        placeholder="Snippet shown in search engines..."
-                        className="text-xs border-slate-200 dark:border-slate-800 resize-none"
-                      />
-                    </div>
-
-                    {/* Google SERP Preview Box */}
-                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 space-y-1">
-                      <p className="text-[10px] text-muted-foreground uppercase font-semibold">Google SERP Preview</p>
-                      <p className="text-xs font-medium text-blue-600 dark:text-blue-400 truncate">
-                        {form.seoTitle || form.title || 'Untitled Article'} | MASTERHRMS
-                      </p>
-                      <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                        https://{resolvedDomain}/blog/{form.slug || 'slug'}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground line-clamp-2">
-                        {form.seoDescription || form.excerpt || 'Article summary will appear in Google search results here.'}
-                      </p>
-                    </div>
-                  </div>
-                </Card>
-              </div>
-            </div>
-          ) : (
-            /* TAB 2: LIVE FULL-PAGE PREVIEW */
-            <div className="p-6 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 space-y-6 mt-4">
-              <div className="space-y-3">
-                <Badge variant="outline" className="capitalize text-xs">
-                  {form.category}
-                </Badge>
-                <h1 className="text-2xl font-bold tracking-tight text-foreground">{form.title || 'Untitled Post'}</h1>
-                <p className="text-sm text-muted-foreground italic">{form.excerpt}</p>
-                <div className="flex items-center gap-4 text-xs text-muted-foreground border-b pb-3 tabular-nums">
-                  <span>Author: {form.author}</span>
-                  <span>Read: {form.readTime}</span>
-                  <span>Date: {form.publishedAt}</span>
-                </div>
-              </div>
-
-              {form.coverImage && (
-                <div className="w-full h-64 rounded-xl overflow-hidden border">
-                  <img src={form.coverImage} alt={form.title} className="w-full h-full object-cover" />
-                </div>
-              )}
-
-              <div className="prose dark:prose-invert max-w-none text-xs leading-relaxed whitespace-pre-line text-foreground/90">
-                {form.body || 'Article content will render here...'}
-              </div>
-            </div>
-          )}
-
-          <DialogFooter className="mt-6 border-t border-slate-200 dark:border-slate-800 pt-3">
-            <Button variant="outline" onClick={() => setIsEditorOpen(false)} className="text-xs h-9">
-              Cancel
-            </Button>
-            <Button
-              onClick={() => saveBlogMutation.mutate()}
-              disabled={saveBlogMutation.isPending}
-              className="gap-1.5 text-xs h-9"
-            >
-              {saveBlogMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-              Save Article
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* ── Delete Confirmation Dialog ─── */}
       <Dialog open={!!deletingBlog} onOpenChange={(open) => !open && setDeletingBlog(null)}>

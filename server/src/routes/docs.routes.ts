@@ -1,5 +1,6 @@
 import { Router, Request, Response } from "express";
-import { requireAuth, requireSuperAdmin } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import fs from "fs";
 import path from "path";
 // audit_functions_forensic removed during Wave 4 cleanup (static stats inlined below)
@@ -849,13 +850,11 @@ function requireProductionDocsGuard(req: Request, res: Response, next: any) {
 }
 
 function requireProductionExecuteGuard(req: Request, res: Response, next: any) {
-  if (isDocsAccessRestricted(req)) {
-    return requireAuth(req as any, res, (err?: any) => {
-      if (err) return next(err);
-      return requireSuperAdmin(req as any, res, next);
-    });
-  }
-  next();
+  // P2-SA09-005: Live API execution is ALWAYS restricted to authenticated Super Admins in every environment.
+  return requireAuth(req as any, res, (err?: any) => {
+    if (err) return next(err);
+    return requireSuperAdmin(req as any, res, next);
+  });
 }
 
 // 1. GET /api/docs/metadata — Master Metadata Provider (Protected in Production)
@@ -888,22 +887,47 @@ docsRouter.post("/execute", requireProductionExecuteGuard, async (req: Request, 
     const isSuperAdmin = (req as any).user?.roles?.includes("super_admin");
     const callerTenantId = (req as any).user?.tenantId;
 
-    const safeHeaders: Record<string, string> = {
+    // Strict header sanitization: drop hop-by-hop, auth, cookie, host, proxy, and diag headers from untrusted user input
+    const BLOCKED_FORWARD_HEADERS = new Set([
+      "authorization",
+      "cookie",
+      "host",
+      "x-diag-token",
+      "x-tenant-id",
+      "x-forwarded-for",
+      "x-forwarded-host",
+      "x-forwarded-proto",
+      "x-real-ip",
+      "x-test-mock-dns",
+    ]);
+    const forwardHeaders: Record<string, string> = {
       "Content-Type": "application/json",
-      // Strictly enforce caller's own authenticated token; prevent token substitution
-      Authorization: req.headers.authorization as string,
     };
-
-    if (isSuperAdmin && headers["x-tenant-id"]) {
-      safeHeaders["x-tenant-id"] = headers["x-tenant-id"];
+    if (headers && typeof headers === "object" && !Array.isArray(headers)) {
+      for (const [k, v] of Object.entries(headers)) {
+        const lower = String(k).toLowerCase().trim();
+        if (!lower || BLOCKED_FORWARD_HEADERS.has(lower) || lower.startsWith("x-forwarded-")) continue;
+        if (typeof v === "string") forwardHeaders[k] = v;
+      }
+    }
+    if (typeof req.headers.authorization === "string" && req.headers.authorization) {
+      forwardHeaders["Authorization"] = req.headers.authorization;
+    }
+    if (typeof req.headers.cookie === "string" && req.headers.cookie) {
+      forwardHeaders["Cookie"] = req.headers.cookie;
+    }
+    if (isSuperAdmin && typeof headers?.["x-tenant-id"] === "string" && headers["x-tenant-id"].trim()) {
+      forwardHeaders["x-tenant-id"] = headers["x-tenant-id"].trim();
     } else if (callerTenantId) {
-      safeHeaders["x-tenant-id"] = callerTenantId;
+      forwardHeaders["x-tenant-id"] = callerTenantId;
     }
 
-    const forwardHeaders = {
-      ...headers,
-      ...safeHeaders, // Overwrites any malicious overrides
-    };
+    await writeSuperAuditLog(req as AuthRequest, {
+      action: "docs.execute",
+      entityType: "ApiConsole",
+      entityId: `${String(method).toUpperCase()} ${String(url).slice(0, 120)}`,
+      after: { method: String(method).toUpperCase(), url: String(url).slice(0, 200) },
+    });
 
     const startTime = Date.now();
 

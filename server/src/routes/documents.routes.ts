@@ -16,6 +16,67 @@ export const documentsRouter = Router();
 
 documentsRouter.use(requireAuth, resolveTenantContext as any);
 
+export function isSafeDocumentFileUrl(rawUrl: unknown): boolean {
+  if (rawUrl === null || rawUrl === undefined || rawUrl === "") return true;
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.includes("..") && !trimmed.includes("\\");
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+const SAFE_DOCUMENT_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  position: true,
+  departmentId: true,
+  department: {
+    select: { id: true, name: true },
+  },
+} as const;
+
+function resolveDocumentActorRoles(req: AuthRequest) {
+  const rawRoles: string[] = [];
+  if (Array.isArray(req.user?.roles)) rawRoles.push(...req.user.roles);
+  if ((req.user as any)?.role) rawRoles.push(String((req.user as any).role));
+  if (req.user?.workspaceRole) {
+    const ws = String(req.user.workspaceRole).trim().toLowerCase();
+    rawRoles.push(ws, ws.replace(/[\s-]+/g, "_"));
+  }
+  const roles = new Set(rawRoles.map((r) => String(r).trim().toLowerCase()).filter(Boolean));
+  const perms = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+  const denied = new Set(
+    (Array.isArray(req.user?.deniedPermissions) ? req.user.deniedPermissions : [])
+      .map((p) => String(p).trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const isSuperAdmin = roles.has("super_admin") || roles.has("platform_admin");
+  const isTenantAdmin =
+    roles.has("tenant_admin") ||
+    roles.has("workspace_admin") ||
+    roles.has("company_admin") ||
+    roles.has("owner") ||
+    roles.has("admin");
+  const isHr = roles.has("hr_admin") || roles.has("hr_manager") || roles.has("hr");
+  const isElevated = isSuperAdmin || isTenantAdmin || isHr;
+  const hasExplicitPerm = (code: string) =>
+    !denied.has("*") && !denied.has(code.toLowerCase()) && matchesPermissionCode(code, perms);
+
+  return { roles, perms, denied, isSuperAdmin, isTenantAdmin, isHr, isElevated, hasExplicitPerm };
+}
+
 // Standard default company document templates
 const DEFAULT_TEMPLATES = [
   {
@@ -62,10 +123,7 @@ documentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const currentUserId = req.user?.userId;
-    const userRoles = req.user?.roles || [];
-    const isSuperAdmin = userRoles.includes("super_admin");
-    const isTenantAdmin = userRoles.includes("tenant_admin") || userRoles.includes("admin");
-    const isHr = userRoles.includes("hr_admin") || userRoles.includes("hr");
+    const { isSuperAdmin, isTenantAdmin, isHr, isElevated } = resolveDocumentActorRoles(req);
 
     let currentEmpId: string | undefined;
     if (currentUserId) {
@@ -157,7 +215,7 @@ documentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
         where,
         include: {
           employee: {
-            include: { department: true },
+            select: SAFE_DOCUMENT_EMPLOYEE_SELECT,
           },
         },
         orderBy: { createdAt: "desc" },
@@ -183,10 +241,7 @@ documentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const currentUserId = req.user?.userId;
-    const userRoles = req.user?.roles || [];
-    const isSuperAdmin = userRoles.includes("super_admin");
-    const isTenantAdmin = userRoles.includes("tenant_admin") || userRoles.includes("admin");
-    const isHr = userRoles.includes("hr_admin") || userRoles.includes("hr");
+    const { isSuperAdmin, isTenantAdmin, isHr, isElevated } = resolveDocumentActorRoles(req);
 
     let currentEmpId: string | undefined;
     if (currentUserId) {
@@ -235,6 +290,13 @@ documentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
       });
     }
 
+    if (fileUrl !== undefined && fileUrl !== null && String(fileUrl).trim() !== "" && !isSafeDocumentFileUrl(fileUrl)) {
+      return res.status(400).json({
+        error: "Invalid fileUrl scheme. Only https:, http:, or safe relative /api/... paths are permitted.",
+        code: "UNSAFE_DOCUMENT_URL",
+      });
+    }
+
     let resolvedEmployeeId = employeeId || null;
     if (!isSuperAdmin && !isTenantAdmin && !isHr) {
       if (employeeId && employeeId !== currentEmpId) {
@@ -268,6 +330,14 @@ documentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
 
     const randomCode = Math.floor(1000 + Math.random() * 9000);
     const documentCode = `DOC-${randomCode}`;
+    const resolvedRequiresSignature =
+      requiresSignature !== undefined ? Boolean(requiresSignature) : true;
+    // P4-HR06-002: Non-HR / regular employee uploads MUST never self-verify as "verified"
+    const initialStatus = resolvedRequiresSignature
+      ? "pending_signature"
+      : isElevated
+        ? "verified"
+        : "pending_verification";
 
     const doc = await prisma.companyDocument.create({
       data: {
@@ -280,13 +350,13 @@ documentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) =
         fileSize: fileSize || "1.5 MB",
         fileType: fileType || "application/pdf",
         fileUrl: fileUrl || null,
-        requiresSignature: requiresSignature !== undefined ? Boolean(requiresSignature) : true,
-        status: requiresSignature ? "pending_signature" : "verified",
+        requiresSignature: resolvedRequiresSignature,
+        status: initialStatus,
         expiryDate: expiryDate ? new Date(expiryDate) : null,
         notes: enrichedNotes || null,
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
       },
     });
 
@@ -301,6 +371,14 @@ documentsRouter.get("/compliance/summary", requireAuth, async (req: AuthRequest,
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const { isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    if (!isElevated && !hasExplicitPerm("hrm.documents.manage")) {
+      return res.status(403).json({
+        error: "Forbidden: HR or administrator permissions are required to view organization document compliance.",
+        code: "DOCUMENT_COMPLIANCE_FORBIDDEN",
+      });
+    }
 
     const departmentId = req.query.departmentId as string | undefined;
     const summary = await DocumentComplianceService.getTenantComplianceSummary(tenantId, {
@@ -318,6 +396,14 @@ documentsRouter.get("/compliance/expiring", requireAuth, async (req: AuthRequest
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const { isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    if (!isElevated && !hasExplicitPerm("hrm.documents.manage")) {
+      return res.status(403).json({
+        error: "Forbidden: HR or administrator permissions are required to view expiring tenant documents.",
+        code: "DOCUMENT_COMPLIANCE_FORBIDDEN",
+      });
+    }
 
     const { days, stage, departmentId, search, page, limit } = req.query;
     const result = await DocumentComplianceService.getExpiringDocumentsList(tenantId, {
@@ -342,6 +428,34 @@ documentsRouter.get("/compliance/employee/:id", requireAuth, async (req: AuthReq
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const { id: employeeId } = req.params;
+    const { isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+
+    if (!isElevated && !hasExplicitPerm("hrm.documents.manage")) {
+      const currentUserId = req.user?.userId;
+      const callerEmp = currentUserId
+        ? await prisma.employee.findFirst({
+            where: { tenantId, userId: currentUserId },
+            select: { id: true },
+          })
+        : null;
+
+      let isDirectManager = false;
+      if (callerEmp && callerEmp.id !== employeeId) {
+        const targetEmp = await prisma.employee.findFirst({
+          where: { tenantId, id: employeeId },
+          select: { id: true, managerId: true },
+        });
+        isDirectManager = Boolean(targetEmp?.managerId && targetEmp.managerId === callerEmp.id);
+      }
+
+      if (!callerEmp || (callerEmp.id !== employeeId && !isDirectManager)) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view your own or direct reports' document compliance.",
+          code: "DOCUMENT_COMPLIANCE_FORBIDDEN",
+        });
+      }
+    }
+
     const detail = await DocumentComplianceService.getEmployeeDocumentCompliance(tenantId, employeeId);
     return res.json(detail);
   } catch (err: any) {
@@ -355,10 +469,7 @@ documentsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
     const currentUserId = req.user?.userId;
-    const userRoles = req.user?.roles || [];
-    const isSuperAdmin = userRoles.includes("super_admin");
-    const isTenantAdmin = userRoles.includes("tenant_admin") || userRoles.includes("admin");
-    const isHr = userRoles.includes("hr_admin") || userRoles.includes("hr");
+    const { isSuperAdmin, isTenantAdmin, isHr, isElevated } = resolveDocumentActorRoles(req);
 
     let currentEmpId: string | undefined;
     if (currentUserId) {
@@ -372,7 +483,7 @@ documentsRouter.get("/:id", requireAuth, async (req: AuthRequest, res: Response)
     const doc = await prisma.companyDocument.findUnique({
       where: { id },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
       },
     });
 
@@ -428,10 +539,10 @@ documentsRouter.post("/:id/share", requireAuth, async (req: AuthRequest, res: Re
       });
       currentEmpId = emp?.id;
     }
-    const userRoles = req.user?.roles || [];
+    const { isElevated } = resolveDocumentActorRoles(req);
     const isOwner = (currentEmpId && doc.employeeId === currentEmpId) ||
                     (currentUserId && doc.notes && doc.notes.includes(`[Owner:${currentUserId}]`));
-    const isAdmin = userRoles.includes("super_admin") || userRoles.includes("tenant_admin") || userRoles.includes("admin") || userRoles.includes("hr_admin");
+    const isAdmin = isElevated;
 
     if (!isOwner && !isAdmin) {
       return res.status(403).json({ error: "Forbidden: Only the document owner or an administrator can share this file." });
@@ -474,7 +585,7 @@ documentsRouter.post("/:id/share", requireAuth, async (req: AuthRequest, res: Re
     const updated = await prisma.companyDocument.update({
       where: { id },
       data: { notes: newNotes },
-      include: { employee: { include: { department: true } } },
+      include: { employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT } },
     });
 
     return res.json({ success: true, message: "Document shared successfully", document: updated });
@@ -488,11 +599,23 @@ documentsRouter.delete("/:id/share", requireAuth, async (req: AuthRequest, res: 
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    const currentUserId = req.user?.userId;
     const { targetUserId, targetEmployeeId, revokeAll } = req.body;
 
     const doc = await prisma.companyDocument.findUnique({ where: { id } });
     if (!doc || (tenantId && doc.tenantId !== tenantId)) {
       return res.status(404).json({ error: "Document not found." });
+    }
+
+    const { isElevated } = resolveDocumentActorRoles(req);
+    const callerEmp = currentUserId
+      ? await prisma.employee.findFirst({ where: { tenantId, userId: currentUserId }, select: { id: true } })
+      : null;
+    const isOwner =
+      (callerEmp?.id && doc.employeeId === callerEmp.id) ||
+      (currentUserId && doc.notes && doc.notes.includes(`[Owner:${currentUserId}]`));
+    if (!isOwner && !isElevated) {
+      return res.status(403).json({ error: "Forbidden: Only the document owner or an administrator can revoke sharing." });
     }
 
     let shareToken = "";
@@ -512,7 +635,7 @@ documentsRouter.delete("/:id/share", requireAuth, async (req: AuthRequest, res: 
     const updated = await prisma.companyDocument.update({
       where: { id },
       data: { notes: newNotes },
-      include: { employee: { include: { department: true } } },
+      include: { employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT } },
     });
 
     return res.json({ success: true, message: "Share revoked successfully", document: updated });
@@ -527,6 +650,7 @@ documentsRouter.post("/:id/sign", requireAuth, async (req: AuthRequest, res: Res
     const { id } = req.params;
     const { signatureDataUrl, signerName } = req.body;
     const tenantId = req.user?.tenantId;
+    const currentUserId = req.user?.userId;
     const clientIp = req.headers["x-forwarded-for"] || req.socket.remoteAddress || "127.0.0.1";
 
     if (!signatureDataUrl || !signerName) {
@@ -536,6 +660,56 @@ documentsRouter.post("/:id/sign", requireAuth, async (req: AuthRequest, res: Res
     const existing = await prisma.companyDocument.findUnique({ where: { id } });
     if (!existing || (tenantId && existing.tenantId !== tenantId)) {
       return res.status(404).json({ error: "Document not found." });
+    }
+
+    const { isElevated } = resolveDocumentActorRoles(req);
+    let currentEmpId: string | undefined;
+    if (currentUserId) {
+      const emp = await prisma.employee.findFirst({
+        where: { tenantId, userId: currentUserId },
+        select: { id: true },
+      });
+      currentEmpId = emp?.id;
+    }
+
+    const isOwner =
+      (currentEmpId && existing.employeeId === currentEmpId) ||
+      (currentUserId && existing.notes && existing.notes.includes(`[Owner:${currentUserId}]`));
+    const isShared = Boolean(
+      existing.notes &&
+        ((currentUserId && existing.notes.includes(`[SharedWith:${currentUserId}]`)) ||
+          (currentEmpId && existing.notes.includes(`[SharedWith:${currentEmpId}]`)) ||
+          existing.notes.includes("[SharedWith:all]"))
+    );
+    const isPublicPolicy =
+      !existing.employeeId &&
+      !existing.notes?.includes("[Private]") &&
+      ["Company Policy", "Handbook", "General", "Corporate Policy"].includes(existing.category || "");
+
+    // P4-HR06-002: Never allow e-signing shared company-wide policies (mutating the shared row hides it from peers).
+    // Direct callers to the per-employee Policy Acknowledgements workflow instead.
+    if (existing.employeeId === null || isPublicPolicy) {
+      return res.status(400).json({
+        error: "Shared company-wide policies cannot be e-signed directly. Please submit a policy acknowledgement instead.",
+        code: "POLICY_REQUIRES_ACKNOWLEDGEMENT",
+      });
+    }
+
+    const canSign = Boolean(isElevated || isOwner);
+
+    if (!canSign) {
+      return res.status(403).json({
+        error: "Forbidden: You are not authorized to sign this document.",
+        code: "DOCUMENT_SIGN_FORBIDDEN",
+      });
+    }
+
+    // P4-HR06-002: Prevent re-signing already-signed documents to preserve the legal signature audit trail
+    if (String(existing.status || "").toLowerCase() === "signed" || Boolean(existing.signedAt)) {
+      return res.status(409).json({
+        error: "This document has already been signed and its legal audit trail cannot be overwritten.",
+        code: "ALREADY_SIGNED",
+      });
     }
 
     const signed = await prisma.companyDocument.update({
@@ -548,7 +722,7 @@ documentsRouter.post("/:id/sign", requireAuth, async (req: AuthRequest, res: Res
         status: "signed",
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
       },
     });
 
@@ -569,14 +743,9 @@ async function handleVerifyDocument(req: AuthRequest, res: Response) {
     const tenantId = req.user?.tenantId;
     const verifierName = req.user?.email || "Compliance Officer";
 
-    const userRoles = req.user?.roles || [];
-    const userPerms = req.user?.permissions || [];
-    const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-    const canVerify =
-      matchesPermissionCode("hrm.documents.verify", userPerms) ||
-      userRoles.includes("super_admin") ||
-      userRoles.includes("hr_admin") ||
-      userRoles.includes("admin");
+    const { roles, isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    const isEmployeeOnly = roles.size === 1 && roles.has("employee");
+    const canVerify = hasExplicitPerm("hrm.documents.verify") || isElevated;
 
     if (isEmployeeOnly || !canVerify) {
       return res.status(403).json({
@@ -597,7 +766,7 @@ async function handleVerifyDocument(req: AuthRequest, res: Response) {
         verifiedAt: new Date(),
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
       },
     });
 
@@ -627,14 +796,9 @@ documentsRouter.post("/:id/reject", requireAuth, async (req: AuthRequest, res: R
       return res.status(400).json({ error: "Rejection reason is mandatory." });
     }
 
-    const userRoles = req.user?.roles || [];
-    const userPerms = req.user?.permissions || [];
-    const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-    const canVerify =
-      matchesPermissionCode("hrm.documents.verify", userPerms) ||
-      userRoles.includes("super_admin") ||
-      userRoles.includes("hr_admin") ||
-      userRoles.includes("admin");
+    const { roles, isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    const isEmployeeOnly = roles.size === 1 && roles.has("employee");
+    const canVerify = hasExplicitPerm("hrm.documents.verify") || isElevated;
 
     if (isEmployeeOnly || !canVerify) {
       return res.status(403).json({
@@ -642,21 +806,36 @@ documentsRouter.post("/:id/reject", requireAuth, async (req: AuthRequest, res: R
       });
     }
 
-    const existing = await prisma.companyDocument.findUnique({ where: { id } });
+    const existing = await prisma.companyDocument.findUnique({
+      where: { id },
+      include: {
+        employee: { select: { id: true, userId: true, firstName: true, lastName: true } },
+      },
+    });
     if (!existing || (tenantId && existing.tenantId !== tenantId)) {
       return res.status(404).json({ error: "Document not found." });
     }
+
+    // P4-HR06-004: Preserve existing [Private], [Owner:...], and [SharedWith:...] access-control tags in notes
+    const preservedTags = Array.from(
+      new Set(
+        String(existing.notes || "").match(/\[(?:Private|Owner:[^\]]+|SharedWith:[^\]]+)\]/gi) || []
+      )
+    );
+    const rejectionEntry = `Rejected: ${reason.trim()}`;
+    const nextNotes =
+      preservedTags.length > 0 ? `${preservedTags.join(" ")}\n${rejectionEntry}` : rejectionEntry;
 
     const rejected = await prisma.companyDocument.update({
       where: { id },
       data: {
         status: "rejected",
-        notes: `Rejected: ${reason.trim()}`,
+        notes: nextNotes,
         verifiedBy: reviewerName,
         verifiedAt: new Date(),
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
       },
     });
 
@@ -678,6 +857,30 @@ documentsRouter.post("/:id/reject", requireAuth, async (req: AuthRequest, res: R
       console.warn("[documents.reject] Audit log creation failed:", auditErr?.message);
     }
 
+    // P4-HR06-004: Emit employee notification matching compliance/page.tsx rejection confirmation
+    try {
+      const ownerTagMatch = String(existing.notes || "").match(/\[Owner:([^\]]+)\]/i);
+      const notifyUserId = (existing as any).employee?.userId || ownerTagMatch?.[1] || null;
+      if (notifyUserId) {
+        await NotificationService.createNotification({
+          tenantId: existing.tenantId,
+          userId: notifyUserId,
+          title: `Document Rejected: ${existing.title}`,
+          message: `Your document "${existing.title}" (${existing.documentCode}) was rejected by ${reviewerName}. Reason: ${reason.trim()}. Please upload a replacement.`,
+          type: "DOCUMENT_REJECTED",
+          actionUrl: "/me/documents",
+          metadata: {
+            documentId: existing.id,
+            documentCode: existing.documentCode,
+            reason: reason.trim(),
+            reviewer: reviewerName,
+          },
+        });
+      }
+    } catch (notifErr: any) {
+      console.warn("[documents.reject] Employee notification failed:", notifErr?.message);
+    }
+
     return res.json({
       success: true,
       message: `Document ${rejected.documentCode} has been marked as rejected.`,
@@ -696,10 +899,7 @@ documentsRouter.post("/:id/renew", requireAuth, async (req: AuthRequest, res: Re
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const currentUserId = req.user?.userId;
-    const userRoles = req.user?.roles || [];
-    const isSuperAdmin = userRoles.includes("super_admin");
-    const isTenantAdmin = userRoles.includes("tenant_admin") || userRoles.includes("admin");
-    const isHr = userRoles.includes("hr_admin") || userRoles.includes("hr");
+    const { isSuperAdmin, isTenantAdmin, isHr, isElevated } = resolveDocumentActorRoles(req);
 
     let currentEmpId: string | undefined;
     if (currentUserId) {
@@ -747,6 +947,26 @@ documentsRouter.post("/:id/renew", requireAuth, async (req: AuthRequest, res: Re
       return res.status(400).json({ error: "Replacement file (fileUrl or fileName) is required for document renewal." });
     }
 
+    const renewUploadValidation = validateDocumentUploadPayload({
+      category: predecessor.category || "General",
+      fileName: fileName || undefined,
+      fileType: fileType || (fileName ? undefined : "application/pdf"),
+      fileUrl: typeof fileUrl === "string" ? fileUrl : undefined,
+    });
+    if (!renewUploadValidation.valid) {
+      return res.status(renewUploadValidation.statusCode || 400).json({
+        error: renewUploadValidation.error,
+        code: renewUploadValidation.code || "INVALID_DOCUMENT_SIGNATURE",
+      });
+    }
+
+    if (fileUrl !== undefined && fileUrl !== null && String(fileUrl).trim() !== "" && !isSafeDocumentFileUrl(fileUrl)) {
+      return res.status(400).json({
+        error: "Invalid fileUrl scheme. Only https:, http:, or safe relative /api/... paths are permitted.",
+        code: "UNSAFE_DOCUMENT_URL",
+      });
+    }
+
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);
     const newDocCode = `DOC-RNW-${randomSuffix}`;
     const renewalTitle = title || predecessor.title;
@@ -781,7 +1001,7 @@ documentsRouter.post("/:id/renew", requireAuth, async (req: AuthRequest, res: Re
           notes: notes ? `Renewal submission for predecessor ${predecessor.documentCode}: ${notes}` : `Renewal submission for predecessor ${predecessor.documentCode}`,
         },
         include: {
-          employee: { include: { department: true } },
+          employee: { select: SAFE_DOCUMENT_EMPLOYEE_SELECT },
           documentType: true,
         },
       }),
@@ -878,14 +1098,9 @@ documentsRouter.delete("/:id", requireAuth, async (req: AuthRequest, res: Respon
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const userRoles = req.user?.roles || [];
-    const userPerms = req.user?.permissions || [];
-    const isEmployeeOnly = userRoles.length === 1 && userRoles[0] === "employee";
-    const canDelete =
-      matchesPermissionCode("hrm.documents.delete", userPerms) ||
-      userRoles.includes("super_admin") ||
-      userRoles.includes("hr_admin") ||
-      userRoles.includes("admin");
+    const { roles, isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    const isEmployeeOnly = roles.size === 1 && roles.has("employee");
+    const canDelete = hasExplicitPerm("hrm.documents.delete") || isElevated;
 
     if (isEmployeeOnly || !canDelete) {
       return res.status(403).json({
@@ -910,6 +1125,14 @@ documentsRouter.get("/summary/stats", requireAuth, async (req: AuthRequest, res:
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const { isElevated, hasExplicitPerm } = resolveDocumentActorRoles(req);
+    if (!isElevated && !hasExplicitPerm("hrm.documents.manage")) {
+      return res.status(403).json({
+        error: "Forbidden: HR or administrator permissions are required to view organization document metrics.",
+        code: "DOCUMENT_STATS_FORBIDDEN",
+      });
+    }
 
     // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary/stats (companyDocument) totals
     const allDocs = await prisma.companyDocument.findMany({ where: { tenantId } });
@@ -961,10 +1184,7 @@ documentsRouter.get("/:id/stream", requireAuth, async (req: AuthRequest, res: Re
 
     // 2. Ownership / RBAC check
     const currentUserId = req.user?.userId || (req.user as any)?.id;
-    const userRoles = req.user?.roles || [];
-    const isSuperAdmin = userRoles.includes("super_admin");
-    const isTenantAdmin = userRoles.includes("tenant_admin") || userRoles.includes("admin");
-    const isHr = userRoles.includes("hr_admin") || userRoles.includes("hr");
+    const { isSuperAdmin, isTenantAdmin, isHr, isElevated } = resolveDocumentActorRoles(req);
 
     let currentEmpId: string | undefined;
     if (currentUserId) {
@@ -976,7 +1196,35 @@ documentsRouter.get("/:id/stream", requireAuth, async (req: AuthRequest, res: Re
     }
 
     if (storedDoc) {
-      if (!isSuperAdmin && !isTenantAdmin && !isHr && storedDoc.uploadedById && storedDoc.uploadedById !== currentUserId) {
+      // P4-HR06-001: Allow HR/Admin, direct uploader, OR the owning employee when a tenant-scoped
+      // CompanyDocument links to `/api/documents/${storedDoc.id}/stream` (or Storage ID) with employeeId === currentEmpId.
+      // Still fail closed when storedDoc is unlinked and uploadedById is null/other.
+      const isDirectUploader = Boolean(storedDoc.uploadedById && storedDoc.uploadedById === currentUserId);
+      let isLinkedEmployeeDocOwner = false;
+      if (!isElevated && !isDirectUploader && currentEmpId) {
+        const expectedStreamPath = `/api/documents/${storedDoc.id}/stream`;
+        const linkedCompanyDoc = await prisma.companyDocument.findFirst({
+          where: {
+            tenantId,
+            employeeId: currentEmpId,
+            OR: [
+              { fileUrl: expectedStreamPath },
+              { fileUrl: { contains: expectedStreamPath } },
+              { notes: { contains: `Storage ID: ${storedDoc.id}` } },
+            ],
+          },
+          select: { id: true, tenantId: true, employeeId: true, fileUrl: true, notes: true },
+        });
+        isLinkedEmployeeDocOwner = Boolean(
+          linkedCompanyDoc &&
+            linkedCompanyDoc.tenantId === tenantId &&
+            linkedCompanyDoc.employeeId === currentEmpId &&
+            (String(linkedCompanyDoc.fileUrl || "").includes(expectedStreamPath) ||
+              String(linkedCompanyDoc.notes || "").includes(`Storage ID: ${storedDoc.id}`))
+        );
+      }
+
+      if (!isElevated && !isDirectUploader && !isLinkedEmployeeDocOwner) {
         return res.status(403).json({
           error: "Forbidden: You do not have permission to access this private document.",
           code: "DOCUMENT_ACCESS_DENIED"

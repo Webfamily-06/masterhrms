@@ -3,7 +3,9 @@ import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { requireTenantAdmin } from "../lib/super-audit";
+import { isTenantAdminRole } from "../lib/super-audit";
+import { matchesPermissionCode } from "../lib/permission-matcher";
+import { TenantSequenceService } from "../services/tenant-sequence.service";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import {
@@ -56,6 +58,265 @@ async function resolveWorkspaceBillingContext(tenantId?: string | null) {
   const appName = branding?.appName || "Master HRMS & ERP";
 
   return { currency, currencySymbol, keyId, appName };
+}
+
+function requireAddonAdmin(req: AuthRequest, res: Response, next: Function) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  const denied = Array.isArray(req.user.deniedPermissions) ? req.user.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("tenant.addons.manage", denied) ||
+      matchesPermissionCode("addons.manage", denied) ||
+      matchesPermissionCode("tenant.billing.manage", denied) ||
+      matchesPermissionCode("billing.manage", denied))
+  ) {
+    return res.status(403).json({
+      error: "Forbidden: Add-on management permission is explicitly denied for your account.",
+      code: "RBAC_EXPLICIT_DENY",
+    });
+  }
+  const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+  const perms = (req.user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const isAdmin =
+    isTenantAdminRole(req.user.roles) ||
+    [
+      "workspace admin",
+      "tenant admin",
+      "organization admin",
+      "company admin",
+      "administrator",
+      "super admin",
+      "owner",
+      "admin",
+    ].includes(wsRole) ||
+    perms.includes("*") ||
+    perms.includes("tenant.addons.manage") ||
+    perms.includes("addons.manage") ||
+    perms.includes("tenant.billing.manage") ||
+    perms.includes("billing.manage");
+
+  if (!isAdmin) {
+    return res.status(403).json({
+      error: "Forbidden: Workspace administrator permissions required.",
+      code: "TENANT_ADMIN_REQUIRED",
+    });
+  }
+  return next();
+}
+
+export function doesPaidOrderMatchAddonSlug(order: any, cleanSlug: string): boolean {
+  if (!order) return false;
+  const target = String(cleanSlug || "").trim().toLowerCase();
+  if (!target) return false;
+  const expectedPrefixed = `addon_${target}`;
+
+  let snap: any = order.priceSnapshot;
+  if (typeof snap === "string") {
+    try {
+      snap = JSON.parse(snap);
+    } catch {
+      return false;
+    }
+  }
+  if (!snap || typeof snap !== "object") return false;
+
+  const directSlug = String(snap.addonSlug || snap.slug || snap.itemSlug || "").trim().toLowerCase();
+  if (directSlug === target || directSlug === expectedPrefixed) {
+    return true;
+  }
+
+  const items = Array.isArray(snap.items)
+    ? snap.items
+    : Array.isArray(snap.lineItems)
+      ? snap.lineItems
+      : [];
+
+  return items.some((it: any) => {
+    if (!it || typeof it !== "object") return false;
+    const candidates = [it.addonSlug, it.slug, it.itemSlug, it.itemId, it.catalogItemId, it.planId]
+      .map((v) => String(v || "").trim().toLowerCase())
+      .filter(Boolean);
+    return candidates.some((c) => c === target || c === expectedPrefixed);
+  });
+}
+
+export function isValidOfflineReceiptUrl(rawUrl: unknown): { valid: boolean; reason?: string; code?: string } {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    return { valid: false, reason: "Payment proof receipt URL is required.", code: "RECEIPT_REQUIRED" };
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.length > 2048 || /[\r\n\0]/.test(trimmed)) {
+    return { valid: false, reason: "Invalid payment receipt URL length or characters.", code: "INVALID_RECEIPT_URL" };
+  }
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:") ||
+    lower.startsWith("http://")
+  ) {
+    return {
+      valid: false,
+      reason: "Receipt URL must be a verified https:// URL or /uploads/ path.",
+      code: "INVALID_RECEIPT_URL",
+    };
+  }
+  if (
+    lower.includes("unsplash.com") ||
+    lower.includes("placeholder") ||
+    lower.includes("dummy") ||
+    lower.includes("example.com")
+  ) {
+    return {
+      valid: false,
+      reason: "Placeholder receipt URLs are not accepted as payment evidence.",
+      code: "PLACEHOLDER_RECEIPT_REJECTED",
+    };
+  }
+  if (trimmed.startsWith("/uploads/")) {
+    if (trimmed.includes("..") || trimmed.includes("\\")) {
+      return { valid: false, reason: "Invalid /uploads/ receipt path.", code: "INVALID_RECEIPT_URL" };
+    }
+    return { valid: true };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return {
+        valid: false,
+        reason: "Receipt URL must use https:// or /uploads/.",
+        code: "INVALID_RECEIPT_URL",
+      };
+    }
+    return { valid: true };
+  } catch {
+    return {
+      valid: false,
+      reason: "Receipt URL must be a valid https:// URL or /uploads/ path.",
+      code: "INVALID_RECEIPT_URL",
+    };
+  }
+}
+
+async function createAddonRazorpayOrder(params: {
+  tenantId: string;
+  amountInPaise: number;
+  currency: string;
+  receipt: string;
+  addonSlug: string;
+  fallbackKeyId: string;
+}): Promise<{
+  ok: boolean;
+  orderId?: string;
+  keyId?: string;
+  mode?: "razorpay" | "test_mock";
+  status?: number;
+  code?: string;
+  error?: string;
+}> {
+  const [platformPayments, tenantPayments] = await Promise.all([
+    SettingsService.getGroup("PLATFORM", null, "payments", { decryptSecrets: true }).catch(() => null),
+    SettingsService.getGroup("TENANT", params.tenantId, "payments", { decryptSecrets: true }).catch(() => null),
+  ]);
+  const pv = platformPayments?.values || {};
+  const tv = tenantPayments?.values || {};
+
+  const rawKeyId = String(
+    pv["payments.razorpay_key_id"] ||
+      tv["payments.razorpay_key_id"] ||
+      process.env.RAZORPAY_KEY_ID ||
+      ""
+  ).trim();
+  const rawKeySecret = String(
+    pv["payments.razorpay_key_secret"] ||
+      tv["payments.razorpay_key_secret"] ||
+      process.env.RAZORPAY_KEY_SECRET ||
+      ""
+  ).trim();
+
+  const isNonProd = process.env.NODE_ENV !== "production";
+  const isLiveKeyBlocked = isNonProd && rawKeyId.startsWith("rzp_live_");
+  const isPlaceholderKey =
+    !rawKeyId ||
+    rawKeyId === "rzp_test_MasterHRMSKey" ||
+    rawKeyId.includes("placeholder") ||
+    rawKeyId.includes("xxxx");
+  const isPlaceholderSecret =
+    !rawKeySecret ||
+    rawKeySecret.includes("••••") ||
+    rawKeySecret.includes("placeholder") ||
+    rawKeySecret.includes("xxxx");
+
+  const isConfigured = !isLiveKeyBlocked && !isPlaceholderKey && !isPlaceholderSecret;
+
+  if (isConfigured) {
+    try {
+      const authHeader = "Basic " + Buffer.from(`${rawKeyId}:${rawKeySecret}`).toString("base64");
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      const resp = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          Authorization: authHeader,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          amount: Math.max(100, Math.round(params.amountInPaise)),
+          currency: String(params.currency || "INR").toUpperCase(),
+          receipt: String(params.receipt || `addon_${Date.now()}`).slice(0, 40),
+          notes: {
+            tenantId: params.tenantId,
+            addonSlug: params.addonSlug,
+          },
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      const data: any = await resp.json().catch(() => ({}));
+      if (!resp.ok || typeof data?.id !== "string" || !data.id.trim()) {
+        return {
+          ok: false,
+          status: 502,
+          code: "PAYMENT_GATEWAY_ORDER_FAILED",
+          error:
+            data?.error?.description ||
+            data?.error?.message ||
+            `Razorpay order creation failed with HTTP ${resp.status}.`,
+        };
+      }
+
+      return { ok: true, orderId: data.id.trim(), keyId: rawKeyId, mode: "razorpay" };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: 502,
+        code: "PAYMENT_GATEWAY_UNREACHABLE",
+        error: `Failed to create Razorpay order: ${err?.message || "Gateway network error"}`,
+      };
+    }
+  }
+
+  const isTestOrMock =
+    process.env.NODE_ENV === "test" || process.env.RAZORPAY_MOCK_MODE === "true";
+  if (isTestOrMock) {
+    return {
+      ok: true,
+      orderId: `order_test_${crypto.randomBytes(8).toString("hex")}`,
+      keyId: params.fallbackKeyId || "rzp_test_MasterHRMSKey",
+      mode: "test_mock",
+    };
+  }
+
+  return {
+    ok: false,
+    status: 503,
+    code: "PAYMENT_GATEWAY_NOT_CONFIGURED",
+    error: "Razorpay payment gateway credentials are not configured on this server.",
+  };
 }
 
 // Enforce authentication and request-scoped tenant context for all tenant addon routes
@@ -636,7 +897,7 @@ addonsRouter.get("/suites", async (req: AuthRequest, res: Response) => {
  */
 addonsRouter.patch(
   "/suites/:suiteSlug/connectors",
-  requireTenantAdmin,
+  requireAddonAdmin,
   async (req: AuthRequest, res: Response) => {
     try {
       const db = rawPrisma || prisma;
@@ -791,7 +1052,7 @@ addonsRouter.patch(
  * 3. If paid (price > 0) and not included:
  *    - Rejects with 402 Payment Required.
  */
-addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/install", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -846,11 +1107,19 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
       });
     }
 
-    // Check price (2FA and core-included foundation suite are completely free, otherwise check catalog)
+    // Check price (2FA and core-included foundation suite are completely free, otherwise require known catalog entry)
     const isAlwaysFree =
       cleanSlug === "two-factor-auth" ||
       cleanSlug === "2fa" ||
       Boolean(matchedUnifiedSuite?.isCoreIncluded);
+
+    if (!catalogItem && !isAlwaysFree) {
+      return res.status(404).json({
+        error: `Add-on "${cleanSlug}" not found in catalog.`,
+        code: "ADDON_NOT_FOUND",
+      });
+    }
+
     const publishedPrice = isAlwaysFree ? 0 : (catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0);
 
     // 2. Check if included in tenant plan
@@ -876,28 +1145,29 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
       }
     }
 
-    // 3. Paid protection: if price > 0 and NOT included in plan, require payment flow
+    // 3. Paid protection: if price > 0 and NOT included in plan, require exact verified paid order or invoice
     if (publishedPrice > 0 && !isIncludedInPlan) {
-      // Check if an existing paid order exists for this addon
-      const paidOrders = await db.commerceOrder.findMany({
-        where: {
-          tenantId,
-          status: "PAID",
-        },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-      });
+      const [paidOrders, paidInvoice] = await Promise.all([
+        db.commerceOrder.findMany({
+          where: {
+            tenantId,
+            status: "PAID",
+          },
+          orderBy: { createdAt: "desc" },
+          take: 50,
+        }),
+        db.billingInvoice.findFirst({
+          where: {
+            tenantId,
+            status: "paid",
+            planId: `addon_${cleanSlug}`,
+          },
+        }),
+      ]);
 
-      const paidOrder = paidOrders.find((ord: any) => {
-        const snap = typeof ord.priceSnapshot === "string" ? JSON.parse(ord.priceSnapshot) : ord.priceSnapshot;
-        const items = snap?.items || snap?.lineItems || [];
-        return items.some((it: any) =>
-          String(it.slug || it.itemId || it.catalogItemId || it.addonSlug || "").toLowerCase() === cleanSlug ||
-          JSON.stringify(snap).toLowerCase().includes(cleanSlug)
-        );
-      });
+      const paidOrder = paidOrders.find((ord: any) => doesPaidOrderMatchAddonSlug(ord, cleanSlug));
 
-      if (!paidOrder) {
+      if (!paidOrder && !paidInvoice) {
         return res.status(402).json({
           error: `Add-on "${catalogItem?.name || cleanSlug}" is a commercial add-on (₹${publishedPrice}/mo). Please complete payment through the marketplace checkout flow.`,
           paymentRequired: true,
@@ -947,8 +1217,7 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
       });
 
       if (!existingInvoice) {
-        const count = await tx.billingInvoice.count({ where: { tenantId } });
-        const invoiceNo = `ADDON-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+        const invoiceNo = await TenantSequenceService.nextFormattedCode(tenantId, "ADDON-INV", 4, tx);
         const billingCtx = await resolveWorkspaceBillingContext(tenantId);
         await tx.billingInvoice.create({
           data: {
@@ -970,6 +1239,8 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
 
       return ent;
     });
+
+    invalidateAuthCache(undefined, tenantId);
 
     // 5. Audit & Outbox logging
     await AuditService.logMutation({
@@ -1016,7 +1287,7 @@ addonsRouter.post("/:addonSlug/install", requireTenantAdmin, async (req: AuthReq
  * Initiates checkout for a commercial add-on:
  * Creates BillingInvoice in "open" status, generates gateway order ID, and returns payment metadata.
  */
-addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/checkout", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1065,9 +1336,28 @@ addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRe
       : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
 
     const billingCtx = await resolveWorkspaceBillingContext(tenantId);
-    const count = await db.billingInvoice.count({ where: { tenantId } });
-    const invoiceNo = `ADDON-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
-    const orderId = `order_${crypto.randomBytes(8).toString("hex")}`;
+    const invoiceNo = await TenantSequenceService.nextFormattedCode(tenantId, "ADDON-INV", 4);
+
+    let orderId: string | null = null;
+    let resolvedKeyId = billingCtx.keyId;
+    if (String(paymentMethod || "razorpay").toLowerCase() === "razorpay") {
+      const gatewayOrder = await createAddonRazorpayOrder({
+        tenantId,
+        amountInPaise: Math.round(amount * 100),
+        currency: billingCtx.currency,
+        receipt: invoiceNo,
+        addonSlug: cleanSlug,
+        fallbackKeyId: billingCtx.keyId,
+      });
+      if (!gatewayOrder.ok || !gatewayOrder.orderId) {
+        return res.status(gatewayOrder.status || 503).json({
+          error: gatewayOrder.error || "Payment gateway order creation failed.",
+          code: gatewayOrder.code || "PAYMENT_GATEWAY_ERROR",
+        });
+      }
+      orderId = gatewayOrder.orderId;
+      resolvedKeyId = gatewayOrder.keyId || billingCtx.keyId;
+    }
 
     const invoice = await db.billingInvoice.create({
       data: {
@@ -1093,7 +1383,7 @@ addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRe
       amount,
       currency: billingCtx.currency,
       currencySymbol: billingCtx.currencySymbol,
-      keyId: billingCtx.keyId,
+      keyId: resolvedKeyId,
       addonSlug: cleanSlug,
       addonName: catalogItem.name,
       periodEnd: periodEnd.toISOString(),
@@ -1109,7 +1399,7 @@ addonsRouter.post("/:addonSlug/checkout", requireTenantAdmin, async (req: AuthRe
  * POST /api/addons/:addonSlug/verify-payment
  * Verifies gateway payment signature and activates add-on entitlement.
  */
-addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/verify-payment", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1154,11 +1444,30 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
     if (!invoice) {
       return res.status(404).json({ error: "Billing invoice not found." });
     }
+
+    const expectedPlanId = `addon_${cleanSlug}`;
+    if (String(invoice.planId || "").toLowerCase() !== expectedPlanId) {
+      return res.status(400).json({
+        error: `Invoice "${invoice.id}" does not belong to add-on "${cleanSlug}".`,
+        code: "INVOICE_ADDON_MISMATCH",
+      });
+    }
+
+    const providerKey = (gateway || (paypal_order_id ? "paypal" : payment_intent_id ? "stripe" : "razorpay")).toLowerCase();
+
+    if (providerKey === "razorpay" || razorpay_order_id) {
+      if (!razorpay_order_id || !invoice.gatewayOrderId || invoice.gatewayOrderId !== razorpay_order_id) {
+        return res.status(400).json({
+          error: "Razorpay order ID does not match this invoice's gateway order.",
+          code: "ORDER_ID_MISMATCH",
+        });
+      }
+    }
+
     if (invoice.status === "paid") {
       return res.json({ success: true, message: "Invoice already verified and paid." });
     }
 
-    const providerKey = (gateway || (paypal_order_id ? "paypal" : payment_intent_id ? "stripe" : "razorpay")).toLowerCase();
     let orderId = razorpay_order_id;
     let paymentId = razorpay_payment_id;
 
@@ -1245,6 +1554,8 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
 
       return ent;
     });
+
+    invalidateAuthCache(undefined, tenantId);
 
     // Record PaymentGatewayTransaction ledger
     try {
@@ -1420,10 +1731,11 @@ addonsRouter.post("/:addonSlug/verify-payment", requireTenantAdmin, async (req: 
  * POST /api/addons/:addonSlug/submit-offline-payment
  * Submits Bank Transfer proof for an add-on purchase.
  */
-addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/submit-offline-payment", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
     const { addonSlug } = req.params;
     const { invoiceId, duration = "1_month", referenceNo, receiptUrl, notes } = req.body;
 
@@ -1433,9 +1745,14 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
     if (!referenceNo || !String(referenceNo).trim()) {
       return res.status(400).json({ error: "Bank Transaction / UTR / Reference Number is required." });
     }
-    if (!receiptUrl || typeof receiptUrl !== "string" || !receiptUrl.trim()) {
-      return res.status(400).json({ error: "Payment proof receipt screenshot is required." });
+    const receiptCheck = isValidOfflineReceiptUrl(receiptUrl);
+    if (!receiptCheck.valid) {
+      return res.status(400).json({
+        error: receiptCheck.reason || "Invalid payment proof receipt URL.",
+        code: receiptCheck.code || "INVALID_RECEIPT_URL",
+      });
     }
+    const cleanReceiptUrl = String(receiptUrl).trim();
 
     const cleanSlug = addonSlug.trim().toLowerCase();
 
@@ -1488,8 +1805,7 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
 
     if (!invoice) {
       const billingCtx = await resolveWorkspaceBillingContext(tenantId);
-      const count = await db.billingInvoice.count({ where: { tenantId } });
-      const invoiceNo = `ADDON-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+      const invoiceNo = await TenantSequenceService.nextFormattedCode(tenantId, "ADDON-INV", 4);
 
       invoice = await db.billingInvoice.create({
         data: {
@@ -1524,7 +1840,7 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
         amount: Number(invoice.amount),
         currency: invoice.currency || "INR",
         reference_no: String(referenceNo).trim(),
-        receipt_url: receiptUrl || null,
+        receipt_url: cleanReceiptUrl,
         status: "pending",
         date: now.toISOString().slice(0, 10),
         item_type: "addon",
@@ -1550,6 +1866,22 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
       console.warn("Could not save to system-monetization-plans:", cmsErr);
     }
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "addon.offline_payment_submitted",
+      entityType: "BillingInvoice",
+      entityId: invoice.id,
+      newState: {
+        addonSlug: cleanSlug,
+        invoiceId: invoice.id,
+        invoiceNo: invoice.invoiceNo,
+        amount: Number(invoice.amount),
+        referenceNo: String(referenceNo).trim(),
+      },
+    }).catch(() => {});
+
     return res.json({
       success: true,
       message: `Bank transfer payment proof submitted (Ref: ${referenceNo})! Super Admin will review your payment receipt and activate ${catalogItem.name}.`,
@@ -1567,7 +1899,7 @@ addonsRouter.post("/:addonSlug/submit-offline-payment", requireTenantAdmin, asyn
  * POST /api/addons/:addonSlug/uninstall
  * Disables and uninstalls add-on from tenant workspace.
  */
-addonsRouter.post("/:addonSlug/uninstall", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/uninstall", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1594,6 +1926,8 @@ addonsRouter.post("/:addonSlug/uninstall", requireTenantAdmin, async (req: AuthR
       }
     });
 
+    invalidateAuthCache(undefined, tenantId);
+
     await AuditService.logMutation({
       tenantId,
       actorId: userId || "SYSTEM",
@@ -1616,7 +1950,7 @@ addonsRouter.post("/:addonSlug/uninstall", requireTenantAdmin, async (req: AuthR
  * POST /api/addons/:addonSlug/disable
  * Explicitly disables an installed add-on for the tenant workspace.
  */
-addonsRouter.post("/:addonSlug/disable", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/disable", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1679,6 +2013,8 @@ addonsRouter.post("/:addonSlug/disable", requireTenantAdmin, async (req: AuthReq
       }
     });
 
+    invalidateAuthCache(undefined, tenantId);
+
     await AuditService.logMutation({
       tenantId,
       actorId: userId || "SYSTEM",
@@ -1702,7 +2038,7 @@ addonsRouter.post("/:addonSlug/disable", requireTenantAdmin, async (req: AuthReq
  * POST /api/addons/:addonSlug/enable
  * Re-enables a previously disabled add-on for the tenant workspace.
  */
-addonsRouter.post("/:addonSlug/enable", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/enable", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1824,10 +2160,11 @@ addonsRouter.post("/:addonSlug/enable", requireTenantAdmin, async (req: AuthRequ
  * POST /api/addons/:addonSlug/trial
  * Starts a 14-day free trial for an add-on.
  */
-addonsRouter.post("/:addonSlug/trial", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/trial", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
     const { addonSlug } = req.params;
 
     if (!tenantId) {
@@ -1839,22 +2176,75 @@ addonsRouter.post("/:addonSlug/trial", requireTenantAdmin, async (req: AuthReque
       return res.status(403).json({ error: "This add-on is not eligible for trial activation." });
     }
 
+    const parentCheck = await isAddonParentCoreModuleActive(tenantId, cleanSlug);
+    if (!parentCheck.active) {
+      return res.status(403).json({
+        error: parentCheck.reason || "Parent Core Module must be enabled before activating a trial for this add-on.",
+        code: "PARENT_CORE_MODULE_DISABLED",
+        parentCoreModule: parentCheck.parentCoreModule,
+      });
+    }
+
+    const matchedUnifiedSuite = getUnifiedSuiteByExactSlug(cleanSlug);
+    const catalogItem =
+      (await db.addon.findUnique({ where: { slug: cleanSlug } })) ||
+      (matchedUnifiedSuite?.installableSlug
+        ? await db.addon.findUnique({ where: { slug: matchedUnifiedSuite.installableSlug } })
+        : null);
+
+    if (!catalogItem && !matchedUnifiedSuite) {
+      return res.status(404).json({
+        error: `Add-on "${cleanSlug}" not found in catalog.`,
+        code: "ADDON_NOT_FOUND",
+      });
+    }
+
+    if (catalogItem && ["coming_soon", "pre_booking"].includes(String(catalogItem.status || "").toLowerCase())) {
+      return res.status(403).json({
+        error: `Add-on "${cleanSlug}" is in Pre-Booking (Coming Soon) and is not eligible for trial.`,
+        code: "ADDON_COMING_SOON",
+      });
+    }
+
+    if (catalogItem && String(catalogItem.status || "").toLowerCase() !== "active") {
+      return res.status(403).json({
+        error: `Add-on "${cleanSlug}" has been disabled platform-wide by the Platform Administrator.`,
+        code: "PLATFORM_ADDON_DISABLED",
+      });
+    }
+
     const existing = await db.tenantAddon.findUnique({
-      where: { tenantId_addonSlug: { tenantId, addonSlug } },
+      where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
     });
+
+    if (existing && (existing as any).superAdminOverride === "force_disabled") {
+      return res.status(403).json({
+        error:
+          (existing as any).superAdminOverrideReason ||
+          `Add-on "${cleanSlug}" is disabled for your organization by Platform Super Admin.`,
+        code: "SUPER_ADMIN_DISABLED",
+      });
+    }
 
     if (existing && existing.status === "active") {
       return res.status(400).json({ error: "Addon is already actively subscribed." });
+    }
+
+    if (existing?.trialEndsAt) {
+      return res.status(409).json({
+        error: `A free trial for "${cleanSlug}" has already been used in this workspace.`,
+        code: "TRIAL_ALREADY_USED",
+      });
     }
 
     const trialEndsAt = new Date();
     trialEndsAt.setDate(trialEndsAt.getDate() + 14); // 14 days trial
 
     const entitlement = await db.tenantAddon.upsert({
-      where: { tenantId_addonSlug: { tenantId, addonSlug } },
+      where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
       create: {
         tenantId,
-        addonSlug,
+        addonSlug: cleanSlug,
         status: "trial",
         plan: "pro_trial",
         trialEndsAt,
@@ -1867,8 +2257,28 @@ addonsRouter.post("/:addonSlug/trial", requireTenantAdmin, async (req: AuthReque
       },
     });
 
+    if ((db as any).tenantModule) {
+      await (db as any).tenantModule.upsert({
+        where: { tenantId_moduleKey: { tenantId, moduleKey: cleanSlug } },
+        create: { tenantId, moduleKey: cleanSlug, isEnabled: true },
+        update: { isEnabled: true },
+      }).catch(() => {});
+    }
+
+    invalidateAuthCache(undefined, tenantId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "addon.trial_activated",
+      entityType: "TenantAddon",
+      entityId: entitlement.id,
+      newState: { addonSlug: cleanSlug, status: "trial", trialEndsAt: trialEndsAt.toISOString() },
+    }).catch(() => {});
+
     return res.json({
-      message: `14-Day Free Trial activated for ${addonSlug}!`,
+      message: `14-Day Free Trial activated for ${cleanSlug}!`,
       entitlement,
     });
   } catch (err: any) {
@@ -1882,10 +2292,11 @@ addonsRouter.post("/:addonSlug/trial", requireTenantAdmin, async (req: AuthReque
  * Activates full paid subscription for an add-on.
  * Validates server-side payment/order state before granting paid entitlement.
  */
-addonsRouter.post("/:addonSlug/subscribe", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/subscribe", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
     const { addonSlug } = req.params;
     const { plan = "pro_annual", orderId } = req.body;
 
@@ -1905,40 +2316,72 @@ addonsRouter.post("/:addonSlug/subscribe", requireTenantAdmin, async (req: AuthR
       });
     }
     const catalogItem = await db.addon.findUnique({ where: { slug: cleanSlug } });
-    const price = catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0;
+    const isAlwaysFree = cleanSlug === "two-factor-auth" || cleanSlug === "2fa";
+    if (!catalogItem && !isAlwaysFree) {
+      return res.status(404).json({
+        error: `Add-on "${cleanSlug}" not found in catalog.`,
+        code: "ADDON_NOT_FOUND",
+      });
+    }
+    if (catalogItem && String(catalogItem.status || "").toLowerCase() !== "active") {
+      return res.status(403).json({
+        error: `Add-on "${cleanSlug}" is not active in the platform catalog.`,
+        code: "PLATFORM_ADDON_DISABLED",
+      });
+    }
 
-    // Server-side payment validation for paid add-ons
+    const price = isAlwaysFree ? 0 : (catalogItem?.priceMonthly != null ? Number(catalogItem.priceMonthly) : 0);
+
+    // Server-side payment validation for paid add-ons — strictly verify the PAID order/invoice purchased cleanSlug
     if (price > 0) {
       let hasValidPayment = false;
 
       if (orderId) {
-        const order = await db.commerceOrder.findFirst({
-          where: { id: orderId, tenantId, status: "PAID" },
-        });
-        if (order) hasValidPayment = true;
+        const cleanOrderId = String(orderId).trim();
+        const [order, paidInvoice] = await Promise.all([
+          db.commerceOrder.findFirst({
+            where: { id: cleanOrderId, tenantId, status: "PAID" },
+          }),
+          db.billingInvoice.findFirst({
+            where: {
+              tenantId,
+              status: "paid",
+              planId: `addon_${cleanSlug}`,
+              OR: [{ id: cleanOrderId }, { gatewayOrderId: cleanOrderId }],
+            },
+          }),
+        ]);
+        if (order && doesPaidOrderMatchAddonSlug(order, cleanSlug)) {
+          hasValidPayment = true;
+        } else if (paidInvoice) {
+          hasValidPayment = true;
+        }
       } else {
-        const paidOrders = await db.commerceOrder.findMany({
-          where: {
-            tenantId,
-            status: "PAID",
-          },
-          orderBy: { createdAt: "desc" },
-          take: 20,
-        });
-        const order = paidOrders.find((ord: any) => {
-          const snap = typeof ord.priceSnapshot === "string" ? JSON.parse(ord.priceSnapshot) : ord.priceSnapshot;
-          const items = snap?.items || snap?.lineItems || [];
-          return items.some((it: any) =>
-            String(it.slug || it.itemId || it.catalogItemId || it.addonSlug || "").toLowerCase() === cleanSlug ||
-            JSON.stringify(snap).toLowerCase().includes(cleanSlug)
-          );
-        });
-        if (order) hasValidPayment = true;
+        const [paidOrders, paidInvoice] = await Promise.all([
+          db.commerceOrder.findMany({
+            where: {
+              tenantId,
+              status: "PAID",
+            },
+            orderBy: { createdAt: "desc" },
+            take: 50,
+          }),
+          db.billingInvoice.findFirst({
+            where: {
+              tenantId,
+              status: "paid",
+              planId: `addon_${cleanSlug}`,
+            },
+          }),
+        ]);
+        const matchedOrder = paidOrders.find((ord: any) => doesPaidOrderMatchAddonSlug(ord, cleanSlug));
+        if (matchedOrder || paidInvoice) hasValidPayment = true;
       }
 
       if (!hasValidPayment) {
         return res.status(402).json({
-          error: "Valid paid order required before activating paid add-on subscription.",
+          error: `Valid paid order or invoice for "${cleanSlug}" is required before activating this add-on subscription.`,
+          code: "PAYMENT_REQUIRED_FOR_ADDON",
           paymentRequired: true,
         });
       }
@@ -1964,6 +2407,26 @@ addonsRouter.post("/:addonSlug/subscribe", requireTenantAdmin, async (req: AuthR
       },
     });
 
+    if ((db as any).tenantModule) {
+      await (db as any).tenantModule.upsert({
+        where: { tenantId_moduleKey: { tenantId, moduleKey: cleanSlug } },
+        create: { tenantId, moduleKey: cleanSlug, isEnabled: true },
+        update: { isEnabled: true },
+      }).catch(() => {});
+    }
+
+    invalidateAuthCache(undefined, tenantId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "addon.subscribed",
+      entityType: "TenantAddon",
+      entityId: entitlement.id,
+      newState: { addonSlug: cleanSlug, plan, renewsAt: renewsAt.toISOString() },
+    }).catch(() => {});
+
     return res.json({
       message: `Successfully subscribed to ${cleanSlug}!`,
       entitlement,
@@ -1978,28 +2441,63 @@ addonsRouter.post("/:addonSlug/subscribe", requireTenantAdmin, async (req: AuthR
  * POST /api/addons/:addonSlug/cancel
  * Cancels add-on subscription (preserves data, marks inactive).
  */
-addonsRouter.post("/:addonSlug/cancel", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/cancel", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
     const { addonSlug } = req.params;
 
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required." });
     }
 
+    const cleanSlug = String(addonSlug || "").trim().toLowerCase();
+    const existing = await db.tenantAddon.findUnique({
+      where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
+    });
+    if (!existing) {
+      return res.status(404).json({
+        error: `Add-on subscription for "${cleanSlug}" was not found in this workspace.`,
+        code: "ADDON_NOT_FOUND",
+      });
+    }
+
     const entitlement = await db.tenantAddon.update({
-      where: { tenantId_addonSlug: { tenantId, addonSlug } },
+      where: { tenantId_addonSlug: { tenantId, addonSlug: cleanSlug } },
       data: {
         status: "cancelled",
       },
     });
 
+    if ((db as any).tenantModule) {
+      await (db as any).tenantModule.updateMany({
+        where: { tenantId, moduleKey: cleanSlug },
+        data: { isEnabled: false },
+      }).catch(() => {});
+    }
+
+    invalidateAuthCache(undefined, tenantId);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "addon.cancelled",
+      entityType: "TenantAddon",
+      entityId: entitlement.id,
+      oldState: { status: existing.status },
+      newState: { addonSlug: cleanSlug, status: "cancelled" },
+    }).catch(() => {});
+
     return res.json({
-      message: `Subscription for ${addonSlug} cancelled. Historical records are preserved.`,
+      message: `Subscription for ${cleanSlug} cancelled. Historical records are preserved.`,
       entitlement,
     });
   } catch (err: any) {
+    if (err?.code === "P2025") {
+      return res.status(404).json({ error: "Add-on subscription not found.", code: "ADDON_NOT_FOUND" });
+    }
     console.error("[addons/cancel] error:", err);
     return res.status(500).json({ error: err.message || "Failed to cancel subscription." });
   }
@@ -2009,7 +2507,7 @@ addonsRouter.post("/:addonSlug/cancel", requireTenantAdmin, async (req: AuthRequ
  * GET /api/addons/:addonSlug/config
  * Retrieves configuration settings for an add-on in the tenant workspace.
  */
-addonsRouter.get("/:addonSlug/config", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.get("/:addonSlug/config", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -2050,7 +2548,7 @@ addonsRouter.get("/:addonSlug/config", requireTenantAdmin, async (req: AuthReque
  * PUT /api/addons/:addonSlug/config
  * Updates configuration settings for an add-on in the tenant workspace.
  */
-addonsRouter.put("/:addonSlug/config", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.put("/:addonSlug/config", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -2136,7 +2634,7 @@ addonsRouter.put("/:addonSlug/config", requireTenantAdmin, async (req: AuthReque
  * POST /api/addons/:addonSlug/test-connection
  * Reports the REAL configuration/entitlement readiness of an add-on (no fabricated latency).
  */
-addonsRouter.post("/:addonSlug/test-connection", requireTenantAdmin, async (req: AuthRequest, res: Response) => {
+addonsRouter.post("/:addonSlug/test-connection", requireAddonAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;

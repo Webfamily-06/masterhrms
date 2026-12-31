@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import {
+  AlertCircle,
   ArrowUpRight,
   Award,
   Briefcase,
@@ -231,39 +232,41 @@ export default function HrSettingsServicesTab() {
   const [search, setSearch] = useState("");
   const [localOverrides, setLocalOverrides] = useState<Record<string, boolean> | null>(null);
 
-  const { data: persistedData, isLoading } = useQuery<{
+  const {
+    data: persistedData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery<{
     services: Record<string, boolean>;
     existingHrPolicies: Record<string, any>;
     updatedAt?: string | null;
   }>({
     queryKey: ["tenant-hr-services-toggles", tenantId],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/workspace/system-settings");
-        const existingHrPolicies =
-          res?.data?.settings?.hr_policies && typeof res.data.settings.hr_policies === "object"
-            ? (res.data.settings.hr_policies as Record<string, any>)
-            : {};
-        const hrServices =
-          existingHrPolicies?.hrServices && typeof existingHrPolicies.hrServices === "object"
-            ? existingHrPolicies.hrServices
-            : {};
-        const rawServices =
-          hrServices?.services && typeof hrServices.services === "object"
-            ? hrServices.services
-            : hrServices;
-        const services =
-          rawServices && typeof rawServices === "object"
-            ? { ...DEFAULT_TOGGLES, ...rawServices }
-            : DEFAULT_TOGGLES;
-        return {
-          services,
-          existingHrPolicies,
-          updatedAt: hrServices?.updatedAt || null,
-        };
-      } catch {
-        return { services: DEFAULT_TOGGLES, existingHrPolicies: {}, updatedAt: null };
-      }
+      const res: any = await api.get("/workspace/system-settings");
+      const existingHrPolicies =
+        res?.data?.settings?.hr_policies && typeof res.data.settings.hr_policies === "object"
+          ? (res.data.settings.hr_policies as Record<string, any>)
+          : {};
+      const hrServices =
+        existingHrPolicies?.hrServices && typeof existingHrPolicies.hrServices === "object"
+          ? existingHrPolicies.hrServices
+          : {};
+      const rawServices =
+        hrServices?.services && typeof hrServices.services === "object"
+          ? hrServices.services
+          : hrServices;
+      const services =
+        rawServices && typeof rawServices === "object"
+          ? { ...DEFAULT_TOGGLES, ...rawServices }
+          : DEFAULT_TOGGLES;
+      return {
+        services,
+        existingHrPolicies,
+        updatedAt: hrServices?.updatedAt || null,
+      };
     },
   });
 
@@ -362,6 +365,16 @@ export default function HrSettingsServicesTab() {
           {isLoading ? (
             <div className="py-10 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
               <Loader2 className="size-4 animate-spin" /> Loading HR service toggles...
+            </div>
+          ) : isError ? (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm text-destructive">
+                <AlertCircle className="size-4 shrink-0" />
+                <span>{(error as any)?.message || "Failed to load HR service toggles."}</span>
+              </div>
+              <Button variant="outline" size="sm" className="min-h-11 gap-1.5" onClick={() => refetch()}>
+                <RotateCcw className="size-4" /> Retry
+              </Button>
             </div>
           ) : (
             GROUPS.map((groupName) => {

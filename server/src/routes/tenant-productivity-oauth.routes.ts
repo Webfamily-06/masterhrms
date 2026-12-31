@@ -3,6 +3,9 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { tenantStorage, TenantContext } from "../context/tenant-context";
+import { TenantConnectionManager } from "../services/tenant-connection-manager.service";
 import { resolveTenantId } from "../lib/tenant";
 import { getJwtSecret } from "../lib/crypto-config";
 import { encryptSecret, decryptSecret } from "../services/settings/settings.service";
@@ -707,10 +710,42 @@ async function isTenantAddonEntitledForProvider(
 
 // ─── Platform-Managed (Super Admin) OAuth App Persistence ────────────────────
 
+const platformDb = rawPrisma || proxiedPrisma;
+
+async function runInVerifiedOAuthTenantContext<T>(
+  tenantId: string,
+  userId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let ctx: TenantContext;
+  try {
+    const connectionManager = TenantConnectionManager.getInstance();
+    const { client, strategy, status } = await connectionManager.getClientForTenant(tenantId);
+    ctx = {
+      tenantId,
+      userId: userId || "oauth-callback",
+      roles: [],
+      status,
+      tenancyStrategy: strategy,
+      db: client,
+    };
+  } catch {
+    ctx = {
+      tenantId,
+      userId: userId || "oauth-callback",
+      roles: [],
+      status: "ACTIVE",
+      tenancyStrategy: "SHARED_SCHEMA",
+      db: platformDb as any,
+    };
+  }
+  return tenantStorage.run(ctx, fn) as Promise<T>;
+}
+
 async function loadPlatformVendorConfig(
   vendor: PlatformProductivityVendor,
 ): Promise<StoredPlatformVendorConfig> {
-  const row = await prisma.setting.findFirst({
+  const row = await platformDb.setting.findFirst({
     where: { scope: "PLATFORM", scopeId: null, group: PLATFORM_SETTING_GROUP, key: vendor },
   });
   const val = (row?.valueJson as Partial<StoredPlatformVendorConfig>) || {};
@@ -746,7 +781,7 @@ async function savePlatformVendorConfig(
   data: StoredPlatformVendorConfig,
   updatedBy?: string | null,
 ) {
-  const existing = await prisma.setting.findFirst({
+  const existing = await platformDb.setting.findFirst({
     where: { scope: "PLATFORM", scopeId: null, group: PLATFORM_SETTING_GROUP, key: vendor },
   });
 
@@ -756,7 +791,7 @@ async function savePlatformVendorConfig(
   };
 
   if (existing) {
-    await prisma.setting.update({
+    await platformDb.setting.update({
       where: { id: existing.id },
       data: {
         valueJson: payload as any,
@@ -765,7 +800,7 @@ async function savePlatformVendorConfig(
       },
     });
   } else {
-    await prisma.setting.create({
+    await platformDb.setting.create({
       data: {
         scope: "PLATFORM",
         scopeId: null,
@@ -1159,13 +1194,15 @@ export async function handleProductivityOAuthCallback(
   const redirectWithError = async (message: string) => {
     if (parsedState?.tenantId) {
       try {
-        const current = await loadStoredConfig(parsedState.tenantId, provider);
-        await saveStoredConfig(
-          parsedState.tenantId,
-          provider,
-          { ...current, lastError: message },
-          parsedState.userId || null,
-        );
+        await runInVerifiedOAuthTenantContext(parsedState.tenantId, parsedState.userId, async () => {
+          const current = await loadStoredConfig(parsedState.tenantId, provider);
+          await saveStoredConfig(
+            parsedState.tenantId,
+            provider,
+            { ...current, lastError: message },
+            parsedState.userId || null,
+          );
+        });
       } catch {}
     }
     return res.redirect(
@@ -1197,6 +1234,7 @@ export async function handleProductivityOAuthCallback(
     return redirectWithError(`Missing authorization code from ${meta.name}.`);
   }
 
+  return runInVerifiedOAuthTenantContext(parsedState.tenantId, parsedState.userId, async () => {
   try {
     const stored = await loadStoredConfig(parsedState.tenantId, provider);
     let clientId = "";
@@ -1418,9 +1456,27 @@ export async function handleProductivityOAuthCallback(
     console.error(`[ProductivityOAuth] Callback error for ${provider}:`, err);
     return redirectWithError(err?.message || `Failed to complete ${meta.name} authentication.`);
   }
+  });
 }
 
 export const tenantProductivityOAuthRouter = Router();
+
+// P3-CA08-001: Bind request-scoped TenantContext on all tenant-scoped productivity OAuth routes
+// (preserving Super Admin /platform* endpoints and public browser OAuth callbacks).
+tenantProductivityOAuthRouter.use((req: Request, res: Response, next) => {
+  const pathStr = req.path || "";
+  if (
+    pathStr === "/platform" ||
+    pathStr.startsWith("/platform/") ||
+    /\/oauth\/callback\/?$/i.test(pathStr)
+  ) {
+    return next();
+  }
+  return requireAuth(req as AuthRequest, res, (authErr?: any) => {
+    if (authErr) return next(authErr);
+    return resolveTenantContext(req as any, res, next);
+  });
+});
 
 // ─── SUPER ADMIN ROUTES (MUST come before /:provider wildcard routes!) ───────
 
@@ -1651,11 +1707,12 @@ tenantProductivityOAuthRouter.post(
         );
         return res.json({
           success: true,
+          verificationMode: "discovery_only",
           latencyMs: Date.now() - startedAt,
           redirectUri,
           sampleAuthorizeUrl: probeUrl,
           discoveryReachable: Boolean(metaRes?.ok),
-          message: `Zoom OAuth configuration verified (${metaRes?.ok ? "Zoom OAuth endpoint reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+          message: `Zoom OAuth discovery metadata checked (${metaRes?.ok ? "Zoom discovery endpoint reachable" : "format check only"}; interactive OAuth flow required to verify client credentials · Redirect URI: ${redirectUri}).`,
         });
       }
 
@@ -1665,11 +1722,12 @@ tenantProductivityOAuthRouter.post(
         const metaRes = await fetch(metaUrl, { method: "GET" }).catch(() => null);
         return res.json({
           success: true,
+          verificationMode: "discovery_only",
           latencyMs: Date.now() - startedAt,
           redirectUri,
           zohoRegion,
           discoveryReachable: Boolean(metaRes?.ok),
-          message: `Zoho Meeting OAuth (${zohoRegion.toUpperCase()}) verified cleanly (${metaRes?.ok ? "Zoho Accounts endpoint reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+          message: `Zoho Meeting OAuth (${zohoRegion.toUpperCase()}) discovery checked (${metaRes?.ok ? "Zoho Accounts endpoint reachable" : "format check only"}; interactive OAuth flow required to verify client credentials · Redirect URI: ${redirectUri}).`,
         });
       }
 
@@ -1688,11 +1746,12 @@ tenantProductivityOAuthRouter.post(
         }
         return res.json({
           success: true,
+          verificationMode: "discovery_only",
           latencyMs: Date.now() - startedAt,
           redirectUri,
           azureTenantId,
           discoveryReachable: Boolean(metaRes?.ok),
-          message: `Microsoft Teams & 365 OAuth verified cleanly (Tenant: ${azureTenantId} · Redirect URI: ${redirectUri}).`,
+          message: `Microsoft Teams & 365 OAuth discovery checked (Tenant: ${azureTenantId}; interactive OAuth flow required to verify client credentials · Redirect URI: ${redirectUri}).`,
         });
       }
 
@@ -1703,10 +1762,11 @@ tenantProductivityOAuthRouter.post(
       }).catch(() => null);
       return res.json({
         success: true,
+        verificationMode: "discovery_only",
         latencyMs: Date.now() - startedAt,
         redirectUri,
         discoveryReachable: Boolean(metaRes?.ok),
-        message: `Google Meet & Workspace OAuth verified cleanly (${metaRes?.ok ? "Google OAuth discovery reachable" : "Credentials formatted"} · Redirect URI: ${redirectUri}).`,
+        message: `Google Meet & Workspace OAuth discovery checked (${metaRes?.ok ? "Google discovery endpoint reachable" : "format check only"}; interactive OAuth flow required to verify client credentials · Redirect URI: ${redirectUri}).`,
       });
     } catch (err: any) {
       return res.status(500).json({

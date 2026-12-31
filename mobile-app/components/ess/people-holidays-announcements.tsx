@@ -14,12 +14,12 @@ import {
   SpringPressable,
 } from '@/components/ui/motion-primitives';
 import { ApprovalCardSkeleton, CalendarSkeleton } from '@/components/ui/skeletons';
-import { EmptyState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { concentricRadius, DarkTheme, LightTheme, Radius } from '@/theme/tokens';
-import { openSafeUrl } from '@/utils/external-links';
+import { openProtectedOrExternalUrl } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatShortDate } from './helpers';
 
@@ -155,6 +155,11 @@ export function EssAnnouncementsSection() {
 
       {annQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
+      ) : annQuery.isError ? (
+        <ErrorState
+          message="Unable to load company announcements."
+          onRetry={() => void annQuery.refetch()}
+        />
       ) : list.length === 0 ? (
         <EmptyState
           title="No Announcements"
@@ -298,7 +303,19 @@ export function EssAnnouncementsSection() {
                     label="Open Attached Document / PDF"
                     variant="outline"
                     icon={<AppSymbol name="doc" size={16} color={resolved.brandPrimary} />}
-                    onPress={() => void openSafeUrl(activeAttachmentUrl)}
+                    onPress={async () => {
+                      const res = await openProtectedOrExternalUrl(
+                        activeAttachmentUrl,
+                        `${asStr(activeDetail.title, 'announcement')}-attachment`
+                      );
+                      if (!res.opened) {
+                        notifyError();
+                        showErrorToast(
+                          'Unable to open attachment',
+                          res.fallbackMessage || 'Could not download announcement attachment.'
+                        );
+                      }
+                    }}
                   />
                 ) : null}
 
@@ -430,6 +447,11 @@ export function EssHolidaysSection() {
 
           {holQuery.isLoading ? (
             <CalendarSkeleton />
+          ) : holQuery.isError ? (
+            <ErrorState
+              message="Unable to load company holidays."
+              onRetry={() => void holQuery.refetch()}
+            />
           ) : holidays.length === 0 ? (
             <EmptyState
               title="No Holidays Found"
@@ -494,6 +516,11 @@ export function EssHolidaysSection() {
         </>
       ) : holQuery.isLoading ? (
         <ApprovalCardSkeleton count={3} />
+      ) : holQuery.isError ? (
+        <ErrorState
+          message="Unable to load upcoming company events."
+          onRetry={() => void holQuery.refetch()}
+        />
       ) : upcomingEvents.length === 0 ? (
         <EmptyState
           title="No Upcoming Events"

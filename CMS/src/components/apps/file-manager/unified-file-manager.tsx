@@ -780,6 +780,7 @@ export function UnifiedFileManager({
       toast.loading("Building streaming ZIP archive...", { id: "batch-zip" });
       const res = await fetch(`${API_URL}/v1/files/batch/archive`, {
         method: "POST",
+        credentials: "include",
         headers: getAuthHeaders(),
         body: JSON.stringify({ fileIds: ids, archiveName: `archive_${Date.now()}.zip` }),
       });
@@ -807,10 +808,14 @@ export function UnifiedFileManager({
       toast.loading(`Scanning ${ids.length} item(s) for security threats...`, { id: "batch-scan" });
       const res = await fetch(`${API_URL}/v1/files/batch/actions`, {
         method: "POST",
+        credentials: "include",
         headers: getAuthHeaders(),
         body: JSON.stringify({ action: "scan", fileIds: ids }),
       });
-      const d = await res.json();
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(d?.error || d?.message || `Batch security scan failed (HTTP ${res.status}).`);
+      }
       if (d.failed && d.failed.length > 0) {
         toast.error(`Scan completed with warnings: ${d.failed.length} threat(s) detected.`, { id: "batch-scan" });
       } else {

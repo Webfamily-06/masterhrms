@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -126,7 +127,7 @@ export default function MeEmployeePayslipsPage() {
   const { t: tLocale } = useIndianLocale();
   const trackedOpensRef = useRef<Set<string>>(new Set());
 
-  const { data: payslips = [], isLoading } = useQuery<any[]>({
+  const { data: payslips = [], isLoading, isError: isSlipsErr, refetch: refetchSlips } = useQuery<any[]>({
     queryKey: ["me-payroll-payslips-ess"],
     queryFn: async () => {
       const res: any = await api.get("/api/v1/me/payroll/payslips");
@@ -138,32 +139,24 @@ export default function MeEmployeePayslipsPage() {
   const { data: formsData } = useQuery<any>({
     queryKey: ["me-payroll-statutory-forms"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/statutory-forms");
-        return res?.data || res || {};
-      } catch {
-        return {};
-      }
+      const res: any = await api.get("/api/v1/me/payroll/statutory-forms");
+      return res?.data || res || {};
     },
   });
 
   const { data: leaveBalances = [] } = useQuery<any[]>({
     queryKey: ["me-payroll-leave-balances-summary"],
     queryFn: async () => {
-      try {
-        const res = await api.get<
-          unknown[] | { balances?: unknown[]; data?: unknown[] | { balances?: unknown[] } }
-        >("/api/v1/me/leave/balance");
-        if (Array.isArray(res)) return res;
-        if (Array.isArray(res?.balances)) return res.balances;
-        if (Array.isArray(res?.data)) return res.data;
-        if (res?.data && !Array.isArray(res.data) && Array.isArray(res.data.balances)) {
-          return res.data.balances;
-        }
-        return [];
-      } catch {
-        return [];
+      const res = await api.get<
+        unknown[] | { balances?: unknown[]; data?: unknown[] | { balances?: unknown[] } }
+      >("/api/v1/me/leave/balance");
+      if (Array.isArray(res)) return res;
+      if (Array.isArray(res?.balances)) return res.balances;
+      if (Array.isArray(res?.data)) return res.data;
+      if (res?.data && !Array.isArray(res.data) && Array.isArray(res.data.balances)) {
+        return res.data.balances;
       }
+      return [];
     },
     retry: false,
     refetchOnWindowFocus: false,
@@ -204,11 +197,7 @@ export default function MeEmployeePayslipsPage() {
     enabled: Boolean(activeSlip?.id),
     queryFn: async () => {
       if (!activeSlip?.id) return null;
-      try {
-        return await paydeskApi.getPayslipDetail(activeSlip.id);
-      } catch {
-        return null;
-      }
+      return await paydeskApi.getPayslipDetail(activeSlip.id);
     },
     retry: false,
     refetchOnWindowFocus: false,
@@ -393,6 +382,7 @@ export default function MeEmployeePayslipsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isSlipsErr && <MeQueryErrorBanner message="Unable to load payslips." onRetry={() => void refetchSlips()} />}
       {/* Header */}
       <PageHeader
         title={tLocale("payslip.title", "My Payslips & Tax Center")}

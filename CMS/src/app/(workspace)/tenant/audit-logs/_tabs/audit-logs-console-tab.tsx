@@ -165,6 +165,7 @@ export default function TenantAuditLogsConsoleTab({
   const [auditPage, setAuditPage] = useState(1);
   const [auditPerPage, setAuditPerPage] = useState(25);
   const [selectedAuditLog, setSelectedAuditLog] = useState<AdminAuditLogItem | null>(null);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   // User Login History state
   const [searchInput, setSearchInput] = useState("");
@@ -181,6 +182,8 @@ export default function TenantAuditLogsConsoleTab({
     data: auditData,
     isLoading: isAuditLoading,
     isFetching: isAuditFetching,
+    isError: isAuditError,
+    error: auditError,
     refetch: refetchAudit,
   } = useQuery<{
     logs: AdminAuditLogItem[];
@@ -243,6 +246,8 @@ export default function TenantAuditLogsConsoleTab({
     data: loginData,
     isLoading: isLoginLoading,
     isFetching: isLoginFetching,
+    isError: isLoginError,
+    error: loginError,
     refetch: refetchLogin,
   } = useQuery<{ items: LoginHistoryItem[]; total: number }>({
     queryKey: ["tenant-user-login-history"],
@@ -347,28 +352,85 @@ export default function TenantAuditLogsConsoleTab({
 
   const activeFilterCount = (roleFilter !== "all" ? 1 : 0) + (deviceFilter !== "all" ? 1 : 0);
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    if (isExportingCsv) return;
     const dateStamp = new Date().toISOString().slice(0, 10);
     if (activeTab === "admin-audit") {
-      if (paginatedAuditLogs.length === 0) {
-        toast.info("No admin audit log records match the current filters to export.");
-        return;
+      setIsExportingCsv(true);
+      try {
+        const exportRows: AdminAuditLogItem[] = [];
+        const batchSize = 500;
+        const maxRows = 5000;
+        let currentPage = 1;
+        let totalPagesAvailable = 1;
+
+        while (currentPage <= totalPagesAvailable && exportRows.length < maxRows) {
+          const params: Record<string, string | number> = {
+            page: currentPage,
+            limit: batchSize,
+          };
+          if (appliedAuditSearch.trim()) params.search = appliedAuditSearch.trim();
+          if (actionFilter !== "all") params.action = actionFilter;
+          if (entityFilter !== "all") params.entityType = entityFilter;
+          if (outcomeFilter !== "all") params.outcome = outcomeFilter;
+          if (auditDateFrom) params.dateFrom = new Date(`${auditDateFrom}T00:00:00.000Z`).toISOString();
+          if (auditDateTo) params.dateTo = new Date(`${auditDateTo}T23:59:59.999Z`).toISOString();
+
+          const res: any = await api.get("/workspace/audit-logs", { params });
+          const raw = res?.data || res || {};
+          const pageLogs: AdminAuditLogItem[] = Array.isArray(raw.logs)
+            ? raw.logs
+            : Array.isArray(res?.logs)
+              ? res.logs
+              : Array.isArray(raw)
+                ? raw
+                : [];
+          exportRows.push(...pageLogs);
+          const total = Number(raw.total ?? res?.total ?? exportRows.length);
+          totalPagesAvailable = Math.max(
+            1,
+            Number(raw.totalPages ?? res?.totalPages ?? Math.ceil(total / batchSize))
+          );
+          if (pageLogs.length < batchSize) break;
+          currentPage += 1;
+        }
+
+        const boundedRows = exportRows.slice(0, maxRows);
+        if (boundedRows.length === 0) {
+          toast.info("No admin audit log records match the current filters to export.");
+          return;
+        }
+        downloadCsvFile(
+          `tenant-admin-audit-logs-${dateStamp}.csv`,
+          [
+            "Timestamp",
+            "Action",
+            "Entity Type",
+            "Entity ID",
+            "Actor Email",
+            "Actor ID",
+            "IP Address",
+            "Before State",
+            "After State / Details",
+          ],
+          boundedRows.map((log) => [
+            log.createdAt,
+            log.action,
+            log.entityType || "",
+            log.entityId || "",
+            log.actorEmail || "System",
+            log.actorId || "",
+            log.ipAddress || "",
+            log.beforeJson !== undefined && log.beforeJson !== null ? JSON.stringify(log.beforeJson) : "",
+            log.afterJson !== undefined && log.afterJson !== null ? JSON.stringify(log.afterJson) : "",
+          ])
+        );
+        toast.success(`Exported ${boundedRows.length} filtered admin audit log records to CSV.`);
+      } catch (err: any) {
+        toast.error(err?.message || "Failed to export admin audit logs CSV.");
+      } finally {
+        setIsExportingCsv(false);
       }
-      downloadCsvFile(
-        `tenant-admin-audit-logs-p${safeAuditPage}-${dateStamp}.csv`,
-        ["Timestamp", "Action", "Entity Type", "Entity ID", "Actor Email", "Actor ID", "IP Address", "Details"],
-        paginatedAuditLogs.map((log) => [
-          log.createdAt,
-          log.action,
-          log.entityType || "",
-          log.entityId || "",
-          log.actorEmail || "System",
-          log.actorId || "",
-          log.ipAddress || "",
-          log.afterJson ? JSON.stringify(log.afterJson) : "",
-        ])
-      );
-      toast.success(`Exported ${paginatedAuditLogs.length} admin audit log records to CSV.`);
       return;
     }
 
@@ -407,11 +469,12 @@ export default function TenantAuditLogsConsoleTab({
               type="button"
               variant="outline"
               size="sm"
-              onClick={handleExportCsv}
-              className="h-9 text-xs gap-1.5"
+              onClick={() => void handleExportCsv()}
+              disabled={isExportingCsv}
+              className="min-h-11 text-xs gap-1.5"
             >
-              <i className="ph ph-download-simple text-sm" />
-              Export CSV
+              <i className={cn("ph text-sm", isExportingCsv ? "ph-spinner-gap animate-spin" : "ph-download-simple")} />
+              {isExportingCsv ? "Exporting..." : "Export CSV"}
             </Button>
             <Button
               type="button"
@@ -469,6 +532,22 @@ export default function TenantAuditLogsConsoleTab({
       {activeTab === "admin-audit" ? (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-4 space-y-4">
+            {isAuditError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div>
+                  <p className="font-bold">Failed to load admin audit logs</p>
+                  <p className="text-destructive/90">
+                    {(auditError as any)?.message || "An error occurred while loading workspace audit logs."}
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => refetchAudit()}>
+                  Retry
+                </Button>
+              </div>
+            )}
             {/* Admin Audit Logs Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <form
@@ -766,6 +845,22 @@ export default function TenantAuditLogsConsoleTab({
       ) : (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-4 space-y-4">
+            {isLoginError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div>
+                  <p className="font-bold">Failed to load login history</p>
+                  <p className="text-destructive/90">
+                    {(loginError as any)?.message || "An error occurred while loading workspace login history."}
+                  </p>
+                </div>
+                <Button type="button" size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => refetchLogin()}>
+                  Retry
+                </Button>
+              </div>
+            )}
             {/* Login History Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <form

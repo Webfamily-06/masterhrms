@@ -133,6 +133,7 @@ export function resolveDefaultRoute(
     redirect !== "/" &&
     redirect !== "/auth" &&
     redirect !== "/login" &&
+    redirect !== "/super06" &&
     redirect !== "/super-login" &&
     !redirect.startsWith("/auth")
   ) {

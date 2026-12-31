@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../_shared/use-me-hub-tab";
 'use client';
 
 import { useState, useMemo } from "react";
@@ -149,7 +150,7 @@ export default function MeAwardsSelfServicePage() {
   const [viewNomination, setViewNomination] = useState<any | null>(null);
 
   // Fetch only the authenticated employee's awards (session-derived endpoint)
-  const { data: responseData, isLoading: isAwardsLoading } = useQuery({
+  const { data: responseData, isLoading: isAwardsLoading, isError: isAwardsErr, refetch: refetchAwards } = useQuery({
     queryKey: ["me-awards-self-service"],
     queryFn: async () => {
       const res: any = await api.get("/api/me/awards");
@@ -180,12 +181,8 @@ export default function MeAwardsSelfServicePage() {
   const { data: mySelfProfile } = useQuery<any>({
     queryKey: ["my-self-profile-id-for-awards"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/me/profile");
-        return res?.data || res || null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/me/profile");
+      return res?.data || res || null;
     },
     staleTime: 60_000,
   });
@@ -371,6 +368,7 @@ export default function MeAwardsSelfServicePage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isAwardsErr && <MeQueryErrorBanner message="Unable to load awards and recognition." onRetry={() => void refetchAwards()} />}
       {/* ─── PageHeader with Action ────────────────────────────────────────── */}
       <PageHeader
         title="My Awards & Recognitions"

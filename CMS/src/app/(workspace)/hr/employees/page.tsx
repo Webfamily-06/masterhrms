@@ -302,8 +302,8 @@ export default function EmployeesDirectoryPage() {
       setPasswordError("New password is required.");
       return;
     }
-    if (newPassword.trim().length < 6) {
-      setPasswordError("Password must be at least 6 characters long.");
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(newPassword.trim())) {
+      setPasswordError("Password must be 8–128 characters with uppercase, lowercase, number, and special character.");
       return;
     }
     if (!confirmPassword.trim()) {
@@ -815,10 +815,10 @@ export default function EmployeesDirectoryPage() {
         />
         <HzKpiCard
           label="Inactive / Exited"
-          value={inactiveCount + termCount}
+          value={inactiveCount}
           delta={`${termCount} Exited`}
           deltaTone="neutral"
-          subtitle={`${inactiveCount} inactive accounts`}
+          subtitle={`${Math.max(0, inactiveCount - termCount)} inactive · ${termCount} exited`}
           tone="neutral"
           icon={<UserX className="size-5" />}
           isLoading={isLoading}
@@ -829,8 +829,8 @@ export default function EmployeesDirectoryPage() {
       {!isEmployeePortal && (
         <Card className="overflow-hidden border border-border/80 bg-card shadow-xs">
           <PaydeskCardHeader
-            title="Workforce Payroll Snapshot"
-            subtitle="Live payroll readiness, tenure, employment mix, and upcoming employee milestones."
+            title="Workforce Payroll Snapshot (Current Page)"
+            subtitle={`Metrics & milestones derived from the ${employees.length} visible employee(s) on this page (of ${total} matching directory records).`}
             icon="ph ph-users-three"
             badge={{
               label:
@@ -1334,27 +1334,18 @@ export default function EmployeesDirectoryPage() {
             <Button
               variant="outline"
               size="sm"
-              className="h-8 text-xs text-emerald-600 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+              className="min-h-11 text-xs text-emerald-600 border-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
               onClick={() => bulkStatusMutation.mutate({ ids: Array.from(selectedIds), status: "active" })}
               disabled={bulkStatusMutation.isPending}
             >
-              Activate
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 text-xs text-amber-600 border-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40"
-              onClick={() => bulkStatusMutation.mutate({ ids: Array.from(selectedIds), status: "inactive" })}
-              disabled={bulkStatusMutation.isPending}
-            >
-              Deactivate
+              Activate Selected
             </Button>
             <AlertDialog>
               <AlertDialogTrigger asChild>
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
+                  className="min-h-11 text-xs text-destructive border-destructive/30 hover:bg-destructive/10"
                 >
                   Deactivate Selected
                 </Button>

@@ -72,11 +72,16 @@ export default function SuperAnalyticsPage() {
   const [measurementId, setMeasurementId] = useState("");
   const [gaEnabled, setGaEnabled] = useState(false);
 
+  const [tenantPage, setTenantPage] = useState(1);
+  const tenantPageSize = 15;
+
   // 1. Live Platform Telemetry
   const {
     data: telemetryData,
     isLoading: isLoadingTelemetry,
     isFetching: isFetchingTelemetry,
+    isError: isTelemetryError,
+    error: telemetryError,
     refetch: refetchTelemetry,
   } = useQuery<any>({
     queryKey: ["super-analytics-telemetry"],
@@ -91,6 +96,7 @@ export default function SuperAnalyticsPage() {
     data: fleetForecast,
     isLoading: isLoadingFleet,
     isFetching: isFetchingFleet,
+    isError: isFleetError,
     refetch: refetchFleet,
   } = useQuery<any>({
     queryKey: ["super-analytics-storage-fleet", lookbackDays],
@@ -105,6 +111,7 @@ export default function SuperAnalyticsPage() {
     data: fleetGrowth,
     isLoading: isLoadingGrowth,
     isFetching: isFetchingGrowth,
+    isError: isGrowthError,
     refetch: refetchGrowth,
   } = useQuery<any>({
     queryKey: ["super-analytics-storage-growth", lookbackDays],
@@ -119,6 +126,7 @@ export default function SuperAnalyticsPage() {
     data: configAuditData,
     isLoading: isLoadingAudit,
     isFetching: isFetchingAudit,
+    isError: isAuditError,
     refetch: refetchConfigAudit,
   } = useQuery<any>({
     queryKey: ["super-config-audit"],
@@ -130,7 +138,7 @@ export default function SuperAnalyticsPage() {
   });
 
   // 5. Real Saved GA4 Config (no hardcoded fake tracking ID)
-  const { data: gaConfigData, isLoading: isLoadingGa } = useQuery<any>({
+  const { data: gaConfigData, isLoading: isLoadingGa, isError: isGaError, refetch: refetchGa } = useQuery<any>({
     queryKey: ["realtime-analytics-config"],
     queryFn: async () => {
       try {
@@ -294,6 +302,25 @@ export default function SuperAnalyticsPage() {
         }
       />
 
+      {(isTelemetryError || isFleetError || isGrowthError || isAuditError || isGaError) && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <span className="text-xs">
+            One or more analytics data sources failed to load: {(telemetryError as any)?.message || "Check server connectivity."}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              handleRefreshAll();
+              refetchGa();
+            }}
+            className="min-h-11 shrink-0"
+          >
+            Retry All
+          </Button>
+        </Alert>
+      )}
+
       {/* 4 Live Summary KPI Cards (Zero Fabricated Fallbacks) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -318,8 +345,8 @@ export default function SuperAnalyticsPage() {
         />
         <StatCard
           label="Active MRR"
-          value={`INR ${Number(metrics.mrr ?? 0).toLocaleString()}`}
-          description={`ARR: INR ${Number(metrics.arr ?? 0).toLocaleString()} | Churn: ${metrics.churnRate ?? 0}%`}
+          value={`${metrics.currency || "INR"} ${Number(metrics.mrr ?? 0).toLocaleString()}`}
+          description={`ARR: ${metrics.currency || "INR"} ${Number(metrics.arr ?? 0).toLocaleString()} | Churn: ${metrics.churnRate ?? 0}%`}
           icon={Wallet}
           variant="success"
           isLoading={isLoadingTelemetry}
@@ -576,7 +603,7 @@ export default function SuperAnalyticsPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredTenants.map((item) => (
+                      filteredTenants.slice((tenantPage - 1) * tenantPageSize, tenantPage * tenantPageSize).map((item) => (
                         <TableRow key={item.id} className="hover:bg-muted/40 transition-colors">
                           <TableCell className="py-2.5">
                             <p className="text-xs font-semibold text-foreground">{item.name}</p>
@@ -605,6 +632,17 @@ export default function SuperAnalyticsPage() {
                   </TableBody>
                 </Table>
               </div>
+              {filteredTenants.length > tenantPageSize && (
+                <div className="flex items-center justify-between px-4 py-3 border-t border-border/60 text-xs text-muted-foreground">
+                  <span>
+                    Showing {(tenantPage - 1) * tenantPageSize + 1}–{Math.min(tenantPage * tenantPageSize, filteredTenants.length)} of {filteredTenants.length} organizations
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={tenantPage <= 1} onClick={() => setTenantPage((p) => Math.max(1, p - 1))} className="min-h-11">Previous</Button>
+                    <Button size="sm" variant="outline" disabled={tenantPage * tenantPageSize >= filteredTenants.length} onClick={() => setTenantPage((p) => p + 1)} className="min-h-11">Next</Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -758,12 +796,17 @@ export default function SuperAnalyticsPage() {
                   </label>
                   <Button
                     variant="primary"
-                    onClick={() =>
+                    onClick={() => {
+                      const trimmed = measurementId.trim().toUpperCase();
+                      if (trimmed && !/^G-[A-Z0-9]{4,20}$/.test(trimmed)) {
+                        toast.error("GA4 Measurement ID must match format G-XXXXXXXXXX (alphanumeric only).");
+                        return;
+                      }
                       saveGaMutation.mutate({
-                        measurementId: measurementId.trim(),
-                        enabled: gaEnabled && Boolean(measurementId.trim()),
-                      })
-                    }
+                        measurementId: trimmed,
+                        enabled: gaEnabled && Boolean(trimmed),
+                      });
+                    }}
                     disabled={saveGaMutation.isPending}
                     size="sm"
                   >

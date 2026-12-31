@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,7 +16,6 @@ import Animated, {
   useReducedMotion,
 } from 'react-native-reanimated';
 import { asNum, asStr } from '@/components/ess/helpers';
-import { AnimatedMobileFileUpload } from '@/components/file-upload';
 import {
   ExplainabilityNote,
   formatCurrency,
@@ -34,13 +34,15 @@ import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
-import { ErrorState } from '@/components/ui/state-view';
+import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { getWebAppBaseUrl } from '@/services/env';
+import { hrmsApi } from '@/services/hrms-api';
 import { paydeskApi, type OnboardingChecklistResponse } from '@/services/paydesk-api';
 import { useAppStore } from '@/store/app-store';
 import { FontFamily, Radius, Spacing } from '@/theme/tokens';
-import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessHrModule, hasAnyPermission, isWorkspaceAdmin } from '@/utils/permissions';
 
 type SetupStepKey =
   | 'company_details'
@@ -186,12 +188,21 @@ export default function CompanySetupSheet() {
   const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion() ?? false;
   const { width: windowWidth } = useWindowDimensions();
+  const user = useAppStore((s) => s.user);
   const tenant = useAppStore((s) => s.tenant);
+  const setTenant = useAppStore((s) => s.setTenant);
+  const canAccessCompanySetup =
+    Boolean(user?.authContextHydrated) &&
+    (isWorkspaceAdmin(user) ||
+      canAccessHrModule(user, 'payroll') ||
+      hasAnyPermission(user, ['company.manage', 'hrm.settings.manage']));
 
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
   const isCompactWidth = windowWidth < 380;
 
   // Input refs for keyboard chain ergonomics
+  const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const addressRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const panRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const tanRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const gstinRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -212,9 +223,11 @@ export default function CompanySetupSheet() {
 
   // Step 1: Company Details & Statutory IDs (draft overrides server defaults)
   const [legalNameDraft, setLegalNameDraft] = useState<string | null>(null);
-  const [pan, setPan] = useState('');
-  const [tan, setTan] = useState('');
-  const [gstin, setGstin] = useState('');
+  const [companyEmailDraft, setCompanyEmailDraft] = useState<string | null>(null);
+  const [registeredAddressDraft, setRegisteredAddressDraft] = useState<string | null>(null);
+  const [panDraft, setPanDraft] = useState<string | null>(null);
+  const [tanDraft, setTanDraft] = useState<string | null>(null);
+  const [gstinDraft, setGstinDraft] = useState<string | null>(null);
   const [pfCode, setPfCode] = useState('');
   const [esicCode, setEsicCode] = useState('');
 
@@ -222,9 +235,6 @@ export default function CompanySetupSheet() {
   const [frequencyDraft, setFrequencyDraft] = useState<'monthly' | 'biweekly' | null>(null);
   const [payDayDraft, setPayDayDraft] = useState<string | null>(null);
   const [cutoffDayDraft, setCutoffDayDraft] = useState<string | null>(null);
-
-  // Step 3: Import Employees
-  const [rosterAttachment, setRosterAttachment] = useState<PickedProofAttachment | null>(null);
 
   // Step 4: Connect Payroll Bank Account
   const [savedAccountId, setSavedAccountId] = useState<string | undefined>(undefined);
@@ -234,10 +244,11 @@ export default function CompanySetupSheet() {
   const [ifscCodeDraft, setIfscCodeDraft] = useState<string | null>(null);
   const [openingBalanceDraft, setOpeningBalanceDraft] = useState<string | null>(null);
 
-  // Step 5: Salary Components Template
-  const [templateAppliedLocal, setTemplateAppliedLocal] = useState(false);
+  // Step 5: Salary Components Checklist Review
+  const [templateReviewedLocal, setTemplateReviewedLocal] = useState(false);
 
-  // Step 6: Invite Payroll Approvers
+  // Step 6: Dual-Approval Guardrail & Approvers
+  const [dualThresholdDraft, setDualThresholdDraft] = useState<string | null>(null);
   const [approverEmail, setApproverEmail] = useState('');
   const [approverRole, setApproverRole] = useState<string>(APPROVER_ROLES[0]);
   const [invitedApprovers, setInvitedApprovers] = useState<InvitedApprover[]>([]);
@@ -249,17 +260,34 @@ export default function CompanySetupSheet() {
   const checklistQuery = useQuery<OnboardingChecklistResponse>({
     queryKey: ['paydesk-onboarding-checklist'],
     queryFn: () => paydeskApi.getOnboardingChecklist(),
+    enabled: canAccessCompanySetup,
+  });
+
+  const companyProfileQuery = useQuery({
+    queryKey: ['company-profile'],
+    queryFn: () => hrmsApi.getCompanyProfile(),
+    enabled: canAccessCompanySetup,
+    retry: false,
   });
 
   const treasuryQuery = useQuery({
     queryKey: ['paydesk-treasury-accounts'],
     queryFn: () => paydeskApi.getTreasuryAccounts(),
+    enabled: canAccessCompanySetup,
     retry: false,
   });
 
   const calendarsQuery = useQuery({
     queryKey: ['paydesk-calendars'],
     queryFn: () => paydeskApi.getPayCalendars(),
+    enabled: canAccessCompanySetup,
+    retry: false,
+  });
+
+  const guardrailsQuery = useQuery({
+    queryKey: ['paydesk-approval-guardrails'],
+    queryFn: () => paydeskApi.getApprovalGuardrails(),
+    enabled: canAccessCompanySetup,
     retry: false,
   });
 
@@ -290,7 +318,35 @@ export default function CompanySetupSheet() {
     return list[0] ?? null;
   }, [calendarsQuery.data]);
 
-  const legalName = legalNameDraft ?? asStr(checklistQuery.data?.tenantName, tenant.name || '');
+  const companyProfileRecord = useMemo<Record<string, unknown>>(() => {
+    const raw = companyProfileQuery.data;
+    if (!raw || typeof raw !== 'object') return {};
+    const nested = (raw as Record<string, unknown>).profile;
+    return nested && typeof nested === 'object'
+      ? (nested as Record<string, unknown>)
+      : (raw as Record<string, unknown>);
+  }, [companyProfileQuery.data]);
+
+  const legalName =
+    legalNameDraft ??
+    asStr(companyProfileRecord.legalName || checklistQuery.data?.tenantName, tenant.name || '');
+  const companyEmail =
+    companyEmailDraft ??
+    asStr(companyProfileRecord.email, user?.email || '');
+  const registeredAddress =
+    registeredAddressDraft ??
+    asStr(companyProfileRecord.registeredAddress || companyProfileRecord.address, '');
+  const pan = panDraft ?? asStr(companyProfileRecord.pan || companyProfileRecord.panNumber, '');
+  const tan = tanDraft ?? asStr(companyProfileRecord.tan || companyProfileRecord.tanNumber, '');
+  const gstRegistrations = Array.isArray(companyProfileRecord.gstRegistrations)
+    ? (companyProfileRecord.gstRegistrations as Record<string, unknown>[])
+    : [];
+  const gstin =
+    gstinDraft ??
+    asStr(companyProfileRecord.gstin || gstRegistrations[0]?.gstin, '');
+  const dualThreshold =
+    dualThresholdDraft ??
+    String(asNum(guardrailsQuery.data?.requireTwoApproversAbove, 1000000));
 
   const serverFreq = asStr(primaryCalendar?.frequency).toLowerCase().includes('bi')
     ? 'biweekly'
@@ -364,10 +420,10 @@ export default function CompanySetupSheet() {
       {
         key: 'employees_imported',
         number: 3,
-        title: 'Import Employees',
+        title: 'Import Employees (Web Portal)',
         description: resolveDesc(
           'employees_imported',
-          'Upload a CSV/XLSX roster or review active employees in HR.'
+          'Bulk CSV/XLSX import runs in MasterHRMS Web; add individual staff natively on mobile.'
         ),
         icon: 'person.2',
         completed: resolveDone('employees_imported'),
@@ -386,27 +442,27 @@ export default function CompanySetupSheet() {
       {
         key: 'salary_components',
         number: 5,
-        title: 'Salary Components Template',
+        title: 'Salary Components (Web Setup)',
         description: resolveDesc(
           'salary_components',
-          'Apply compliant Basic, HRA, PF, ESIC, PT & TDS structure in one tap.'
+          'Review reference statutory structure and configure live formulas in MasterHRMS Web.'
         ),
         icon: 'slider.horizontal.3',
-        completed: resolveDone('salary_components') || templateAppliedLocal,
+        completed: resolveDone('salary_components') || templateReviewedLocal,
       },
       {
         key: 'approvers_invited',
         number: 6,
-        title: 'Invite Payroll Approvers',
+        title: 'Dual-Approval Guardrail & Approvers',
         description: resolveDesc(
           'approvers_invited',
-          'Add Finance or HR approvers to enforce two-step release.'
+          'Configure two-approver threshold via Payroll Guardrails and invite Finance/HR signers.'
         ),
         icon: 'person.check',
         completed: resolveDone('approvers_invited'),
       },
     ];
-  }, [checklistQuery.data, cutoffDay, frequency, localDoneMap, payDay, templateAppliedLocal]);
+  }, [checklistQuery.data, cutoffDay, frequency, localDoneMap, payDay, templateReviewedLocal]);
 
   const completedCount = useMemo(() => steps.filter((s) => s.completed).length, [steps]);
   const progressPct = Math.round((completedCount / 6) * 100);
@@ -438,13 +494,36 @@ export default function CompanySetupSheet() {
 
   const saveStep1Mutation = useMutation({
     mutationFn: async () => {
+      const cleanedName = legalName.trim();
+      const cleanedEmail = companyEmail.trim();
+      const cleanedAddress = registeredAddress.trim();
+      const cleanedPan = pan.trim().toUpperCase();
+      const cleanedTan = tan.trim().toUpperCase();
+      const cleanedGstin = gstin.trim().toUpperCase();
+
+      await hrmsApi.updateCompanyProfile({
+        legalName: cleanedName,
+        tradeName: cleanedName,
+        email: cleanedEmail,
+        registeredAddress: cleanedAddress || undefined,
+        pan: cleanedPan || '',
+        tan: cleanedTan || '',
+        panNumber: cleanedPan || undefined,
+        tanNumber: cleanedTan || undefined,
+        gstin: cleanedGstin || undefined,
+      });
+
       return paydeskApi.updateOnboardingChecklist({
         companyDetailsDone: true,
         companyDetails: {
-          legalName: legalName.trim(),
-          pan: pan.trim().toUpperCase(),
-          tan: tan.trim().toUpperCase(),
-          gstin: gstin.trim().toUpperCase(),
+          legalName: cleanedName,
+          email: cleanedEmail,
+          registeredAddress: cleanedAddress,
+          pan: cleanedPan,
+          panNumber: cleanedPan,
+          tan: cleanedTan,
+          tanNumber: cleanedTan,
+          gstin: cleanedGstin,
           pfCode: pfCode.trim().toUpperCase(),
           esicCode: esicCode.trim().toUpperCase(),
         },
@@ -453,11 +532,17 @@ export default function CompanySetupSheet() {
     onSuccess: async () => {
       void notifySuccess();
       setLocalDoneMap((prev) => ({ ...prev, company_details: true }));
+      if (legalName.trim()) {
+        await setTenant({ ...tenant, name: legalName.trim() });
+      }
       setInlineFeedback({
         tone: 'success',
-        message: 'Company details and statutory registrations saved.',
+        message: 'Company legal entity and statutory profile saved to /api/v1/company-profile.',
       });
-      await queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['company-profile'] }),
+        queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] }),
+      ]);
       advanceToNextIncomplete('company_details');
     },
     onError: (err: unknown) => {
@@ -473,15 +558,13 @@ export default function CompanySetupSheet() {
     mutationFn: async () => {
       const parsedPayDay = Math.max(1, Math.min(31, Number(payDay) || 28));
       const parsedCutoff = Math.max(1, Math.min(31, Number(cutoffDay) || 24));
-      await paydeskApi
-        .savePayCalendar({
-          name: `${frequency === 'biweekly' ? 'Bi-weekly' : 'Monthly'} Payroll Calendar`,
-          frequency,
-          payDay: parsedPayDay,
-          cutoffDay: parsedCutoff,
-          isDefault: true,
-        })
-        .catch(() => null);
+      await paydeskApi.savePayCalendar({
+        name: `${frequency === 'biweekly' ? 'Bi-weekly' : 'Monthly'} Payroll Calendar`,
+        frequency,
+        payDay: parsedPayDay,
+        cutoffDay: parsedCutoff,
+        isDefault: true,
+      });
       return paydeskApi.updateOnboardingChecklist({
         payScheduleDone: true,
         paySchedule: {
@@ -519,9 +602,8 @@ export default function CompanySetupSheet() {
       return paydeskApi.updateOnboardingChecklist({
         employeesImportedDone: true,
         employeesImport: {
-          fileName: rosterAttachment?.name || 'HR Directory Synced',
-          mimeType: rosterAttachment?.mimeType || null,
-          importedAt: new Date().toISOString(),
+          mode: 'web_portal_bulk_import_or_native_single_add',
+          verifiedAt: new Date().toISOString(),
         },
       });
     },
@@ -530,9 +612,8 @@ export default function CompanySetupSheet() {
       setLocalDoneMap((prev) => ({ ...prev, employees_imported: true }));
       setInlineFeedback({
         tone: 'success',
-        message: rosterAttachment
-          ? `Roster "${rosterAttachment.name}" queued and step marked complete.`
-          : 'Employee roster step verified.',
+        message:
+          'Checklist step marked verified. Bulk CSV/XLSX imports are performed in MasterHRMS Web Portal.',
       });
       await queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] });
       advanceToNextIncomplete('employees_imported');
@@ -541,7 +622,7 @@ export default function CompanySetupSheet() {
       void notifyError();
       setInlineFeedback({
         tone: 'danger',
-        message: err instanceof Error ? err.message : 'Unable to save employee import status.',
+        message: err instanceof Error ? err.message : 'Unable to update employee checklist status.',
       });
     },
   });
@@ -606,19 +687,21 @@ export default function CompanySetupSheet() {
       return paydeskApi.updateOnboardingChecklist({
         salaryComponentsDone: true,
         salaryTemplate: {
-          code: 'statutory_default_v1',
+          mode: 'web_portal_configuration_required',
+          referenceCode: 'statutory_default_v1',
           countryCode: statutory.countryCode,
-          appliedAt: new Date().toISOString(),
+          reviewedAt: new Date().toISOString(),
         },
       });
     },
     onSuccess: async () => {
       void notifySuccess();
-      setTemplateAppliedLocal(true);
+      setTemplateReviewedLocal(true);
       setLocalDoneMap((prev) => ({ ...prev, salary_components: true }));
       setInlineFeedback({
         tone: 'success',
-        message: `${statutory.countryName} statutory salary template applied.`,
+        message:
+          'Checklist step marked reviewed. Manage live salary component formulas in MasterHRMS Web Payroll Setup.',
       });
       await queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] });
       advanceToNextIncomplete('salary_components');
@@ -627,16 +710,25 @@ export default function CompanySetupSheet() {
       void notifyError();
       setInlineFeedback({
         tone: 'danger',
-        message: err instanceof Error ? err.message : 'Unable to apply salary components template.',
+        message: err instanceof Error ? err.message : 'Unable to update salary components checklist step.',
       });
     },
   });
 
   const saveApproversMutation = useMutation({
     mutationFn: async (approversList: InvitedApprover[]) => {
+      const parsedDualThreshold = Math.max(
+        0,
+        Number(dualThreshold.replace(/[^0-9.]/g, '')) || 1000000
+      );
+      await paydeskApi.updateApprovalGuardrails({
+        requireTwoApproversAbove: parsedDualThreshold,
+        offCycleRequiresOutsideFinance: true,
+      });
       return paydeskApi.updateOnboardingChecklist({
         approversInvitedDone: true,
         approvers: approversList,
+        dualApprovalThreshold: parsedDualThreshold,
       });
     },
     onSuccess: async () => {
@@ -644,16 +736,20 @@ export default function CompanySetupSheet() {
       setLocalDoneMap((prev) => ({ ...prev, approvers_invited: true }));
       setInlineFeedback({
         tone: 'success',
-        message: 'Payroll approvers saved and dual-approval guardrails enabled.',
+        message:
+          'Dual-approval guardrail saved to Payroll Guardrails. Assign approver roles in Roles & Guardrails.',
       });
-      await queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['paydesk-approval-guardrails'] }),
+        queryClient.invalidateQueries({ queryKey: ['paydesk-onboarding-checklist'] }),
+      ]);
       setExpandedStepDraft(null);
     },
     onError: (err: unknown) => {
       void notifyError();
       setInlineFeedback({
         tone: 'danger',
-        message: err instanceof Error ? err.message : 'Unable to invite payroll approvers.',
+        message: err instanceof Error ? err.message : 'Unable to save dual-approval guardrail settings.',
       });
     },
   });
@@ -668,9 +764,26 @@ export default function CompanySetupSheet() {
     updateChecklistMutation.isPending;
 
   const handleSaveStep1 = () => {
-    if (!legalName.trim()) {
+    if (legalName.trim().length < 2) {
       void notifyError();
-      setInlineFeedback({ tone: 'danger', message: 'Enter your company legal name first.' });
+      setInlineFeedback({ tone: 'danger', message: 'Enter your company legal name (at least 2 characters).' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(companyEmail.trim())) {
+      void notifyError();
+      setInlineFeedback({ tone: 'danger', message: 'Enter a valid official company email address.' });
+      return;
+    }
+    const cleanedPan = pan.trim().toUpperCase();
+    if (cleanedPan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleanedPan)) {
+      void notifyError();
+      setInlineFeedback({ tone: 'danger', message: 'PAN must match format AAACA1234B (or leave blank).' });
+      return;
+    }
+    const cleanedTan = tan.trim().toUpperCase();
+    if (cleanedTan && !/^[A-Z]{4}[0-9]{5}[A-Z]$/.test(cleanedTan)) {
+      void notifyError();
+      setInlineFeedback({ tone: 'danger', message: 'TAN must match format BLRA12345C (or leave blank).' });
       return;
     }
     setInlineFeedback(null);
@@ -762,13 +875,21 @@ export default function CompanySetupSheet() {
         setApproverEmail('');
       }
     }
-    if (list.length === 0) {
+    if (list.length === 0 && Number(dualThreshold.replace(/[^0-9.]/g, '')) <= 0) {
       void notifyError();
-      setInlineFeedback({ tone: 'danger', message: 'Add at least one payroll approver email first.' });
+      setInlineFeedback({
+        tone: 'danger',
+        message: 'Set a dual-approval threshold or add a payroll approver email first.',
+      });
       return;
     }
     setInlineFeedback(null);
     saveApproversMutation.mutate(list);
+  };
+
+  const openWebPortalRoute = (webPath: string) => {
+    const base = tenant.slug ? `https://${tenant.slug}.masterhrms.com` : getWebAppBaseUrl();
+    void Linking.openURL(`${base}${webPath}`);
   };
 
   const handleToolbarSave = () => {
@@ -822,6 +943,41 @@ export default function CompanySetupSheet() {
                 keyboardType="default"
                 autoCapitalize="words"
                 returnKeyType="next"
+                onSubmitEditing={() => emailRef.current?.focus()}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <AppInput
+                ref={emailRef}
+                label="Official Company Email"
+                required
+                value={companyEmail}
+                onChangeText={setCompanyEmailDraft}
+                placeholder="finance@company.com"
+                autoComplete="email"
+                textContentType="emailAddress"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                returnKeyType="next"
+                onSubmitEditing={() => addressRef.current?.focus()}
+                error={
+                  companyEmail.trim().length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(companyEmail.trim())
+                    ? 'Enter a valid email address.'
+                    : null
+                }
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <AppInput
+                ref={addressRef}
+                label="Registered Address"
+                value={registeredAddress}
+                onChangeText={setRegisteredAddressDraft}
+                placeholder="Headquarters / registered office address"
+                autoCapitalize="sentences"
+                returnKeyType="next"
                 onSubmitEditing={() => panRef.current?.focus()}
               />
             </View>
@@ -832,7 +988,7 @@ export default function CompanySetupSheet() {
                   ref={panRef}
                   label={statutory.taxIdLabel}
                   value={pan}
-                  onChangeText={(txt) => setPan(txt.toUpperCase())}
+                  onChangeText={(txt) => setPanDraft(txt.toUpperCase())}
                   placeholder="AAACA1234B"
                   autoComplete="off"
                   textContentType="none"
@@ -852,7 +1008,7 @@ export default function CompanySetupSheet() {
                   ref={tanRef}
                   label="TAN"
                   value={tan}
-                  onChangeText={(txt) => setTan(txt.toUpperCase())}
+                  onChangeText={(txt) => setTanDraft(txt.toUpperCase())}
                   placeholder="BLRA12345C"
                   autoComplete="off"
                   textContentType="none"
@@ -860,6 +1016,11 @@ export default function CompanySetupSheet() {
                   autoCapitalize="characters"
                   returnKeyType="next"
                   onSubmitEditing={() => gstinRef.current?.focus()}
+                  error={
+                    tan.trim().length > 0 && !/^[A-Z]{4}[0-9]{5}[A-Z]$/.test(tan.trim().toUpperCase())
+                      ? 'Format: BLRA12345C'
+                      : null
+                  }
                 />
               </View>
             </View>
@@ -869,7 +1030,7 @@ export default function CompanySetupSheet() {
                 ref={gstinRef}
                 label="GSTIN (Optional)"
                 value={gstin}
-                onChangeText={(txt) => setGstin(txt.toUpperCase())}
+                onChangeText={(txt) => setGstinDraft(txt.toUpperCase())}
                 placeholder="29AAACA1234B1Z5"
                 autoComplete="off"
                 textContentType="none"
@@ -999,21 +1160,26 @@ export default function CompanySetupSheet() {
       case 'employees_imported':
         return (
           <View style={styles.stepFormBody}>
-            <AnimatedMobileFileUpload
-              compact
-              title="Import employee roster"
-              subtitle="CSV, XLSX, or payroll master sheet"
-              badgeLabel="Encrypted"
-              sources={['document', 'library']}
-              attachment={rosterAttachment}
-              onAttach={(file) => {
-                setRosterAttachment(file);
-                setInlineFeedback(null);
-              }}
-              onRemove={() => setRosterAttachment(null)}
+            <ExplainabilityNote
+              tone="info"
+              icon="building"
+              title="Bulk CSV/XLSX Import Uses Web Portal"
+              message="Multi-column CSV/XLSX batch employee imports with column mapping run in MasterHRMS Web Portal (/hr/employees/import). You can add individual employees natively on mobile below."
+              actionLabel="Open Web Importer"
+              onActionPress={() => openWebPortalRoute('/hr/employees/import')}
             />
 
             <View style={[styles.inlineLinkCard, { borderColor: theme.borderSubtle, backgroundColor: theme.bgCanvas }]}>
+              <PaydeskDetailRow
+                icon="person.badge.plus"
+                iconTone="ready"
+                title="Add Individual Employee on Mobile"
+                subtitle="Launch 5-step employee onboarding form now"
+                onPress={() => {
+                  router.back();
+                  router.push('/sheets/add-employee' as Href);
+                }}
+              />
               <PaydeskDetailRow
                 icon="person.2"
                 iconTone="pending"
@@ -1030,10 +1196,8 @@ export default function CompanySetupSheet() {
             <AppButton
               label={
                 saveStep3Mutation.isPending
-                  ? 'Confirming Roster...'
-                  : rosterAttachment
-                    ? 'Confirm Imported Roster'
-                    : 'Mark Employee Roster Ready'
+                  ? 'Updating Checklist...'
+                  : 'Mark Employee Roster Step Verified'
               }
               variant="primary"
               loading={saveStep3Mutation.isPending}
@@ -1192,6 +1356,15 @@ export default function CompanySetupSheet() {
       case 'salary_components':
         return (
           <View style={styles.stepFormBody}>
+            <ExplainabilityNote
+              tone="info"
+              icon="slider.horizontal.3"
+              title="Reference Blueprint · Configure Live Components on Web"
+              message="Live earning, deduction, and statutory tax formulas are managed in MasterHRMS Web Payroll Setup (/hr/payroll/setup). Marking this step records your checklist review without modifying component formulas from mobile."
+              actionLabel="Open Web Payroll Setup"
+              onActionPress={() => openWebPortalRoute('/hr/payroll/setup')}
+            />
+
             <View
               style={[
                 styles.templateBox,
@@ -1215,10 +1388,10 @@ export default function CompanySetupSheet() {
             <AppButton
               label={
                 applyTemplateMutation.isPending
-                  ? 'Applying Template...'
+                  ? 'Updating Checklist...'
                   : steps[4]?.completed
-                    ? 'Re-apply Statutory Template'
-                    : `Apply ${statutory.countryName} Statutory Template`
+                    ? 'Checklist Step Reviewed'
+                    : 'Mark Salary Components Reviewed'
               }
               variant={steps[4]?.completed ? 'soft' : 'primary'}
               loading={applyTemplateMutation.isPending}
@@ -1230,6 +1403,17 @@ export default function CompanySetupSheet() {
       case 'approvers_invited':
         return (
           <View style={styles.stepFormBody}>
+            <View style={styles.fieldGroup}>
+              <AppInput
+                label={`Dual-Approval Threshold (${currency})`}
+                variant="currency"
+                value={dualThreshold}
+                onChangeText={setDualThresholdDraft}
+                placeholder="1000000"
+                keyboardType="numeric"
+                helperText="Runs exceeding this amount require 2 independent approvals (saved to /api/v1/payroll/suite/guardrails)."
+              />
+            </View>
             <View style={styles.fieldGroup}>
               <AppText variant="captionSemiBold" color={theme.textSecondary}>
                 Approver Role
@@ -1362,6 +1546,27 @@ export default function CompanySetupSheet() {
         );
     }
   };
+
+  if (!canAccessCompanySetup) {
+    return (
+      <BottomSheetFrame
+        title="Company Setup"
+        variant="sheet"
+        heightRatio={0.62}
+        onClose={() => router.back()}
+      >
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Access Restricted"
+            message="Configuring company legal details, payroll schedules, and approval guardrails requires Workspace Admin or Payroll Administration permissions."
+            actionLabel="Close"
+            onAction={() => router.back()}
+          />
+        </View>
+      </BottomSheetFrame>
+    );
+  }
 
   return (
     <BottomSheetFrame

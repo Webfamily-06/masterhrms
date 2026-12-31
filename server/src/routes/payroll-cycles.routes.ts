@@ -1,14 +1,76 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
-import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
+import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { PayrollOrchestratorService } from "../services/payroll-orchestrator.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 
 export const payrollCyclesRouter = Router();
 
 // Enforce Request-Scoped Authentication and Tenant Context
 payrollCyclesRouter.use(requireAuth, resolveTenantContext);
+
+type PayrollCycleAccessMode = "view" | "run" | "approve";
+
+const CYCLE_ROLES_BY_MODE: Record<PayrollCycleAccessMode, string[]> = {
+  view: [
+    "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "admin",
+    "hr_manager", "hr_admin", "payroll_admin", "payroll_manager", "payroll_officer",
+    "finance_manager", "finance_director", "finance_admin",
+    "workspace admin", "tenant admin", "company admin", "hr admin", "hr manager",
+  ],
+  run: [
+    "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "admin",
+    "hr_manager", "hr_admin", "payroll_admin", "payroll_manager", "payroll_officer",
+    "finance_admin",
+    "workspace admin", "tenant admin", "company admin", "hr admin", "hr manager",
+  ],
+  approve: [
+    "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "admin",
+    "finance_director", "finance_admin", "finance_manager", "payroll_admin", "payroll_manager", "hr_admin", "hr_manager",
+    "workspace admin", "tenant admin", "company admin",
+  ],
+};
+
+function requirePayrollCycleAccess(mode: PayrollCycleAccessMode) {
+  return (req: AuthRequest, res: Response, next: any) => {
+    const user = req.user;
+    if (!user) return res.status(401).json({ error: "Authentication required." });
+    const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+    const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+    const requiredPerms =
+      mode === "view"
+        ? ["hrm.payroll.view", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+        : mode === "approve"
+          ? ["hrm.payroll.approve", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+          : ["hrm.payroll.run", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"];
+
+    if (
+      denied.length > 0 &&
+      (denied.includes("*") ||
+        denied.includes("hrm.*") ||
+        denied.includes("hrm.payroll") ||
+        denied.includes("hrm.payroll.*") ||
+        requiredPerms.some((c) => matchesPermissionCode(c, denied)))
+    ) {
+      return res.status(403).json({ error: "Forbidden: Payroll permission is explicitly denied." });
+    }
+
+    if (granted.length > 0 && requiredPerms.some((c) => matchesPermissionCode(c, granted))) {
+      return next();
+    }
+
+    const roles = [
+      ...(user.roles || []),
+      String((user as any).workspaceRole || ""),
+    ].map((r) => String(r).toLowerCase().trim());
+    if (roles.some((r) => CYCLE_ROLES_BY_MODE[mode].includes(r))) {
+      return next();
+    }
+    return res.status(403).json({ error: "Forbidden: Insufficient payroll cycle privileges." });
+  };
+}
 
 /**
  * POST /api/payroll/cycles
@@ -17,7 +79,7 @@ payrollCyclesRouter.use(requireAuth, resolveTenantContext);
  */
 payrollCyclesRouter.post(
   "/",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin"),
+  requirePayrollCycleAccess("run"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -57,7 +119,7 @@ payrollCyclesRouter.post(
  */
 payrollCyclesRouter.get(
   "/",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin", "finance_manager", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -116,7 +178,7 @@ payrollCyclesRouter.get(
  */
 payrollCyclesRouter.get(
   "/:id",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin", "finance_manager", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -222,7 +284,7 @@ payrollCyclesRouter.get(
  */
 payrollCyclesRouter.post(
   "/:id/lock-attendance",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin"),
+  requirePayrollCycleAccess("run"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -253,7 +315,7 @@ payrollCyclesRouter.post(
  */
 payrollCyclesRouter.post(
   "/:id/calculate",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin"),
+  requirePayrollCycleAccess("run"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -290,7 +352,7 @@ payrollCyclesRouter.post(
  */
 payrollCyclesRouter.get(
   "/:id/variance",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin", "finance_manager", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -318,7 +380,7 @@ payrollCyclesRouter.get(
  */
 payrollCyclesRouter.patch(
   "/:id/submit-review",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin"),
+  requirePayrollCycleAccess("run"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -360,7 +422,7 @@ payrollCyclesRouter.patch(
  */
 payrollCyclesRouter.patch(
   "/:id/approve",
-  requireRole("super_admin", "tenant_admin", "finance_director", "finance_admin", "finance_manager"),
+  requirePayrollCycleAccess("approve"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -397,7 +459,7 @@ payrollCyclesRouter.patch(
  */
 payrollCyclesRouter.patch(
   "/:id/reject",
-  requireRole("super_admin", "tenant_admin", "finance_director", "finance_admin", "finance_manager", "hr_manager"),
+  requirePayrollCycleAccess("approve"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -440,7 +502,7 @@ payrollCyclesRouter.patch(
  */
 payrollCyclesRouter.post(
   "/:id/recover",
-  requireRole("super_admin", "tenant_admin", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("approve"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -479,7 +541,7 @@ payrollCyclesRouter.post(
  */
 payrollCyclesRouter.post(
   "/:id/finalize",
-  requireRole("super_admin", "tenant_admin", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("approve"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -515,7 +577,7 @@ payrollCyclesRouter.post(
  */
 payrollCyclesRouter.get(
   "/:id/outputs",
-  requireRole("super_admin", "tenant_admin", "admin", "hr_manager", "hr_admin", "finance_manager", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("view"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;
@@ -566,7 +628,7 @@ payrollCyclesRouter.get(
  */
 payrollCyclesRouter.get(
   "/:id/bank-export",
-  requireRole("super_admin", "tenant_admin", "admin", "finance_manager", "finance_director", "finance_admin"),
+  requirePayrollCycleAccess("approve"),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.tenantId || req.user?.tenantId;

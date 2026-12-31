@@ -309,6 +309,7 @@ export function TenantSystemSettingsConsole({
     saturday: false,
     sunday: false,
   });
+  const [workingDaysMeta, setWorkingDaysMeta] = useState<Record<string, any>>({});
   const [ipRestriction, setIpRestriction] = useState<{ enabled: boolean; allowedIps: IpEntry[] }>({
     enabled: false,
     allowedIps: [],
@@ -357,7 +358,31 @@ export function TenantSystemSettingsConsole({
     if (s.telegram) setTelegram((prev) => ({ ...prev, ...s.telegram }));
     if (s.twilio) setTwilio((prev) => ({ ...prev, ...s.twilio }));
     if (s.zoom) setZoom((prev) => ({ ...prev, ...s.zoom }));
-    if (s.working_days) setWorkingDays((prev) => ({ ...prev, ...s.working_days }));
+    if (s.working_days) {
+      const wd = s.working_days as Record<string, any>;
+      setWorkingDaysMeta(wd);
+      const ws = wd.weekSchedule && typeof wd.weekSchedule === "object" ? wd.weekSchedule : null;
+      const dayPairs: Array<[string, string]> = [
+        ["monday", "mon"],
+        ["tuesday", "tue"],
+        ["wednesday", "wed"],
+        ["thursday", "thu"],
+        ["friday", "fri"],
+        ["saturday", "sat"],
+        ["sunday", "sun"],
+      ];
+      setWorkingDays((prev) => {
+        const merged = { ...prev };
+        for (const [fullKey, shortKey] of dayPairs) {
+          if (ws && typeof ws[shortKey] === "string") {
+            merged[fullKey] = ws[shortKey] !== "off";
+          } else if (typeof wd[fullKey] === "boolean") {
+            merged[fullKey] = wd[fullKey];
+          }
+        }
+        return merged;
+      });
+    }
     if (s.ip_restriction) setIpRestriction((prev) => ({ ...prev, ...s.ip_restriction }));
     if (s.noc) setNoc((prev) => ({ ...prev, ...s.noc }));
     if (s.experience_certificate) setExperienceCert((prev) => ({ ...prev, ...s.experience_certificate }));
@@ -374,6 +399,7 @@ export function TenantSystemSettingsConsole({
         applyBrandThemeToDom(vars.payload, system.defaultLanguage, { forceTheme: true });
       }
       queryClient.invalidateQueries({ queryKey: ["tenant-system-settings"] });
+      queryClient.invalidateQueries({ queryKey: ["hr-settings-working-days"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-system-settings-public"] });
       queryClient.invalidateQueries({ queryKey: ["tenant-branding"] });
       if (vars.section === "brand" || vars.section === "system" || vars.section === "company") {
@@ -2175,7 +2201,39 @@ export function TenantSystemSettingsConsole({
                         Configure which days are official working days for attendance & payroll calculations.
                       </p>
                     </div>
-                    <SaveBtn section="working_days" payload={workingDays} />
+                    <SaveBtn
+                      section="working_days"
+                      payload={(() => {
+                        const existingWs =
+                          workingDaysMeta?.weekSchedule && typeof workingDaysMeta.weekSchedule === "object"
+                            ? workingDaysMeta.weekSchedule
+                            : {};
+                        const dayPairs: Array<[string, string]> = [
+                          ["monday", "mon"],
+                          ["tuesday", "tue"],
+                          ["wednesday", "wed"],
+                          ["thursday", "thu"],
+                          ["friday", "fri"],
+                          ["saturday", "sat"],
+                          ["sunday", "sun"],
+                        ];
+                        const syncedWeekSchedule: Record<string, "full" | "half" | "off"> = {};
+                        for (const [fullKey, shortKey] of dayPairs) {
+                          if (!workingDays[fullKey]) {
+                            syncedWeekSchedule[shortKey] = "off";
+                          } else {
+                            syncedWeekSchedule[shortKey] =
+                              existingWs[shortKey] === "half" ? "half" : "full";
+                          }
+                        }
+                        return {
+                          ...workingDaysMeta,
+                          ...workingDays,
+                          weekSchedule: syncedWeekSchedule,
+                          updatedAt: new Date().toISOString(),
+                        };
+                      })()}
+                    />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

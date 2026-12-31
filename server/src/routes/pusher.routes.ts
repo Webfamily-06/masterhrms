@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
-import { requireAuth, AuthRequest } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import { getIO } from "../socket";
 import { PusherService } from "../services/pusher.service";
 
@@ -68,15 +69,9 @@ pusherRouter.get("/config", requireAuth, async (req: AuthRequest, res: Response)
   }
 });
 
-// POST /api/pusher/test - Test Pusher connectivity (super admin or admin)
-pusherRouter.post("/test", requireAuth, async (req: AuthRequest, res: Response) => {
+// POST /api/pusher/test - Test Platform Pusher connectivity (strictly Super Admin only)
+pusherRouter.post("/test", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const isSuperOrAdmin = req.user?.roles.some((r) =>
-      ["super_admin", "admin", "tenant_admin"].includes(r)
-    );
-    if (!isSuperOrAdmin) {
-      return res.status(403).json({ error: "Access denied: Super Admin or Admin role required" });
-    }
 
     const { appId: testAppId, key: testKey, secret: testSecret, cluster: testCluster } = req.body || {};
     const baseConfig = await PusherService.getConfig();
@@ -108,6 +103,13 @@ pusherRouter.post("/test", requireAuth, async (req: AuthRequest, res: Response) 
       cluster,
       timestamp: new Date().toISOString(),
       testedBy: req.user?.userId,
+    });
+
+    await writeSuperAuditLog(req, {
+      action: "pusher.test_connection",
+      entityType: "PlatformIntegration",
+      entityId: "pusher",
+      after: { cluster, appId },
     });
 
     return res.json({

@@ -40,16 +40,20 @@ const PAYROLL_ELEVATED_ROLES = new Set([
   "super_admin",
   "tenant_admin",
   "workspace_admin",
+  "company_admin",
   "admin",
   "owner",
   "hr_admin",
   "hr_manager",
   "payroll_admin",
   "payroll_manager",
+  "payroll_officer",
   "finance_admin",
   "finance_manager",
+  "finance_director",
   "workspace admin",
   "tenant admin",
+  "company admin",
   "hr admin",
   "hr manager",
   "administrator",
@@ -62,8 +66,8 @@ function hasPayrollPrivilege(
   const user = req.user;
   if (!user) return false;
 
-  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
-  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim());
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
 
   const requiredCodes =
     mode === "disburse"
@@ -71,10 +75,17 @@ function hasPayrollPrivilege(
       : mode === "approve"
       ? ["hrm.payroll.approve", "payroll.approve", "hrm.payroll.manage", "hrm.payroll"]
       : mode === "write"
-      ? ["hrm.payroll.edit", "hrm.payroll.create", "hrm.payroll.manage", "payroll.salary.assign", "payroll.manage", "hrm.payroll"]
+      ? ["hrm.payroll.run", "hrm.payroll.edit", "hrm.payroll.create", "hrm.payroll.manage", "payroll.salary.assign", "payroll.manage", "hrm.payroll"]
       : ["hrm.payroll.view", "payroll.employee.read", "hrm.payroll.manage", "payroll.manage", "hrm.payroll"];
 
-  if (denied.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, denied))) {
+  if (
+    denied.length > 0 &&
+    (denied.includes("*") ||
+      denied.includes("hrm.*") ||
+      denied.includes("hrm.payroll") ||
+      denied.includes("hrm.payroll.*") ||
+      requiredCodes.some((c) => matchesPermissionCode(c, denied)))
+  ) {
     return false;
   }
 
@@ -96,14 +107,18 @@ function hasPayrollPrivilege(
         "super_admin",
         "tenant_admin",
         "workspace_admin",
+        "company_admin",
         "admin",
         "owner",
         "hr_admin",
         "finance_admin",
         "finance_manager",
+        "finance_director",
         "payroll_admin",
+        "payroll_manager",
         "workspace admin",
         "tenant admin",
+        "company admin",
         "hr admin",
         "administrator",
       ].includes(r)
@@ -111,6 +126,15 @@ function hasPayrollPrivilege(
   }
 
   return roles.some((r) => PAYROLL_ELEVATED_ROLES.has(r));
+}
+
+function requirePayrollPrivilege(mode: "read" | "write" | "approve" | "disburse") {
+  return (req: AuthRequest, res: Response, next: any) => {
+    if (!hasPayrollPrivilege(req, mode)) {
+      return res.status(403).json({ error: "Forbidden: Insufficient payroll privileges." });
+    }
+    return next();
+  };
 }
 
 // ==========================================
@@ -1531,7 +1555,7 @@ payrollRouter.patch("/tax-declarations/:id/status", requireAuth, async (req: Aut
 // ==========================================
 
 // GET /api/payroll/runs
-payrollRouter.get("/runs", requireRole("super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/runs", requirePayrollPrivilege("read"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -2000,7 +2024,7 @@ payrollRouter.post(["/generate", "/calculate"], requireAuth, async (req: AuthReq
 
 
 // GET /api/payroll/runs/:id/validation (Pre-flight Validation Report)
-payrollRouter.get("/runs/:id/validation", requireRole("super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/runs/:id/validation", requirePayrollPrivilege("read"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -2016,7 +2040,7 @@ payrollRouter.get("/runs/:id/validation", requireRole("super_admin", "tenant_adm
 });
 
 // POST /api/payroll/runs/:id/validation/approve-exception (Audited Exception Approval)
-payrollRouter.post("/runs/:id/validation/approve-exception", requireRole("super_admin", "tenant_admin", "hr_admin", "finance_admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.post("/runs/:id/validation/approve-exception", requirePayrollPrivilege("approve"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -2103,7 +2127,7 @@ payrollRouter.post("/runs/:id/validation/approve-exception", requireRole("super_
 });
 
 // GET /api/payroll/runs/:id/staffing-summary (Preview commercial billing by client)
-payrollRouter.get("/runs/:id/staffing-summary", requireRole("super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin", "finance_manager"), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/runs/:id/staffing-summary", requirePayrollPrivilege("read"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const { id } = req.params;
@@ -2122,7 +2146,7 @@ payrollRouter.get("/runs/:id/staffing-summary", requireRole("super_admin", "tena
 });
 
 // POST /api/payroll/runs/:id/generate-invoices (Trigger client invoices from approved payroll run)
-payrollRouter.post("/runs/:id/generate-invoices", requireRole("super_admin", "tenant_admin", "admin", "finance_manager", "hr_admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.post("/runs/:id/generate-invoices", requirePayrollPrivilege("write"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
     const actorId = req.user?.id || "system";
@@ -2147,7 +2171,7 @@ payrollRouter.post("/runs/:id/generate-invoices", requireRole("super_admin", "te
 });
 
 // PATCH /api/payroll/runs/:id/status (State Machine: calculated -> under_review -> approved -> finalized -> paid)
-payrollRouter.patch("/runs/:id/status", requireRole("super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.patch("/runs/:id/status", requirePayrollPrivilege("approve"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -2263,7 +2287,7 @@ payrollRouter.patch("/runs/:id/status", requireRole("super_admin", "tenant_admin
 });
 
 // GET /api/payroll/runs/:id/snapshots (Immutable Frozen Snapshot)
-payrollRouter.get("/runs/:id/snapshots", requireRole("super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin"), async (req: AuthRequest, res: Response) => {
+payrollRouter.get("/runs/:id/snapshots", requirePayrollPrivilege("read"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
@@ -2363,12 +2387,35 @@ payrollRouter.get("/payslips", requireAuth, async (req: AuthRequest, res: Respon
       }),
     ]);
 
+    const maskLast4 = (raw: string | null | undefined): string | null => {
+      if (!raw) return null;
+      const trimmed = String(raw).trim();
+      if (!trimmed) return null;
+      if (trimmed.length <= 4) return "••••";
+      return `${"•".repeat(Math.max(4, trimmed.length - 4))}${trimmed.slice(-4)}`;
+    };
+
+    // P4-HR08-004: Always mask sensitive statutory/bank PII (aadhaar, pan, uan, bankAccount, bankIfsc) in list responses
+    const sanitizedPayslips = payslips.map((slip: any) => ({
+      ...slip,
+      employee: slip.employee
+        ? {
+            ...slip.employee,
+            pan: maskLast4(slip.employee.pan),
+            aadhaar: maskLast4(slip.employee.aadhaar),
+            uan: maskLast4(slip.employee.uan),
+            bankAccount: maskLast4(slip.employee.bankAccount),
+            bankIfsc: maskLast4(slip.employee.bankIfsc),
+          }
+        : null,
+    }));
+
     if (pagination.isPaginated) {
-      return res.json(formatPaginatedResponse(payslips, total, pagination));
+      return res.json(formatPaginatedResponse(sanitizedPayslips, total, pagination));
     }
 
     res.setHeader("X-Total-Count", String(total));
-    return res.json(payslips);
+    return res.json(sanitizedPayslips);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
   }

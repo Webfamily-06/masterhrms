@@ -2,6 +2,8 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest, invalidateAuthCache } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isPermissionExplicitlyDenied } from "../middleware/domain-rbac.middleware";
 import { createOrReplaceOtp, verifyOtpCode, checkResendEligibility, maskEmail, OTP_EXPIRY_MINUTES } from "../lib/otp";
 import { STRONG_PASSWORD_REGEX } from "../lib/password-policy";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
@@ -12,7 +14,12 @@ import { issueHybridSessionToken } from "../lib/jwt";
 import { setAuthCookies } from "../lib/auth-cookies";
 import * as deviceSessionService from "../services/device-session.service";
 const { createDeviceSession } = deviceSessionService;
-import { CompanyProfileService } from "../services/company-profile/company-profile.service";
+import * as companyProfileModule from "../services/company-profile/company-profile.service";
+const { CompanyProfileService } = companyProfileModule;
+const INDIAN_GSTIN_REGEX: RegExp = Object.keys(companyProfileModule).includes("INDIAN_GSTIN_REGEX")
+  ? (companyProfileModule as any).INDIAN_GSTIN_REGEX
+  : /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+import { AuditService } from "../services/audit.service";
 import { getWorkspaceUrl } from "../lib/workspace-host";
 import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
 import {
@@ -103,27 +110,23 @@ async function upsertTenantSystemSettingSection(
   };
 
   if (existing?.id) {
-    await db.setting
-      .update({
-        where: { id: existing.id },
-        data: { valueJson: mergedVal as any, valueType: "json", updatedBy: updatedBy || null },
-      })
-      .catch(() => {});
+    await db.setting.update({
+      where: { id: existing.id },
+      data: { valueJson: mergedVal as any, valueType: "json", updatedBy: updatedBy || null },
+    });
   } else {
-    await db.setting
-      .create({
-        data: {
-          scope: "TENANT",
-          scopeId: tenantId,
-          group: "tenant_system_settings",
-          key: sectionKey,
-          valueJson: mergedVal as any,
-          valueType: "json",
-          isSecret: false,
-          updatedBy: updatedBy || null,
-        },
-      })
-      .catch(() => {});
+    await db.setting.create({
+      data: {
+        scope: "TENANT",
+        scopeId: tenantId,
+        group: "tenant_system_settings",
+        key: sectionKey,
+        valueJson: mergedVal as any,
+        valueType: "json",
+        isSecret: false,
+        updatedBy: updatedBy || null,
+      },
+    });
   }
 }
 
@@ -131,11 +134,35 @@ async function isAuthorizedTenantAdmin(req: AuthRequest): Promise<boolean> {
   const userId = req.user?.userId;
   const tenantId = req.user?.tenantId;
   if (!userId || !tenantId) return false;
-  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
+  const isPlatformSuper = roles.includes("super_admin") && !req.user?.isImpersonating;
   if (roles.includes("super_admin") && req.user?.isImpersonating) return true;
+
+  const deniedPerms = Array.isArray(req.user?.deniedPermissions)
+    ? req.user!.deniedPermissions!.map((p) => String(p).toLowerCase().trim()).filter(Boolean)
+    : [];
+  if (
+    !isPlatformSuper &&
+    deniedPerms.length > 0 &&
+    ["tenant.settings.manage", "tenant.onboarding.manage"].some((perm) =>
+      isPermissionExplicitlyDenied(perm, deniedPerms)
+    )
+  ) {
+    return false;
+  }
+
   if (
     roles.some((r) =>
-      ["tenant_admin", "workspace_admin", "organization_admin", "company_admin", "admin", "owner"].includes(r)
+      [
+        "tenant_admin",
+        "workspace_admin",
+        "organization_admin",
+        "company_admin",
+        "companyadmin",
+        "administrator",
+        "admin",
+        "owner",
+      ].includes(r)
     )
   ) {
     return true;
@@ -151,7 +178,7 @@ async function isAuthorizedTenantAdmin(req: AuthRequest): Promise<boolean> {
     .replace(/[-_ ]/g, "");
   return Boolean(
     assignment?.role?.isActive &&
-      ["workspaceadmin", "tenantadmin", "organizationadmin", "companyadmin", "owner"].includes(roleName)
+      ["workspaceadmin", "tenantadmin", "organizationadmin", "companyadmin", "administrator", "owner"].includes(roleName)
   );
 }
 
@@ -238,16 +265,24 @@ tenantOnboardingRouter.get("/invitation/:token", async (req: Request, res: Respo
       });
     }
 
-    // If email was already verified in an earlier tab/session, provide a fresh password setup token
+    // P3-CA02-001: NEVER re-issue a fresh setupToken on unauthenticated GET once ACTIVATED.
+    // Only echo an existing caller-provided setupToken if cryptographically verified for this invitation.
     const emailVerified = Boolean(state.steps.emailVerifiedAt || state.status === "ACTIVATED");
-    const setupToken = emailVerified
-      ? issuePasswordSetupToken({
-          tenantId: tenant.id,
-          userId: record.userId,
-          email: record.email,
-          inviteTokenHash: tokenHash,
-        })
-      : null;
+    const providedSetupToken = String(
+      (req.headers["x-setup-token"] as string) || (req.query?.setupToken as string) || ""
+    ).trim();
+    let verifiedSetupToken: string | null = null;
+    if (emailVerified && providedSetupToken) {
+      const decoded = verifyPasswordSetupToken(providedSetupToken);
+      if (
+        decoded &&
+        decoded.inviteTokenHash === tokenHash &&
+        decoded.tenantId === tenant.id &&
+        decoded.userId === record.userId
+      ) {
+        verifiedSetupToken = providedSetupToken;
+      }
+    }
 
     return res.json({
       valid: true,
@@ -261,7 +296,8 @@ tenantOnboardingRouter.get("/invitation/:token", async (req: Request, res: Respo
       maskedEmail: maskEmail(record.email),
       expiresAt: record.expiresAt,
       emailVerified,
-      setupToken,
+      setupToken: verifiedSetupToken,
+      requiresOtpReverification: Boolean(emailVerified && !verifiedSetupToken),
       currentRoute: resolveRouteForOnboardingStatus(state.status),
     });
   } catch (err: any) {
@@ -488,6 +524,24 @@ tenantOnboardingRouter.post("/setup-password", ...authCredentialRateLimiter, asy
     setAuthCookies(res, token, sessionResult?.refreshToken || null, req);
     invalidateAuthCache(record.userId, record.tenantId);
 
+    if (typeof AuditService?.logMutation === "function") {
+      await AuditService.logMutation({
+        tenantId: record.tenantId,
+        actorId: record.userId,
+        actorEmail: record.email,
+        action: "ONBOARDING_PASSWORD_CONFIGURED",
+        entityType: "TenantOnboarding",
+        entityId: record.tenantId,
+        oldState: { status: "ACTIVATED" },
+        newState: { status: state.status, passwordConfiguredAt: nowIso },
+        ipAddress: clientIp,
+        userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+        outcome: "SUCCESS",
+        category: "auth",
+        severity: "high",
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       token,
@@ -505,7 +559,7 @@ tenantOnboardingRouter.post("/setup-password", ...authCredentialRateLimiter, asy
 // 5. AUTHENTICATED (Tenant Admin Only) — GET /api/onboarding/state
 // Server-authoritative onboarding progress, prefill data & next required route
 // ---------------------------------------------------------------------------
-tenantOnboardingRouter.get("/state", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.get("/state", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     const userId = req.user?.userId;
@@ -679,6 +733,13 @@ tenantOnboardingRouter.get("/state", requireAuth, async (req: AuthRequest, res: 
         gstin: state.companyProfile?.gstin || (gstReg as any)?.gstin || "",
         pan: state.companyProfile?.pan || companyProfile?.pan || "",
         cin: state.companyProfile?.cin || companyProfile?.cin || "",
+        incorporationDate:
+          state.companyProfile?.incorporationDate || sysCompany.incorporationDate || null,
+        financialYearStartMonth:
+          state.companyProfile?.financialYearStartMonth ??
+          (sysCompany.financialYearStartMonth !== undefined
+            ? Number(sysCompany.financialYearStartMonth)
+            : 4),
         currency: resolvedCurrency,
         currencySymbol: state.companyProfile?.currencySymbol || resolvedCurrencyMeta.symbol,
         currencyName: state.companyProfile?.currencyName || resolvedCurrencyMeta.name,
@@ -713,7 +774,7 @@ const PersonalProfileSchema = z.object({
   avatarUrl: z.string().trim().max(2048).optional().or(z.literal("")),
 });
 
-tenantOnboardingRouter.put("/personal-profile", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.put("/personal-profile", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     if (!(await requireOnboardingAdmin(req, res))) return;
     const tenantId = req.user!.tenantId!;
@@ -841,7 +902,7 @@ const CompanyProfileOnboardingSchema = z.object({
   workingDays: z.record(z.string(), z.boolean()).optional(),
 });
 
-tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.put("/company-profile", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     if (!(await requireOnboardingAdmin(req, res))) return;
     const tenantId = req.user!.tenantId!;
@@ -861,6 +922,14 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
     }
 
     const data = parsed.data;
+    // P3-CA02-002: Enforce strict 15-character Indian GSTIN format whenever GSTIN is supplied
+    const cleanGstin = (data.gstin || "").trim().toUpperCase();
+    if (cleanGstin.length > 0 && !INDIAN_GSTIN_REGEX.test(cleanGstin)) {
+      return res.status(400).json({
+        error: "Invalid 15-character Indian GSTIN format (e.g. 29AABCT1234F1Z5).",
+        code: "INVALID_GSTIN",
+      });
+    }
     // FIX-081: Validate incorporationDate (YYYY-MM-DD, non-future) and financialYearStartMonth (1..12)
     const incCheck = validateIncorporationDate(data.incorporationDate);
     if (!incCheck.valid) {
@@ -961,41 +1030,32 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
       throw err;
     }
 
-    // 3. Upsert primary GSTIN if provided
-    const cleanGstin = (data.gstin || "").trim().toUpperCase();
-    if (cleanGstin.length >= 10) {
-      const cpRow = await db.companyProfile
-        .findUnique({ where: { tenantId }, select: { id: true } })
-        .catch(() => null);
-      const existingGst = await db.gSTRegistration
-        .findFirst({ where: { tenantId, isPrimary: true }, select: { id: true } })
-        .catch(() => null);
+    // 3. Upsert primary GSTIN if provided (strictly 15-char validated above; never swallow DB write errors)
+    if (cleanGstin.length === 15) {
+      const cpRow = await db.companyProfile.findUnique({ where: { tenantId }, select: { id: true } });
+      const existingGst = await db.gSTRegistration.findFirst({ where: { tenantId, isPrimary: true }, select: { id: true } });
       if (existingGst) {
-        await db.gSTRegistration
-          .update({
-            where: { id: existingGst.id },
-            data: {
-              gstin: cleanGstin,
-              legalName: data.legalName || data.companyName,
-              tradeName: data.companyName,
-            },
-          })
-          .catch(() => {});
+        await db.gSTRegistration.update({
+          where: { id: existingGst.id },
+          data: {
+            gstin: cleanGstin,
+            legalName: data.legalName || data.companyName,
+            tradeName: data.companyName,
+          },
+        });
       } else if (cpRow?.id) {
-        await db.gSTRegistration
-          .create({
-            data: {
-              companyProfileId: cpRow.id,
-              tenantId,
-              gstin: cleanGstin,
-              stateCode: /^\d{2}/.test(cleanGstin) ? cleanGstin.slice(0, 2) : "33",
-              legalName: data.legalName || data.companyName,
-              tradeName: data.companyName,
-              isPrimary: true,
-              status: "ACTIVE",
-            },
-          })
-          .catch(() => {});
+        await db.gSTRegistration.create({
+          data: {
+            companyProfileId: cpRow.id,
+            tenantId,
+            gstin: cleanGstin,
+            stateCode: cleanGstin.slice(0, 2),
+            legalName: data.legalName || data.companyName,
+            tradeName: data.companyName,
+            isPrimary: true,
+            status: "ACTIVE",
+          },
+        });
       }
     }
 
@@ -1006,40 +1066,38 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
       prevPage?.content && typeof prevPage.content === "object" && !Array.isArray(prevPage.content)
         ? (prevPage.content as Record<string, any>)
         : {};
-    await db.cmsPage
-      .upsert({
-        where: { slug: pageSlug },
-        create: {
-          slug: pageSlug,
-          title: `${data.companyName} Settings`,
-          content: {
-            ...prevContent,
-            logoUrl: effectiveLogo || "",
-            logoLight: logoHorizontalLight || effectiveLogo || "",
-            logoDark: logoHorizontalDark || effectiveLogo || "",
-            logoVerticalLight,
-            logoVerticalDark,
-            favicon: effectiveFavicon,
-            titleText: resolvedTitleText,
-            footerText: resolvedFooterText,
-          },
+    await db.cmsPage.upsert({
+      where: { slug: pageSlug },
+      create: {
+        slug: pageSlug,
+        title: `${data.companyName} Settings`,
+        content: {
+          ...prevContent,
+          logoUrl: effectiveLogo || "",
+          logoLight: logoHorizontalLight || effectiveLogo || "",
+          logoDark: logoHorizontalDark || effectiveLogo || "",
+          logoVerticalLight,
+          logoVerticalDark,
+          favicon: effectiveFavicon,
+          titleText: resolvedTitleText,
+          footerText: resolvedFooterText,
         },
-        update: {
-          title: `${data.companyName} Settings`,
-          content: {
-            ...prevContent,
-            logoUrl: effectiveLogo || "",
-            logoLight: logoHorizontalLight || effectiveLogo || "",
-            logoDark: logoHorizontalDark || effectiveLogo || "",
-            logoVerticalLight,
-            logoVerticalDark,
-            favicon: effectiveFavicon,
-            titleText: resolvedTitleText,
-            footerText: resolvedFooterText,
-          },
+      },
+      update: {
+        title: `${data.companyName} Settings`,
+        content: {
+          ...prevContent,
+          logoUrl: effectiveLogo || "",
+          logoLight: logoHorizontalLight || effectiveLogo || "",
+          logoDark: logoHorizontalDark || effectiveLogo || "",
+          logoVerticalLight,
+          logoVerticalDark,
+          favicon: effectiveFavicon,
+          titleText: resolvedTitleText,
+          footerText: resolvedFooterText,
         },
-      })
-      .catch(() => {});
+      },
+    });
 
     // 5. Sync directly into authoritative Tenant System Settings (System, Company, Brand, Currency, Working Days)
     // Note: in tenant_system_settings.brand, `logoDark` = light-surface dark-ink logo, `logoLight` = dark-surface light-ink logo
@@ -1150,6 +1208,29 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
     await saveTenantOnboardingState(tenantId, state, userId);
     invalidateTenantCaches(tenantId);
 
+    if (typeof AuditService?.logMutation === "function") {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        actorEmail: req.user?.email || null,
+        action: "ONBOARDING_COMPANY_PROFILE_SAVED",
+        entityType: "TenantOnboarding",
+        entityId: tenantId,
+        newState: {
+          status: state.status,
+          companyName: data.companyName,
+          gstin: cleanGstin || null,
+          incorporationDate: resolvedIncorporationDate || null,
+          financialYearStartMonth: resolvedFinancialYearStartMonth,
+        },
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+        outcome: "SUCCESS",
+        category: "tenant_config",
+        severity: "info",
+      }).catch(() => {});
+    }
+
     return res.json({
       success: true,
       status: state.status,
@@ -1165,7 +1246,7 @@ tenantOnboardingRouter.put("/company-profile", requireAuth, async (req: AuthRequ
 // 8. AUTHENTICATED (Tenant Admin Only) — POST /api/onboarding/initialize
 // Runs the 6 real idempotent backend initialization tasks & returns real state
 // ---------------------------------------------------------------------------
-tenantOnboardingRouter.post("/initialize", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.post("/initialize", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     if (!(await requireOnboardingAdmin(req, res))) return;
     const tenantId = req.user!.tenantId!;
@@ -1202,7 +1283,7 @@ tenantOnboardingRouter.post("/initialize", requireAuth, async (req: AuthRequest,
 // 9. AUTHENTICATED (Tenant Admin Only) — GET /api/onboarding/initialize/status
 // Polled by the initialization screen to display live server task states
 // ---------------------------------------------------------------------------
-tenantOnboardingRouter.get("/initialize/status", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.get("/initialize/status", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     if (!(await requireOnboardingAdmin(req, res))) return;
     const state = await getTenantOnboardingState(req.user!.tenantId!);
@@ -1228,7 +1309,7 @@ const WelcomeActionSchema = z.object({
   action: z.enum(["start_tour", "skip_tour"]),
 });
 
-tenantOnboardingRouter.post("/welcome-action", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.post("/welcome-action", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     if (!(await requireOnboardingAdmin(req, res))) return;
     const tenantId = req.user!.tenantId!;
@@ -1269,9 +1350,30 @@ tenantOnboardingRouter.post("/welcome-action", requireAuth, async (req: AuthRequ
     }
 
     await saveTenantOnboardingState(tenantId, state, userId);
-    await db.tenant.update({ where: { id: tenantId }, data: { isOnboarded: true } }).catch(() => {});
+    await db.tenant.update({ where: { id: tenantId }, data: { isOnboarded: true } });
     invalidateAuthCache(userId, tenantId);
     invalidateTenantCaches(tenantId);
+
+    if (typeof AuditService?.logMutation === "function") {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        actorEmail: req.user?.email || null,
+        action: "ONBOARDING_COMPLETED",
+        entityType: "TenantOnboarding",
+        entityId: tenantId,
+        newState: {
+          status: state.status,
+          action: parsed.data.action,
+          tourStatus: state.tour.status,
+        },
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+        outcome: "SUCCESS",
+        category: "tenant_config",
+        severity: "info",
+      }).catch(() => {});
+    }
 
     return res.json({
       success: true,
@@ -1293,13 +1395,11 @@ const TourUpdateSchema = z.object({
   currentStep: z.number().int().min(0).max(50).optional(),
 });
 
-tenantOnboardingRouter.put("/tour", requireAuth, async (req: AuthRequest, res: Response) => {
+tenantOnboardingRouter.put("/tour", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId;
-    const userId = req.user?.userId;
-    if (!tenantId || !userId) {
-      return res.status(403).json({ error: "Workspace context required." });
-    }
+    if (!(await requireOnboardingAdmin(req, res))) return;
+    const tenantId = req.user!.tenantId!;
+    const userId = req.user!.userId;
 
     const parsed = TourUpdateSchema.safeParse(req.body);
     if (!parsed.success) {

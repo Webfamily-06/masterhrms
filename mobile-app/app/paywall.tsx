@@ -12,11 +12,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppSymbol, type AppSymbolName } from '../components/ui/app-symbol';
 import { AppText } from '../components/ui/app-text';
+import { ErrorState } from '../components/ui/state-view';
 import { useAppTheme } from '../hooks/use-app-theme';
 import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
 import { getApiBaseUrl, getWebAppBaseUrl } from '../services/env';
 import { hrmsApi } from '../services/hrms-api';
 import { useAppStore } from '../store/app-store';
+import { isWorkspaceAdmin } from '../utils/permissions';
 import {
   formatShortCalendarDate,
   getSavedTrialReminder,
@@ -41,15 +43,6 @@ interface PaywallPricing {
   yearlyPrice: number;
   trialDays: number;
 }
-
-const DEFAULT_PRICING: PaywallPricing = {
-  planId: 'growth',
-  planName: 'Growth Enterprise',
-  currency: 'INR',
-  monthlyPrice: 399,
-  yearlyPrice: 3799,
-  trialDays: 3,
-};
 
 const PAID_FEATURES: { icon: AppSymbolName; title: string; detail: string }[] = [
   {
@@ -85,9 +78,15 @@ export default function PaywallScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const token = useAppStore((s) => s.token);
+  const user = useAppStore((s) => s.user);
+  const isAdmin = Boolean(token) && isWorkspaceAdmin(user);
+  const isNonAdminSignedIn = Boolean(token) && !isAdmin;
 
-  const [plans, setPlans] = useState<PaywallPricing[]>([DEFAULT_PRICING]);
-  const [selectedPlanId, setSelectedPlanId] = useState<string>(DEFAULT_PRICING.planId);
+  const [plans, setPlans] = useState<PaywallPricing[]>([]);
+  const [plansLoading, setPlansLoading] = useState<boolean>(true);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('');
   const [selectedPlan, setSelectedPlan] = useState<BillingInterval>('yearly');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
@@ -100,6 +99,8 @@ export default function PaywallScreen() {
 
   useEffect(() => {
     let active = true;
+    setPlansLoading(true);
+    setPlansError(null);
 
     void getSavedTrialReminder().then((existing) => {
       if (active && existing) {
@@ -108,88 +109,117 @@ export default function PaywallScreen() {
     });
 
     const controller = new AbortController();
-    const applyPlanPayload = (data: Record<string, unknown> | null) => {
-      if (!active || !data) return;
+    const applyPlanPayload = (data: Record<string, unknown> | null): boolean => {
+      if (!active || !data) return false;
 
       const sub = data.subscription as Record<string, unknown> | null | undefined;
       if (sub && typeof sub.status === 'string') {
         setActiveSub({
-          planName: typeof sub.planName === 'string' ? sub.planName : DEFAULT_PRICING.planName,
+          planName: typeof sub.planName === 'string' ? sub.planName : 'Workspace Plan',
           status: sub.status,
           trialDaysRemaining:
             typeof sub.trialDaysRemaining === 'number' ? sub.trialDaysRemaining : null,
         });
       }
 
-      if (!Array.isArray(data.plans) || data.plans.length === 0) return;
-      const curr = data.currency === 'USD' ? 'USD' : 'INR';
-      const parsed: PaywallPricing[] = data.plans.slice(0, 3).map((p: Record<string, unknown>, idx: number) => {
-        const pricingMap = p.pricing as Record<string, { price?: number }> | undefined;
-        const m = Number(pricingMap?.['1_month']?.price ?? DEFAULT_PRICING.monthlyPrice);
-        const y = Number(pricingMap?.['1_year']?.price ?? DEFAULT_PRICING.yearlyPrice);
-        const tDays = Number(p.trialDays ?? 3);
-        return {
-          planId: typeof p.id === 'string' ? p.id : `plan-${idx}`,
-          planName: typeof p.name === 'string' ? p.name : `Plan ${idx + 1}`,
-          currency: curr,
-          monthlyPrice: m > 0 ? m : DEFAULT_PRICING.monthlyPrice,
-          yearlyPrice: y > 0 ? y : DEFAULT_PRICING.yearlyPrice,
-          trialDays: Number.isFinite(tDays) && tDays > 0 ? tDays : 3,
-        };
-      });
+      if (!Array.isArray(data.plans) || data.plans.length === 0) return false;
+      const curr: 'INR' | 'USD' = data.currency === 'USD' ? 'USD' : 'INR';
+      const parsed: PaywallPricing[] = data.plans
+        .slice(0, 3)
+        .map((p: Record<string, unknown>, idx: number) => {
+          const pricingMap = p.pricing as Record<string, { price?: number }> | undefined;
+          const m = Number(pricingMap?.['1_month']?.price ?? 0);
+          const y = Number(pricingMap?.['1_year']?.price ?? 0);
+          const tDays = Number(p.trialDays ?? 3);
+          return {
+            planId: typeof p.id === 'string' ? p.id : `plan-${idx}`,
+            planName: typeof p.name === 'string' ? p.name : `Plan ${idx + 1}`,
+            currency: curr,
+            monthlyPrice: Number.isFinite(m) && m > 0 ? m : 0,
+            yearlyPrice: Number.isFinite(y) && y > 0 ? y : 0,
+            trialDays: Number.isFinite(tDays) && tDays > 0 ? tDays : 3,
+          };
+        })
+        .filter((p) => p.monthlyPrice > 0 && p.yearlyPrice > 0);
+
+      if (parsed.length === 0) return false;
+
       setPlans(parsed);
       const popular =
         (data.plans as Record<string, unknown>[]).find((p) => Boolean(p?.isPopular)) ||
         (data.plans as Record<string, unknown>[]).find((p) => p?.id === 'growth') ||
         (data.plans as Record<string, unknown>[])[1] ||
         (data.plans as Record<string, unknown>[])[0];
-      if (popular && typeof popular.id === 'string') {
-        setSelectedPlanId(popular.id);
-      } else if (parsed[0]) {
-        setSelectedPlanId(parsed[0].planId);
+      const preferredId =
+        popular && typeof popular.id === 'string' && parsed.some((x) => x.planId === popular.id)
+          ? popular.id
+          : parsed[0].planId;
+      setSelectedPlanId(preferredId);
+      return true;
+    };
+
+    const fetchPublicPlans = async () => {
+      const baseUrl = getApiBaseUrl();
+      const res = await fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`Unable to fetch pricing plans (HTTP ${res.status}).`);
+      return (await res.json()) as Record<string, unknown>;
+    };
+
+    const loadPlans = async () => {
+      try {
+        let data: Record<string, unknown> | null = null;
+        if (isAdmin) {
+          try {
+            data = await hrmsApi.getBillingPlans();
+          } catch {
+            data = await fetchPublicPlans();
+          }
+        } else {
+          data = await fetchPublicPlans();
+        }
+        if (!active) return;
+        const ok = applyPlanPayload(data);
+        if (!ok) {
+          setPlans([]);
+          setPlansError('Live subscription pricing is currently unavailable. Please retry in a moment.');
+        }
+      } catch (err: unknown) {
+        if (!active) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setPlans([]);
+        setPlansError(
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : 'Unable to load workspace plans. Check your connection and try again.'
+        );
+      } finally {
+        if (active) setPlansLoading(false);
       }
     };
 
-    if (token) {
-      hrmsApi
-        .getBillingPlans()
-        .then(applyPlanPayload)
-        .catch(() => {
-          const baseUrl = getApiBaseUrl();
-          return fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal })
-            .then((res) => (res.ok ? res.json() : null))
-            .then(applyPlanPayload)
-            .catch(() => {});
-        });
-    } else {
-      const baseUrl = getApiBaseUrl();
-      fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal })
-        .then((res) => (res.ok ? res.json() : null))
-        .then(applyPlanPayload)
-        .catch(() => {});
-    }
+    void loadPlans();
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, [token]);
+  }, [isAdmin, reloadNonce]);
 
   const pricing = useMemo(
-    () => plans.find((p) => p.planId === selectedPlanId) || plans[0] || DEFAULT_PRICING,
+    () => plans.find((p) => p.planId === selectedPlanId) || plans[0] || null,
     [plans, selectedPlanId]
   );
 
-  const symbol = pricing.currency === 'USD' ? '$' : '₹';
-  const yearlySavingPct = computeSavingPct(pricing.monthlyPrice, pricing.yearlyPrice);
-  const perMonthOnYearly = Math.round(pricing.yearlyPrice / 12);
-  const yearlyFormatted = `${symbol}${pricing.yearlyPrice.toLocaleString()}/year`;
-  const monthlyFormatted = `${symbol}${pricing.monthlyPrice.toLocaleString()}/month`;
+  const symbol = pricing?.currency === 'USD' ? '$' : '₹';
+  const yearlySavingPct = pricing ? computeSavingPct(pricing.monthlyPrice, pricing.yearlyPrice) : 0;
+  const perMonthOnYearly = pricing ? Math.round(pricing.yearlyPrice / 12) : 0;
+  const yearlyFormatted = pricing ? `${symbol}${pricing.yearlyPrice.toLocaleString()}/year` : '';
+  const monthlyFormatted = pricing ? `${symbol}${pricing.monthlyPrice.toLocaleString()}/month` : '';
 
   const milestones = useMemo(() => {
     const { reminderDate, chargeDate, reminderDay, chargeDay } = getTrialMilestones(
       new Date(),
-      pricing.trialDays
+      pricing?.trialDays ?? 3
     );
     return {
       reminderDay,
@@ -197,7 +227,7 @@ export default function PaywallScreen() {
       dayReminderLabel: formatShortCalendarDate(reminderDate),
       dayChargeLabel: formatShortCalendarDate(chargeDate),
     };
-  }, [pricing.trialDays]);
+  }, [pricing?.trialDays]);
 
   const handleClose = () => {
     impactLight();
@@ -224,6 +254,7 @@ export default function PaywallScreen() {
   };
 
   const handlePrimaryAction = async () => {
+    if (!pricing) return;
     impactMedium();
     setIsSubmitting(true);
     setStatusNotice(null);
@@ -235,6 +266,15 @@ export default function PaywallScreen() {
           text: 'Sign in with a workspace administrator account to manage plans or activate a trial.',
         });
         router.push('/auth/login');
+        return;
+      }
+
+      if (!isAdmin) {
+        notifyError();
+        setStatusNotice({
+          tone: 'info',
+          text: 'Only Workspace Administrators can activate trials or manage workspace billing. Contact your administrator.',
+        });
         return;
       }
 
@@ -292,7 +332,7 @@ export default function PaywallScreen() {
       if (result.found) {
         notifySuccess();
         setActiveSub({
-          planName: result.planName || pricing.planName,
+          planName: result.planName || pricing?.planName || 'Workspace Plan',
           status: result.status || 'ACTIVE',
         });
         setStatusNotice({ tone: 'success', text: result.message });
@@ -346,6 +386,41 @@ export default function PaywallScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.container}>
+          {/* Contact Workspace Admin Banner for Non-Admin Authenticated Users */}
+          {isNonAdminSignedIn ? (
+            <View
+              testID="paywall-contact-admin-banner"
+              style={[
+                styles.statusBox,
+                { backgroundColor: theme.bgWarningSoft, borderColor: theme.warning },
+              ]}
+            >
+              <AppSymbol name="shield.checkmark" size={18} color={theme.warning} />
+              <View style={styles.statusText}>
+                <AppText variant="bodySemiBold" color={theme.textPrimary}>
+                  Contact Your Workspace Administrator
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  Only Workspace Administrators can activate trials, upgrade subscriptions, or manage billing for your organization.
+                </AppText>
+              </View>
+            </View>
+          ) : null}
+
+          {plansLoading ? (
+            <View style={{ paddingVertical: 48, alignItems: 'center', gap: 12 }}>
+              <ActivityIndicator size="large" color={theme.brandPrimary} />
+              <AppText variant="caption" color={theme.textSecondary}>
+                Loading live workspace plans & pricing...
+              </AppText>
+            </View>
+          ) : plansError || !pricing ? (
+            <ErrorState
+              message={plansError || 'Unable to load live subscription plans.'}
+              onRetry={() => setReloadNonce((n) => n + 1)}
+            />
+          ) : (
+            <>
           {/* Group 1: Clear Value Header */}
           <View style={styles.headerBlock}>
             <AppText variant="cardTitle" color={theme.textPrimary} style={styles.heroTitle}>
@@ -647,54 +722,60 @@ export default function PaywallScreen() {
             </View>
           ) : null}
 
-          {/* Primary Flat CTA — ONLY element in the saturated indigo accent (Von Restorff + Squint Test) */}
-          <View style={styles.ctaGroup}>
-            <Pressable
-              testID="paywall-primary-cta"
-              accessibilityRole="button"
-              disabled={isSubmitting}
-              onPress={() => void handlePrimaryAction()}
-              style={({ pressed }) => [
-                styles.ctaButton,
-                {
-                  backgroundColor: PAYWALL_CTA_ACCENT,
-                  opacity: isSubmitting || pressed ? 0.88 : 1,
-                },
-              ]}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator size="small" color={PAYWALL_CTA_TEXT} />
-              ) : (
-                <AppText variant="bodySemiBold" color={PAYWALL_CTA_TEXT}>
-                  {selectedPlan === 'yearly' ? 'Activate Workspace Trial' : 'Open Billing Portal'}
-                </AppText>
-              )}
-            </Pressable>
+          {/* Primary Flat CTA — Restricted to Workspace Administrators (or unauthenticated sign-in prompt) */}
+          {!isNonAdminSignedIn ? (
+            <View style={styles.ctaGroup}>
+              <Pressable
+                testID="paywall-primary-cta"
+                accessibilityRole="button"
+                disabled={isSubmitting}
+                onPress={() => void handlePrimaryAction()}
+                style={({ pressed }) => [
+                  styles.ctaButton,
+                  {
+                    backgroundColor: PAYWALL_CTA_ACCENT,
+                    opacity: isSubmitting || pressed ? 0.88 : 1,
+                  },
+                ]}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator size="small" color={PAYWALL_CTA_TEXT} />
+                ) : (
+                  <AppText variant="bodySemiBold" color={PAYWALL_CTA_TEXT}>
+                    {selectedPlan === 'yearly' ? 'Activate Workspace Trial' : 'Open Billing Portal'}
+                  </AppText>
+                )}
+              </Pressable>
 
-            <AppText variant="caption" color={theme.textSecondary} style={styles.reassuranceLine}>
-              {selectedPlan === 'yearly'
-                ? `No charge today · Reminder on ${milestones.dayReminderLabel} · Cancel anytime`
-                : 'Billed monthly · Switch or cancel anytime'}
-            </AppText>
-          </View>
+              <AppText variant="caption" color={theme.textSecondary} style={styles.reassuranceLine}>
+                {selectedPlan === 'yearly'
+                  ? `No charge today · Reminder on ${milestones.dayReminderLabel} · Cancel anytime`
+                  : 'Billed monthly · Switch or cancel anytime'}
+              </AppText>
+            </View>
+          ) : null}
 
           {/* Bottom Legal & Restore Links */}
           <View style={styles.footerLinks}>
-            <Pressable
-              testID="paywall-restore-btn"
-              accessibilityRole="button"
-              disabled={isRestoring}
-              onPress={() => void handleRestorePurchases()}
-              hitSlop={8}
-            >
-              <AppText variant="caption" color={theme.textSecondary}>
-                {isRestoring ? 'Restoring...' : 'Restore Purchases'}
-              </AppText>
-            </Pressable>
+            {isAdmin ? (
+              <>
+                <Pressable
+                  testID="paywall-restore-btn"
+                  accessibilityRole="button"
+                  disabled={isRestoring}
+                  onPress={() => void handleRestorePurchases()}
+                  hitSlop={8}
+                >
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    {isRestoring ? 'Restoring...' : 'Restore Purchases'}
+                  </AppText>
+                </Pressable>
 
-            <AppText variant="caption" color={theme.textMuted}>
-              ·
-            </AppText>
+                <AppText variant="caption" color={theme.textMuted}>
+                  ·
+                </AppText>
+              </>
+            ) : null}
 
             <Pressable
               accessibilityRole="link"
@@ -720,6 +801,8 @@ export default function PaywallScreen() {
               </AppText>
             </Pressable>
           </View>
+            </>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>

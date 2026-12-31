@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
@@ -53,7 +54,7 @@ export default function MePerformanceReviewsPage() {
     feedbackText: "",
   });
 
-  const { data: reviews = [], isLoading, isFetching, refetch } = useQuery<any[]>({
+  const { data: reviews = [], isLoading, isFetching, isError: isReviewsErr, refetch } = useQuery<any[]>({
     queryKey: ["me-performance-reviews"],
     queryFn: async () => {
       const res: any = await api.get("/api/me/performance/reviews");
@@ -64,12 +65,8 @@ export default function MePerformanceReviewsPage() {
   const { data: cycles = [] } = useQuery<any[]>({
     queryKey: ["me-performance-cycles-for-self-review"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/me/performance/cycles");
-        return unwrapArray<any>(res);
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/me/performance/cycles");
+      return unwrapArray<any>(res);
     },
     staleTime: 60_000,
   });
@@ -113,6 +110,7 @@ export default function MePerformanceReviewsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isReviewsErr && <MeQueryErrorBanner message="Unable to load performance reviews." onRetry={() => void refetch()} />}
       <PageHeader
         title="My Performance Reviews"
         description="Track your performance evaluation history, submit self-assessments, and acknowledge completed manager reviews."

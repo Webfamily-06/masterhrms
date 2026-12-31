@@ -1,0 +1,17 @@
+# MasterHRMS Pre-Migration Supabase Logical Backup — SHA-256 Checksums
+# Project: masterhrms (ofzbhbcnizyegroggkxl) | Region: ap-south-1 | PostgreSQL 17.11
+# Generated: 2026-12-31T05:37:03Z | Tool: Official Supabase CLI v3.8.0
+# Staging Directory (Outside Git): C:\Users\TSV Global Solutions\AppData\Local\MasterHRMS\backups\pre-migration-20261231
+# Encryption Cipher: AES-256-GCM (Key Fingerprint SHA-256 Prefix: 6e6dce7ea356ff6c; key stored separately outside Git)
+#
+# Format: <sha256_hex>  <filename>
+
+# --- Encrypted Backup Artifacts (AES-256-GCM — Approved for Off-Site Upload) ---
+31cee148c8ebbbaed72535477f135ba3149c47f53d141806d3488df494f88cc5  masterhrms_20261231_roles.sql.enc
+d33d53014cd51f50b4bf6844eabcfc911bf4d78d7ac29a7b18437f4a2a838a41  masterhrms_20261231_schema.sql.enc
+e0ac2ee5bff7fba4a7559f047b69e6e47196573a1c432b0124141d8b7f25e3d9  masterhrms_20261231_data.sql.enc
+
+# --- Plaintext Logical Dump Artifacts (Pre-Encryption / Post-Decryption Parity Reference) ---
+25873cec56a2cc6514e204f420231777f85c03da818caa7090cdcdfa89776ecd  masterhrms_20261231_roles.sql
+11a13258005cbf11af3f60c6112a5551f0125db4d50f6fd83874eb791e6f5972  masterhrms_20261231_schema.sql
+736b068fddc02c10c75ccf62dd57ee2b8524aa8da50c1229d7318e672d08558c  masterhrms_20261231_data.sql

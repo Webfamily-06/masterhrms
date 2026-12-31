@@ -890,16 +890,25 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       }
     }
 
-    // Default system role administrative permissions
+    // Default system role administrative permissions (P4-HR01-008: include tenant_admin, workspace_admin, company_admin, owner & "HR Manager")
     const rawRoleNames: string[] = roles as any[];
+    const normalizedRoleNames = rawRoleNames.map((r) => String(r || "").trim().toLowerCase());
     if (
       (decoded as any).alumniOnly !== true &&
       (
         rawRoleNames.includes("super_admin") ||
         rawRoleNames.includes("Workspace Admin") ||
+        rawRoleNames.includes("HR Manager") ||
         rawRoleNames.includes("admin") ||
+        rawRoleNames.includes("tenant_admin") ||
+        rawRoleNames.includes("workspace_admin") ||
+        rawRoleNames.includes("company_admin") ||
+        rawRoleNames.includes("owner") ||
         rawRoleNames.includes("hr_admin") ||
-        rawRoleNames.includes("hr_manager")
+        rawRoleNames.includes("hr_manager") ||
+        normalizedRoleNames.some((r) =>
+          ["super_admin", "workspace admin", "tenant admin", "company admin", "hr manager", "hr admin", "hr administrator", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager"].includes(r)
+        )
       )
     ) {
       userPermissions = Array.from(new Set([

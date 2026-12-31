@@ -232,6 +232,12 @@ export type TenantUsageDetailResponse = {
     emailsFailed: number;
     push: number | null;
     sms: number | null;
+    pushSent?: number | null;
+    pushFailed?: number | null;
+    pushConfigured?: boolean;
+    smsSent?: number | null;
+    smsFailed?: number | null;
+    smsConfigured?: boolean;
   };
 };
 
@@ -550,7 +556,13 @@ export default function TenantUsageMetricsPage() {
       "Created At",
     ];
 
-    const rows = metrics.map((m) => [
+    const csvSafeCell = (val: unknown) => {
+      const raw = String(val ?? "");
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
+    const exportTargets = selectedIds.length > 0 ? metrics.filter((m) => selectedIds.includes(m.id)) : metrics;
+    const rows = exportTargets.map((m) => [
       `"${m.name.replace(/"/g, '""')}"`,
       `"${m.domainUrl}"`,
       `"${m.plan}"`,
@@ -572,12 +584,11 @@ export default function TenantUsageMetricsPage() {
       `"${formatDate(m.createdAt)}"`,
     ]);
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvText = [headers.map((h) => csvSafeCell(h)).join(","), ...rows.map((e) => e.map((cell) => csvSafeCell(String(cell).replace(/^"|"$/g, ""))).join(","))].join("\n");
+    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+    const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.setAttribute("href", blobUrl);
     link.setAttribute(
       "download",
       `tenant_storage_fleet_metrics_${period}_${new Date().toISOString().slice(0, 10)}.csv`
@@ -585,7 +596,8 @@ export default function TenantUsageMetricsPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success(`Exported ${metrics.length} tenant usage records to CSV`);
+    URL.revokeObjectURL(blobUrl);
+    toast.success(`Exported ${exportTargets.length} tenant usage records to CSV`);
   };
 
   return (
@@ -1931,6 +1943,17 @@ export default function TenantUsageMetricsPage() {
                     <Activity className="w-3.5 h-3.5" />
                     Business Telemetry
                   </button>
+                  <button
+                    onClick={() => setModalTab("forecast")}
+                    className={`py-2 px-3 border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      modalTab === "forecast"
+                        ? "border-primary text-primary"
+                        : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    Capacity Forecast
+                  </button>
                 </div>
 
                 {/* MODAL TAB 1: Storage Dimensions & Categories */}
@@ -2084,13 +2107,15 @@ export default function TenantUsageMetricsPage() {
                         <div className="grid grid-cols-3 gap-3 py-2">
                           {/* Push */}
                           <div className="text-center p-3 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
-                            <div className="w-10 h-10 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 font-bold text-xs flex items-center justify-center mx-auto mb-1.5">
-                              N/C
+                            <div className="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 font-bold text-xs flex items-center justify-center mx-auto mb-1.5">
+                              {detailData.notifications?.pushSent ?? detailData.notifications?.push ?? "0"}
                             </div>
                             <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
                               Push
                             </span>
-                            <span className="text-[9px] text-muted-foreground">Not configured</span>
+                            <span className="text-[9px] text-muted-foreground">
+                              {detailData.notifications?.pushConfigured === false ? "Not configured" : `${detailData.notifications?.pushFailed ?? 0} failed`}
+                            </span>
                           </div>
 
                           {/* Email */}
@@ -2108,13 +2133,15 @@ export default function TenantUsageMetricsPage() {
 
                           {/* SMS */}
                           <div className="text-center p-3 rounded-lg bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
-                            <div className="w-10 h-10 rounded-full bg-slate-200/80 dark:bg-slate-700 text-slate-500 font-bold text-xs flex items-center justify-center mx-auto mb-1.5">
-                              N/C
+                            <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold text-xs flex items-center justify-center mx-auto mb-1.5">
+                              {detailData.notifications?.smsSent ?? detailData.notifications?.sms ?? "0"}
                             </div>
                             <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
                               SMS
                             </span>
-                            <span className="text-[9px] text-muted-foreground">Not configured</span>
+                            <span className="text-[9px] text-muted-foreground">
+                              {detailData.notifications?.smsConfigured === false ? "Not configured" : `${detailData.notifications?.smsFailed ?? 0} failed`}
+                            </span>
                           </div>
                         </div>
 

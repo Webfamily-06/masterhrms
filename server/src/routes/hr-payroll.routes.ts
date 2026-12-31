@@ -6,6 +6,7 @@ import PDFDocument from "pdfkit";
 import ExcelJS from "exceljs";
 import { getTenantDb } from "../context/tenant-context";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
@@ -46,20 +47,65 @@ const HR_PAYROLL_ADMIN_ROLES = [
   "super_admin",
   "tenant_admin",
   "workspace_admin",
+  "owner",
   "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
   "finance_admin",
+  "finance_manager",
+  "finance_director",
   "payroll_admin",
   "payroll_manager",
   "payroll_officer",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "hr admin",
+  "hr manager",
 ];
 
 function requirePayrollAdmin(req: AuthRequest, res: Response, next: any) {
-  const roles = req.user?.roles || [];
-  if (roles.some((r) => HR_PAYROLL_ADMIN_ROLES.includes(String(r).toLowerCase()))) return next();
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: "Authentication required." });
+  const method = req.method.toUpperCase();
+  const isGet = method === "GET" || method === "HEAD";
+  const pathLower = String(req.path || "").toLowerCase();
+  const isApproveRoute = pathLower.includes("approve") || pathLower.includes("disburse") || pathLower.includes("finalize");
+  const isRunRoute = pathLower.includes("/runs") && !isGet;
+
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+
+  const requiredCodes = isGet
+    ? ["hrm.payroll.view", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+    : isApproveRoute
+      ? ["hrm.payroll.approve", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+      : isRunRoute
+        ? ["hrm.payroll.run", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+        : ["hrm.payroll.manage", "hrm.payroll.run", "hrm.payroll.approve", "hrm.payroll", "payroll.manage"];
+
+  if (
+    denied.length > 0 &&
+    (denied.includes("*") ||
+      denied.includes("hrm.*") ||
+      denied.includes("hrm.payroll") ||
+      denied.includes("hrm.payroll.*") ||
+      requiredCodes.some((c) => matchesPermissionCode(c, denied)))
+  ) {
+    return res.status(403).json({ error: "Forbidden: Payroll permission is explicitly denied." });
+  }
+
+  if (granted.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, granted))) {
+    return next();
+  }
+
+  const roles = [
+    ...(user.roles || []),
+    String((user as any).workspaceRole || ""),
+  ].map((r) => String(r).toLowerCase().trim());
+  if (roles.some((r) => HR_PAYROLL_ADMIN_ROLES.includes(r))) return next();
   return res.status(403).json({ error: "Forbidden: HR or Payroll Admin role required." });
 }
 

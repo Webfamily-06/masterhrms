@@ -3,6 +3,8 @@ import { LmsService, LmsServiceError } from "../services/lms.service";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
+import { resolveActorEmployee } from "../middleware/domain-rbac.middleware";
+import { prisma } from "../prisma";
 
 export const lmsRouter = Router();
 
@@ -88,6 +90,12 @@ lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
     const tenantId = resolveTenantId(req);
     if (!tenantId) {
       return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+    }
+    if (!isLmsAdminOrInstructor(req)) {
+      return res.status(403).json({
+        error: "Forbidden: Admin, HR, or Instructor privileges are required to create courses.",
+        code: "LMS_ADMIN_REQUIRED",
+      });
     }
     const { title, slug, category, instructor, durationHours, isMandatory, passingScore, description } =
       req.body;
@@ -181,13 +189,31 @@ lmsRouter.post("/courses/:courseId/enroll", async (req: AuthRequest, res: Respon
     if (!tenantId) {
       return res.status(403).json({ error: "Forbidden: Missing tenant context." });
     }
-    const { employeeId } = req.body;
+    const { employeeId: requestedEmployeeId } = req.body || {};
 
-    if (!employeeId) {
+    let targetEmployeeId = requestedEmployeeId ? String(requestedEmployeeId).trim() : "";
+    if (!isLmsAdminOrInstructor(req)) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId || req.user?.id);
+      if (!actorEmp) {
+        return res.status(403).json({
+          error: "Forbidden: No linked employee profile found for enrollment.",
+          code: "LMS_ENROLLMENT_FORBIDDEN",
+        });
+      }
+      if (targetEmployeeId && targetEmployeeId !== actorEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: Learners can only enroll themselves in courses.",
+          code: "LMS_ENROLLMENT_FORBIDDEN",
+        });
+      }
+      targetEmployeeId = actorEmp.id;
+    }
+
+    if (!targetEmployeeId) {
       return res.status(400).json({ error: "Employee ID is required." });
     }
 
-    const enrollment = await LmsService.enrollEmployee(tenantId, req.params.courseId, employeeId);
+    const enrollment = await LmsService.enrollEmployee(tenantId, req.params.courseId, targetEmployeeId);
     return res.status(201).json({ enrollment });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to enroll employee.", "lms:course:enroll");
@@ -204,13 +230,37 @@ lmsRouter.post("/enrollments/:enrollmentId/progress", async (req: AuthRequest, r
     if (!tenantId) {
       return res.status(403).json({ error: "Forbidden: Missing tenant context." });
     }
-    const { progressPercentage, score } = req.body;
+    const { progressPercentage, score } = req.body || {};
+
+    const isAdmin = isLmsAdminOrInstructor(req);
+    if (!isAdmin) {
+      if (score !== undefined && score !== null) {
+        return res.status(403).json({
+          error: "Forbidden: Learners cannot directly set exam scores. Submit exam answers via submit-exam.",
+          code: "LMS_SCORE_OVERRIDE_FORBIDDEN",
+        });
+      }
+      const existingEnrollment = await prisma.courseEnrollment.findFirst({
+        where: { id: req.params.enrollmentId, tenantId },
+        select: { id: true, employeeId: true },
+      });
+      if (!existingEnrollment) {
+        return res.status(404).json({ error: "Enrollment not found." });
+      }
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId || req.user?.id);
+      if (!actorEmp || existingEnrollment.employeeId !== actorEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only update progress on your own course enrollment.",
+          code: "LMS_PROGRESS_FORBIDDEN",
+        });
+      }
+    }
 
     const enrollment = await LmsService.updateProgress(
       tenantId,
       req.params.enrollmentId,
       Number(progressPercentage),
-      score !== undefined ? Number(score) : undefined
+      isAdmin && score !== undefined ? Number(score) : undefined
     );
 
     return res.json({ enrollment });

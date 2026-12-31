@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../_shared/use-me-hub-tab";
 'use client';
 
 import React, { useState, useEffect, useMemo } from "react";
@@ -181,16 +182,13 @@ export default function EmployeeSettingsPage() {
   const {
     data: settingsData,
     isLoading: loadingSettings,
+    isError: isSettingsErr,
     refetch: refetchSettings,
   } = useQuery({
     queryKey: ["settings", "USER", "user"],
     queryFn: async () => {
-      try {
-        const res = await api.get<{ values: Partial<UserSettingsForm> }>("/v1/settings/user/user");
-        return res?.values || {};
-      } catch {
-        return {};
-      }
+      const res = await api.get<{ values: Partial<UserSettingsForm> }>("/v1/settings/user/user");
+      return res?.values || {};
     },
   });
 
@@ -353,6 +351,7 @@ export default function EmployeeSettingsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-8 page-enter">
+      {isSettingsErr && <MeQueryErrorBanner message="Unable to load settings." onRetry={() => void refetchSettings()} />}
       {/* Rule 8: Highest-priority save action sits first at top */}
       <PageHeader
         title={

@@ -1,4 +1,5 @@
 import { rawPrisma as prisma } from "../prisma";
+import { writeSuperAuditLog } from "../lib/super-audit";
 
 export interface ReferralSettings {
   enabled: boolean;
@@ -145,6 +146,7 @@ export class ReferralService {
       await prisma.setting.create({
         data: {
           scope: "PLATFORM",
+          scopeId: "platform",
           group: "referral",
           key: "settings",
           valueType: "json",
@@ -154,11 +156,21 @@ export class ReferralService {
       });
     }
 
+    await writeSuperAuditLog(
+      { user: { userId: updatedByUserId || "SYSTEM" }, ip: "", headers: {} } as any,
+      {
+        action: "REFERRAL_SETTINGS_UPDATED",
+        entityType: "ReferralSettings",
+        before: current,
+        after: merged,
+      }
+    ).catch(() => {});
+
     return merged;
   }
 
   /**
-   * Retrieve all recorded referred tenants
+   * Retrieve all recorded referred tenants (never fabricates mock/sample financial data)
    */
   static async getReferredTenants(): Promise<ReferredTenantRecord[]> {
     try {
@@ -170,59 +182,8 @@ export class ReferralService {
         },
       });
 
-      if (setting && Array.isArray(setting.valueJson) && setting.valueJson.length > 0) {
+      if (setting && Array.isArray(setting.valueJson)) {
         return setting.valueJson as unknown as ReferredTenantRecord[];
-      }
-
-      // If empty, dynamically construct initial realistic data from existing tenants
-      const tenants = await prisma.tenant.findMany({
-        select: { id: true, name: true, slug: true, createdAt: true },
-        take: 6,
-        orderBy: { createdAt: "desc" },
-      });
-
-      if (tenants.length >= 2) {
-        const seedData: ReferredTenantRecord[] = [
-          {
-            id: "ref-rec-001",
-            referrerTenantId: tenants[0].id,
-            referrerTenantName: tenants[0].name,
-            referrerTenantSlug: tenants[0].slug,
-            referredTenantId: tenants[1].id,
-            referredTenantName: tenants[1].name,
-            referredTenantSlug: tenants[1].slug,
-            referredEmail: `billing@${tenants[1].slug}.com`,
-            planName: "Growth Enterprise Plan",
-            planAmount: 14999,
-            commissionEarned: 2249.85,
-            currency: "INR",
-            status: "active",
-            convertedAt: tenants[1].createdAt ? tenants[1].createdAt.toISOString() : new Date().toISOString(),
-          },
-        ];
-
-        if (tenants.length >= 4) {
-          seedData.push({
-            id: "ref-rec-002",
-            referrerTenantId: tenants[0].id,
-            referrerTenantName: tenants[0].name,
-            referrerTenantSlug: tenants[0].slug,
-            referredTenantId: tenants[2].id,
-            referredTenantName: tenants[2].name,
-            referredTenantSlug: tenants[2].slug,
-            referredEmail: `ops@${tenants[2].slug}.com`,
-            planName: "Starter Business Plan",
-            planAmount: 4999,
-            commissionEarned: 749.85,
-            currency: "INR",
-            status: "active",
-            convertedAt: tenants[2].createdAt ? tenants[2].createdAt.toISOString() : new Date().toISOString(),
-          });
-        }
-
-        // Persist seed data
-        await this.saveReferredTenants(seedData);
-        return seedData;
       }
 
       return [];
@@ -249,6 +210,7 @@ export class ReferralService {
       await prisma.setting.create({
         data: {
           scope: "PLATFORM",
+          scopeId: "platform",
           group: "referral",
           key: "referred_tenants",
           valueType: "json",
@@ -259,7 +221,7 @@ export class ReferralService {
   }
 
   /**
-   * Retrieve payout requests
+   * Retrieve persisted payout requests (never fabricates fake bank/UPI payouts)
    */
   static async getPayoutRequests(): Promise<PayoutRequest[]> {
     try {
@@ -271,56 +233,11 @@ export class ReferralService {
         },
       });
 
-      if (setting && Array.isArray(setting.valueJson) && setting.valueJson.length > 0) {
+      if (setting && Array.isArray(setting.valueJson)) {
         return setting.valueJson as unknown as PayoutRequest[];
       }
 
-      // Initialize with sample records if empty
-      const tenants = await prisma.tenant.findMany({
-        select: { id: true, name: true, slug: true },
-        take: 2,
-      });
-
-      const initialRequests: PayoutRequest[] = [
-        {
-          id: "req-pay-101",
-          tenantId: tenants[0]?.id || "tenant-sample-01",
-          tenantName: tenants[0]?.name || "Acme Cloud ERP",
-          tenantSlug: tenants[0]?.slug || "acme-cloud-erp",
-          amount: 2249.85,
-          currency: "INR",
-          payoutMethod: "upi",
-          payoutDetails: {
-            accountHolder: tenants[0]?.name || "Acme Operations",
-            upiId: "acme.finance@okaxis",
-          },
-          status: "pending",
-          requestedAt: new Date(Date.now() - 3600 * 1000 * 24).toISOString(),
-        },
-        {
-          id: "req-pay-100",
-          tenantId: tenants[0]?.id || "tenant-sample-01",
-          tenantName: tenants[0]?.name || "Acme Cloud ERP",
-          tenantSlug: tenants[0]?.slug || "acme-cloud-erp",
-          amount: 1500.0,
-          currency: "INR",
-          payoutMethod: "bank_transfer",
-          payoutDetails: {
-            accountHolder: tenants[0]?.name || "Acme Operations",
-            bankName: "HDFC Bank",
-            accountNumber: "50200084729112",
-            ifscCode: "HDFC0000060",
-          },
-          status: "approved",
-          requestedAt: new Date(Date.now() - 3600 * 1000 * 72).toISOString(),
-          processedAt: new Date(Date.now() - 3600 * 1000 * 48).toISOString(),
-          processedBy: "super-admin",
-          referenceNote: "UTR-CMS-9481940182",
-        },
-      ];
-
-      await this.savePayoutRequests(initialRequests);
-      return initialRequests;
+      return [];
     } catch {
       return [];
     }
@@ -344,6 +261,7 @@ export class ReferralService {
       await prisma.setting.create({
         data: {
           scope: "PLATFORM",
+          scopeId: "platform",
           group: "referral",
           key: "payout_requests",
           valueType: "json",
@@ -354,7 +272,7 @@ export class ReferralService {
   }
 
   /**
-   * Approve a payout request
+   * Approve a pending payout request (enforces strict state transition guard & audit trail)
    */
   static async approvePayout(
     requestId: string,
@@ -366,18 +284,33 @@ export class ReferralService {
     if (idx === -1) {
       throw new Error("Payout request not found.");
     }
+    if (requests[idx].status !== "pending") {
+      throw new Error(`Cannot approve payout request: current status is '${requests[idx].status}'.`);
+    }
 
+    const before = { ...requests[idx] };
     requests[idx].status = "approved";
     requests[idx].processedAt = new Date().toISOString();
     requests[idx].processedBy = adminId || "super-admin";
-    requests[idx].referenceNote = notes || "Payout approved and disbursed.";
+    requests[idx].referenceNote = notes || "Payout approved for manual disbursement.";
 
     await this.savePayoutRequests(requests);
+    await writeSuperAuditLog(
+      { user: { userId: adminId || "SYSTEM" }, ip: "", headers: {} } as any,
+      {
+        action: "REFERRAL_PAYOUT_APPROVED",
+        entityType: "ReferralPayoutRequest",
+        entityId: requestId,
+        tenantId: requests[idx].tenantId,
+        before,
+        after: requests[idx],
+      }
+    ).catch(() => {});
     return requests[idx];
   }
 
   /**
-   * Reject a payout request
+   * Reject a pending payout request (enforces strict state transition guard & audit trail)
    */
   static async rejectPayout(
     requestId: string,
@@ -389,13 +322,28 @@ export class ReferralService {
     if (idx === -1) {
       throw new Error("Payout request not found.");
     }
+    if (requests[idx].status !== "pending") {
+      throw new Error(`Cannot reject payout request: current status is '${requests[idx].status}'.`);
+    }
 
+    const before = { ...requests[idx] };
     requests[idx].status = "rejected";
     requests[idx].processedAt = new Date().toISOString();
     requests[idx].processedBy = adminId || "super-admin";
     requests[idx].rejectionReason = reason || "Request rejected by platform administrator.";
 
     await this.savePayoutRequests(requests);
+    await writeSuperAuditLog(
+      { user: { userId: adminId || "SYSTEM" }, ip: "", headers: {} } as any,
+      {
+        action: "REFERRAL_PAYOUT_REJECTED",
+        entityType: "ReferralPayoutRequest",
+        entityId: requestId,
+        tenantId: requests[idx].tenantId,
+        before,
+        after: requests[idx],
+      }
+    ).catch(() => {});
     return requests[idx];
   }
 

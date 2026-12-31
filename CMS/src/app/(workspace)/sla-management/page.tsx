@@ -8,8 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { StatCard } from "@/components/ui/stat-card";
-import { ShieldCheck, Save, Clock, CheckCircle2, Ticket, Printer } from "lucide-react";
+import { ShieldCheck, Save, Clock, CheckCircle2, Ticket, Printer, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 interface SlaTier {
@@ -36,12 +37,13 @@ export default function SlaManagementPage() {
   const qc = useQueryClient();
   const [draftTiers, setDraftTiers] = useState<SlaTier[] | null>(null);
 
-  const { data, isLoading } = useQuery<SlaPolicyResponse>({
+  const { data, isLoading, isError, error, refetch } = useQuery<SlaPolicyResponse>({
     queryKey: ["helpdesk-sla-policies"],
     queryFn: async () => {
       const res = await api.get<SlaPolicyResponse>("/api/helpdesk/sla-policies");
       return res?.data || res || {};
     },
+    retry: false,
   });
 
   const editableTiers = draftTiers ?? (Array.isArray(data?.tiers) ? data.tiers : []);
@@ -95,6 +97,26 @@ export default function SlaManagementPage() {
           </div>
         }
       />
+
+      {isError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Failed to load SLA policy matrix</p>
+              <p className="text-destructive/90">
+                {(error as any)?.message || "Unable to fetch tenant helpdesk SLA policies."}
+              </p>
+            </div>
+          </div>
+          <Button type="button" size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
@@ -179,9 +201,16 @@ export default function SlaManagementPage() {
                         />
                       </td>
                       <td className="p-3 text-center">
-                        <Badge variant={tier.active ? "success" : "soft"}>
-                          {tier.active ? "ACTIVE" : "PAUSED"}
-                        </Badge>
+                        <div className="inline-flex items-center justify-center gap-2 min-h-11">
+                          <Switch
+                            aria-label={`Toggle ${tier.priority} SLA tier`}
+                            checked={tier.active !== false}
+                            onCheckedChange={(checked) => updateTierField(idx, "active", checked)}
+                          />
+                          <Badge variant={tier.active !== false ? "success" : "soft"}>
+                            {tier.active !== false ? "ACTIVE" : "PAUSED"}
+                          </Badge>
+                        </div>
                       </td>
                     </tr>
                   ))}

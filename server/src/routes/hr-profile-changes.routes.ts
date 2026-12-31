@@ -11,14 +11,39 @@ export const hrProfileChangesRouter = Router();
 hrProfileChangesRouter.use(requireAuth);
 hrProfileChangesRouter.use(resolveTenantContext);
 
-// Guard: Must have HR employee view permissions or HR admin role
+const HR_PROFILE_CHANGE_ROLES = new Set([
+  "hr_admin",
+  "hr_manager",
+  "super_admin",
+  "admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "hr manager",
+  "hr admin",
+]);
+
+function hasHrProfileChangeRole(req: AuthRequest): boolean {
+  const roles = (req.user?.roles || []).map((r: string) => String(r || "").toLowerCase().trim());
+  const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+  return roles.some((r: string) => HR_PROFILE_CHANGE_ROLES.has(r)) || HR_PROFILE_CHANGE_ROLES.has(wsRole);
+}
+
+// Guard: Must have HR employee view permissions or HR/Admin role
 const requireHrAccess = (req: AuthRequest, res: Response, next: any) => {
+  const perms = req.user?.permissions || [];
+  const denied = new Set(
+    ((req.user as any)?.deniedPermissions || []).map((p: string) => String(p || "").toLowerCase().trim())
+  );
   const isHr = Boolean(
-    req.user?.roles?.includes("hr_admin") ||
-    req.user?.roles?.includes("super_admin") ||
-    req.user?.roles?.includes("admin") ||
-    req.user?.permissions?.includes("hrm.employees.view") ||
-    req.user?.permissions?.includes("hrm.employees.manage")
+    hasHrProfileChangeRole(req) ||
+    perms.includes("*") ||
+    (!denied.has("hrm.employees.view") && perms.includes("hrm.employees.view")) ||
+    (!denied.has("hrm.employees.manage") && perms.includes("hrm.employees.manage"))
   );
 
   if (!isHr) {
@@ -123,12 +148,15 @@ hrProfileChangesRouter.post("/:id/action", async (req: AuthRequest, res: Respons
   const { action, reviewComments, comments } = req.body;
 
   // Verify caller has HR write/edit permissions
+  const perms = req.user?.permissions || [];
+  const denied = new Set(
+    ((req.user as any)?.deniedPermissions || []).map((p: string) => String(p || "").toLowerCase().trim())
+  );
   const hasEditPermission = Boolean(
-    req.user?.roles?.includes("hr_admin") ||
-    req.user?.roles?.includes("super_admin") ||
-    req.user?.roles?.includes("admin") ||
-    req.user?.permissions?.includes("hrm.employees.edit") ||
-    req.user?.permissions?.includes("hrm.employees.manage")
+    hasHrProfileChangeRole(req) ||
+    perms.includes("*") ||
+    (!denied.has("hrm.employees.edit") && perms.includes("hrm.employees.edit")) ||
+    (!denied.has("hrm.employees.manage") && perms.includes("hrm.employees.manage"))
   );
 
   if (!hasEditPermission) {
@@ -162,7 +190,20 @@ hrProfileChangesRouter.post("/:id/action", async (req: AuthRequest, res: Respons
     return res.json(result);
   } catch (err: any) {
     console.error("[POST /hr/requests/profile-changes/:id/action] Error:", err?.message || err);
-    return res.status(400).json({ error: err?.message || "Failed to process review decision" });
+    const status =
+      err?.statusCode && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : /not found/i.test(String(err?.message || ""))
+        ? 404
+        : /forbidden|segregation|not authorized/i.test(String(err?.message || ""))
+        ? 403
+        : /already/i.test(String(err?.message || ""))
+        ? 409
+        : 400;
+    return res.status(status).json({
+      error: err?.message || "Failed to process review decision",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 

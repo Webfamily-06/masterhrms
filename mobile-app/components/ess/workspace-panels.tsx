@@ -112,12 +112,14 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
     : '';
 
   const renewMutation = useMutation({
-    mutationFn: async ({ docId, file }: { docId: string; file: PickedProofAttachment }) =>
-      hrmsApi.renewMyDocument(docId, {
-        fileName: file.name,
-        fileUrl: file.dataUrl,
+    mutationFn: async ({ docId, file }: { docId: string; file: PickedProofAttachment }) => {
+      const uploaded = await hrmsApi.uploadProofAttachment(file);
+      return hrmsApi.renewMyDocument(docId, {
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
         notes: 'Submitted renewal from MasterHRMS mobile app',
-      }),
+      });
+    },
     onSuccess: async (_res, vars) => {
       setRenewedAttachment(vars.file);
       void notifySuccess();
@@ -186,6 +188,11 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
       {tab === 'vault' ? (
         docsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
+        ) : docsQuery.isError ? (
+          <ErrorState
+            message="Unable to load your documents."
+            onRetry={() => void docsQuery.refetch()}
+          />
         ) : (
           <>
             {complianceQuery.data && (complianceQuery.data.totalRequired !== undefined || complianceQuery.data.complianceScore !== undefined) ? (
@@ -406,7 +413,12 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
               onPress={() => createReqMutation.mutate()}
             />
           </AppCard>
-          {(reqsQuery.data || []).length > 0 ? (
+          {reqsQuery.isError ? (
+            <ErrorState
+              message="Unable to load your HR letter requests."
+              onRetry={() => void reqsQuery.refetch()}
+            />
+          ) : (reqsQuery.data || []).length > 0 ? (
             <GroupedSection header="Letter Requests">
               {(reqsQuery.data || []).map((r, idx) => (
                 <GroupedRow
@@ -430,6 +442,11 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
       {tab === 'contracts' ? (
         contractsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
+        ) : contractsQuery.isError ? (
+          <ErrorState
+            message="Unable to load employment contracts."
+            onRetry={() => void contractsQuery.refetch()}
+          />
         ) : (contractsQuery.data || []).length === 0 ? (
           <EmptyState title="No Active Contracts" message="Signed employment agreements will appear here." />
         ) : (
@@ -503,7 +520,12 @@ export function EssDocumentsPanel({ initialTab }: { initialTab?: string } = {}) 
             </View>
           ) : null}
 
-          {(acksQuery.data || []).length > 0 ? (
+          {acksQuery.isError ? (
+            <ErrorState
+              message="Unable to load policy acknowledgements."
+              onRetry={() => void acksQuery.refetch()}
+            />
+          ) : (acksQuery.data || []).length > 0 ? (
             <GroupedSection header="Policy Acknowledgements">
               {(acksQuery.data || []).map((a, idx) => {
                 const docId = asStr(a.documentId || a.id);
@@ -627,6 +649,11 @@ export function EssAssetsPanel() {
       {tab === 'assigned' ? (
         assetsQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
+        ) : assetsQuery.isError ? (
+          <ErrorState
+            message="Unable to load assigned assets."
+            onRetry={() => void assetsQuery.refetch()}
+          />
         ) : (assetsQuery.data || []).length === 0 ? (
           <EmptyState title="No Assets Assigned" message="Company laptops and accessories assigned to you will appear here." />
         ) : (
@@ -785,7 +812,12 @@ export function EssAssetsPanel() {
               onPress={() => reqMutation.mutate()}
             />
           </AppCard>
-          {(reqsQuery.data || []).length > 0 ? (
+          {reqsQuery.isError ? (
+            <ErrorState
+              message="Unable to load your asset requests."
+              onRetry={() => void reqsQuery.refetch()}
+            />
+          ) : (reqsQuery.data || []).length > 0 ? (
             <GroupedSection header="My Asset Requests">
               {(reqsQuery.data || []).map((r, idx) => (
                 <GroupedRow
@@ -893,7 +925,12 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
             clearable
           />
           <SkeletonCrossfade isLoading={dirQuery.isLoading} skeleton={<EmployeeRowSkeleton count={6} />}>
-            {filteredDirectory.length === 0 ? (
+            {dirQuery.isError ? (
+              <ErrorState
+                message="Unable to load company directory."
+                onRetry={() => void dirQuery.refetch()}
+              />
+            ) : filteredDirectory.length === 0 ? (
               <EmptyState
                 illustration="teams"
                 appearance="filled"
@@ -983,6 +1020,11 @@ export function EssPeoplePanel({ initialTab }: { initialTab?: string } = {}) {
       {tab === 'kudos' ? (
         engQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
+        ) : engQuery.isError ? (
+          <ErrorState
+            message="Unable to load peer kudos feed."
+            onRetry={() => void engQuery.refetch()}
+          />
         ) : kudosFeed.length === 0 ? (
           <EmptyState title="No Kudos Posted Yet" message="Peer shoutouts and team celebrations will appear here." />
         ) : (
@@ -1121,7 +1163,12 @@ export function EssSupportPanel() {
               onPress={() => ticketMutation.mutate()}
             />
           </AppCard>
-          {(ticketsQuery.data || []).length > 0 ? (
+          {ticketsQuery.isError ? (
+            <ErrorState
+              message="Unable to load your support tickets."
+              onRetry={() => void ticketsQuery.refetch()}
+            />
+          ) : (ticketsQuery.data || []).length > 0 ? (
             <GroupedSection header="Recent Tickets">
               {(ticketsQuery.data || []).map((tk, idx) => (
                 <GroupedRow
@@ -1182,7 +1229,12 @@ export function EssSupportPanel() {
               onPress={() => poshMutation.mutate()}
             />
           </AppCard>
-          {(poshQuery.data || []).length > 0 ? (
+          {poshQuery.isError ? (
+            <ErrorState
+              message="Unable to load confidential POSH filings."
+              onRetry={() => void poshQuery.refetch()}
+            />
+          ) : (poshQuery.data || []).length > 0 ? (
             <GroupedSection header="My Confidential Filings">
               {(poshQuery.data || []).map((c, idx) => (
                 <GroupedRow

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, API_URL } from "@/lib/api";
+import { api, API_URL, getAuthHeaders } from "@/lib/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -156,10 +156,16 @@ export function CustomReportBuilderPanel() {
     }
     setIsExporting(format);
     try {
+      const exportHeaders = getAuthHeaders({
+        "Content-Type": "application/json",
+        ...(typeof window !== "undefined" && window.location.host
+          ? { "X-App-Host": window.location.host }
+          : {}),
+      });
       const resp = await fetch(`${API_URL}/hr/wave4/report-definitions/export`, {
         method: "POST",
         credentials: "include",
-        headers: { "Content-Type": "application/json" },
+        headers: exportHeaders,
         body: JSON.stringify({
           ...buildSpec(1),
           format,

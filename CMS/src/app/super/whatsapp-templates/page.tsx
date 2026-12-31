@@ -28,6 +28,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 import {
   Save,
   RefreshCw,
@@ -197,7 +199,6 @@ const AVAILABLE_HRMS_VAR_KEYS = [
   "login_url",
   "login_email",
   "username",
-  "password",
   "invoice_number",
   "billing_cycle",
   "total_amount",
@@ -257,7 +258,7 @@ export default function SuperWhatsAppTemplatesPage() {
   const [testPhone, setTestPhone] = useState("");
   const [isSendingTest, setIsSendingTest] = useState(false);
 
-  const { data, isLoading, refetch } = useQuery<TemplatesApiResponse>({
+  const { data, isLoading, isError, error: templatesError, refetch } = useQuery<TemplatesApiResponse>({
     queryKey: ["super-whatsapp-templates"],
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -363,6 +364,8 @@ export default function SuperWhatsAppTemplatesPage() {
 
   const handlePushToMeta = async () => {
     if (!current) return;
+    const confirmed = await confirmAction(`Submit WhatsApp template "${current.metaTemplateName}" to Meta WABA for review?`);
+    if (!confirmed) return;
     setIsPushing(true);
     try {
       if (dirty) {
@@ -406,6 +409,8 @@ export default function SuperWhatsAppTemplatesPage() {
   };
 
   const handleResetAllCompliant = async () => {
+    const confirmed = await confirmAction("Reset ALL WhatsApp templates to Meta-compliant defaults? Custom copy changes will be overwritten.");
+    if (!confirmed) return;
     setIsResettingAll(true);
     try {
       const res: any = await api.post("/super/whatsapp-templates/reset-all", {});
@@ -571,10 +576,20 @@ export default function SuperWhatsAppTemplatesPage() {
         </div>
       ) : null}
 
-      {isLoading || !current ? (
+      {isError ? (
+        <Alert variant="destructive" className="flex items-center justify-between gap-4">
+          <span className="text-xs">Failed to load WhatsApp templates: {(templatesError as any)?.message || "Request failed."}</span>
+          <Button variant="outline" size="sm" onClick={() => refetch()} className="min-h-11 shrink-0">Retry</Button>
+        </Alert>
+      ) : isLoading ? (
         <div className="py-20 grid place-items-center">
           <Loader2 className="size-8 animate-spin text-primary" />
         </div>
+      ) : !current ? (
+        <Card className="p-12 text-center text-xs text-muted-foreground space-y-3">
+          <p>No WhatsApp templates found.</p>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>Reload</Button>
+        </Card>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-[320px_1fr] gap-5 items-start">
           {/* Left Sidebar: Cloned Template Directory */}

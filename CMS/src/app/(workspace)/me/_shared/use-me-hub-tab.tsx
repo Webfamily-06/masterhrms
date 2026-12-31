@@ -95,7 +95,7 @@ export function MeHubTabBar<T extends string>({
             aria-selected={active}
             onClick={() => onSelect(t.id)}
             className={cn(
-              "inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer",
+              "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1",
               active
                 ? "bg-background text-primary shadow-xs border border-border/80"
                 : "text-muted-foreground hover:text-foreground hover:bg-background/60"
@@ -120,16 +120,21 @@ export function MeSubTabBar<T extends string>({
   onSelect: (tab: T) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 pb-2.5 mb-4">
+    <div
+      role="tablist"
+      className="flex flex-wrap items-center gap-1.5 border-b border-border/70 pb-2.5 mb-4"
+    >
       {tabs.map((t) => {
         const active = activeTab === t.id;
         return (
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={active}
             onClick={() => onSelect(t.id)}
             className={cn(
-              "inline-flex min-h-[44px] sm:min-h-[32px] items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer border",
+              "inline-flex min-h-11 items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1",
               active
                 ? "border-primary/40 bg-primary/10 text-primary"
                 : "border-transparent bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70"
@@ -139,6 +144,37 @@ export function MeSubTabBar<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+export function MeQueryErrorBanner({
+  message = "We couldn't load this data. Please check your connection and try again.",
+  onRetry,
+  className,
+}: {
+  message?: string;
+  onRetry?: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground sm:flex-row sm:items-center sm:justify-between",
+        className
+      )}
+    >
+      <p className="font-medium leading-snug text-destructive">{message}</p>
+      {onRetry ? (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-destructive/40 bg-background px-4 py-2 text-sm font-semibold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive cursor-pointer"
+        >
+          Retry
+        </button>
+      ) : null}
     </div>
   );
 }

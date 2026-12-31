@@ -111,6 +111,9 @@ const emptyForm = {
   employeeId: "",
   previousDesignation: "",
   newDesignation: "",
+  newDepartment: "",
+  newSalary: "",
+  promotionType: "merit",
   promotionDate: new Date().toISOString().split("T")[0],
   effectiveDate: new Date().toISOString().split("T")[0],
   remarks: "",
@@ -126,6 +129,7 @@ export default function HrPromotionsPage() {
 
   // Filter & Sort State
   const [search, setSearch] = useState("");
+  const [showFilters, setShowFilters] = useState(true);
   const [designationFilter, setDesignationFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -168,6 +172,15 @@ export default function HrPromotionsPage() {
     queryFn: async () => {
       if (isEmployeePortal) return [];
       const res = await api.get("/hr/organization/designations?limit=200");
+      return unwrapArray(res);
+    },
+  });
+
+  const { data: departments = [] } = useQuery({
+    queryKey: ["hr-departments-list-quick"],
+    queryFn: async () => {
+      if (isEmployeePortal) return [];
+      const res = await api.get("/hr/organization/departments?limit=200");
       return unwrapArray(res);
     },
   });
@@ -320,6 +333,9 @@ export default function HrPromotionsPage() {
       employeeId: item.employeeId || "",
       previousDesignation: item.previousDesignation || "",
       newDesignation: item.newDesignation || "",
+      newDepartment: item.newDepartment || "",
+      newSalary: item.newSalary != null ? String(item.newSalary) : "",
+      promotionType: item.promotionType || "merit",
       promotionDate: toInputDate(item.promotionDate),
       effectiveDate: toInputDate(item.effectiveDate || item.promotionDate),
       remarks: item.remarks || "",
@@ -333,10 +349,12 @@ export default function HrPromotionsPage() {
   const handleEmployeeSelect = (empId: string) => {
     const emp = employees.find((e: any) => e.id === empId);
     const currentDesig = emp?.designation?.name || emp?.position || "";
+    const currentDept = emp?.department?.name || "";
     setFormData((prev) => ({
       ...prev,
       employeeId: empId,
       previousDesignation: currentDesig || prev.previousDesignation,
+      newDepartment: prev.newDepartment || currentDept,
     }));
   };
 
@@ -353,11 +371,21 @@ export default function HrPromotionsPage() {
       toast.error("Promotion Date and Effective Date are required.");
       return;
     }
+    const parsedSalary = formData.newSalary.trim() === "" ? undefined : Number(formData.newSalary);
+    if (parsedSalary !== undefined && (!Number.isFinite(parsedSalary) || parsedSalary <= 0)) {
+      toast.error("New monthly salary must be a positive number.");
+      return;
+    }
 
     const matchedDesig = designations.find((d: any) => d.name === formData.newDesignation);
+    const matchedDept = departments.find((d: any) => d.name === formData.newDepartment);
     const payload = {
       ...formData,
       newDesignationId: matchedDesig?.id,
+      newDepartment: formData.newDepartment || undefined,
+      newDepartmentId: matchedDept?.id || undefined,
+      newSalary: parsedSalary,
+      promotionType: formData.promotionType || "merit",
     };
 
     if (editingItem) {
@@ -416,45 +444,49 @@ export default function HrPromotionsPage() {
             />
           </div>
 
-          <Select
-            value={designationFilter}
-            onValueChange={(val) => {
-              setDesignationFilter(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-[180px] h-9">
-              <SelectValue placeholder="All Designations" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Designations</SelectItem>
-              {designationOptions.map((d) => (
-                <SelectItem key={d} value={d}>
-                  {d}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {showFilters && (
+            <>
+              <Select
+                value={designationFilter}
+                onValueChange={(val) => {
+                  setDesignationFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-[180px] h-9">
+                  <SelectValue placeholder="All Designations" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Designations</SelectItem>
+                  {designationOptions.map((d) => (
+                    <SelectItem key={d} value={d}>
+                      {d}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-          <DatePickerInput
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date From"
-          />
+              <DatePickerInput
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date From"
+              />
 
-          <DatePickerInput
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date To"
-          />
+              <DatePickerInput
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date To"
+              />
+            </>
+          )}
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center justify-end gap-2">
             {hasActiveFilters && (
@@ -463,9 +495,15 @@ export default function HrPromotionsPage() {
                 Clear
               </Button>
             )}
-            <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={clearFilters}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+            >
               <Filter className="h-3.5 w-3.5" />
-              Filters
+              {showFilters ? "Hide Filters" : "Filters"}
             </Button>
           </div>
         </div>
@@ -736,6 +774,61 @@ export default function HrPromotionsPage() {
                   {designationOptions.map((d) => (
                     <SelectItem key={d} value={d}>
                       {d}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Promotion Type</Label>
+                <Select
+                  value={formData.promotionType}
+                  onValueChange={(val) => setFormData({ ...formData, promotionType: val })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select promotion type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="merit">Merit Promotion</SelectItem>
+                    <SelectItem value="annual_cycle">Annual Cycle</SelectItem>
+                    <SelectItem value="grade_upgrade">Grade / Band Upgrade</SelectItem>
+                    <SelectItem value="role_change">Role Expansion</SelectItem>
+                    <SelectItem value="market_adjustment">Market Adjustment</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>New Monthly Salary (Optional)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="any"
+                  placeholder="e.g. 95000"
+                  value={formData.newSalary}
+                  onChange={(e) => setFormData({ ...formData, newSalary: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>New Department (Optional)</Label>
+              <Select
+                value={formData.newDepartment || "__keep__"}
+                onValueChange={(val) =>
+                  setFormData({ ...formData, newDepartment: val === "__keep__" ? "" : val })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Keep current department" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__keep__">Keep current department</SelectItem>
+                  {departments.map((dept: any) => (
+                    <SelectItem key={dept.id} value={dept.name}>
+                      {dept.name}
                     </SelectItem>
                   ))}
                 </SelectContent>

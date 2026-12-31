@@ -92,7 +92,7 @@ function SuperCouponsPage() {
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
 
   // 1. Fetch Coupons from Database
-  const { data: coupons = [], isLoading, refetch } = useQuery<CouponItem[]>({
+  const { data: coupons = [], isLoading, isError: isCouponsError, error: couponsError, refetch } = useQuery<CouponItem[]>({
     queryKey: ["super-coupons-list"],
     queryFn: async () => {
       const res = await api.get("/super/coupons");
@@ -508,9 +508,9 @@ function SuperCouponsPage() {
                       <td className="py-3 px-4 whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
                             const newStatus = c.status === "active" ? "inactive" : "active";
-                            toggleStatusMutation.mutate({ id: c.id, newStatus });
+                            if (await confirmAction(`${newStatus === "inactive" ? "Deactivate" : "Activate"} coupon "${c.code}"?`)) { toggleStatusMutation.mutate({ id: c.id, newStatus }); }
                           }}
                           className="cursor-pointer"
                           title="Click to toggle status"

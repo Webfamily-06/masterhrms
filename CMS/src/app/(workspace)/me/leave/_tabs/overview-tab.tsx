@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -87,42 +88,34 @@ export default function MeLeaveOverviewPage() {
 
   const balanceYear = selectedYear === "upcoming" ? currentYear : selectedYear;
 
-  const { data: applications = [], isLoading: loadingApps } = useQuery({
+  const { data: applications = [], isLoading: loadingApps, isError: isAppsErr, refetch: refetchApps } = useQuery({
     queryKey: ["me-leave-overview", "applications", selectedYear],
     queryFn: async () => {
-      try {
-        if (selectedYear === "upcoming") {
-          const [currRes, nextRes] = await Promise.all([
-            api.get("/api/v1/me/leave/applications", { params: { year: currentYear } }),
-            api.get("/api/v1/me/leave/applications", { params: { year: currentYear + 1 } }),
-          ]);
-          const seen = new Set<string>();
-          const merged = [...unwrapArray<any>(currRes), ...unwrapArray<any>(nextRes)].filter((item) => {
-            if (!item?.id || seen.has(item.id)) return false;
-            seen.add(item.id);
-            return true;
-          });
-          return merged.sort(
-            (a, b) => new Date(b.startDate || b.createdAt || 0).getTime() - new Date(a.startDate || a.createdAt || 0).getTime()
-          );
-        }
-        const res = await api.get("/api/v1/me/leave/applications", { params: { year: selectedYear } });
-        return unwrapArray<any>(res);
-      } catch {
-        return [];
+      if (selectedYear === "upcoming") {
+        const [currRes, nextRes] = await Promise.all([
+          api.get("/api/v1/me/leave/applications", { params: { year: currentYear } }),
+          api.get("/api/v1/me/leave/applications", { params: { year: currentYear + 1 } }),
+        ]);
+        const seen = new Set<string>();
+        const merged = [...unwrapArray<any>(currRes), ...unwrapArray<any>(nextRes)].filter((item) => {
+          if (!item?.id || seen.has(item.id)) return false;
+          seen.add(item.id);
+          return true;
+        });
+        return merged.sort(
+          (a, b) => new Date(b.startDate || b.createdAt || 0).getTime() - new Date(a.startDate || a.createdAt || 0).getTime()
+        );
       }
+      const res = await api.get("/api/v1/me/leave/applications", { params: { year: selectedYear } });
+      return unwrapArray<any>(res);
     },
   });
 
   const { data: rawBalances = [], isLoading: loadingBal } = useQuery({
     queryKey: ["me-leave-overview", "balances", balanceYear],
     queryFn: async () => {
-      try {
-        const res = await api.get("/api/v1/me/leave/balance", { params: { year: balanceYear } });
-        return unwrapArray<any>(res);
-      } catch {
-        return [];
-      }
+      const res = await api.get("/api/v1/me/leave/balance", { params: { year: balanceYear } });
+      return unwrapArray<any>(res);
     },
   });
 
@@ -205,6 +198,7 @@ export default function MeLeaveOverviewPage() {
 
   return (
     <HzPageShell>
+      {isAppsErr && <MeQueryErrorBanner message="Unable to load leave applications." onRetry={() => void refetchApps()} />}
       <HzPageHeader
         title="My Time Off & Leave"
         description="Check live paid balances, submit new time-off requests, and track manager approvals."

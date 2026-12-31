@@ -1,4 +1,5 @@
 "use client";
+import { MeQueryErrorBanner } from "../../../me/_shared/use-me-hub-tab";
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
 import { useEffect, useMemo, useState } from "react";
@@ -119,11 +120,32 @@ interface HrDocumentItem {
 const STATUS_OPTIONS = [
   { key: "draft", label: "Draft", icon: FileText },
   { key: "under_review", label: "Under Review", icon: Clock },
+  { key: "pending_verification", label: "Pending Verification", icon: Clock },
+  { key: "pending_signature", label: "Pending Signature", icon: Clock },
   { key: "approved", label: "Approved", icon: CheckCircle2 },
+  { key: "verified", label: "Verified", icon: CheckCircle2 },
+  { key: "signed", label: "Signed", icon: FileCheck2 },
   { key: "published", label: "Published", icon: Eye },
+  { key: "rejected", label: "Rejected", icon: XCircle },
+  { key: "superseded", label: "Superseded", icon: Archive },
   { key: "archived", label: "Archived", icon: Archive },
   { key: "expired", label: "Expired", icon: AlertTriangle },
 ] as const;
+
+export function isSafeDocumentOpenUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.includes("..") && !trimmed.includes("\\");
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 function getInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -139,15 +161,31 @@ function isImageUrl(url?: string, fileName?: string, fileType?: string) {
 }
 
 function DocStatusBadge({ status }: { status: string }) {
-  const s = String(status || "published").toLowerCase();
+  const s = String(status || "published").toLowerCase().trim();
   const map: Record<string, { label: string; cls: string }> = {
     published: {
       label: "Published",
       cls: "bg-blue-500/10 text-blue-600 border-blue-500/20",
     },
+    verified: {
+      label: "Verified",
+      cls: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+    },
+    signed: {
+      label: "Signed",
+      cls: "bg-emerald-500/10 text-emerald-700 border-emerald-500/25",
+    },
     expired: {
       label: "Expired",
       cls: "bg-rose-500/10 text-rose-600 border-rose-500/20",
+    },
+    rejected: {
+      label: "Rejected",
+      cls: "bg-rose-500/10 text-rose-700 border-rose-500/30",
+    },
+    superseded: {
+      label: "Superseded",
+      cls: "bg-zinc-500/10 text-zinc-600 border-zinc-500/25",
     },
     draft: {
       label: "Draft",
@@ -156,6 +194,14 @@ function DocStatusBadge({ status }: { status: string }) {
     under_review: {
       label: "Under Review",
       cls: "bg-amber-500/10 text-amber-600 border-amber-500/20",
+    },
+    pending_verification: {
+      label: "Pending Verification",
+      cls: "bg-amber-500/10 text-amber-700 border-amber-500/30",
+    },
+    pending_signature: {
+      label: "Pending Signature",
+      cls: "bg-amber-500/10 text-amber-700 border-amber-500/30",
     },
     approved: {
       label: "Approved",
@@ -166,7 +212,10 @@ function DocStatusBadge({ status }: { status: string }) {
       cls: "bg-zinc-500/10 text-zinc-600 border-zinc-500/20",
     },
   };
-  const info = map[s] || map.published;
+  const info = map[s] || {
+    label: s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    cls: "bg-slate-500/10 text-slate-600 border-slate-500/20",
+  };
   return (
     <span
       className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${info.cls}`}
@@ -262,7 +311,18 @@ export default function HrDocumentsPage() {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [activeTab, setActiveTab] = useState<
-    "all" | "draft" | "under_review" | "approved" | "published" | "archived" | "expired"
+    | "all"
+    | "draft"
+    | "under_review"
+    | "pending_verification"
+    | "approved"
+    | "verified"
+    | "signed"
+    | "published"
+    | "rejected"
+    | "superseded"
+    | "archived"
+    | "expired"
   >("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -289,7 +349,7 @@ export default function HrDocumentsPage() {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [nextStatus, setNextStatus] = useState("published");
 
-  const { data: rawDocuments = [], isLoading } = useQuery<HrDocumentItem[]>({
+  const { data: rawDocuments = [], isLoading, isError: isDocsErr, refetch: refetchDocs } = useQuery<HrDocumentItem[]>({
     queryKey: ["hr-company-documents", isEmployeePortal ? "me" : "hr"],
     queryFn: async () => {
       const res = await api.get(isEmployeePortal ? "/me/documents" : "/hr/documents");
@@ -336,19 +396,15 @@ export default function HrDocumentsPage() {
     queryKey: ["me-documents-compliance"],
     enabled: isEmployeePortal,
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/me/documents/compliance");
-        const payload = res?.data ?? res;
-        if (!payload || typeof payload !== "object") return null;
-        return {
-          totalRequired: Number(payload.totalRequired ?? 0),
-          compliantCount: Number(payload.compliantCount ?? 0),
-          complianceRate: Number(payload.complianceRate ?? 0),
-          checklist: Array.isArray(payload.checklist) ? payload.checklist : [],
-        };
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/me/documents/compliance");
+      const payload = res?.data ?? res;
+      if (!payload || typeof payload !== "object") return null;
+      return {
+        totalRequired: Number(payload.totalRequired ?? 0),
+        compliantCount: Number(payload.compliantCount ?? 0),
+        complianceRate: Number(payload.complianceRate ?? 0),
+        checklist: Array.isArray(payload.checklist) ? payload.checklist : [],
+      };
     },
   });
 
@@ -356,12 +412,8 @@ export default function HrDocumentsPage() {
     queryKey: ["me-documents-letters"],
     enabled: isEmployeePortal,
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/me/documents/letters");
-        return unwrapArray<GeneratedLetterItem>(res);
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/me/documents/letters");
+      return unwrapArray<GeneratedLetterItem>(res);
     },
   });
 
@@ -369,12 +421,8 @@ export default function HrDocumentsPage() {
     queryKey: ["hr-document-requests"],
     enabled: !isEmployeePortal,
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/hr/documents/requests");
-        return unwrapArray<DocumentRequestItem>(res);
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/hr/documents/requests");
+      return unwrapArray<DocumentRequestItem>(res);
     },
   });
 
@@ -547,6 +595,10 @@ export default function HrDocumentsPage() {
       }
     }
     if (doc.fileUrl) {
+      if (!isSafeDocumentOpenUrl(doc.fileUrl)) {
+        toast.error("Blocked unsafe document URL.");
+        return;
+      }
       window.open(doc.fileUrl, "_blank", "noopener,noreferrer");
     } else {
       toast.info("No downloadable file attached to this document.");
@@ -638,8 +690,13 @@ export default function HrDocumentsPage() {
       all: baseFiltered.length,
       draft: 0,
       under_review: 0,
+      pending_verification: 0,
       approved: 0,
+      verified: 0,
+      signed: 0,
       published: 0,
+      rejected: 0,
+      superseded: 0,
       archived: 0,
       expired: 0,
     };
@@ -673,7 +730,19 @@ export default function HrDocumentsPage() {
   const endIdx = Math.min(safePage * pageSize, filteredDocs.length);
 
   const tabs: Array<{
-    key: "all" | "draft" | "under_review" | "approved" | "published" | "archived" | "expired";
+    key:
+      | "all"
+      | "draft"
+      | "under_review"
+      | "pending_verification"
+      | "approved"
+      | "verified"
+      | "signed"
+      | "published"
+      | "rejected"
+      | "superseded"
+      | "archived"
+      | "expired";
     label: string;
     count: number;
     icon: React.ReactNode;
@@ -687,16 +756,46 @@ export default function HrDocumentsPage() {
       icon: <Search className="h-3.5 w-3.5" />,
     },
     {
+      key: "pending_verification",
+      label: "Pending Verification",
+      count: tabCounts.pending_verification,
+      icon: <Clock className="h-3.5 w-3.5" />,
+    },
+    {
       key: "approved",
       label: "Approved",
       count: tabCounts.approved,
       icon: <CheckCircle2 className="h-3.5 w-3.5" />,
     },
     {
+      key: "verified",
+      label: "Verified",
+      count: tabCounts.verified,
+      icon: <ShieldCheck className="h-3.5 w-3.5" />,
+    },
+    {
+      key: "signed",
+      label: "Signed",
+      count: tabCounts.signed,
+      icon: <FileCheck2 className="h-3.5 w-3.5" />,
+    },
+    {
       key: "published",
       label: "Published",
       count: tabCounts.published,
       icon: <Globe className="h-3.5 w-3.5" />,
+    },
+    {
+      key: "rejected",
+      label: "Rejected",
+      count: tabCounts.rejected,
+      icon: <XCircle className="h-3.5 w-3.5" />,
+    },
+    {
+      key: "superseded",
+      label: "Superseded",
+      count: tabCounts.superseded,
+      icon: <Archive className="h-3.5 w-3.5" />,
     },
     {
       key: "archived",
@@ -740,6 +839,7 @@ export default function HrDocumentsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isDocsErr && <MeQueryErrorBanner message="Unable to load documents vault." onRetry={() => void refetchDocs()} />}
       <HzPageHeader
         title={isEmployeePortal ? "My Documents & HR Letters" : "Document Center"}
         description={
@@ -986,9 +1086,14 @@ export default function HrDocumentsPage() {
                             size="sm"
                             variant="outline"
                             className="h-8 text-xs"
-                            onClick={() =>
-                              window.open(item.document?.fileUrl || "", "_blank", "noopener,noreferrer")
-                            }
+                            onClick={() => {
+                              const targetUrl = item.document?.fileUrl || "";
+                              if (!isSafeDocumentOpenUrl(targetUrl)) {
+                                toast.error("Blocked unsafe document URL.");
+                                return;
+                              }
+                              window.open(targetUrl, "_blank", "noopener,noreferrer");
+                            }}
                           >
                             <Download className="h-3.5 w-3.5 mr-1" />
                             View

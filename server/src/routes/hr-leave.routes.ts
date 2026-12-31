@@ -454,8 +454,7 @@ hrLeaveRouter.get("/applications/:id", requirePermission("hrm.leave.view"), asyn
       rawPrisma.leaveLedgerEntry.findMany({
         where: { tenantId, referenceId: id },
         orderBy: { createdAt: "asc" },
-        take: resolveSafeTake(req),
-        skip: resolveSafeSkip(req, resolveSafeTake(req)),
+        take: 500,
       }),
       record.approverId
         ? rawPrisma.user.findUnique({
@@ -616,7 +615,26 @@ hrLeaveRouter.post("/applications/:id/cancel", async (req: AuthRequest, res: Res
       });
     }
 
-    const result = await LeaveService.cancelApplication(tenantId, id, req.user!.userId, reason);
+    const canCancelPastApproved = !isOwner && (isElevatedHR || isDirectManager);
+    if (existing.status === "approved" && !canCancelPastApproved) {
+      const todayUtc = new Date();
+      todayUtc.setUTCHours(0, 0, 0, 0);
+      const startUtc = new Date(existing.startDate);
+      startUtc.setUTCHours(0, 0, 0, 0);
+      if (startUtc < todayUtc) {
+        return res.status(400).json({
+          error:
+            "Approved leave that has already started cannot be self-cancelled. Please ask HR or your reporting manager to reverse it.",
+          code: "PAST_APPROVED_LEAVE_REQUIRES_HR_REVERSAL",
+        });
+      }
+    }
+
+    const result = await LeaveService.cancelApplication(tenantId, id, req.user!.userId, reason, {
+      actorRoles: req.user?.roles,
+      allowPastApprovedCancellation: canCancelPastApproved,
+      isSelfCancellation: isOwner,
+    });
     return res.json(result);
   } catch (err: any) {
     return sendLeaveError(res, err, 500);

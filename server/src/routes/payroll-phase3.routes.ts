@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { getTenantDb } from "../context/tenant-context";
 import { AuthRequest } from "../middleware/auth";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import {
   PayrollPhase3Error,
   getAutoPilotConfigAndState,
@@ -27,18 +28,54 @@ const HR_PAYROLL_ADMIN_ROLES = [
   "super_admin",
   "tenant_admin",
   "workspace_admin",
+  "owner",
   "admin",
   "company_admin",
   "hr_admin",
   "hr_manager",
   "hr",
   "finance_admin",
+  "finance_manager",
   "payroll_admin",
+  "payroll_manager",
+  "payroll_officer",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "hr admin",
+  "hr manager",
 ];
 
 function requirePhase3PayrollAdmin(req: AuthRequest, res: Response, next: any) {
-  const roles = req.user?.roles || [];
-  if (roles.some((r) => HR_PAYROLL_ADMIN_ROLES.includes(String(r).toLowerCase()))) return next();
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: "Authentication required." });
+  const isGet = req.method.toUpperCase() === "GET" || req.method.toUpperCase() === "HEAD";
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const requiredCodes = isGet
+    ? ["hrm.payroll.view", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+    : ["hrm.payroll.manage", "hrm.payroll.run", "hrm.payroll.approve", "hrm.payroll", "payroll.manage"];
+
+  if (
+    denied.length > 0 &&
+    (denied.includes("*") ||
+      denied.includes("hrm.*") ||
+      denied.includes("hrm.payroll") ||
+      denied.includes("hrm.payroll.*") ||
+      requiredCodes.some((c) => matchesPermissionCode(c, denied)))
+  ) {
+    return res.status(403).json({ error: "Forbidden: Payroll permission is explicitly denied." });
+  }
+
+  if (granted.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, granted))) {
+    return next();
+  }
+
+  const roles = [
+    ...(user.roles || []),
+    String((user as any).workspaceRole || ""),
+  ].map((r) => String(r).toLowerCase().trim());
+  if (roles.some((r) => HR_PAYROLL_ADMIN_ROLES.includes(r))) return next();
   return res.status(403).json({ error: "Forbidden: HR or Payroll Admin role required." });
 }
 

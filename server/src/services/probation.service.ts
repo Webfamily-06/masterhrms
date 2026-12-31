@@ -257,10 +257,21 @@ export class ProbationService {
         const hrRoles = await db.userRole.findMany({
           where: {
             tenantId,
-            role: { in: ["hr_admin", "super_admin"] },
+            role: {
+              in: [
+                "hr_admin",
+                "hr_manager",
+                "admin",
+                "tenant_admin",
+                "workspace_admin",
+                "company_admin",
+                "owner",
+                "super_admin",
+              ],
+            },
           },
           select: { userId: true },
-          take: 5,
+          take: 15,
         });
 
         for (const hr of hrRoles) {
@@ -363,7 +374,7 @@ export class ProbationService {
       throw new Error("Performance rating must be an integer between 1 and 5.");
     }
 
-    // Segregation of duties: Ensure actor is authorized reporting manager OR HR admin
+    // Segregation of duties: Ensure actor is authorized reporting manager OR HR/Workspace Admin
     const isDirectManager = probation.employee?.manager?.userId === actorUserId;
     let isHrAdmin = false;
     if (!isDirectManager) {
@@ -371,7 +382,20 @@ export class ProbationService {
         where: {
           userId: actorUserId,
           tenantId,
-          role: { in: ["hr_admin", "super_admin"] },
+          role: {
+            in: [
+              "hr_admin",
+              "hr_manager",
+              "super_admin",
+              "admin",
+              "tenant_admin",
+              "workspace_admin",
+              "company_admin",
+              "owner",
+              "Workspace Admin",
+              "HR Manager",
+            ],
+          },
         },
       });
       isHrAdmin = !!userRole;
@@ -416,14 +440,21 @@ export class ProbationService {
       },
     });
 
-    let reviewerName = isDirectManager ? "Carol Manager" : "HR Admin";
+    let reviewerName = isDirectManager ? "Reporting Manager" : "HR Admin";
     try {
       const reviewerEmp = await db.employee?.findFirst({
         where: { userId: actorUserId, tenantId },
         select: { firstName: true, lastName: true },
       });
       if (reviewerEmp) {
-        reviewerName = `${reviewerEmp.firstName || ""} ${reviewerEmp.lastName || ""}`.trim();
+        const composed = `${reviewerEmp.firstName || ""} ${reviewerEmp.lastName || ""}`.trim();
+        if (composed) reviewerName = composed;
+      } else if (typeof db.profile?.findFirst === "function") {
+        const reviewerProfile = await db.profile.findFirst({
+          where: { userId: actorUserId, tenantId },
+          select: { fullName: true },
+        });
+        if (reviewerProfile?.fullName) reviewerName = reviewerProfile.fullName;
       }
     } catch {
       // ignore
@@ -453,10 +484,21 @@ export class ProbationService {
       const hrRoles = await db.userRole.findMany({
         where: {
           tenantId,
-          role: { in: ["hr_admin", "super_admin"] },
+          role: {
+            in: [
+              "hr_admin",
+              "hr_manager",
+              "admin",
+              "tenant_admin",
+              "workspace_admin",
+              "company_admin",
+              "owner",
+              "super_admin",
+            ],
+          },
         },
         select: { userId: true },
-        take: 5,
+        take: 15,
       });
 
       const empName = `${probation.employee.firstName} ${probation.employee.lastName}`.trim();
@@ -518,15 +560,24 @@ export class ProbationService {
         where: { id: probationId, tenantId },
       });
       if (!probation) throw new Error("Probation record not found.");
+      const confirmedAt = new Date();
       confirmedRecord = await db.probationRecord.update({
         where: { id: probationId },
         data: {
           status: "confirmed",
           performanceRating: performanceRating || probation.performanceRating,
           remarks: remarks || probation.remarks,
-          confirmedAt: new Date(),
+          confirmedAt,
         },
       });
+      if (typeof db.employee?.update === "function") {
+        await db.employee
+          .update({
+            where: { id: probation.employeeId },
+            data: { permanentEmploymentDate: confirmedAt },
+          })
+          .catch(() => {});
+      }
     } else {
       confirmedRecord = await LifecycleService.confirmProbation(
         tenantId,

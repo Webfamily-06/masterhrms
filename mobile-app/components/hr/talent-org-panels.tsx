@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Href, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone } from '@/components/ess/helpers';
+import { DocumentPreviewModal } from '@/components/ess/payroll-expense-widgets';
 import {
   formatCompactCurrency,
   formatCurrency,
@@ -50,8 +51,10 @@ import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessHrModule } from '@/utils/permissions';
 
 const REPORT_MONTH_SHORT = [
   'Jan',
@@ -589,7 +592,7 @@ export function HrLifecyclePanel() {
                 <GroupedRow
                   key={id || String(idx)}
                   title={`${employeeDisplayName(t)} · ${asStr(t.destination, 'Travel')}`}
-                  subtitle={`${formatShortDate(t.startDate)} → ${formatShortDate(t.endDate)}`}
+                  subtitle={`${formatShortDate(t.fromDate || t.startDate)} → ${formatShortDate(t.toDate || t.endDate)}`}
                   trailing={
                     st === 'PENDING' && id ? (
                       <Pressable
@@ -743,24 +746,100 @@ export function HrAssetsPanel() {
 
 export function HrDocumentsPanel() {
   const theme = useAppTheme();
-  const [tab, setTab] = useState<'docs' | 'contracts' | 'letters'>('docs');
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<'docs' | 'requests' | 'contracts' | 'letters'>('docs');
+  const [previewDocs, setPreviewDocs] = useState<Record<string, unknown>[]>([]);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [docNotice, setDocNotice] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+
   const docsQuery = useQuery({ queryKey: ['hr-docs'], queryFn: () => hrmsApi.getHrDocuments(), enabled: tab === 'docs' });
+  const reqsQuery = useQuery({ queryKey: ['hr-doc-requests'], queryFn: () => hrmsApi.getHrDocumentRequests(), enabled: tab === 'requests' });
   const contractsQuery = useQuery({ queryKey: ['hr-contracts'], queryFn: () => hrmsApi.getHrContracts(), enabled: tab === 'contracts' });
   const lettersQuery = useQuery({ queryKey: ['hr-letters'], queryFn: () => hrmsApi.getHrLetters(), enabled: tab === 'letters' });
+
+  const verifyDocMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'published' | 'rejected' }) =>
+      hrmsApi.updateHrDocumentStatus(id, status),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setDocNotice({
+        tone: 'success',
+        text: vars.status === 'published' ? 'Document verified & published.' : 'Document marked rejected.',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['hr-docs'] });
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setDocNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to update document status.',
+      });
+    },
+  });
+
+  const resolveReqMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'ISSUED' | 'REJECTED' }) =>
+      hrmsApi.resolveHrDocumentRequest(id, status),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setDocNotice({
+        tone: 'success',
+        text: vars.status === 'ISSUED' ? 'HR letter request approved & issued.' : 'HR letter request rejected.',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-doc-requests'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-letters'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setDocNotice({
+        tone: 'danger',
+        text: err instanceof Error ? err.message : 'Unable to resolve letter request.',
+      });
+    },
+  });
+
+  const openPreview = (list: Record<string, unknown>[], index: number) => {
+    setPreviewDocs(list);
+    setPreviewIndex(index);
+  };
 
   return (
     <View style={styles.stack}>
       <SegmentedControl
+        scrollable
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setDocNotice(null);
+          setTab(next);
+        }}
         options={[
           { key: 'docs', label: 'Documents' },
+          { key: 'requests', label: 'Letter Queue' },
           { key: 'contracts', label: 'Contracts' },
-          { key: 'letters', label: 'Letters' },
+          { key: 'letters', label: 'Issued Letters' },
         ]}
       />
+
+      {docNotice ? (
+        <AppCard
+          padding={12}
+          style={{
+            backgroundColor: docNotice.tone === 'success' ? theme.bgSuccessSoft : theme.bgDangerSoft,
+          }}
+        >
+          <AppText
+            variant="captionSemiBold"
+            color={docNotice.tone === 'success' ? theme.success : theme.danger}
+          >
+            {docNotice.text}
+          </AppText>
+        </AppCard>
+      ) : null}
+
       <SwipeTabView
-        tabs={['docs', 'contracts', 'letters'] as const}
+        tabs={['docs', 'requests', 'contracts', 'letters'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -774,22 +853,109 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Documents" message="Uploaded HR documents will appear here." />
         ) : (
           <GroupedSection header="HR Document Vault">
-            {(docsQuery.data || []).slice(0, 40).map((d, idx) => {
+            {(docsQuery.data || []).slice(0, 40).map((d, idx, arr) => {
+              const docId = asStr(d.id);
+              const rawStatus = asStr(d.status, 'ACTIVE').toLowerCase();
+              const needsVerification = rawStatus === 'pending_verification' || rawStatus === 'pending';
               const kind = resolveCanonicalFileKind(
                 asStr(d.fileName || d.fileUrl || d.title || d.name)
               );
               return (
                 <GroupedRow
-                  key={asStr(d.id) || String(idx)}
+                  key={docId || String(idx)}
                   title={asStr(d.title || d.name, 'Document')}
                   subtitle={asStr(d.category, formatShortDate(d.createdAt))}
+                  onPress={() => openPreview(arr, idx)}
                   leading={
                     <View style={[styles.docIconTile, { backgroundColor: theme.bgBrandSoft }]}>
                       <CanonicalFileIcon kind={kind ?? 'doc'} size={22} />
                     </View>
                   }
-                  trailing={<AppBadge label={asStr(d.status, 'ACTIVE').toUpperCase()} tone={statusTone(d.status)} />}
-                  isLast={idx === Math.min((docsQuery.data || []).length, 40) - 1}
+                  trailing={
+                    needsVerification && docId ? (
+                      <View style={styles.actionRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Verify document"
+                          disabled={verifyDocMut.isPending}
+                          onPress={() => verifyDocMut.mutate({ id: docId, status: 'published' })}
+                          style={[styles.miniBtn, { minHeight: 44, justifyContent: 'center', backgroundColor: theme.bgSuccessSoft }]}
+                        >
+                          <AppText variant="micro" color={theme.success}>Verify</AppText>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Reject document"
+                          disabled={verifyDocMut.isPending}
+                          onPress={() => verifyDocMut.mutate({ id: docId, status: 'rejected' })}
+                          style={[styles.miniBtn, { minHeight: 44, justifyContent: 'center', backgroundColor: theme.bgDangerSoft }]}
+                        >
+                          <AppText variant="micro" color={theme.danger}>Reject</AppText>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <AppBadge label={rawStatus.replace(/_/g, ' ').toUpperCase()} tone={statusTone(d.status)} />
+                    )
+                  }
+                  isLast={idx === arr.length - 1}
+                />
+              );
+            })}
+          </GroupedSection>
+        )
+      ) : null}
+
+      {tab === 'requests' ? (
+        reqsQuery.isLoading ? (
+          <ApprovalCardSkeleton count={4} />
+        ) : reqsQuery.isError ? (
+          <ErrorState
+            message="Unable to load employee letter requests."
+            onRetry={() => void reqsQuery.refetch()}
+          />
+        ) : (reqsQuery.data || []).length === 0 ? (
+          <EmptyState
+            title="No Letter Requests"
+            message="Employee NOC, verification, and certificate requests appear here for HR approval."
+          />
+        ) : (
+          <GroupedSection header={`Letter Approval Queue (${(reqsQuery.data || []).length})`}>
+            {(reqsQuery.data || []).slice(0, 40).map((r, idx, arr) => {
+              const reqId = asStr(r.id);
+              const st = asStr(r.status, 'PENDING').toUpperCase();
+              const isPending = st === 'PENDING';
+              return (
+                <GroupedRow
+                  key={reqId || String(idx)}
+                  title={`${employeeDisplayName(r)} · ${asStr(r.letterType || r.title || r.documentType, 'HR Letter')}`}
+                  subtitle={[asStr(r.notes || r.purpose), formatShortDate(r.createdAt)].filter(Boolean).join(' · ')}
+                  trailing={
+                    isPending && reqId ? (
+                      <View style={styles.actionRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Approve and issue letter"
+                          disabled={resolveReqMut.isPending}
+                          onPress={() => resolveReqMut.mutate({ id: reqId, status: 'ISSUED' })}
+                          style={[styles.miniBtn, { minHeight: 44, justifyContent: 'center', backgroundColor: theme.bgSuccessSoft }]}
+                        >
+                          <AppText variant="micro" color={theme.success}>Issue</AppText>
+                        </Pressable>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Reject letter request"
+                          disabled={resolveReqMut.isPending}
+                          onPress={() => resolveReqMut.mutate({ id: reqId, status: 'REJECTED' })}
+                          style={[styles.miniBtn, { minHeight: 44, justifyContent: 'center', backgroundColor: theme.bgDangerSoft }]}
+                        >
+                          <AppText variant="micro" color={theme.danger}>Reject</AppText>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <AppBadge label={st} tone={statusTone(st)} />
+                    )
+                  }
+                  isLast={idx === arr.length - 1}
                 />
               );
             })}
@@ -806,7 +972,7 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Contracts" message="Employee and vendor contracts will appear here." />
         ) : (
           <GroupedSection header="Contracts">
-            {(contractsQuery.data || []).map((c, idx) => {
+            {(contractsQuery.data || []).map((c, idx, arr) => {
               const kind = resolveCanonicalFileKind(
                 asStr(c.fileName || c.fileUrl || c.title || c.contractName)
               );
@@ -815,13 +981,14 @@ export function HrDocumentsPanel() {
                   key={asStr(c.id) || String(idx)}
                   title={asStr(c.title || c.contractName, 'Contract')}
                   subtitle={`${formatShortDate(c.startDate)} → ${formatShortDate(c.endDate, 'Ongoing')}`}
+                  onPress={() => openPreview(arr, idx)}
                   leading={
                     <View style={[styles.docIconTile, { backgroundColor: theme.bgInfoSoft }]}>
                       <CanonicalFileIcon kind={kind ?? 'pdf'} size={22} />
                     </View>
                   }
                   trailing={<AppBadge label={asStr(c.status, 'ACTIVE').toUpperCase()} tone={statusTone(c.status)} />}
-                  isLast={idx === (contractsQuery.data || []).length - 1}
+                  isLast={idx === arr.length - 1}
                 />
               );
             })}
@@ -838,7 +1005,7 @@ export function HrDocumentsPanel() {
           <EmptyState title="No Letters Generated" message="Issued HR letters and NOCs will appear here." />
         ) : (
           <GroupedSection header="Issued HR Letters">
-            {(lettersQuery.data || []).map((l, idx) => {
+            {(lettersQuery.data || []).map((l, idx, arr) => {
               const kind = resolveCanonicalFileKind(
                 asStr(l.fileName || l.fileUrl || l.title || l.letterType)
               );
@@ -847,6 +1014,7 @@ export function HrDocumentsPanel() {
                   key={asStr(l.id) || String(idx)}
                   title={asStr(l.title || l.letterType, 'HR Letter')}
                   subtitle={`${employeeDisplayName(l)} · ${formatShortDate(l.createdAt)}`}
+                  onPress={() => openPreview(arr, idx)}
                   leading={
                     <View style={[styles.docIconTile, { backgroundColor: theme.bgWarningSoft }]}>
                       {kind ? (
@@ -857,7 +1025,7 @@ export function HrDocumentsPanel() {
                     </View>
                   }
                   trailing={<AppBadge label={asStr(l.status, 'ISSUED').toUpperCase()} tone={statusTone(l.status)} />}
-                  isLast={idx === (lettersQuery.data || []).length - 1}
+                  isLast={idx === arr.length - 1}
                 />
               );
             })}
@@ -865,6 +1033,13 @@ export function HrDocumentsPanel() {
         )
       ) : null}
       </SwipeTabView>
+      <DocumentPreviewModal
+        documents={previewDocs}
+        activeIndex={previewIndex ?? 0}
+        visible={previewIndex !== null}
+        onChangeIndex={setPreviewIndex}
+        onClose={() => setPreviewIndex(null)}
+      />
     </View>
   );
 }
@@ -1092,15 +1267,20 @@ export function HrCompliancePanel() {
 export function HrReportsPanel() {
   const theme = useAppTheme();
   const router = useRouter();
+  const user = useAppStore((s) => s.user);
+  const canViewPayroll = canAccessHrModule(user, 'payroll');
+  const currentYear = new Date().getFullYear();
 
   const laborQuery = useQuery({
-    queryKey: ['paydesk-labor-cost-report', 12],
-    queryFn: () => paydeskApi.getLaborCostReport(12),
+    queryKey: ['paydesk-labor-cost-report', currentYear],
+    queryFn: () => paydeskApi.getLaborCostReport(currentYear),
+    enabled: canViewPayroll,
     staleTime: 20_000,
   });
   const homeQuery = useQuery({
     queryKey: ['paydesk-payroll-home-meta'],
     queryFn: () => paydeskApi.getPayrollHome(),
+    enabled: canViewPayroll,
     staleTime: 60_000,
   });
   const dashQuery = useQuery({ queryKey: ['hr-dashboard'], queryFn: () => hrmsApi.getHrDashboard() });
@@ -1109,7 +1289,7 @@ export function HrReportsPanel() {
   const currency = asStr(homeQuery.data?.currency, 'INR');
   const laborData = (laborQuery.data || {}) as Record<string, unknown>;
   const laborSummary = (laborData.summary as Record<string, unknown> | undefined) || {};
-  const reportYear = asNum(laborData.year, new Date().getFullYear());
+  const reportYear = asNum(laborData.year, currentYear);
 
   const byDepartment = useMemo(() => {
     const raw = Array.isArray(laborData.byDepartment)
@@ -1145,13 +1325,11 @@ export function HrReportsPanel() {
       const mIdx = Math.max(0, Math.min(11, asNum(item.month, idx + 1) - 1));
       const gross = asNum(item.gross, 0);
       const statutory = asNum(item.employerStatutory, 0);
-      const base = item.base !== undefined ? asNum(item.base, 0) : Math.round(gross * 0.72);
-      const overtime =
-        item.overtime !== undefined ? asNum(item.overtime, 0) : Math.round(gross * 0.06);
-      const allowances =
-        item.allowances !== undefined
-          ? asNum(item.allowances, 0)
-          : Math.max(0, gross - base - overtime);
+      const hasComponentBreakdown =
+        item.base !== undefined || item.overtime !== undefined || item.allowances !== undefined;
+      const base = hasComponentBreakdown ? asNum(item.base, 0) : gross;
+      const overtime = hasComponentBreakdown ? asNum(item.overtime, 0) : 0;
+      const allowances = hasComponentBreakdown ? asNum(item.allowances, 0) : 0;
 
       return {
         id: `lc-${reportYear}-${mIdx + 1}`,
@@ -1173,7 +1351,11 @@ export function HrReportsPanel() {
     [stackedMonths]
   );
 
-  if (laborQuery.isLoading && dashQuery.isLoading && analyticsQuery.isLoading) {
+  if (
+    (canViewPayroll ? laborQuery.isLoading : true) &&
+    dashQuery.isLoading &&
+    analyticsQuery.isLoading
+  ) {
     return (
       <View style={styles.stack}>
         <DashboardKpiSkeleton />
@@ -1181,12 +1363,16 @@ export function HrReportsPanel() {
       </View>
     );
   }
-  if (laborQuery.isError && dashQuery.isError && analyticsQuery.isError) {
+  if (
+    (canViewPayroll ? laborQuery.isError : true) &&
+    dashQuery.isError &&
+    analyticsQuery.isError
+  ) {
     return (
       <ErrorState
         message="Unable to load labor cost and workforce analytics."
         onRetry={() => {
-          void laborQuery.refetch();
+          if (canViewPayroll) void laborQuery.refetch();
           void dashQuery.refetch();
           void analyticsQuery.refetch();
         }}
@@ -1209,164 +1395,168 @@ export function HrReportsPanel() {
 
   return (
     <View style={styles.stack}>
-      {/* 4 Budget KPI Tiles (M14c) */}
-      <View style={styles.kpiRow}>
-        <PaydeskKpiTile
-          label="Total Labor Cost"
-          value={formatCompactCurrency(totalLaborCost, currency)}
-          subtitle={`Gross ${formatCompactCurrency(totalGross, currency)}`}
-          icon="banknote"
-          iconTone="pending"
-          progress={totalLaborCost > 0 ? Math.round((totalGross / totalLaborCost) * 100) : 0}
-          progressTone="primary"
-        />
-        <PaydeskKpiTile
-          label="Employer Statutory"
-          value={formatCompactCurrency(totalEmployerStatutory, currency)}
-          subtitle={`${statSharePct}% of total CTC`}
-          icon="shield.checkmark"
-          iconTone="ready"
-          progress={totalLaborCost > 0 ? Math.round((totalEmployerStatutory / totalLaborCost) * 100) : 0}
-          progressTone="success"
-        />
-      </View>
-
-      <View style={styles.kpiRow}>
-        <PaydeskKpiTile
-          label="Avg Cost / Employee"
-          value={formatCompactCurrency(avgCostPerEmployee, currency)}
-          subtitle={`${activeEmployees} active staff`}
-          icon="person.2"
-          iconTone="neutral"
-        />
-        <PaydeskKpiTile
-          label="Cost Centers"
-          value={String(costCentersCount)}
-          subtitle={`${allocationsCount} cost split${allocationsCount === 1 ? '' : 's'}`}
-          icon="building"
-          iconTone="warning"
-          onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
-        />
-      </View>
-
-      {/* 12-Month Stacked Labor Cost Trend */}
-      <PaydeskSectionCard
-        title={`12-Month Labor Cost Trend · ${reportYear}`}
-        subtitle="Base, allowances, overtime & employer statutory obligations"
-        icon="chart.bar"
-        statusPill={{
-          label: hasChartData ? '12M LIVE' : 'NO RUNS',
-          tone: hasChartData ? 'ready' : 'neutral',
-        }}
-      >
-        {hasChartData ? (
-          <StackedCostBarsSvg data={stackedMonths} currency={currency} height={220} />
-        ) : (
-          <EmptyState
-            compact
-            appearance="filled"
-            accent="primary"
-            backdrop="floor"
-            illustration="charts"
-            title="No Labor Cost Trend Yet"
-            message="Complete a payroll run to populate the 12-month stacked labor cost trend."
-            actionLabel="View Pay Runs"
-            onAction={() => router.push('/hr/payroll/runs' as Href)}
-          />
-        )}
-      </PaydeskSectionCard>
-
-      {/* Department Cost Share HatchedBars */}
-      <PaydeskSectionCard
-        title="Department Cost Share"
-        subtitle="Gross vs. employer statutory cost mix by department"
-        icon="building"
-        statusPill={{
-          label: `${byDepartment.length} DEPTS`,
-          tone: byDepartment.length > 0 ? 'pending' : 'neutral',
-        }}
-        actionLabel="Allocations"
-        onActionPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
-      >
-        {byDepartment.length === 0 ? (
-          <EmptyState
-            compact
-            appearance="filled"
-            accent="primary"
-            backdrop="floor"
-            illustration="departments"
-            title="No Department Spend Yet"
-            message="Departmental payroll shares will appear once payslips are generated."
-          />
-        ) : (
-          <View style={styles.deptList}>
-            {byDepartment.slice(0, 8).map((dept) => (
-              <View key={dept.name} style={styles.deptRowBlock}>
-                <View style={styles.deptHeaderLine}>
-                  <AppText
-                    variant="bodySemiBold"
-                    color={theme.textPrimary}
-                    numberOfLines={1}
-                    style={styles.flexShrink}
-                  >
-                    {dept.name}
-                  </AppText>
-                  <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
-                    {formatCompactCurrency(dept.totalCost, currency)} ({dept.sharePct.toFixed(1)}%)
-                  </AppText>
-                </View>
-                <HatchedBar
-                  height={9}
-                  max={maxDeptCost}
-                  segments={[
-                    { id: `${dept.name}-g`, value: dept.gross, tone: 'primary' },
-                    { id: `${dept.name}-s`, value: dept.employerStatutory, tone: 'success' },
-                  ]}
-                  accessibilityLabel={`${dept.name} ${formatCurrency(dept.totalCost, currency)}`}
-                />
-              </View>
-            ))}
+      {canViewPayroll ? (
+        <>
+          {/* 4 Budget KPI Tiles (M14c) */}
+          <View style={styles.kpiRow}>
+            <PaydeskKpiTile
+              label="Total Labor Cost"
+              value={formatCompactCurrency(totalLaborCost, currency)}
+              subtitle={`Gross ${formatCompactCurrency(totalGross, currency)}`}
+              icon="banknote"
+              iconTone="pending"
+              progress={totalLaborCost > 0 ? Math.round((totalGross / totalLaborCost) * 100) : 0}
+              progressTone="primary"
+            />
+            <PaydeskKpiTile
+              label="Employer Statutory"
+              value={formatCompactCurrency(totalEmployerStatutory, currency)}
+              subtitle={`${statSharePct}% of total CTC`}
+              icon="shield.checkmark"
+              iconTone="ready"
+              progress={totalLaborCost > 0 ? Math.round((totalEmployerStatutory / totalLaborCost) * 100) : 0}
+              progressTone="success"
+            />
           </View>
-        )}
-      </PaydeskSectionCard>
 
-      {/* Finance, Statutory & Governance Quick Links */}
-      <PaydeskSectionCard
-        title="Payroll Reports & Governance"
-        subtitle="Drill into cost centers, GL vouchers, statutory filings & guardrails"
-        iconNode={<ExcelFileIcon size={18} />}
-        noPadding
-      >
-        <PaydeskDetailRow
-          title="Cost Allocation & Centers"
-          subtitle="Department Gross vs. Statutory bars & per-head unit cost"
-          icon="chart.bar"
-          iconTone="pending"
-          onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
-        />
-        <PaydeskDetailRow
-          title="Accounting & GL Sync"
-          subtitle="Double-entry account mapping & journal voucher posting"
-          icon="arrow.triangle.2.circlepath"
-          iconTone="ready"
-          onPress={() => router.push('/hr/payroll/accounting' as Href)}
-        />
-        <PaydeskDetailRow
-          title="Statutory Filings & Programs"
-          subtitle="Tax withholding, social security & regional filing trackers"
-          iconNode={<PdfFileIcon size={20} />}
-          iconTone="warning"
-          onPress={() => router.push('/hr/payroll/statutory' as Href)}
-        />
-        <PaydeskDetailRow
-          title="Roles & Approval Guardrails"
-          subtitle="Role matrix, 2FA compliance & IF/THEN release policies"
-          icon="shield.checkmark"
-          iconTone="ready"
-          onPress={() => router.push('/hr/settings/roles' as Href)}
-          showSeparator={false}
-        />
-      </PaydeskSectionCard>
+          <View style={styles.kpiRow}>
+            <PaydeskKpiTile
+              label="Avg Cost / Employee"
+              value={formatCompactCurrency(avgCostPerEmployee, currency)}
+              subtitle={`${activeEmployees} active staff`}
+              icon="person.2"
+              iconTone="neutral"
+            />
+            <PaydeskKpiTile
+              label="Cost Centers"
+              value={String(costCentersCount)}
+              subtitle={`${allocationsCount} cost split${allocationsCount === 1 ? '' : 's'}`}
+              icon="building"
+              iconTone="warning"
+              onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+            />
+          </View>
+
+          {/* 12-Month Stacked Labor Cost Trend */}
+          <PaydeskSectionCard
+            title={`12-Month Labor Cost Trend · ${reportYear}`}
+            subtitle="Gross payroll & employer statutory obligations"
+            icon="chart.bar"
+            statusPill={{
+              label: hasChartData ? '12M LIVE' : 'NO RUNS',
+              tone: hasChartData ? 'ready' : 'neutral',
+            }}
+          >
+            {hasChartData ? (
+              <StackedCostBarsSvg data={stackedMonths} currency={currency} height={220} />
+            ) : (
+              <EmptyState
+                compact
+                appearance="filled"
+                accent="primary"
+                backdrop="floor"
+                illustration="charts"
+                title="No Labor Cost Trend Yet"
+                message="Complete a payroll run to populate the 12-month stacked labor cost trend."
+                actionLabel="View Pay Runs"
+                onAction={() => router.push('/hr/payroll/runs' as Href)}
+              />
+            )}
+          </PaydeskSectionCard>
+
+          {/* Department Cost Share HatchedBars */}
+          <PaydeskSectionCard
+            title="Department Cost Share"
+            subtitle="Gross vs. employer statutory cost mix by department"
+            icon="building"
+            statusPill={{
+              label: `${byDepartment.length} DEPTS`,
+              tone: byDepartment.length > 0 ? 'pending' : 'neutral',
+            }}
+            actionLabel="Allocations"
+            onActionPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+          >
+            {byDepartment.length === 0 ? (
+              <EmptyState
+                compact
+                appearance="filled"
+                accent="primary"
+                backdrop="floor"
+                illustration="departments"
+                title="No Department Spend Yet"
+                message="Departmental payroll shares will appear once payslips are generated."
+              />
+            ) : (
+              <View style={styles.deptList}>
+                {byDepartment.slice(0, 8).map((dept) => (
+                  <View key={dept.name} style={styles.deptRowBlock}>
+                    <View style={styles.deptHeaderLine}>
+                      <AppText
+                        variant="bodySemiBold"
+                        color={theme.textPrimary}
+                        numberOfLines={1}
+                        style={styles.flexShrink}
+                      >
+                        {dept.name}
+                      </AppText>
+                      <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
+                        {formatCompactCurrency(dept.totalCost, currency)} ({dept.sharePct.toFixed(1)}%)
+                      </AppText>
+                    </View>
+                    <HatchedBar
+                      height={9}
+                      max={maxDeptCost}
+                      segments={[
+                        { id: `${dept.name}-g`, value: dept.gross, tone: 'primary' },
+                        { id: `${dept.name}-s`, value: dept.employerStatutory, tone: 'success' },
+                      ]}
+                      accessibilityLabel={`${dept.name} ${formatCurrency(dept.totalCost, currency)}`}
+                    />
+                  </View>
+                ))}
+              </View>
+            )}
+          </PaydeskSectionCard>
+
+          {/* Finance, Statutory & Governance Quick Links */}
+          <PaydeskSectionCard
+            title="Payroll Reports & Governance"
+            subtitle="Drill into cost centers, GL vouchers, statutory filings & guardrails"
+            iconNode={<ExcelFileIcon size={18} />}
+            noPadding
+          >
+            <PaydeskDetailRow
+              title="Cost Allocation & Centers"
+              subtitle="Department Gross vs. Statutory bars & per-head unit cost"
+              icon="chart.bar"
+              iconTone="pending"
+              onPress={() => router.push('/hr/payroll/cost-allocation' as Href)}
+            />
+            <PaydeskDetailRow
+              title="Accounting & GL Sync"
+              subtitle="Double-entry account mapping & journal voucher posting"
+              icon="arrow.triangle.2.circlepath"
+              iconTone="ready"
+              onPress={() => router.push('/hr/payroll/accounting' as Href)}
+            />
+            <PaydeskDetailRow
+              title="Statutory Filings & Programs"
+              subtitle="Tax withholding, social security & regional filing trackers"
+              iconNode={<PdfFileIcon size={20} />}
+              iconTone="warning"
+              onPress={() => router.push('/hr/payroll/statutory' as Href)}
+            />
+            <PaydeskDetailRow
+              title="Roles & Approval Guardrails"
+              subtitle="Role matrix, 2FA compliance & IF/THEN release policies"
+              icon="shield.checkmark"
+              iconTone="ready"
+              onPress={() => router.push('/hr/settings/roles' as Href)}
+              showSeparator={false}
+            />
+          </PaydeskSectionCard>
+        </>
+      ) : null}
 
       {/* Workforce Intelligence Summary with RollingNumber */}
       <View style={styles.kpiRow}>
@@ -1395,7 +1585,23 @@ export function HrReportsPanel() {
         <GroupedRow title="Attrition / Exits" trailing={<AppBadge label={String(asNum(headcount.terminated ?? metrics.attritionCount, 0))} tone="warning" />} />
         <GroupedRow
           title="Avg Attendance Rate"
-          trailing={<AppBadge label={`${asNum(metrics.attendanceRate, 94)}%`} tone="info" />}
+          trailing={
+            <AppBadge
+              label={(() => {
+                const rawRate = metrics.attendanceRate;
+                if (rawRate !== undefined && rawRate !== null && Number.isFinite(Number(rawRate))) {
+                  return `${Math.round(Number(rawRate))}%`;
+                }
+                const activeCount = asNum(headcount.active, 0);
+                const presentCount = asNum(headcount.presentToday, 0);
+                if (activeCount > 0 && headcount.presentToday !== undefined) {
+                  return `${Math.min(100, Math.round((presentCount / activeCount) * 100))}%`;
+                }
+                return '—';
+              })()}
+              tone="info"
+            />
+          }
           isLast
         />
       </GroupedSection>

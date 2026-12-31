@@ -5,6 +5,8 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware.js
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
 import { prisma } from "../prisma.js";
 import { getDynamicEmailConfig } from "../lib/email.js";
+import { SsrfGuardService } from "../services/security/ssrf-guard.service.js";
+import { AuditService } from "../services/audit.service.js";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const hrMailTemplatesRouter = Router();
@@ -583,6 +585,15 @@ hrMailTemplatesRouter.post("/", requireAuth, async (req: AuthRequest, res: Respo
         isActive: isActive !== false,
       },
     });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "hr_mail_template.created",
+      entityType: "TenantMailTemplate",
+      entityId: created.id,
+      newState: { eventKey: created.eventKey, name: created.name, module: created.module, isActive: created.isActive },
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
@@ -620,6 +631,16 @@ hrMailTemplatesRouter.put("/:eventKey", requireAuth, async (req: AuthRequest, re
         ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
       },
     });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "hr_mail_template.updated",
+      entityType: "TenantMailTemplate",
+      entityId: updated.id,
+      oldState: { subject: existing.subject, isActive: existing.isActive },
+      newState: { eventKey: updated.eventKey, subject: updated.subject, isActive: updated.isActive },
+    }).catch(() => {});
     return res.json(updated);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
@@ -644,6 +665,16 @@ hrMailTemplatesRouter.patch(
         where: { id: existing.id },
         data: { isActive: nextActive },
       });
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "hr_mail_template.status_updated",
+        entityType: "TenantMailTemplate",
+        entityId: updated.id,
+        oldState: { isActive: existing.isActive },
+        newState: { eventKey: existing.eventKey, isActive: updated.isActive },
+      }).catch(() => {});
       return res.json(updated);
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
@@ -682,6 +713,15 @@ hrMailTemplatesRouter.post(
           isActive: true,
         },
       });
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "hr_mail_template.reset",
+        entityType: "TenantMailTemplate",
+        entityId: updated.id,
+        newState: { eventKey: def.eventKey, isActive: true },
+      }).catch(() => {});
       return res.json(updated);
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
@@ -742,6 +782,16 @@ hrMailTemplatesRouter.post(
         return res
           .status(400)
           .json({ error: "SMTP is not configured yet. Please configure Email Settings first." });
+      }
+
+      const smtpHost = String(emailCfg.host).trim();
+      try {
+        await SsrfGuardService.assertSafeOutboundUrl(`https://${smtpHost}`, { allowHttpInDev: false });
+      } catch (ssrfErr: any) {
+        return res.status(400).json({
+          error: ssrfErr?.message || "SMTP host rejected by outbound SSRF security policy.",
+          code: "SSRF_HOST_BLOCKED",
+        });
       }
 
       const vals: Record<string, string> = {
@@ -813,6 +863,15 @@ hrMailTemplatesRouter.delete("/:eventKey", requireAuth, async (req: AuthRequest,
     });
     if (!existing) return res.status(404).json({ error: "Mail template not found." });
     await prisma.tenantMailTemplate.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "hr_mail_template.deleted",
+      entityType: "TenantMailTemplate",
+      entityId: existing.id,
+      oldState: { eventKey: existing.eventKey, name: existing.name },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });

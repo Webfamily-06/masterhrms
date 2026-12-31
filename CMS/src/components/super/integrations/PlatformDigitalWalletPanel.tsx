@@ -54,7 +54,7 @@ export function PlatformDigitalWalletPanel() {
 
   // Google Wallet & Suite form state
   const [googleEnabled, setGoogleEnabled] = useState(true);
-  const [googleProjectId, setGoogleProjectId] = useState("device-streaming-0088b1c6");
+  const [googleProjectId, setGoogleProjectId] = useState("");
   const [googleProductionDomain, setGoogleProductionDomain] = useState("https://masterhrms.com");
   const [googleIssuerId, setGoogleIssuerId] = useState("");
   const [googleServiceEmail, setGoogleServiceEmail] = useState("");
@@ -74,7 +74,7 @@ export function PlatformDigitalWalletPanel() {
   const [appleWwdrCert, setAppleWwdrCert] = useState("");
   const [applePassphrase, setApplePassphrase] = useState("");
 
-  const { data, isLoading } = useQuery<DigitalWalletConfigResponse>({
+  const { data, isLoading, isError, error, refetch } = useQuery<DigitalWalletConfigResponse>({
     queryKey: ["super-platform-digital-wallet"],
     queryFn: async () => {
       const res: any = await api.get("/super/integrations/digital-wallet");
@@ -86,7 +86,7 @@ export function PlatformDigitalWalletPanel() {
   useEffect(() => {
     if (!data?.google) return;
     setGoogleEnabled(Boolean(data.google.enabled));
-    setGoogleProjectId(data.google.projectId || "device-streaming-0088b1c6");
+    setGoogleProjectId(data.google.projectId || "");
     setGoogleProductionDomain(data.google.productionDomain || "https://masterhrms.com");
     setGoogleIssuerId(data.google.issuerId || "");
     setGoogleServiceEmail(data.google.serviceAccountEmail || "");
@@ -114,18 +114,18 @@ export function PlatformDigitalWalletPanel() {
               googleProductionDomain: googleProductionDomain.trim() || "https://masterhrms.com",
               googleIssuerId: googleIssuerId.trim(),
               googleServiceAccountEmail: googleServiceEmail.trim(),
-              googlePrivateKey: googlePrivateKey.trim(),
-              googleApiKey: googleApiKey.trim(),
+              ...(googlePrivateKey.trim() && !googlePrivateKey.includes("••••") ? { googlePrivateKey: googlePrivateKey.trim() } : {}),
+              ...(googleApiKey.trim() && !googleApiKey.includes("••••") ? { googleApiKey: googleApiKey.trim() } : {}),
               googleServiceAccountJson: googleJsonPaste.trim() || undefined,
             }
           : {
               appleEnabled,
               applePassTypeId: applePassTypeId.trim(),
               appleTeamId: appleTeamId.trim(),
-              applePassCertPem: applePassCert.trim(),
-              applePassKeyPem: applePassKey.trim(),
-              appleWwdrCertPem: appleWwdrCert.trim(),
-              appleKeyPassphrase: applePassphrase.trim(),
+              ...(applePassCert.trim() && !applePassCert.includes("••••") ? { applePassCertPem: applePassCert.trim() } : {}),
+              ...(applePassKey.trim() && !applePassKey.includes("••••") ? { applePassKeyPem: applePassKey.trim() } : {}),
+              ...(appleWwdrCert.trim() && !appleWwdrCert.includes("••••") ? { appleWwdrCertPem: appleWwdrCert.trim() } : {}),
+              ...(applePassphrase.trim() && !applePassphrase.includes("••••") ? { appleKeyPassphrase: applePassphrase.trim() } : {}),
             };
       const res: any = await api.put("/super/integrations/digital-wallet", payload);
       return res?.data || res || {};
@@ -253,7 +253,7 @@ export function PlatformDigitalWalletPanel() {
               <div className="rounded-lg bg-muted/40 border border-border/70 p-3 space-y-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-medium text-muted-foreground mr-auto">
-                    GCP Project: <strong className="text-foreground font-mono">{googleProjectId || "device-streaming-0088b1c6"}</strong>
+                    GCP Project: <strong className="text-foreground font-mono">{googleProjectId || "Not configured"}</strong>
                     <span className="mx-1.5 text-border">•</span>
                     Domain: <strong className="text-foreground font-mono">{googleProductionDomain || "https://masterhrms.com"}</strong>
                   </span>
@@ -261,7 +261,7 @@ export function PlatformDigitalWalletPanel() {
                     href={
                       g?.consoleCredentialsUrl ||
                       `https://console.cloud.google.com/apis/credentials?project=${encodeURIComponent(
-                        googleProjectId || "device-streaming-0088b1c6"
+                        googleProjectId || "your-gcp-project-id"
                       )}`
                     }
                     target="_blank"
@@ -342,7 +342,7 @@ export function PlatformDigitalWalletPanel() {
                     id="gw-project-id"
                     value={googleProjectId}
                     onChange={(e) => setGoogleProjectId(e.target.value)}
-                    placeholder="device-streaming-0088b1c6"
+                    placeholder="your-gcp-project-id"
                     className="h-9 text-xs"
                   />
                 </div>
@@ -404,7 +404,7 @@ export function PlatformDigitalWalletPanel() {
                   id="gw-sa-email"
                   value={googleServiceEmail}
                   onChange={(e) => setGoogleServiceEmail(e.target.value)}
-                  placeholder="wallet-issuer@masterhrms-ab50b.iam.gserviceaccount.com"
+                  placeholder="wallet-issuer@your-gcp-project.iam.gserviceaccount.com"
                   className="h-9 text-xs"
                 />
               </div>

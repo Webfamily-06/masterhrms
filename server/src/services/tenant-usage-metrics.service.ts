@@ -11,6 +11,8 @@ export interface TenantUsageFilterOptions {
   status?: string;
   sortBy?: string;
   period?: "7d" | "30d" | "90d" | "1y" | "all";
+  page?: number;
+  limit?: number;
 }
 
 export function formatBytes(bytes: number, decimals = 1): string {
@@ -44,10 +46,12 @@ export class TenantUsageMetricsService {
    * Fetch all tenants with authoritative metrics from database
    */
   static async getTenantUsageMetricsList(options: TenantUsageFilterOptions = {}) {
-    const { search, plan, status, sortBy = "activity_desc", period = "30d" } = options;
+    const { search, plan, status, sortBy = "activity_desc", period = "30d", page, limit } = options;
     const sinceDate = parsePeriodDate(period);
+    const safeLimit = limit ? Math.min(200, Math.max(1, Math.trunc(Number(limit)))) : null;
+    const safePage = page ? Math.max(1, Math.trunc(Number(page))) : 1;
 
-    // 1. Fetch tenants with relational counts and subscription
+    // 1. Fetch bounded tenants with relational counts and subscription
     const tenants = await prisma.tenant.findMany({
       include: {
         subscription: {
@@ -65,6 +69,7 @@ export class TenantUsageMetricsService {
         },
       },
       orderBy: { createdAt: "desc" },
+      take: 500,
     });
 
     const tenantIds = tenants.map((t) => t.id);
@@ -92,10 +97,11 @@ export class TenantUsageMetricsService {
 
     // Map non-current version bytes per file then per tenant
     const versionMap = new Map<string, number>();
-    // Pre-aggregate version bytes for tenants
+    // Pre-aggregate version bytes for tenants (bounded to prevent full-table RAM exhaustion)
     const versionFiles = await prisma.mediaFile.findMany({
       where: { tenantId: { in: tenantIds }, versions: { some: { isCurrent: false } } },
       select: { id: true, tenantId: true },
+      take: 5000,
     });
     const fileTenantMap = new Map<string, string>();
     versionFiles.forEach(f => { if (f.tenantId) fileTenantMap.set(f.id, f.tenantId); });
@@ -172,10 +178,11 @@ export class TenantUsageMetricsService {
     const ticketMap = new Map<string, number>();
     ticketAggs.forEach((t) => ticketMap.set(t.tenantId, t._count._all));
 
-    // H. Logins from LoginHistory
+    // H. Bounded Logins from LoginHistory (capped at 90-day lookback & 10,000 rows to prevent OOM)
+    const loginSince = sinceDate || new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
     const loginHistories = await prisma.loginHistory.findMany({
       where: {
-        ...(dateFilter ? { date: dateFilter } : {}),
+        date: { gte: loginSince },
         user: { profile: { tenantId: { in: tenantIds } } },
       },
       select: {
@@ -183,6 +190,7 @@ export class TenantUsageMetricsService {
         user: { select: { profile: { select: { tenantId: true } } } },
       },
       orderBy: { date: "desc" },
+      take: 10000,
     });
 
     const loginCountMap = new Map<string, number>();

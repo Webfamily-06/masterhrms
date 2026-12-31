@@ -973,6 +973,29 @@ hrTrainingRouter.put("/tasks/:taskId", requireAuth, async (req: AuthRequest, res
 hrTrainingRouter.patch("/tasks/:taskId/complete", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const isManagerOrHr = isHrOrAdminUser(req, ["hrm.training.manage", "training.manage"], TRAINING_MANAGER_ROLES);
+    if (!isManagerOrHr) {
+      const db = getTenantDb();
+      const [task, callerEmp] = await Promise.all([
+        db.trainingTask.findFirst({
+          where: { id: req.params.taskId, tenantId },
+          select: { id: true, assignedToId: true },
+        }),
+        db.employee.findFirst({
+          where: { tenantId, userId: req.user?.userId },
+          select: { id: true },
+        }),
+      ]);
+      if (!task) {
+        return res.status(404).json({ error: "Training task not found." });
+      }
+      if (!callerEmp || task.assignedToId !== callerEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only complete training tasks assigned to you.",
+          code: "TRAINING_TASK_FORBIDDEN",
+        });
+      }
+    }
     const completed = await TrainingService.markTaskComplete(tenantId, req.params.taskId);
     return res.json(completed);
   } catch (err: any) {
@@ -1029,7 +1052,28 @@ hrTrainingRouter.delete("/feedbacks/:feedbackId", requireAuth, async (req: AuthR
 hrTrainingRouter.post("/sessions/:id/register", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const reg = await TrainingService.registerSession(tenantId, req.params.id, req.body.employeeId);
+    const isManagerOrHr = isHrOrAdminUser(req, ["hrm.training.manage", "training.manage"], TRAINING_MANAGER_ROLES);
+    let targetEmployeeId = req.body?.employeeId ? String(req.body.employeeId).trim() : "";
+
+    if (!isManagerOrHr) {
+      const db = getTenantDb();
+      const callerEmp = await db.employee.findFirst({
+        where: { tenantId, userId: req.user?.userId },
+        select: { id: true },
+      });
+      if (!callerEmp) {
+        return res.status(403).json({ error: "Forbidden: No linked employee profile found." });
+      }
+      if (targetEmployeeId && targetEmployeeId !== callerEmp.id) {
+        return res.status(403).json({
+          error: "Forbidden: You can only register yourself for training sessions.",
+          code: "TRAINING_REGISTER_FORBIDDEN",
+        });
+      }
+      targetEmployeeId = callerEmp.id;
+    }
+
+    const reg = await TrainingService.registerSession(tenantId, req.params.id, targetEmployeeId);
     return res.status(201).json(reg);
   } catch (err: any) {
     return res.status(400).json({ error: err.message });

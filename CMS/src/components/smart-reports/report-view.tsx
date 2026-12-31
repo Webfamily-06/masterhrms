@@ -2,7 +2,7 @@ import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { useState, useMemo, lazy, Suspense } from "react";
 import { Link } from "@/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
-import { api, unwrapData, getAuthToken, API_BASE } from "@/lib/api";
+import { api, unwrapData, getAuthToken, getAuthHeaders, API_BASE } from "@/lib/api";
 import { formatSystemAmount, getActiveCurrencySettings } from "@/lib/currency";
 import { useCurrentProfile } from "@/lib/session";
 import { useNavigationResolver } from "@/lib/navigation-resolver";
@@ -247,10 +247,16 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
         }
       });
 
-      const token = getAuthToken();
+      const baseAuthHeaders = getAuthHeaders() as Record<string, string>;
       const headers: Record<string, string> = {};
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
+      if (baseAuthHeaders["Authorization"]) {
+        headers["Authorization"] = baseAuthHeaders["Authorization"];
+      } else {
+        const token = getAuthToken();
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+      }
+      if (baseAuthHeaders["X-Store-Id"]) {
+        headers["X-Store-Id"] = baseAuthHeaders["X-Store-Id"];
       }
       if (typeof window !== "undefined" && window.location.host) {
         headers["X-App-Host"] = window.location.host;
@@ -259,6 +265,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
       const exportUrl = `${API_BASE}/smart-reports/export/${encodeURIComponent(reportId)}?${searchParams.toString()}`;
       const response = await fetch(exportUrl, {
         method: "GET",
+        credentials: "include",
         headers,
       });
 
@@ -288,25 +295,26 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
     setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  // Days in view for Attendance calendar matrix computed dynamically from current or filtered date
+  // Days in view for Attendance calendar matrix computed dynamically using UTC YYYY-MM-DD keys
   const calendarDays = useMemo(() => {
-    const baseDate = filters.startDate ? new Date(filters.startDate) : new Date();
+    const baseDate = filters.startDate ? new Date(`${filters.startDate}T00:00:00Z`) : new Date();
     const validDate = isNaN(baseDate.getTime()) ? new Date() : baseDate;
-    const year = validDate.getFullYear();
-    const month = validDate.getMonth();
-    const totalDays = new Date(year, month + 1, 0).getDate();
+    const year = validDate.getUTCFullYear();
+    const month = validDate.getUTCMonth();
+    const totalDays = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const today = new Date();
-    const isCurrentMonth = today.getFullYear() === year && today.getMonth() === month;
-    const todayDay = isCurrentMonth ? today.getDate() : -1;
+    const isCurrentMonth = today.getUTCFullYear() === year && today.getUTCMonth() === month;
+    const todayDay = isCurrentMonth ? today.getUTCDate() : -1;
 
     const days = Array.from({ length: totalDays }, (_, i) => {
       const day = i + 1;
-      const d = new Date(year, month, day);
-      const dow = d.toLocaleDateString("en-US", { weekday: "narrow" });
-      return { day, dow };
+      const d = new Date(Date.UTC(year, month, day));
+      const dow = d.toLocaleDateString("en-US", { weekday: "narrow", timeZone: "UTC" });
+      const ymd = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      return { day, dow, ymd };
     });
 
-    const monthName = validDate.toLocaleString("en-US", { month: "long", year: "numeric" });
+    const monthName = validDate.toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
     return { days, todayDay, monthName };
   }, [filters.startDate]);
 
@@ -897,7 +905,7 @@ export function SmartReportDetailView({ reportId }: SmartReportDetailViewProps) 
                             </td>
 
                             {calendarDays.days.map((d) => {
-                              const statusObj = emp.days?.[d.day];
+                              const statusObj = emp.days?.[d.ymd] ?? emp.days?.[d.day];
                               const st = statusObj?.status;
                               return (
                                 <td

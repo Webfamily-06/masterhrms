@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Href, Stack, useRouter } from 'expo-router';
+import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AttendanceHistoryList } from '@/components/ess/attendance-history-list';
@@ -43,6 +44,7 @@ import { ApprovalCardSkeleton, AttendanceLogSkeleton } from '@/components/ui/ske
 import { SlideToPunch } from '@/components/ui/slide-to-punch';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
+import { ApiError } from '@/services/api';
 import { hrmsApi, type TeamApprovalItem, type TeamApprovalKind } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { usePeekGestureStore } from '@/store/peek-gesture-store';
@@ -103,6 +105,8 @@ export default function AttendanceTabScreen() {
   const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const shiftState = useAppStore((s) => s.shiftState);
   const setShiftState = useAppStore((s) => s.setShiftState);
+  const queueOfflinePunch = useAppStore((s) => s.queueOfflinePunch);
+  const isOnline = useAppStore((s) => s.isOnline);
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
   const setApplicationStatus = useSheetStore((s) => s.setApplicationStatus);
 
@@ -116,7 +120,9 @@ export default function AttendanceTabScreen() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState('Tap Refresh GPS to acquire live device coordinates');
   const [loading, setLoading] = useState(false);
+  const punchInFlightRef = useRef(false);
   const [punchError, setPunchError] = useState<string | null>(null);
+  const [punchNotice, setPunchNotice] = useState<string | null>(null);
   const [breakBusy, setBreakBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedLeaveDetail, setSelectedLeaveDetail] = useState<Record<string, unknown> | null>(null);
@@ -126,6 +132,23 @@ export default function AttendanceTabScreen() {
   const openDraftComposer = usePeekGestureStore((s) => s.openDraftComposer);
   const focusedUnreadId = usePeekGestureStore((s) => s.focusedUnreadId);
   const unreadHopSeq = usePeekGestureStore((s) => s.unreadHopSeq);
+
+  const { data: attendanceStatus, refetch: refetchStatus } = useQuery({
+    queryKey: ['me-attendance-status'],
+    queryFn: () => hrmsApi.getAttendanceStatus(),
+    enabled: !isHrMode && empScope === 'attendance',
+  });
+
+  // P4-HR09-011: Hydrate shiftState strictly from authoritative /api/v1/me/attendance/status
+  // so web/kiosk clock-outs clear stale local checkedIn state.
+  useEffect(() => {
+    if (isHrMode || !attendanceStatus || typeof attendanceStatus.isCheckedIn !== 'boolean') return;
+    setShiftState({
+      checkedIn: attendanceStatus.isCheckedIn,
+      checkInTime: typeof attendanceStatus.checkInTime === 'string' ? attendanceStatus.checkInTime : null,
+      checkOutTime: typeof attendanceStatus.checkOutTime === 'string' ? attendanceStatus.checkOutTime : null,
+    });
+  }, [attendanceStatus, isHrMode, setShiftState]);
 
   const { data: breakState, refetch: refetchBreak } = useQuery({
     queryKey: ['me-break-state'],
@@ -308,8 +331,15 @@ export default function AttendanceTabScreen() {
   }
 
   // ── EMPLOYEE WORKSPACE: UNIFIED TIME (ATTENDANCE + LEAVE & REQUESTS + APPROVALS) ──
-  const onBreak = Boolean(breakState?.breakStartedAt);
-  const breakMinutes = Math.floor(Number(breakState?.totalBreakSeconds || 0) / 60);
+  const onBreak = Boolean(
+    breakState?.onBreak || breakState?.breakStartedAt || breakState?.activeBreak
+  );
+  const breakMinutes = Math.floor(
+    Number(
+      breakState?.totalBreakSeconds ??
+        Number(breakState?.totalMinutesToday ?? 0) * 60
+    ) / 60
+  );
 
   const handleToggleBreak = async () => {
     setBreakBusy(true);
@@ -348,37 +378,113 @@ export default function AttendanceTabScreen() {
     }
   };
 
-  const handlePunch = async () => {
-    setLoading(true);
+  const handlePunch = async (): Promise<boolean> => {
+    if (loading || punchInFlightRef.current) return false;
     setPunchError(null);
+    setPunchNotice(null);
+
+    // P4-HR09-011: Selfie AI requires live camera capture via SmartPunchPanel; never send selfie_mobile without selfiePhotoUrl.
+    if (mode === 'selfie_smart') {
+      router.push('/ess/smart-punch' as Href);
+      return false;
+    }
+
+    punchInFlightRef.current = true;
+    setLoading(true);
     const punchType = shiftState.checkedIn ? 'check_out' : 'check_in';
+    const captureMode: 'office_gps' | 'field_gps' | 'wfh' =
+      mode === 'field_visit' ? 'field_gps' : mode === 'wfh' ? 'wfh' : 'office_gps';
+    const nowIso = new Date().toISOString();
+    const punchUuid = Crypto.randomUUID();
+
     try {
-      await hrmsApi.punchAttendance({
+      if (!isOnline) {
+        await queueOfflinePunch({
+          offlineClientUuid: punchUuid,
+          punchType,
+          captureMode: mode === 'field_visit' ? 'field_gps' : mode === 'wfh' ? 'wfh' : 'offline_sync',
+          punchTime: nowIso,
+          latitude: coords?.lat ?? null,
+          longitude: coords?.lng ?? null,
+          note: mode === 'wfh' ? 'Work From Home (Offline)' : 'Buffered offline on Attendance tab',
+        });
+        void notifySuccess();
+        setShiftState({
+          checkedIn: punchType === 'check_in',
+          checkInTime: punchType === 'check_in' ? nowIso : shiftState.checkInTime,
+          checkOutTime: punchType === 'check_out' ? nowIso : null,
+          mode,
+        });
+        setPunchNotice('Offline punch buffered locally. It will sync automatically on reconnect.');
+        return true;
+      }
+
+      const res = await hrmsApi.punchAttendance({
         punchType,
-        captureMode:
-          mode === 'selfie_smart'
-            ? 'selfie_mobile'
-            : mode === 'field_visit'
-              ? 'field_gps'
-              : 'office_gps',
+        captureMode,
         latitude: coords?.lat ?? null,
         longitude: coords?.lng ?? null,
+        note: mode === 'wfh' ? 'Work From Home' : undefined,
+        idempotencyKey: `punch-${punchUuid}`,
       });
+
+      // Never mark locally checked-in when server flags punch as unsynced to core attendance
+      if (res && res.syncedToCoreAttendance === false) {
+        void notifyError();
+        setPunchError(
+          asStr(
+            res.message || res.reason,
+            'Punch flagged for verification and not synced to core attendance. Complete verification in Smart Punch.'
+          )
+        );
+        return false;
+      }
+
       void notifySuccess();
       setShiftState({
         checkedIn: punchType === 'check_in',
-        checkInTime: punchType === 'check_in' ? new Date().toISOString() : shiftState.checkInTime,
-        checkOutTime: punchType === 'check_out' ? new Date().toISOString() : null,
+        checkInTime: punchType === 'check_in' ? nowIso : shiftState.checkInTime,
+        checkOutTime: punchType === 'check_out' ? nowIso : null,
         mode,
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
+        queryClient.invalidateQueries({ queryKey: ['me-attendance-status'] }),
         queryClient.invalidateQueries({ queryKey: ['me-dashboard'] }),
       ]);
+      return true;
     } catch (err: unknown) {
+      const isNetworkFailure =
+        (err instanceof ApiError &&
+          (err.status === 0 || err.code === 'NETWORK_ERROR' || err.code === 'TIMEOUT')) ||
+        (err instanceof Error && /network|unable to reach|timed out/i.test(err.message));
+
+      if (isNetworkFailure) {
+        await queueOfflinePunch({
+          offlineClientUuid: punchUuid,
+          punchType,
+          captureMode: mode === 'field_visit' ? 'field_gps' : mode === 'wfh' ? 'wfh' : 'offline_sync',
+          punchTime: nowIso,
+          latitude: coords?.lat ?? null,
+          longitude: coords?.lng ?? null,
+          note: mode === 'wfh' ? 'Work From Home (Offline Fallback)' : 'Queued after network error',
+        });
+        void notifySuccess();
+        setShiftState({
+          checkedIn: punchType === 'check_in',
+          checkInTime: punchType === 'check_in' ? nowIso : shiftState.checkInTime,
+          checkOutTime: punchType === 'check_out' ? nowIso : null,
+          mode,
+        });
+        setPunchNotice('Network unavailable — punch saved to Offline Sync queue for automatic retry.');
+        return true;
+      }
+
       void notifyError();
       setPunchError(err instanceof Error ? err.message : 'Unable to record attendance punch.');
+      return false;
     } finally {
+      punchInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -457,8 +563,11 @@ export default function AttendanceTabScreen() {
               teamApprovalsQuery.isRefetching
             }
             onRefresh={() => {
-              if (empScope === 'attendance') void refetch();
-              else if (empScope === 'requests') void myLeavesQuery.refetch();
+              if (empScope === 'attendance') {
+                void refetch();
+                void refetchStatus();
+                void refetchBreak();
+              } else if (empScope === 'requests') void myLeavesQuery.refetch();
               else void teamApprovalsQuery.refetch();
             }}
           />
@@ -627,6 +736,11 @@ export default function AttendanceTabScreen() {
                         {punchError}
                       </AppText>
                     ) : null}
+                    {punchNotice ? (
+                      <AppText variant="captionSemiBold" color={theme.accentInfo}>
+                        {punchNotice}
+                      </AppText>
+                    ) : null}
 
                     {/* Reference Dark Obsidian Full-Width Pill CTA (Check Out → / Check In →) */}
                     <Pressable
@@ -646,9 +760,11 @@ export default function AttendanceTabScreen() {
                       <AppText variant="bodySemiBold" color="#FFFFFF">
                         {loading
                           ? 'Recording...'
-                          : shiftState.checkedIn
-                            ? 'Check Out'
-                            : 'Check In'}
+                          : mode === 'selfie_smart'
+                            ? 'Open Selfie AI Camera'
+                            : shiftState.checkedIn
+                              ? 'Check Out'
+                              : 'Check In'}
                       </AppText>
                       <View style={[styles.flex, styles.alignEnd]}>
                         <AppSymbol name="arrow.right" size={18} color="#FFFFFF" weight="semibold" />
@@ -810,7 +926,7 @@ export default function AttendanceTabScreen() {
                   <SlideToPunch
                     checkedIn={shiftState.checkedIn}
                     loading={loading}
-                    onPunch={() => void handlePunch()}
+                    onPunch={() => handlePunch()}
                   />
                 </>
               ) : attendanceRange === 'week' ? (

@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -179,15 +180,11 @@ export default function MeLeaveEncashmentCompOffPage() {
   });
 
   // 1b. Tenant Policy Availability Check (M-P1-14: prevent dead-end 400 COMPOFF_DISABLED / empty encashment modal)
-  const { data: policyStatus } = useQuery({
+  const { data: policyStatus, isError: isPolicyErr, refetch: refetchPolicy } = useQuery({
     queryKey: ["me-encashment-compoff-policy-status"],
     queryFn: async () => {
-      try {
-        const res = await api.get("/api/v1/me/leave/encashment-compoff/policy-status");
-        return unwrapData<any>(res);
-      } catch {
-        return null;
-      }
+      const res = await api.get("/api/v1/me/leave/encashment-compoff/policy-status");
+      return unwrapData<any>(res);
     },
     staleTime: 60_000,
   });
@@ -575,6 +572,7 @@ export default function MeLeaveEncashmentCompOffPage() {
 
   return (
     <div className="w-full min-w-0 space-y-4 overflow-x-hidden page-enter">
+      {isPolicyErr && <MeQueryErrorBanner message="Unable to load encashment & comp-off policy." onRetry={() => void refetchPolicy()} />}
       {/* Header */}
       <PageHeader title="Leave Encashment &amp; Comp-Off" description="Submit leave encashment and Comp-Off earn requests, monitor available Comp-Off FIFO balance &amp; expiry alerts, and track payroll payout status." actions={<><div className="flex flex-wrap items-center gap-2">
           <Button

@@ -1,0 +1,197 @@
+S_No,Router_File,Module_Mapping,Endpoint_Count,Has_RequireAuth,Has_Admin_Guard,Has_Permission_Guard,Has_ResolveTenantContext,Audit_Status
+1,server/src/routes/accounting.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),40,true,false,true,true,OUTSIDE_CA_CORE
+2,server/src/routes/addons.routes.ts,CA-05,18,true,false,false,true,AUDITED_IN_PHASE3
+3,server/src/routes/adjustments.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),4,true,false,true,true,OUTSIDE_CA_CORE
+4,server/src/routes/ai-assistant.routes.ts,CA-21,12,true,true,false,true,AUDITED_IN_PHASE3
+5,server/src/routes/ai-business-advisor.routes.ts,CA-21,7,true,false,false,true,AUDITED_IN_PHASE3
+6,server/src/routes/ai-document.routes.ts,CA-21,24,true,true,false,true,AUDITED_IN_PHASE3
+7,server/src/routes/ai.routes.ts,CA-21,28,true,true,false,true,AUDITED_IN_PHASE3
+8,server/src/routes/alerts.routes.ts,CA-07,13,true,true,false,true,AUDITED_IN_PHASE3
+9,server/src/routes/alumni-lms.routes.ts,CA-14,30,true,true,false,true,AUDITED_IN_PHASE3
+10,server/src/routes/announcements.routes.ts,CA-13,14,true,false,false,true,AUDITED_IN_PHASE3
+11,server/src/routes/app-config.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),1,false,false,false,false,OUTSIDE_CA_CORE
+12,server/src/routes/appraisal-cycles.routes.ts,CA-19,16,true,true,false,true,AUDITED_IN_PHASE3
+13,server/src/routes/assets.routes.ts,CA-20,24,true,false,false,true,AUDITED_IN_PHASE3
+14,server/src/routes/ats-wave4-extensions.routes.ts,CA-18,5,true,true,false,true,AUDITED_IN_PHASE3
+15,server/src/routes/attendance-verification.routes.ts,CA-15,15,true,false,false,true,AUDITED_IN_PHASE3
+16,server/src/routes/attendance.routes.ts,CA-15,11,true,false,false,true,AUDITED_IN_PHASE3
+17,server/src/routes/auth.routes.ts,PHASE1-AUTH (Shared Foundation),52,true,true,false,false,OUTSIDE_CA_CORE
+18,server/src/routes/awards.routes.ts,CA-13,22,true,false,false,true,AUDITED_IN_PHASE3
+19,server/src/routes/bank-disbursement.routes.ts,CA-17,15,true,false,false,true,AUDITED_IN_PHASE3
+20,server/src/routes/batches.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),5,true,false,true,true,OUTSIDE_CA_CORE
+21,server/src/routes/benefits-admin.routes.ts,CA-21,7,true,false,false,true,AUDITED_IN_PHASE3
+22,server/src/routes/billing.routes.ts,CA-05,17,true,false,false,false,AUDITED_IN_PHASE3
+23,server/src/routes/biometric.routes.ts,CA-08,28,true,false,false,true,AUDITED_IN_PHASE3
+24,server/src/routes/budgets.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),5,true,false,false,true,OUTSIDE_CA_CORE
+25,server/src/routes/calendar.routes.ts,CA-12,44,true,false,false,true,AUDITED_IN_PHASE3
+26,server/src/routes/call.routes.ts,CA-12,16,true,false,false,true,AUDITED_IN_PHASE3
+27,server/src/routes/campaigns.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),5,true,false,false,true,OUTSIDE_CA_CORE
+28,server/src/routes/certificate-studio.routes.ts,CA-13,24,true,false,false,true,AUDITED_IN_PHASE3
+29,server/src/routes/chat-extensions.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),16,true,false,false,true,OUTSIDE_CA_CORE
+30,server/src/routes/chat.routes.ts,CA-12,77,true,false,false,true,AUDITED_IN_PHASE3
+31,server/src/routes/client.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),7,true,false,false,true,OUTSIDE_CA_CORE
+32,server/src/routes/clra-management.routes.ts,CA-21,6,true,false,false,true,AUDITED_IN_PHASE3
+33,server/src/routes/cms.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),43,true,false,false,false,OUTSIDE_CA_CORE
+34,server/src/routes/commerce.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),20,true,false,false,false,OUTSIDE_CA_CORE
+35,server/src/routes/common-flows.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),9,true,true,false,false,OUTSIDE_CA_CORE
+36,server/src/routes/company-profile.routes.ts,CA-02,8,true,false,false,true,AUDITED_IN_PHASE3
+37,server/src/routes/compensation-planning.routes.ts,CA-17,12,true,true,false,true,AUDITED_IN_PHASE3
+38,server/src/routes/compliance-control.routes.ts,CA-09,11,true,true,false,false,AUDITED_IN_PHASE3
+39,server/src/routes/compliance.routes.ts,CA-21,9,true,false,false,true,AUDITED_IN_PHASE3
+40,server/src/routes/contract-billing.routes.ts,CA-17,11,true,true,false,true,AUDITED_IN_PHASE3
+41,server/src/routes/crm.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),65,true,false,true,true,OUTSIDE_CA_CORE
+42,server/src/routes/custom-fields.routes.ts,CA-11,6,true,false,false,true,AUDITED_IN_PHASE3
+43,server/src/routes/customers.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),8,true,false,true,true,OUTSIDE_CA_CORE
+44,server/src/routes/dashboard.routes.ts,CA-01,19,true,true,false,true,AUDITED_IN_PHASE3
+45,server/src/routes/docs.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),2,true,true,false,false,OUTSIDE_CA_CORE
+46,server/src/routes/document-types.routes.ts,CA-13,5,true,false,false,true,AUDITED_IN_PHASE3
+47,server/src/routes/documents.routes.ts,CA-21,16,true,false,false,true,AUDITED_IN_PHASE3
+48,server/src/routes/ecommerce.routes.ts,CA-08,7,true,false,false,true,AUDITED_IN_PHASE3
+49,server/src/routes/email.routes.ts,CA-07,2,true,false,false,true,AUDITED_IN_PHASE3
+50,server/src/routes/employee-self-service.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),72,true,false,false,true,OUTSIDE_CA_CORE
+51,server/src/routes/employees.routes.ts,CA-14,15,true,true,true,true,AUDITED_IN_PHASE3
+52,server/src/routes/engagement-suite.routes.ts,CA-21,17,true,false,false,true,AUDITED_IN_PHASE3
+53,server/src/routes/esignature.routes.ts,CA-11,12,true,false,false,true,AUDITED_IN_PHASE3
+54,server/src/routes/exit-intelligence.routes.ts,CA-14,3,true,false,false,true,AUDITED_IN_PHASE3
+55,server/src/routes/expenses.routes.ts,CA-17,23,true,false,false,true,AUDITED_IN_PHASE3
+56,server/src/routes/fbp.routes.ts,CA-17,7,true,false,false,true,AUDITED_IN_PHASE3
+57,server/src/routes/feedback.routes.ts,CA-19,5,true,false,false,true,AUDITED_IN_PHASE3
+58,server/src/routes/field-operations.routes.ts,CA-15,24,true,false,false,true,AUDITED_IN_PHASE3
+59,server/src/routes/figma-suite.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),53,true,true,false,true,OUTSIDE_CA_CORE
+60,server/src/routes/files.routes.ts,CA-12,87,true,true,false,true,AUDITED_IN_PHASE3
+61,server/src/routes/financial-goals.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),6,true,false,false,true,OUTSIDE_CA_CORE
+62,server/src/routes/forms.routes.ts,CA-11,18,true,false,false,true,AUDITED_IN_PHASE3
+63,server/src/routes/global-notifications.routes.ts,CA-07,41,true,true,false,false,AUDITED_IN_PHASE3
+64,server/src/routes/google-leads.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),2,true,false,false,true,OUTSIDE_CA_CORE
+65,server/src/routes/helpdesk.routes.ts,CA-10,20,true,false,false,true,AUDITED_IN_PHASE3
+66,server/src/routes/hr-assets.routes.ts,CA-20,31,true,true,false,true,AUDITED_IN_PHASE3
+67,server/src/routes/hr-attendance.routes.ts,CA-15,49,true,false,false,true,AUDITED_IN_PHASE3
+68,server/src/routes/hr-collaboration.routes.ts,CA-12,8,true,false,false,true,AUDITED_IN_PHASE3
+69,server/src/routes/hr-copilot-1on1.routes.ts,CA-19,30,true,true,false,false,AUDITED_IN_PHASE3
+70,server/src/routes/hr-dashboard.routes.ts,CA-01,5,true,true,false,true,AUDITED_IN_PHASE3
+71,server/src/routes/hr-documents.routes.ts,CA-21,56,true,true,false,true,AUDITED_IN_PHASE3
+72,server/src/routes/hr-employees.routes.ts,CA-14,15,true,true,true,true,AUDITED_IN_PHASE3
+73,server/src/routes/hr-leave-encashment-compoff.routes.ts,CA-16,56,true,false,false,true,AUDITED_IN_PHASE3
+74,server/src/routes/hr-leave.routes.ts,CA-16,28,true,false,true,true,AUDITED_IN_PHASE3
+75,server/src/routes/hr-lifecycle.routes.ts,CA-14,68,true,true,false,true,AUDITED_IN_PHASE3
+76,server/src/routes/hr-mail-templates.routes.ts,CA-07,7,true,true,false,true,AUDITED_IN_PHASE3
+77,server/src/routes/hr-meetings.routes.ts,CA-12,30,true,false,false,true,AUDITED_IN_PHASE3
+78,server/src/routes/hr-org-entities.routes.ts,CA-13,12,true,true,false,true,AUDITED_IN_PHASE3
+79,server/src/routes/hr-payroll.routes.ts,CA-17,76,true,false,false,true,AUDITED_IN_PHASE3
+80,server/src/routes/hr-performance.routes.ts,CA-19,45,true,true,false,true,AUDITED_IN_PHASE3
+81,server/src/routes/hr-profile-changes.routes.ts,CA-14,4,true,false,false,true,AUDITED_IN_PHASE3
+82,server/src/routes/hr-recruitment.routes.ts,CA-18,91,true,true,false,true,AUDITED_IN_PHASE3
+83,server/src/routes/hr-training.routes.ts,CA-19,51,true,true,false,true,AUDITED_IN_PHASE3
+84,server/src/routes/hr-zoom-meetings.routes.ts,CA-12,6,true,true,false,true,AUDITED_IN_PHASE3
+85,server/src/routes/hrm-extensions.routes.ts,CA-06,37,true,true,false,true,AUDITED_IN_PHASE3
+86,server/src/routes/integration.routes.ts,CA-08,8,true,true,false,true,AUDITED_IN_PHASE3
+87,server/src/routes/invoices.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),32,true,false,true,true,OUTSIDE_CA_CORE
+88,server/src/routes/knowledge-base.routes.ts,CA-10,9,true,false,false,true,AUDITED_IN_PHASE3
+89,server/src/routes/leave.routes.ts,CA-16,20,true,false,false,true,AUDITED_IN_PHASE3
+90,server/src/routes/lms.routes.ts,CA-19,10,true,false,false,true,AUDITED_IN_PHASE3
+91,server/src/routes/mail.routes.ts,CA-07,13,true,false,false,true,AUDITED_IN_PHASE3
+92,server/src/routes/managed-scheduler.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),6,true,true,false,false,OUTSIDE_CA_CORE
+93,server/src/routes/masterhrms-suite-bridges.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),13,true,false,false,true,OUTSIDE_CA_CORE
+94,server/src/routes/me-assets.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),6,true,false,false,false,OUTSIDE_CA_CORE
+95,server/src/routes/me-attendance.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),17,true,false,false,true,OUTSIDE_CA_CORE
+96,server/src/routes/me-collaboration.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),9,true,false,false,false,OUTSIDE_CA_CORE
+97,server/src/routes/me-documents.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),10,true,false,false,false,OUTSIDE_CA_CORE
+98,server/src/routes/me-leave.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),34,true,false,false,true,OUTSIDE_CA_CORE
+99,server/src/routes/me-lifecycle.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),19,true,false,false,true,OUTSIDE_CA_CORE
+100,server/src/routes/me-meetings.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),4,true,false,false,false,OUTSIDE_CA_CORE
+101,server/src/routes/me-payroll.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),14,true,false,false,true,OUTSIDE_CA_CORE
+102,server/src/routes/me-performance.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),7,true,false,false,false,OUTSIDE_CA_CORE
+103,server/src/routes/me-recruitment.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),6,true,false,false,false,OUTSIDE_CA_CORE
+104,server/src/routes/me-training.routes.ts,ESS-PORTAL (Shared/Out-of-Scope),6,true,false,false,false,OUTSIDE_CA_CORE
+105,server/src/routes/media.routes.ts,CA-12,4,true,false,false,true,AUDITED_IN_PHASE3
+106,server/src/routes/mobile-superapp.routes.ts,CA-22,7,true,false,false,true,AUDITED_IN_PHASE3
+107,server/src/routes/notes.routes.ts,CA-12,4,true,false,false,true,AUDITED_IN_PHASE3
+108,server/src/routes/offboarding.routes.ts,CA-14,11,true,true,false,true,AUDITED_IN_PHASE3
+109,server/src/routes/okr.routes.ts,CA-19,12,true,false,false,true,AUDITED_IN_PHASE3
+110,server/src/routes/organization.routes.ts,CA-13,16,true,false,false,true,AUDITED_IN_PHASE3
+111,server/src/routes/paydesk-payroll.routes.ts,CA-17,91,true,true,false,true,AUDITED_IN_PHASE3
+112,server/src/routes/payments.routes.ts,CA-05,14,true,false,false,true,AUDITED_IN_PHASE3
+113,server/src/routes/payroll-cycles.routes.ts,CA-17,13,true,true,false,true,AUDITED_IN_PHASE3
+114,server/src/routes/payroll-phase1.routes.ts,CA-17,23,true,true,false,true,AUDITED_IN_PHASE3
+115,server/src/routes/payroll-phase3.routes.ts,CA-17,18,false,false,false,false,AUDITED_IN_PHASE3
+116,server/src/routes/payroll.routes.ts,CA-17,37,true,true,false,true,AUDITED_IN_PHASE3
+117,server/src/routes/planning-strategy.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),31,true,false,false,true,OUTSIDE_CA_CORE
+118,server/src/routes/platform-foundation.routes.ts,CA-11,34,true,false,false,true,AUDITED_IN_PHASE3
+119,server/src/routes/platform-support.routes.ts,CA-10,8,true,true,false,false,AUDITED_IN_PHASE3
+120,server/src/routes/posh-compliance.routes.ts,CA-21,7,true,false,false,true,AUDITED_IN_PHASE3
+121,server/src/routes/preboarding-bgv.routes.ts,CA-14,13,true,false,false,true,AUDITED_IN_PHASE3
+122,server/src/routes/products.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),46,true,false,true,true,OUTSIDE_CA_CORE
+123,server/src/routes/projects-expansion.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),30,true,false,true,true,OUTSIDE_CA_CORE
+124,server/src/routes/projects-workspace.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),42,true,false,true,true,OUTSIDE_CA_CORE
+125,server/src/routes/projects.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),32,true,false,true,true,OUTSIDE_CA_CORE
+126,server/src/routes/promotions.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),17,true,false,true,true,OUTSIDE_CA_CORE
+127,server/src/routes/public-files.routes.ts,CA-12,5,false,false,false,false,AUDITED_IN_PHASE3
+128,server/src/routes/purchases.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),10,true,false,false,true,OUTSIDE_CA_CORE
+129,server/src/routes/push.routes.ts,CA-07,11,true,false,false,true,AUDITED_IN_PHASE3
+130,server/src/routes/pusher.routes.ts,CA-07,3,true,true,false,false,AUDITED_IN_PHASE3
+131,server/src/routes/quotations.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),7,true,false,true,true,OUTSIDE_CA_CORE
+132,server/src/routes/qz.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),2,true,false,false,false,OUTSIDE_CA_CORE
+133,server/src/routes/recruitment.routes.ts,CA-18,26,true,false,false,true,AUDITED_IN_PHASE3
+134,server/src/routes/returns.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),16,true,false,true,true,OUTSIDE_CA_CORE
+135,server/src/routes/sales.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),29,true,false,false,true,OUTSIDE_CA_CORE
+136,server/src/routes/saml-sso.routes.ts,CA-06,6,true,false,false,true,AUDITED_IN_PHASE3
+137,server/src/routes/settings.routes.ts,CA-06,11,true,true,false,true,AUDITED_IN_PHASE3
+138,server/src/routes/shifts.routes.ts,CA-15,17,true,true,false,true,AUDITED_IN_PHASE3
+139,server/src/routes/shopify.routes.ts,CA-08,14,true,false,false,true,AUDITED_IN_PHASE3
+140,server/src/routes/smart-attendance.routes.ts,CA-15,13,true,false,false,true,AUDITED_IN_PHASE3
+141,server/src/routes/smart-dashboard.routes.ts,CA-21,6,true,false,false,true,AUDITED_IN_PHASE3
+142,server/src/routes/smart-reports.routes.ts,CA-21,13,true,false,false,true,AUDITED_IN_PHASE3
+143,server/src/routes/statutory-registers.routes.ts,CA-17,12,true,true,false,true,AUDITED_IN_PHASE3
+144,server/src/routes/statutory-returns.routes.ts,CA-17,8,true,true,false,true,AUDITED_IN_PHASE3
+145,server/src/routes/stock-takes.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),6,true,false,true,true,OUTSIDE_CA_CORE
+146,server/src/routes/stores.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),8,true,false,true,true,OUTSIDE_CA_CORE
+147,server/src/routes/strategy-studio.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),12,true,false,false,true,OUTSIDE_CA_CORE
+148,server/src/routes/suggestion-box.routes.ts,CA-12,14,true,false,false,true,AUDITED_IN_PHASE3
+149,server/src/routes/super-api-keys.routes.ts,PHASE2-SUPER-ADMIN (Excluded),5,true,true,false,false,OUTSIDE_CA_CORE
+150,server/src/routes/super-broadcasts.routes.ts,PHASE2-SUPER-ADMIN (Excluded),8,true,true,false,false,OUTSIDE_CA_CORE
+151,server/src/routes/super-insights.routes.ts,PHASE2-SUPER-ADMIN (Excluded),2,true,true,false,false,OUTSIDE_CA_CORE
+152,server/src/routes/super-integrations.routes.ts,PHASE2-SUPER-ADMIN (Excluded),11,true,true,false,false,OUTSIDE_CA_CORE
+153,server/src/routes/super-storage.routes.ts,PHASE2-SUPER-ADMIN (Excluded),27,true,true,false,false,OUTSIDE_CA_CORE
+154,server/src/routes/super-tenant-lifecycle.routes.ts,PHASE2-SUPER-ADMIN (Excluded),4,true,true,false,false,OUTSIDE_CA_CORE
+155,server/src/routes/super-whatsapp-templates.routes.ts,PHASE2-SUPER-ADMIN (Excluded),7,true,true,false,false,OUTSIDE_CA_CORE
+156,server/src/routes/super.routes.ts,PHASE2-SUPER-ADMIN (Excluded),115,true,true,false,false,OUTSIDE_CA_CORE
+157,server/src/routes/supergroups-scim.routes.ts,CA-08,28,true,false,false,true,AUDITED_IN_PHASE3
+158,server/src/routes/suppliers.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),7,true,false,true,true,OUTSIDE_CA_CORE
+159,server/src/routes/team-workload.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),4,true,false,false,true,OUTSIDE_CA_CORE
+160,server/src/routes/tenant-domain.routes.ts,CA-06,5,true,true,false,true,AUDITED_IN_PHASE3
+161,server/src/routes/tenant-onboarding.routes.ts,CA-02,11,true,false,false,false,AUDITED_IN_PHASE3
+162,server/src/routes/tenant-productivity-oauth.routes.ts,CA-08,12,true,true,false,false,AUDITED_IN_PHASE3
+163,server/src/routes/tenant-storage.routes.ts,CA-08,42,true,false,false,true,AUDITED_IN_PHASE3
+164,server/src/routes/timesheets.routes.ts,CA-15,8,true,false,false,true,AUDITED_IN_PHASE3
+165,server/src/routes/todos.routes.ts,CA-12,15,true,false,false,true,AUDITED_IN_PHASE3
+166,server/src/routes/training.routes.ts,CA-19,13,true,false,false,true,AUDITED_IN_PHASE3
+167,server/src/routes/transfers.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),8,true,false,true,true,OUTSIDE_CA_CORE
+168,server/src/routes/user-email-accounts.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),20,true,true,false,true,OUTSIDE_CA_CORE
+169,server/src/routes/user-email-features.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),46,false,false,false,false,OUTSIDE_CA_CORE
+170,server/src/routes/vendor-portal.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),2,true,false,false,true,OUTSIDE_CA_CORE
+171,server/src/routes/verticals-education.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),26,true,false,false,true,OUTSIDE_CA_CORE
+172,server/src/routes/verticals-healthcare.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),24,true,false,false,true,OUTSIDE_CA_CORE
+173,server/src/routes/verticals-operations.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),50,true,false,false,true,OUTSIDE_CA_CORE
+174,server/src/routes/verticals-packs.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),12,true,false,false,true,OUTSIDE_CA_CORE
+175,server/src/routes/video-conferencing.routes.ts,CA-12,19,true,false,false,true,AUDITED_IN_PHASE3
+176,server/src/routes/warnings.routes.ts,CA-14,8,true,false,false,true,AUDITED_IN_PHASE3
+177,server/src/routes/wave3-talent-ewa-ai.routes.ts,CA-19,13,true,true,false,true,AUDITED_IN_PHASE3
+178,server/src/routes/wave3-vernacular-integrations-plant.routes.ts,CA-08,11,true,true,false,true,AUDITED_IN_PHASE3
+179,server/src/routes/wave4-approved-apis.routes.ts,CA-21,25,true,true,false,true,AUDITED_IN_PHASE3
+180,server/src/routes/webdav.routes.ts,CA-08,1,false,false,false,false,AUDITED_IN_PHASE3
+181,server/src/routes/whatsapp-embedded-signup.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),6,true,false,false,false,OUTSIDE_CA_CORE
+182,server/src/routes/whatsapp-ess.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),8,true,false,false,true,OUTSIDE_CA_CORE
+183,server/src/routes/woocommerce.routes.ts,CA-08,16,true,false,false,true,AUDITED_IN_PHASE3
+184,server/src/routes/workflows.routes.ts,CA-11,17,true,false,false,true,AUDITED_IN_PHASE3
+185,server/src/routes/workspace-bootstrap.routes.ts,CA-02,1,true,false,false,false,AUDITED_IN_PHASE3
+186,server/src/routes/workspace-routing.routes.ts,CA-01,6,true,false,false,true,AUDITED_IN_PHASE3
+187,server/src/routes/workspace.routes.ts,CA-03 / CA-04 / CA-06 / CA-09,64,true,true,false,true,AUDITED_IN_PHASE3
+188,server/src/routes/zoom-webhook.routes.ts,ERP-SUITE (CRM/POS/Inventory/Finance/Projects/Verticals),5,true,false,false,true,OUTSIDE_CA_CORE
+189,server/src/modules/activity-logs/activity-logs.routes.ts,CA-09,4,true,true,false,true,AUDITED_IN_PHASE3
+190,server/src/modules/backup-restore/backup-restore.routes.ts,CA-06,14,true,true,false,true,AUDITED_IN_PHASE3
+191,server/src/modules/internal-reminders/internal-reminders.routes.ts,CA-12,9,true,false,false,true,AUDITED_IN_PHASE3
+192,server/src/modules/notice-board/notice-board.routes.ts,CA-12,13,true,false,false,true,AUDITED_IN_PHASE3
+193,server/src/modules/outbound-webhooks/outbound-webhooks.routes.ts,CA-08,18,true,true,false,true,AUDITED_IN_PHASE3
+194,server/src/modules/public-api/public-api.routes.ts,CA-08,26,true,false,false,false,AUDITED_IN_PHASE3
+195,server/src/modules/sms-gateway/sms-gateway.routes.ts,CA-07,15,true,true,false,true,AUDITED_IN_PHASE3
+196,server/src/modules/two-factor-auth/two-factor.routes.ts,CA-06,6,true,false,false,true,AUDITED_IN_PHASE3

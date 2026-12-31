@@ -8,6 +8,7 @@ import { NotificationService } from "./notification.service";
 import { LeaveService } from "./leave.service";
 import { dispatchLifecycleProvisioningEvent } from "./supergroups.service";
 import { SETTING_GROUP_ALUMNI_ACCESS, buildAlumniAccessKey } from "./alumni-lms.service";
+import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
 
 export interface LifecycleEventPayload {
   tenantId: string;
@@ -202,14 +203,24 @@ export class LifecycleService {
 
     const confirmedAt = new Date();
 
-    const updated = await db.probationRecord.update({
-      where: { id: probationId },
-      data: {
-        status: "confirmed",
-        performanceRating: performanceRating || probation.performanceRating,
-        remarks: remarks || probation.remarks,
-        confirmedAt,
-      },
+    const updated = await db.$transaction(async (tx: any) => {
+      const rec = await tx.probationRecord.update({
+        where: { id: probationId },
+        data: {
+          status: "confirmed",
+          performanceRating: performanceRating || probation.performanceRating,
+          remarks: remarks || probation.remarks,
+          confirmedAt,
+        },
+      });
+      // P4-HR01-010: Persist permanentEmploymentDate on confirmation
+      if (typeof tx.employee?.update === "function") {
+        await tx.employee.update({
+          where: { id: probation.employeeId },
+          data: { permanentEmploymentDate: confirmedAt },
+        });
+      }
+      return rec;
     });
 
     await this.recordEvent({
@@ -272,48 +283,46 @@ export class LifecycleService {
     const previousDesignation = employee.designation?.name || employee.position || "N/A";
     const previousDepartment = employee.department?.name || "N/A";
     const previousSalary = employee.salary ? Number(employee.salary) : null;
-
-    // 1. Create Promotion Record
-    const promotion = await db.promotionRecord.create({
-      data: {
-        tenantId,
-        employeeId: employee.id,
-        promotionDate: effectiveDate,
-        previousDesignation,
-        newDesignation: params.newDesignation,
-        previousDepartment,
-        newDepartment: params.newDepartment || previousDepartment,
-        previousSalary,
-        newSalary: params.newSalary || previousSalary,
-        promotionType: params.promotionType || "promotion",
-        remarks: params.remarks || null,
-      },
-    });
-
     const isEffectiveNow = effectiveDate <= new Date();
 
-    // Versioned EmployeeSalaryAssignment (TASK-P2-02, GAP-VAL-020, GAP-DB-API-005)
-    if (params.newSalary && params.newSalary > 0) {
-      if (isEffectiveNow) {
-        try {
-          const prior = await (db as any).employeeSalaryAssignment.findFirst({
-            where: { tenantId, employeeId: employee.id, isCurrent: true },
-            orderBy: { effectiveFrom: "desc" },
-          });
+    // P4-HR01-007: Execute promotion, EmployeeSalaryAssignment, and due Employee mutation inside one transaction;
+    // defer future-dated position/designation/department/salary mutations until effectiveDate!
+    const promotion = await db.$transaction(async (tx: any) => {
+      const createdPromo = await tx.promotionRecord.create({
+        data: {
+          tenantId,
+          employeeId: employee.id,
+          promotionDate: effectiveDate,
+          effectiveDate,
+          previousDesignation,
+          newDesignation: params.newDesignation,
+          previousDepartment,
+          newDepartment: params.newDepartment || previousDepartment,
+          previousSalary,
+          newSalary: params.newSalary ?? previousSalary,
+          promotionType: params.promotionType || "promotion",
+          status: isEffectiveNow ? "completed" : "approved",
+          remarks: params.remarks || null,
+        },
+      });
+
+      if (params.newSalary && params.newSalary > 0 && tx.employeeSalaryAssignment) {
+        if (isEffectiveNow) {
+          const prior = await tx.employeeSalaryAssignment
+            .findFirst({
+              where: { tenantId, employeeId: employee.id, isCurrent: true },
+              orderBy: { effectiveFrom: "desc" },
+            })
+            .catch(() => null);
           if (prior) {
             const dayBefore = new Date(effectiveDate);
             dayBefore.setDate(dayBefore.getDate() - 1);
-            await (db as any).employeeSalaryAssignment.update({
+            await tx.employeeSalaryAssignment.update({
               where: { id: prior.id },
               data: { isCurrent: false, effectiveTo: dayBefore },
             });
           }
-        } catch (e: any) {
-          console.warn("[Lifecycle] prior salary assignment non-fatal lookup:", e?.message);
-        }
-
-        try {
-          await (db as any).employeeSalaryAssignment.create({
+          await tx.employeeSalaryAssignment.create({
             data: {
               tenantId,
               employeeId: employee.id,
@@ -321,15 +330,11 @@ export class LifecycleService {
               ctcMonthly: params.newSalary,
               effectiveFrom: effectiveDate,
               isCurrent: true,
-              remarks: `Promotion: ${params.newDesignation} (${params.remarks || ""})`,
+              remarks: `Promotion #${createdPromo.id}: ${params.newDesignation} (${params.remarks || ""})`.slice(0, 250),
             },
           });
-        } catch (e: any) {
-          console.warn("[Lifecycle] salary assignment create non-fatal:", e?.message);
-        }
-      } else {
-        try {
-          await (db as any).employeeSalaryAssignment.create({
+        } else {
+          await tx.employeeSalaryAssignment.create({
             data: {
               tenantId,
               employeeId: employee.id,
@@ -337,29 +342,29 @@ export class LifecycleService {
               ctcMonthly: params.newSalary,
               effectiveFrom: effectiveDate,
               isCurrent: false,
-              remarks: `Scheduled Promotion: ${params.newDesignation} (${params.remarks || ""})`,
+              remarks: `Scheduled Promotion #${createdPromo.id}: ${params.newDesignation} (${params.remarks || ""})`.slice(0, 250),
             },
           });
-        } catch (e: any) {
-          console.warn("[Lifecycle] future salary assignment create non-fatal:", e?.message);
         }
       }
-    }
 
-    // 2. Update Employee Profile (only mutate Employee.salary if isEffectiveNow)
-    const updateData: any = {
-      position: params.newDesignation,
-    };
-    if (params.newDesignationId) updateData.designationId = params.newDesignationId;
-    if (params.newDepartmentId) updateData.departmentId = params.newDepartmentId;
-    if (isEffectiveNow && params.newSalary && params.newSalary > 0) {
-      updateData.salary = params.newSalary;
-    }
+      if (isEffectiveNow) {
+        const updateData: any = {
+          position: params.newDesignation,
+        };
+        if (params.newDesignationId) updateData.designationId = params.newDesignationId;
+        if (params.newDepartmentId) updateData.departmentId = params.newDepartmentId;
+        if (params.newSalary && params.newSalary > 0) {
+          updateData.salary = params.newSalary;
+        }
+        await (tx.employee as any).update({
+          where: { id: employee.id },
+          data: updateData,
+          select: { id: true },
+        });
+      }
 
-    await (db.employee as any).update({
-      where: { id: employee.id },
-      data: updateData,
-      select: { id: true },
+      return createdPromo;
     });
 
     // 3. Record Event
@@ -377,6 +382,7 @@ export class LifecycleService {
         designation: params.newDesignation,
         department: params.newDepartment || previousDepartment,
         salary: params.newSalary || previousSalary,
+        scheduled: !isEffectiveNow,
       },
       changedFields: ["position", "designationId", ...(params.newDepartmentId ? ["departmentId"] : []), ...(params.newSalary ? ["salary"] : [])],
       actorId,
@@ -385,7 +391,103 @@ export class LifecycleService {
       referenceId: promotion.id,
     });
 
+    if (employee.userId) {
+      await NotificationService.createNotification({
+        tenantId,
+        userId: employee.userId,
+        type: "PROMOTION",
+        title: isEffectiveNow ? "Promotion Effective" : "Promotion Scheduled",
+        message: isEffectiveNow
+          ? `Congratulations! You have been promoted to ${params.newDesignation}.`
+          : `Congratulations! Your promotion to ${params.newDesignation} is scheduled for ${effectiveDate.toISOString().slice(0, 10)}.`,
+      }).catch(() => {});
+    }
+
     return promotion;
+  }
+
+  /**
+   * Applies any approved future-dated promotions that have reached their effective date.
+   */
+  static async applyDuePromotions(tenantId: string): Promise<number> {
+    const db = getTenantDb();
+    const now = new Date();
+    try {
+      const duePromotions = await (db.promotionRecord as any).findMany({
+        where: {
+          tenantId,
+          status: "approved",
+          OR: [
+            { effectiveDate: { lte: now } },
+            { effectiveDate: null, promotionDate: { lte: now } },
+          ],
+        },
+        orderBy: { promotionDate: "asc" },
+      });
+
+      let appliedCount = 0;
+      for (const promo of duePromotions || []) {
+        const empUpdate: any = {};
+        if (promo.newDesignation) {
+          empUpdate.position = promo.newDesignation;
+          const matchedDesig = await db.designation
+            .findFirst({
+              where: { tenantId, name: { equals: promo.newDesignation, mode: "insensitive" } },
+              select: { id: true },
+            })
+            .catch(() => null);
+          if (matchedDesig) empUpdate.designationId = matchedDesig.id;
+        }
+        if (promo.newDepartment && promo.newDepartment !== "N/A") {
+          const matchedDept = await db.department
+            .findFirst({
+              where: { tenantId, name: { equals: promo.newDepartment, mode: "insensitive" } },
+              select: { id: true },
+            })
+            .catch(() => null);
+          if (matchedDept) empUpdate.departmentId = matchedDept.id;
+        }
+        if (promo.newSalary && Number(promo.newSalary) > 0) {
+          empUpdate.salary = Number(promo.newSalary);
+        }
+
+        await db.$transaction(async (tx: any) => {
+          const claimed = await tx.promotionRecord.updateMany({
+            where: { id: promo.id, tenantId, status: "approved" },
+            data: { status: "completed" },
+          });
+          if (!claimed || Number(claimed.count || 0) === 0) return;
+          if (Object.keys(empUpdate).length > 0) {
+            await tx.employee.update({ where: { id: promo.employeeId }, data: empUpdate });
+          }
+          appliedCount++;
+        });
+      }
+      return appliedCount;
+    } catch (err: any) {
+      console.warn("[Lifecycle] applyDuePromotions fallback:", err?.message);
+      return 0;
+    }
+  }
+
+  /**
+   * P4-HR01-007: Unified due-lifecycle runner invoking due salary assignments, promotions, and transfers.
+   */
+  static async processDueLifecycleEvents(tenantId: string): Promise<{
+    salaryAssignmentsApplied: number;
+    promotionsApplied: number;
+    transfersApplied: number;
+  }> {
+    const [salaryAssignmentsApplied, promotionsApplied, appliedTransfers] = await Promise.all([
+      this.applyDueSalaryAssignments(tenantId),
+      this.applyDuePromotions(tenantId),
+      this.applyDueTransfers(tenantId),
+    ]);
+    return {
+      salaryAssignmentsApplied,
+      promotionsApplied,
+      transfersApplied: Array.isArray(appliedTransfers) ? appliedTransfers.length : 0,
+    };
   }
 
   /**
@@ -438,7 +540,60 @@ export class LifecycleService {
   }
 
   /**
-   * 5. TRANSFERS (TASK-P2-01, GAP-VAL-018, WF-GAP-003)
+   * Validates tenant-ownership of transfer target foreign keys and reporting hierarchy acyclicity.
+   */
+  static async validateTransferTargets(
+    tenantId: string,
+    employeeId: string,
+    targets: {
+      toBranchId?: string | null;
+      toDeptId?: string | null;
+      toDesignationId?: string | null;
+      newManagerId?: string | null;
+    },
+    dbClient?: any
+  ): Promise<void> {
+    const db = dbClient || getTenantDb();
+    if (targets.toBranchId) {
+      const branch = await db.branch.findFirst({ where: { id: targets.toBranchId, tenantId }, select: { id: true } });
+      if (!branch) {
+        const err: any = new Error("Target branch does not belong to this workspace.");
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    if (targets.toDeptId) {
+      const dept = await db.department.findFirst({ where: { id: targets.toDeptId, tenantId }, select: { id: true } });
+      if (!dept) {
+        const err: any = new Error("Target department does not belong to this workspace.");
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    if (targets.toDesignationId) {
+      const desig = await db.designation.findFirst({
+        where: { id: targets.toDesignationId, tenantId },
+        select: { id: true },
+      });
+      if (!desig) {
+        const err: any = new Error("Target designation does not belong to this workspace.");
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    if (targets.newManagerId) {
+      const hierarchy = await validateReportingHierarchy(tenantId, employeeId, targets.newManagerId, db);
+      if (!hierarchy.valid) {
+        const err: any = new Error(hierarchy.error || "Invalid reporting manager assignment.");
+        err.statusCode = 400;
+        err.code = "INVALID_REPORTING_HIERARCHY";
+        throw err;
+      }
+    }
+  }
+
+  /**
+   * 5. TRANSFERS (TASK-P2-01, GAP-VAL-018, WF-GAP-003, P4-HR01-002)
    */
   static async requestTransfer(
     tenantId: string,
@@ -447,6 +602,7 @@ export class LifecycleService {
       employeeId: string;
       toBranchId?: string;
       toDeptId?: string;
+      toDesignationId?: string;
       newManagerId?: string;
       effectiveDate: string | Date;
       reason?: string;
@@ -461,6 +617,8 @@ export class LifecycleService {
     });
     if (!employee) throw new Error("Employee not found.");
 
+    await this.validateTransferTargets(tenantId, employee.id, params, db);
+
     const transfer = await db.employeeTransfer.create({
       data: {
         tenantId,
@@ -469,6 +627,8 @@ export class LifecycleService {
         toBranchId: params.toBranchId || null,
         fromDeptId: employee.departmentId,
         toDeptId: params.toDeptId || null,
+        fromDesignationId: employee.designationId || null,
+        toDesignationId: params.toDesignationId || null,
         oldManagerId: employee.managerId,
         newManagerId: params.newManagerId || null,
         effectiveDate,
@@ -488,8 +648,22 @@ export class LifecycleService {
     });
     if (!transfer) throw new Error("Transfer record not found.");
     if (transfer.status !== "PENDING") {
-      throw new Error(`Cannot approve transfer in status ${transfer.status}`);
+      const err: any = new Error(`Cannot approve transfer in status ${transfer.status}`);
+      err.statusCode = 409;
+      throw err;
     }
+
+    await this.validateTransferTargets(
+      tenantId,
+      transfer.employeeId,
+      {
+        toBranchId: transfer.toBranchId,
+        toDeptId: transfer.toDeptId,
+        toDesignationId: transfer.toDesignationId,
+        newManagerId: transfer.newManagerId,
+      },
+      db
+    );
 
     const now = new Date();
     const isDue = transfer.effectiveDate <= now;
@@ -526,22 +700,39 @@ export class LifecycleService {
 
   private static async applyTransferMutation(tenantId: string, actorId: string, transfer: any) {
     const db = getTenantDb();
+    // P4-HR01-002: Re-validate hierarchy & target ownership immediately before mutating Employee
+    await this.validateTransferTargets(
+      tenantId,
+      transfer.employeeId,
+      {
+        toBranchId: transfer.toBranchId,
+        toDeptId: transfer.toDeptId,
+        toDesignationId: transfer.toDesignationId,
+        newManagerId: transfer.newManagerId,
+      },
+      db
+    );
+
     const updateData: any = {};
     if (transfer.toBranchId) updateData.branchId = transfer.toBranchId;
     if (transfer.toDeptId) updateData.departmentId = transfer.toDeptId;
+    if (transfer.toDesignationId) updateData.designationId = transfer.toDesignationId;
+    if (transfer.toDesignation) updateData.position = transfer.toDesignation;
     if (transfer.newManagerId) updateData.managerId = transfer.newManagerId;
 
-    if (Object.keys(updateData).length > 0) {
-      await (db.employee as any).update({
-        where: { id: transfer.employeeId },
-        data: updateData,
-        select: { id: true },
-      });
-    }
+    const completed = await db.$transaction(async (tx: any) => {
+      if (Object.keys(updateData).length > 0) {
+        await (tx.employee as any).update({
+          where: { id: transfer.employeeId },
+          data: updateData,
+          select: { id: true },
+        });
+      }
 
-    const completed = await db.employeeTransfer.update({
-      where: { id: transfer.id },
-      data: { status: "COMPLETED" },
+      return await tx.employeeTransfer.update({
+        where: { id: transfer.id },
+        data: { status: "COMPLETED" },
+      });
     });
 
     await this.recordEvent({
@@ -1315,6 +1506,32 @@ export class LifecycleService {
     return { ...updatedExit, alumniPortalEnabled };
   }
 
+  /**
+   * P4-HR01-003: Shared atomic offboarding revocation helper (sessions, roles, permissionVersion, auth cache, SCIM).
+   */
+  static async revokeTerminatedEmployeeAccess(
+    tenantId: string,
+    employee: { id: string; userId?: string | null; status?: string | null; [key: string]: any },
+    dbClient?: any
+  ): Promise<void> {
+    const db = dbClient || getTenantDb();
+    const targetUserId = employee?.userId;
+    if (!targetUserId) return;
+
+    await db.userRole?.deleteMany?.({ where: { userId: targetUserId, tenantId } }).catch(() => {});
+    await (db.userRoleAssignment || rawPrisma.userRoleAssignment)
+      ?.deleteMany?.({ where: { userId: targetUserId, tenantId } })
+      .catch(() => {});
+    await revokeAllSessions(targetUserId).catch(() => 0);
+    await (db.deviceSession || rawPrisma.deviceSession)
+      ?.updateMany?.({ where: { userId: targetUserId, revoked: false }, data: { revoked: true } })
+      .catch(() => {});
+    await (db.user || rawPrisma.user)
+      ?.update?.({ where: { id: targetUserId }, data: { permissionVersion: { increment: 1 } } })
+      .catch(() => {});
+    invalidateAuthCache(targetUserId, tenantId);
+  }
+
   static async executeTermination(
     tenantId: string,
     actorId: string,
@@ -1324,6 +1541,7 @@ export class LifecycleService {
       exitType?: string;
       severanceAmount?: number;
       rehireEligible?: boolean;
+      fnfSettled?: boolean;
     }
   ) {
     const db = getTenantDb();
@@ -1336,7 +1554,9 @@ export class LifecycleService {
 
     if (!employee) throw new Error("Employee not found.");
 
-    // Create Exit record
+    const isFnfSettled = params.fnfSettled === true;
+
+    // P4-HR01-003: Persist rehireEligible, do NOT prematurely stamp fnfSettledAt unless actually settled
     const exit = await db.employeeExit.create({
       data: {
         tenantId,
@@ -1348,22 +1568,30 @@ export class LifecycleService {
         exitType: params.exitType || "termination",
         status: "completed",
         fnfSettlementAmount: params.severanceAmount || 0,
-        fnfSettledAt: now,
+        fnfSettlementStatus: isFnfSettled ? "paid" : "pending",
+        fnfSettledAt: isFnfSettled ? now : null,
+        rehireEligible: params.rehireEligible !== undefined ? Boolean(params.rehireEligible) : null,
+        rehireEligibilityStatus:
+          params.rehireEligible === true
+            ? "eligible"
+            : params.rehireEligible === false
+            ? "ineligible"
+            : "pending_review",
       },
     });
 
-    // Deactivate employee
+    // Deactivate employee and persist rehireEligible
     await (db.employee as any).update({
       where: { id: employee.id },
-      data: { status: "terminated" },
+      data: {
+        status: "terminated",
+        ...(params.rehireEligible !== undefined ? { rehireEligible: Boolean(params.rehireEligible) } : {}),
+      },
       select: { id: true },
     });
 
-    if (employee.userId) {
-      await db.userRole.deleteMany({
-        where: { userId: employee.userId, tenantId },
-      });
-    }
+    // P4-HR01-003: Full revocation — sessions, userRole, userRoleAssignment, permissionVersion++, auth cache
+    await this.revokeTerminatedEmployeeAccess(tenantId, employee, db);
 
     await this.recordEvent({
       tenantId,
@@ -1371,8 +1599,13 @@ export class LifecycleService {
       eventType: "TERMINATED",
       effectiveDate: now,
       previousState: { status: employee.status },
-      newState: { status: "terminated", reason: params.reason },
-      changedFields: ["status"],
+      newState: {
+        status: "terminated",
+        reason: params.reason,
+        rehireEligible: params.rehireEligible ?? null,
+        fnfSettled: isFnfSettled,
+      },
+      changedFields: ["status", ...(params.rehireEligible !== undefined ? ["rehireEligible"] : [])],
       actorId,
       source: "hr_admin",
       reason: params.reason,

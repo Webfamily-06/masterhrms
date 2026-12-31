@@ -18,7 +18,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Mail, UserPlus, KeyRound, CheckCircle2, Ban, ArrowUpRight, RefreshCw } from "lucide-react";
+import {
+  Mail,
+  UserPlus,
+  KeyRound,
+  CheckCircle2,
+  Ban,
+  ArrowUpRight,
+  RefreshCw,
+  AlertTriangle,
+  Copy,
+  X,
+} from "lucide-react";
+
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
 
 interface WorkspaceRoleOption {
   id: string;
@@ -44,9 +57,20 @@ export default function TenantUserInvitesTab() {
   const [roleId, setRoleId] = useState("__default__");
   const [createEmployeeProfile, setCreateEmployeeProfile] = useState(true);
   const [resettingUserId, setResettingUserId] = useState<string | null>(null);
+  const [lastResetCredentials, setLastResetCredentials] = useState<{
+    email: string;
+    temporaryPassword: string;
+  } | null>(null);
 
-  const { data: users = [], isLoading, refetch } = useQuery<WorkspaceUserRow[]>({
-    queryKey: ["workspace-users-list"],
+  const {
+    data: users = [],
+    isLoading,
+    isError: isUsersError,
+    error: usersError,
+    isFetching: isUsersFetching,
+    refetch,
+  } = useQuery<WorkspaceUserRow[]>({
+    queryKey: ["tenant-workspace-users"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/users");
       const raw = res?.users || res?.data?.users || res?.data || res;
@@ -67,16 +91,19 @@ export default function TenantUserInvitesTab() {
     mutationFn: async () => {
       const cleanName = fullName.trim();
       const cleanEmail = email.trim().toLowerCase();
+      const cleanPass = tempPassword.trim();
       if (!cleanName) throw new Error("Full name is required.");
       if (!cleanEmail || !cleanEmail.includes("@")) throw new Error("A valid work email is required.");
-      if (tempPassword.trim().length < 8) {
-        throw new Error("Temporary password must be at least 8 characters.");
+      if (!STRONG_PASSWORD_REGEX.test(cleanPass)) {
+        throw new Error(
+          "Temporary password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol."
+        );
       }
       return api.post("/workspace/users", {
         fullName: cleanName,
         email: cleanEmail,
         phone: phone.trim() || undefined,
-        password: tempPassword.trim(),
+        password: cleanPass,
         roleId: roleId !== "__default__" ? roleId : undefined,
         loginStatus: "enabled",
         createEmployeeProfile,
@@ -89,6 +116,7 @@ export default function TenantUserInvitesTab() {
       setPhone("");
       setTempPassword("");
       setRoleId("__default__");
+      queryClient.invalidateQueries({ queryKey: ["tenant-workspace-users"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-users-list"] });
       queryClient.invalidateQueries({ queryKey: ["workspace-rbac-users"] });
     },
@@ -100,11 +128,22 @@ export default function TenantUserInvitesTab() {
   const handleResetPassword = async (user: WorkspaceUserRow) => {
     setResettingUserId(user.id);
     try {
-      const randomPass = `Tmp#${Math.random().toString(36).slice(2, 8).toUpperCase()}9!`;
-      await api.post(`/workspace/users/${user.id}/reset-password`, {
-        password: randomPass,
+      const randomPass = `Tmp#${Math.random().toString(36).slice(2, 6).toUpperCase()}a9!${Math.floor(10 + Math.random() * 89)}`;
+      const res: any = await api.post(`/workspace/users/${user.id}/reset-password`, {
+        newPassword: randomPass,
       });
-      toast.success(`Temporary login credentials refreshed for ${user.email}.`);
+      const authoritativePassword =
+        res?.temporaryPassword || res?.data?.temporaryPassword || null;
+      if (authoritativePassword) {
+        setLastResetCredentials({
+          email: user.email,
+          temporaryPassword: String(authoritativePassword),
+        });
+        toast.success(`Temporary login credentials updated for ${user.email}. Copy the password shown above.`);
+      } else {
+        toast.success(`Temporary login credentials refreshed for ${user.email}.`);
+      }
+      queryClient.invalidateQueries({ queryKey: ["tenant-workspace-users"] });
     } catch (err: any) {
       toast.error(err?.response?.data?.error || err?.message || "Failed to reset user password.");
     } finally {
@@ -191,7 +230,7 @@ export default function TenantUserInvitesTab() {
             <Switch checked={createEmployeeProfile} onCheckedChange={setCreateEmployeeProfile} />
           </div>
           <div className="flex items-center justify-between gap-2 pt-2">
-            <Button asChild variant="outline" size="sm" className="text-xs">
+            <Button asChild variant="outline" size="sm" className="min-h-11 text-xs">
               <Link href="/hr/employees">
                 Employee Directory <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
               </Link>
@@ -201,7 +240,7 @@ export default function TenantUserInvitesTab() {
               size="sm"
               disabled={inviteMutation.isPending}
               onClick={() => inviteMutation.mutate()}
-              className="gap-1.5 text-xs"
+              className="min-h-11 gap-1.5 text-xs"
             >
               <Mail className="h-3.5 w-3.5" />
               {inviteMutation.isPending ? "Provisioning..." : "Send Invite & Create Access"}
@@ -218,12 +257,81 @@ export default function TenantUserInvitesTab() {
               Track active vs disabled logins and issue fresh credentials cleanly.
             </CardDescription>
           </div>
-          <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-1.5 text-xs">
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isUsersFetching}
+            className="min-h-11 gap-1.5 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isUsersFetching ? "animate-spin" : ""}`} /> Refresh
           </Button>
         </CardHeader>
-        <CardContent>
-          {isLoading ? (
+        <CardContent className="space-y-4">
+          {lastResetCredentials && (
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="space-y-0.5 min-w-0">
+                <p className="font-semibold text-foreground">
+                  Temporary password generated for {lastResetCredentials.email}
+                </p>
+                <p className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300 select-all">
+                  {lastResetCredentials.temporaryPassword}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 text-xs gap-1.5"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(lastResetCredentials.temporaryPassword);
+                    toast.success("Temporary password copied to clipboard.");
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-11 min-w-11"
+                  aria-label="Dismiss credential notice"
+                  onClick={() => setLastResetCredentials(null)}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {isUsersError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span className="font-medium">
+                  {(usersError as any)?.response?.data?.error ||
+                    (usersError as any)?.message ||
+                    "Failed to load provisioned workspace accounts."}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => refetch()}
+                className="min-h-11 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs gap-1.5"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Retry
+              </Button>
+            </div>
+          ) : isLoading ? (
             <p className="text-xs text-muted-foreground py-8 text-center">Loading workspace accounts...</p>
           ) : recentProvisioned.length === 0 ? (
             <p className="text-xs text-muted-foreground py-8 text-center">No workspace users provisioned yet.</p>
@@ -254,7 +362,7 @@ export default function TenantUserInvitesTab() {
                       size="sm"
                       disabled={resettingUserId === u.id}
                       onClick={() => handleResetPassword(u)}
-                      className="text-xs gap-1.5"
+                      className="min-h-11 text-xs gap-1.5"
                     >
                       <KeyRound className="h-3 w-3" />
                       {resettingUserId === u.id ? "Resetting..." : "Reset Credentials"}

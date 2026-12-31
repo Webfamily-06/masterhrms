@@ -5,6 +5,8 @@ const prisma = rawPrisma || proxiedPrisma;
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
+import { matchesPermissionCode } from "../lib/permission-matcher";
+import { AuditService } from "../services/audit.service";
 import { validateCustomDomain, normalizeDomain } from "../lib/domain-normalization";
 import {
   getRequiredDnsRecords,
@@ -21,6 +23,27 @@ import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const tenantDomainRouter = Router();
 
+function requireCustomDomainAdmin(deniedMessage: string) {
+  const baseGuard = requireWorkspaceAdminRoleGuard({
+    allowedPermissions: ["tenant.settings.manage"],
+    deniedMessage,
+  });
+  return (req: AuthRequest, res: Response, next: Function) => {
+    const denied = Array.isArray(req.user?.deniedPermissions) ? req.user!.deniedPermissions : [];
+    if (
+      denied.length > 0 &&
+      (matchesPermissionCode("tenant.settings.manage", denied) ||
+        matchesPermissionCode("settings.manage", denied))
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Custom domain management permission is explicitly denied for your account.",
+        code: "RBAC_EXPLICIT_DENY",
+      });
+    }
+    return baseGuard(req as any, res, next as any);
+  };
+}
+
 // ─────────────────────────────────────────────
 // 1. GET /api/workspace/custom-domain
 // Returns all custom domains registered for the current workspace
@@ -29,9 +52,7 @@ tenantDomainRouter.get(
   "/",
   requireAuth,
   resolveTenantContext,
-  requireWorkspaceAdminRoleGuard({
-    deniedMessage: "Forbidden: Only workspace administrators can view or manage custom domains.",
-  }),
+  requireCustomDomainAdmin("Forbidden: Only workspace administrators can view or manage custom domains."),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -99,9 +120,7 @@ tenantDomainRouter.post(
   "/",
   requireAuth,
   resolveTenantContext,
-  requireWorkspaceAdminRoleGuard({
-    deniedMessage: "Forbidden: Only workspace administrators can manage custom domains.",
-  }),
+  requireCustomDomainAdmin("Forbidden: Only workspace administrators can manage custom domains."),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -176,6 +195,16 @@ tenantDomainRouter.post(
       // Invalidate any potential cache
       invalidateCustomDomainCache(normalizedDomain);
 
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "custom_domain.created",
+        entityType: "TenantDomain",
+        entityId: created.id,
+        newState: { domain: created.domain, status: created.status, dnsStatus: created.dnsStatus },
+      }).catch(() => {});
+
       const requiredDns = getRequiredDnsRecords(normalizedDomain, verificationToken);
 
       return res.status(201).json({
@@ -212,9 +241,7 @@ tenantDomainRouter.post(
   "/:id/verify",
   requireAuth,
   resolveTenantContext,
-  requireWorkspaceAdminRoleGuard({
-    deniedMessage: "Forbidden: Only workspace administrators can verify custom domains.",
-  }),
+  requireCustomDomainAdmin("Forbidden: Only workspace administrators can verify custom domains."),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -228,6 +255,14 @@ tenantDomainRouter.post(
         return res.status(404).json({
           error: "Custom domain record not found in this workspace.",
           code: "DOMAIN_NOT_FOUND",
+        });
+      }
+
+      if (domainRecord.status === "rejected") {
+        return res.status(409).json({
+          error:
+            "This custom domain request was rejected by the platform administrator and cannot be verified. Remove it and submit a new domain request.",
+          code: "DOMAIN_REJECTED",
         });
       }
 
@@ -268,6 +303,22 @@ tenantDomainRouter.post(
 
       invalidateCustomDomainCache(domainRecord.domain);
 
+      await AuditService.logMutation({
+        tenantId: tenantId!,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "custom_domain.verified",
+        entityType: "TenantDomain",
+        entityId: updated.id,
+        oldState: { status: domainRecord.status, dnsStatus: domainRecord.dnsStatus },
+        newState: {
+          domain: updated.domain,
+          status: updated.status,
+          dnsStatus: updated.dnsStatus,
+          verified: dnsResult.verified,
+        },
+      }).catch(() => {});
+
       const isActive = updated.status === "approved" && updated.dnsStatus === "verified";
 
       return res.json({
@@ -300,9 +351,7 @@ tenantDomainRouter.put(
   "/:id/primary",
   requireAuth,
   resolveTenantContext,
-  requireWorkspaceAdminRoleGuard({
-    deniedMessage: "Forbidden: Only workspace administrators can set primary custom domains.",
-  }),
+  requireCustomDomainAdmin("Forbidden: Only workspace administrators can set primary custom domains."),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -341,6 +390,17 @@ tenantDomainRouter.put(
 
       invalidateCustomDomainCache();
 
+      await AuditService.logMutation({
+        tenantId: tenantId!,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "custom_domain.primary_updated",
+        entityType: "TenantDomain",
+        entityId: domainRecord.id,
+        oldState: { isPrimary: domainRecord.isPrimary },
+        newState: { domain: domainRecord.domain, isPrimary: true },
+      }).catch(() => {});
+
       return res.json({
         success: true,
         message: `Primary domain set to https://${domainRecord.domain}. Default workspace URL remains accessible.`,
@@ -362,9 +422,7 @@ tenantDomainRouter.delete(
   "/:id",
   requireAuth,
   resolveTenantContext,
-  requireWorkspaceAdminRoleGuard({
-    deniedMessage: "Forbidden: Only workspace administrators can delete custom domains.",
-  }),
+  requireCustomDomainAdmin("Forbidden: Only workspace administrators can delete custom domains."),
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId;
@@ -386,6 +444,16 @@ tenantDomainRouter.delete(
       });
 
       invalidateCustomDomainCache(domainRecord.domain);
+
+      await AuditService.logMutation({
+        tenantId: tenantId!,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "custom_domain.deleted",
+        entityType: "TenantDomain",
+        entityId: domainRecord.id,
+        oldState: { domain: domainRecord.domain, status: domainRecord.status, isPrimary: domainRecord.isPrimary },
+      }).catch(() => {});
 
       return res.json({
         success: true,

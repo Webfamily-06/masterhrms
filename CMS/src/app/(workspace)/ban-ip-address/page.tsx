@@ -42,7 +42,9 @@ function BanIpAddressPage() {
   const qc = useQueryClient();
   const { data: profile, isLoading: isProfileLoading } = useCurrentProfile();
   const isAdmin = (profile?.roles ?? []).some((r: string) =>
-    ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r)
+    ["admin", "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner"].includes(
+      String(r).toLowerCase()
+    )
   ) || isWorkspaceAdminUser(profile);
 
   const [search, setSearch] = useState("");

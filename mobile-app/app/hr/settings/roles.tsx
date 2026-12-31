@@ -39,6 +39,7 @@ export default function RolesAndGuardrailsScreen() {
   const allowed =
     Boolean(user?.authContextHydrated) &&
     (isWorkspaceAdmin(user) || hasPermission(user, 'tenant.roles.view'));
+  const canEditGuardrails = Boolean(user?.authContextHydrated) && isWorkspaceAdmin(user);
   const svgPalette = theme.mode === 'dark' ? DarkTheme : LightTheme;
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
@@ -135,10 +136,9 @@ export default function RolesAndGuardrailsScreen() {
     ];
     const passed = checks.filter(Boolean).length;
     const scorePct = Math.round((passed / checks.length) * 100);
-    const twoFaCoveragePct = require2faSignIn ? 100 : 60;
     const activeRoleCount = workspaceRoles.filter((r) => r.isActive).length;
-    const protectedRoles = require2faSignIn ? activeRoleCount : Math.ceil(activeRoleCount * 0.6);
-    return { passed, total: checks.length, scorePct, twoFaCoveragePct, protectedRoles, activeRoleCount };
+    const twoFaPostureLabel = require2faSignIn ? 'Enforced' : 'Optional';
+    return { passed, total: checks.length, scorePct, twoFaPostureLabel, activeRoleCount };
   }, [
     allowApiKeys,
     allowGoogleSso,
@@ -153,8 +153,13 @@ export default function RolesAndGuardrailsScreen() {
   ]);
 
   const saveMutation = useMutation({
-    mutationFn: () =>
-      paydeskApi.updateApprovalGuardrails({
+    mutationFn: () => {
+      if (!canEditGuardrails) {
+        return Promise.reject(
+          new Error('Only Workspace Administrators can modify security policies and payroll guardrails.')
+        );
+      }
+      return paydeskApi.updateApprovalGuardrails({
         requireTwoApproversAbove: dualThresholdVal,
         bankChangeHoldHours: bankHoldHours,
         offCycleRequiresOutsideFinance,
@@ -164,7 +169,8 @@ export default function RolesAndGuardrailsScreen() {
         idleLogoutMinutes,
         emailOwnerOnNewDevice,
         hideSalariesInScreenShare,
-      }),
+      });
+    },
     onSuccess: async () => {
       notifySuccess();
       setDirty(false);
@@ -236,24 +242,28 @@ export default function RolesAndGuardrailsScreen() {
           />
         ) : (
           <>
-            {/* 2FA Compliance & Security Posture Card */}
+            {/* 2FA Policy & Security Posture Card */}
             <PaydeskSectionCard
-              title="2FA Compliance & Access Posture"
-              subtitle={`${complianceMetrics.protectedRoles} of ${complianceMetrics.activeRoleCount} active workspace roles protected by strong authentication`}
+              title="2FA Policy & Access Posture"
+              subtitle={
+                require2faSignIn
+                  ? `2FA sign-in policy enforced across ${complianceMetrics.activeRoleCount} active workspace role${complianceMetrics.activeRoleCount === 1 ? '' : 's'}`
+                  : `2FA sign-in policy is optional across ${complianceMetrics.activeRoleCount} active workspace role${complianceMetrics.activeRoleCount === 1 ? '' : 's'}`
+              }
               icon="shield.checkmark"
               statusPill={{
-                label: require2faSignIn ? '2FA ENFORCED' : 'PARTIAL 2FA',
+                label: require2faSignIn ? '2FA ENFORCED' : '2FA OPTIONAL',
                 tone: require2faSignIn ? 'ready' : 'warning',
                 pulse: require2faSignIn,
               }}
             >
               <View style={styles.complianceRow}>
                 <View>
-                  <AppText variant="display" color={theme.textPrimary} tabular>
-                    {complianceMetrics.twoFaCoveragePct}%
+                  <AppText variant="display" color={theme.textPrimary}>
+                    {complianceMetrics.twoFaPostureLabel}
                   </AppText>
                   <AppText variant="caption" color={theme.textSecondary}>
-                    2FA policy coverage · {complianceMetrics.passed}/{complianceMetrics.total} controls active
+                    2FA sign-in policy · {complianceMetrics.passed}/{complianceMetrics.total} controls active
                   </AppText>
                 </View>
                 <PaydeskStatusPill
@@ -266,16 +276,16 @@ export default function RolesAndGuardrailsScreen() {
                         ? 'warning'
                         : 'blocked'
                   }
-                  label={`Score ${complianceMetrics.scorePct}%`}
+                  label={`${complianceMetrics.passed}/${complianceMetrics.total} Active`}
                 />
               </View>
 
               <HatchedBar
-                value={complianceMetrics.twoFaCoveragePct}
+                value={complianceMetrics.scorePct}
                 max={100}
                 tone={require2faSignIn ? 'success' : 'amber'}
                 height={11}
-                accessibilityLabel={`2FA compliance ${complianceMetrics.twoFaCoveragePct} percent`}
+                accessibilityLabel={`${complianceMetrics.passed} of ${complianceMetrics.total} security controls active`}
               />
 
               <View style={styles.kpiRow}>
@@ -459,14 +469,23 @@ export default function RolesAndGuardrailsScreen() {
               )}
             </PaydeskSectionCard>
 
+            {!canEditGuardrails ? (
+              <ExplainabilityNote
+                tone="info"
+                icon="lock"
+                title="Read-Only Security & Guardrail View"
+                message="Only Workspace Administrators can modify security policies or payroll approval guardrails."
+              />
+            ) : null}
+
             {/* 6 Security Policy Switches */}
             <PaydeskSectionCard
               title="Security Policies"
               subtitle="Workspace authentication, privacy masking & session protection"
               icon="lock"
               statusPill={{
-                label: dirty ? 'MODIFIED' : '6 POLICIES',
-                tone: dirty ? 'warning' : 'neutral',
+                label: !canEditGuardrails ? 'READ ONLY' : dirty ? 'MODIFIED' : '6 POLICIES',
+                tone: !canEditGuardrails ? 'neutral' : dirty ? 'warning' : 'neutral',
               }}
               noPadding
             >
@@ -476,7 +495,9 @@ export default function RolesAndGuardrailsScreen() {
                 icon="shield.checkmark"
                 iconTone={require2faSignIn ? 'ready' : 'warning'}
                 value={require2faSignIn}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setRequire2faSignIn(next);
                 }}
@@ -487,7 +508,9 @@ export default function RolesAndGuardrailsScreen() {
                 icon="key"
                 iconTone="pending"
                 value={allowGoogleSso}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setAllowGoogleSso(next);
                 }}
@@ -498,7 +521,9 @@ export default function RolesAndGuardrailsScreen() {
                 icon="envelope"
                 iconTone="pending"
                 value={emailOwnerOnNewDevice}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setEmailOwnerOnNewDevice(next);
                 }}
@@ -514,7 +539,9 @@ export default function RolesAndGuardrailsScreen() {
                     : undefined
                 }
                 value={hideSalariesInScreenShare}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setHideSalariesInScreenShare(next);
                 }}
@@ -525,7 +552,9 @@ export default function RolesAndGuardrailsScreen() {
                 icon="server"
                 iconTone={allowApiKeys ? 'warning' : 'neutral'}
                 value={allowApiKeys}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setAllowApiKeys(next);
                 }}
@@ -540,7 +569,9 @@ export default function RolesAndGuardrailsScreen() {
                 icon="timer"
                 iconTone={idleLogoutEnabled ? 'ready' : 'warning'}
                 value={idleLogoutEnabled}
+                disabled={!canEditGuardrails}
                 onValueChange={(next) => {
+                  if (!canEditGuardrails) return;
                   markDirty();
                   setIdleLogoutMinutes(next ? 30 : 0);
                 }}
@@ -559,8 +590,10 @@ export default function RolesAndGuardrailsScreen() {
                         <Pressable
                           key={mins}
                           accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
+                          accessibilityState={{ selected: active, disabled: !canEditGuardrails }}
+                          disabled={!canEditGuardrails}
                           onPress={() => {
+                            if (!canEditGuardrails) return;
                             impactLight();
                             markDirty();
                             setIdleLogoutMinutes(mins);
@@ -574,6 +607,7 @@ export default function RolesAndGuardrailsScreen() {
                                   ? highlightColor
                                   : theme.bgCanvas,
                               borderColor: active ? theme.brandPrimary : theme.border,
+                              opacity: canEditGuardrails ? 1 : 0.6,
                             },
                           ]}
                         >
@@ -623,7 +657,9 @@ export default function RolesAndGuardrailsScreen() {
                 <View style={styles.thresholdInputRow}>
                   <TextInput
                     value={dualThresholdInput}
+                    editable={canEditGuardrails}
                     onChangeText={(txt) => {
+                      if (!canEditGuardrails) return;
                       markDirty();
                       setDualThresholdInput(txt);
                     }}
@@ -642,6 +678,7 @@ export default function RolesAndGuardrailsScreen() {
                         backgroundColor: theme.bgCanvas,
                         color: theme.textPrimary,
                         borderColor: theme.border,
+                        opacity: canEditGuardrails ? 1 : 0.65,
                       },
                     ]}
                   />
@@ -704,8 +741,10 @@ export default function RolesAndGuardrailsScreen() {
                       <Pressable
                         key={hrs}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
+                        accessibilityState={{ selected: active, disabled: !canEditGuardrails }}
+                        disabled={!canEditGuardrails}
                         onPress={() => {
+                          if (!canEditGuardrails) return;
                           impactLight();
                           markDirty();
                           setBankHoldHours(hrs);
@@ -719,6 +758,7 @@ export default function RolesAndGuardrailsScreen() {
                                 ? highlightColor
                                 : theme.bgCanvas,
                             borderColor: active ? theme.brandPrimary : theme.border,
+                            opacity: canEditGuardrails ? 1 : 0.6,
                           },
                         ]}
                       >
@@ -771,7 +811,9 @@ export default function RolesAndGuardrailsScreen() {
 
                   <Switch
                     value={offCycleRequiresOutsideFinance}
+                    disabled={!canEditGuardrails}
                     onValueChange={(next) => {
+                      if (!canEditGuardrails) return;
                       impactLight();
                       markDirty();
                       setOffCycleRequiresOutsideFinance(next);
@@ -784,31 +826,33 @@ export default function RolesAndGuardrailsScreen() {
               </View>
             </PaydeskSectionCard>
 
-            {/* Save Button */}
-            <AppButton
-              label={
-                saveMutation.isPending
-                  ? 'Saving Roles & Guardrails...'
-                  : dirty
-                    ? 'Save Roles & Guardrails'
-                    : 'Save Guardrails'
-              }
-              variant="primary"
-              loading={saveMutation.isPending}
-              icon={
-                <AppSymbol
-                  name="shield.checkmark"
-                  size={16}
-                  color={theme.textOnBrand}
-                  weight="semibold"
-                  filled
-                />
-              }
-              onPress={() => {
-                setNotice(null);
-                saveMutation.mutate();
-              }}
-            />
+            {/* Save Button (Workspace Admin Only) */}
+            {canEditGuardrails ? (
+              <AppButton
+                label={
+                  saveMutation.isPending
+                    ? 'Saving Roles & Guardrails...'
+                    : dirty
+                      ? 'Save Roles & Guardrails'
+                      : 'Save Guardrails'
+                }
+                variant="primary"
+                loading={saveMutation.isPending}
+                icon={
+                  <AppSymbol
+                    name="shield.checkmark"
+                    size={16}
+                    color={theme.textOnBrand}
+                    weight="semibold"
+                    filled
+                  />
+                }
+                onPress={() => {
+                  setNotice(null);
+                  saveMutation.mutate();
+                }}
+              />
+            ) : null}
           </>
         )}
       </KeyboardAwareScrollView>

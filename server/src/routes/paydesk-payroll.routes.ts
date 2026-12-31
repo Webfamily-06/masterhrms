@@ -1,32 +1,134 @@
-import { Router, Response } from "express";
+import { Router, Response, NextFunction } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
-import { requireHrOrAdmin, isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
+import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { prisma } from "../prisma";
 import { PaydeskPayrollService } from "../services/paydesk-payroll.service";
 
-const PAYROLL_RBAC_PERMISSIONS = ["hrm.payroll", "payroll.manage", "hrm.manage"];
-const PAYROLL_RBAC_ROLES = ["payroll_admin", "payroll_manager", "payroll_officer"];
+const PAYROLL_RBAC_PERMISSIONS = [
+  "hrm.payroll",
+  "hrm.payroll.manage",
+  "hrm.payroll.run",
+  "hrm.payroll.approve",
+  "payroll.manage",
+  "hrm.manage",
+];
+const PAYROLL_RBAC_ROLES = [
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "admin",
+  "hr_admin",
+  "hr_manager",
+  "hr",
+  "payroll_admin",
+  "payroll_manager",
+  "payroll_officer",
+  "finance_admin",
+  "finance_manager",
+  "finance_director",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "hr admin",
+  "hr manager",
+];
+
+const WORKSPACE_SECURITY_ADMIN_ROLES = new Set([
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "admin",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "super admin",
+]);
+
+const GUARDRAIL_SECURITY_FIELDS = [
+  "require2faSignIn",
+  "allowGoogleSso",
+  "idleLogoutMinutes",
+  "allowApiKeys",
+] as const;
+
+const SELF_SERVICE_ALLOWLIST = [
+  { method: "GET", pattern: /^\/payslips\/[^/]+\/detail$/ },
+  { method: "POST", pattern: /^\/payslips\/[^/]+\/track-open$/ },
+  { method: "GET", pattern: /^\/notifications\/preferences$/ },
+  { method: "PUT", pattern: /^\/notifications\/preferences$/ },
+];
+
+function isWorkspaceSecurityAdmin(req: AuthRequest): boolean {
+  const roles = [
+    ...(req.user?.roles || []),
+    String((req.user as any)?.role || ""),
+    String((req.user as any)?.workspaceRole || ""),
+  ]
+    .map((r) => String(r || "").toLowerCase().trim())
+    .filter(Boolean);
+  return roles.some((r) => WORKSPACE_SECURITY_ADMIN_ROLES.has(r));
+}
+
+function hasPaydeskPayrollAccess(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const method = req.method.toUpperCase();
+  const isGet = method === "GET" || method === "HEAD";
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const requiredPerms = isGet
+    ? ["hrm.payroll.view", "hrm.payroll.manage", "hrm.payroll", "payroll.manage"]
+    : ["hrm.payroll.manage", "hrm.payroll.run", "hrm.payroll.approve", "hrm.payroll", "payroll.manage"];
+
+  if (
+    denied.length > 0 &&
+    (denied.includes("*") ||
+      denied.includes("hrm.*") ||
+      denied.includes("hrm.payroll") ||
+      denied.includes("hrm.payroll.*") ||
+      requiredPerms.some((c) => matchesPermissionCode(c, denied)))
+  ) {
+    return false;
+  }
+
+  if (granted.length > 0 && requiredPerms.some((c) => matchesPermissionCode(c, granted))) {
+    return true;
+  }
+
+  return isHrOrAdminUser(req, PAYROLL_RBAC_PERMISSIONS, PAYROLL_RBAC_ROLES);
+}
+
+function requirePaydeskPayrollAccess(req: AuthRequest, res: Response, next: NextFunction) {
+  const method = req.method.toUpperCase();
+  if (method === "OPTIONS") return next();
+  if (hasPaydeskPayrollAccess(req)) return next();
+
+  const reqPath = req.path || "";
+  if (
+    SELF_SERVICE_ALLOWLIST.some(
+      (rule) => rule.method.toUpperCase() === method && rule.pattern.test(reqPath)
+    )
+  ) {
+    return next();
+  }
+
+  return res.status(403).json({
+    error: "Forbidden: Payroll administration access is required.",
+    code: "HR_ROLE_REQUIRED",
+  });
+}
 
 export const paydeskPayrollRouter = Router();
-paydeskPayrollRouter.use(
-  requireAuth,
-  resolveTenantContext,
-  requireHrOrAdmin({
-    allowedPermissions: PAYROLL_RBAC_PERMISSIONS,
-    allowedRoles: PAYROLL_RBAC_ROLES,
-    deniedMessage: "Forbidden: Payroll administration access is required.",
-    allowSelfService: [
-      { method: "GET", pattern: /^\/payslips\/[^/]+\/detail$/ },
-      { method: "POST", pattern: /^\/payslips\/[^/]+\/track-open$/ },
-      { method: "GET", pattern: /^\/notifications\/preferences$/ },
-      { method: "PUT", pattern: /^\/notifications\/preferences$/ },
-    ],
-  })
-);
+paydeskPayrollRouter.use(requireAuth, resolveTenantContext, requirePaydeskPayrollAccess);
 
 async function assertPayslipAccess(req: AuthRequest, tenantId: string, payslipId: string) {
-  if (isHrOrAdminUser(req, PAYROLL_RBAC_PERMISSIONS, PAYROLL_RBAC_ROLES)) return;
+  if (hasPaydeskPayrollAccess(req)) return;
   const actorUserId = req.user?.userId || req.user?.id;
   if (!actorUserId) {
     throw Object.assign(new Error("Forbidden: Valid user context required"), { status: 403 });
@@ -210,16 +312,18 @@ paydeskPayrollRouter.get(
 // ---------------------------------------------------------------------------
 paydeskPayrollRouter.get(
   "/variable-inputs",
-  handle(async (req) =>
-    PaydeskPayrollService.listVariableInputs(getTenantId(req), {
+  handle(async (req) => {
+    const rawRunId = req.query.payrollRunId ?? req.query.runId;
+    const rawInputType = req.query.inputType ?? req.query.type;
+    return PaydeskPayrollService.listVariableInputs(getTenantId(req), {
       month: req.query.month ? Number(req.query.month) : undefined,
       year: req.query.year ? Number(req.query.year) : undefined,
-      payrollRunId: req.query.payrollRunId ? String(req.query.payrollRunId) : undefined,
-      inputType: req.query.inputType ? String(req.query.inputType) : undefined,
+      payrollRunId: rawRunId ? String(rawRunId) : undefined,
+      inputType: rawInputType ? String(rawInputType) : undefined,
       status: req.query.status ? String(req.query.status) : undefined,
       search: req.query.search ? String(req.query.search) : undefined,
-    })
-  )
+    });
+  })
 );
 paydeskPayrollRouter.post(
   "/variable-inputs/import",
@@ -608,13 +712,14 @@ paydeskPayrollRouter.delete(
   handle(async (req) => PaydeskPayrollService.deleteShiftRule(getTenantId(req), req.params.id))
 );
 paydeskPayrollRouter.get(
-  "/tax/year-end-true-up",
-  handle(async (req) =>
-    PaydeskPayrollService.getYearEndTaxTrueUp(
+  ["/tax/year-end-true-up", "/tax-true-up"],
+  handle(async (req) => {
+    const rawFy = req.query.financialYear ?? req.query.fy;
+    return PaydeskPayrollService.getYearEndTaxTrueUp(
       getTenantId(req),
-      req.query.financialYear ? String(req.query.financialYear) : undefined
-    )
-  )
+      rawFy ? String(rawFy) : undefined
+    );
+  })
 );
 paydeskPayrollRouter.post(
   "/tax/year-end-true-up/apply",
@@ -665,7 +770,8 @@ paydeskPayrollRouter.get(
   handle(async (req) =>
     PaydeskPayrollService.getLaborCostReport(
       getTenantId(req),
-      req.query.year ? Number(req.query.year) : undefined
+      req.query.year ? Number(req.query.year) : undefined,
+      req.query.months ? Number(req.query.months) : undefined
     )
   )
 );
@@ -691,7 +797,25 @@ paydeskPayrollRouter.get(
 );
 paydeskPayrollRouter.put(
   "/guardrails",
-  handle(async (req) => PaydeskPayrollService.updateGuardrails(getTenantId(req), req.body || {}))
+  handle(async (req) => {
+    const body = req.body || {};
+    const touchesTenantSecurity = GUARDRAIL_SECURITY_FIELDS.some(
+      (field) => Object.prototype.hasOwnProperty.call(body, field) && body[field] !== undefined
+    );
+    if (touchesTenantSecurity && !isWorkspaceSecurityAdmin(req)) {
+      throw Object.assign(
+        new Error(
+          "Forbidden: Only Workspace Administrators or Owners can modify tenant-wide security settings (2FA, SSO, idle logout, API keys)."
+        ),
+        { status: 403 }
+      );
+    }
+    const actor = getActor(req);
+    return PaydeskPayrollService.updateGuardrails(getTenantId(req), body, {
+      id: actor.id,
+      email: actor.email,
+    });
+  })
 );
 paydeskPayrollRouter.get(
   "/notifications/preferences",

@@ -38,7 +38,12 @@ function getActor(req: AuthRequest) {
 
 function isSupergroupAdmin(req: AuthRequest): boolean {
   return (
-    isWorkspaceAdminActor(req, ["workspace.roles.manage", "settings.manage"]) ||
+    isWorkspaceAdminActor(req, [
+      "tenant.roles.manage",
+      "tenant.settings.manage",
+      "workspace.roles.manage",
+      "settings.manage",
+    ]) ||
     isHrAdminActor(req, ["hrm.settings.manage", "hrm.employees.manage"])
   );
 }

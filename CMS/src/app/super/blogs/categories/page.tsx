@@ -65,22 +65,18 @@ export default function BlogCategoriesPage() {
   const [formDesc, setFormDesc] = useState('');
 
   // 1. Fetch Categories
-  const { data: categories = DEFAULT_CATEGORIES, isLoading: isLoadingCats } = useQuery<BlogCategory[]>({
+  const { data: categories = DEFAULT_CATEGORIES, isLoading: isLoadingCats, isError: isCatsError, error: catsError, refetch: refetchCats } = useQuery<BlogCategory[]>({
     queryKey: ['cms-blog-categories'],
     queryFn: async () => {
-      try {
-        const page = await api.get('/cms/pages/system-blog-categories');
-        if (page?.content && Array.isArray(page.content.categories)) {
-          return page.content.categories.map((c: any) =>
-            typeof c === 'string'
-              ? { id: `cat-${c.toLowerCase().replace(/[^a-z0-9]/g, '-')}`, name: c, slug: c.toLowerCase().replace(/[^a-z0-9]/g, '-') }
-              : c
-          );
-        }
-        return DEFAULT_CATEGORIES;
-      } catch {
-        return DEFAULT_CATEGORIES;
+      const page = await api.get('/cms/pages/system-blog-categories');
+      if (page?.content && Array.isArray(page.content.categories)) {
+        return page.content.categories.map((c: any) =>
+          typeof c === 'string'
+            ? { id: `cat-${c.toLowerCase().replace(/[^a-z0-9]/g, '-')}`, name: c, slug: c.toLowerCase().replace(/[^a-z0-9]/g, '-') }
+            : c
+        );
       }
+      return DEFAULT_CATEGORIES;
     },
   });
 
@@ -244,6 +240,14 @@ export default function BlogCategoriesPage() {
         </div>
       </div>
 
+      {isCatsError && (
+        <Card className="p-4 border-destructive/30 bg-destructive/5 flex items-center justify-between gap-3">
+          <div className="text-xs text-destructive">
+            <strong>Failed to load categories:</strong> {(catsError as any)?.message || 'Request failed'}
+          </div>
+          <Button size="sm" variant="outline" onClick={() => refetchCats()}>Retry</Button>
+        </Card>
+      )}
       {/* Categories Grid */}
       {isLoadingCats ? (
         <div className="p-12 text-center flex flex-col items-center justify-center gap-2">

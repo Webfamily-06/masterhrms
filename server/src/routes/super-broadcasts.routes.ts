@@ -5,6 +5,7 @@ import multer from "multer";
 import { Router, Response } from "express";
 import { z } from "zod";
 import { rawPrisma as prisma } from "../prisma";
+import { readPlatformSettingJson, upsertPlatformSettingJson } from "../lib/platform-setting-store";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
 import { superAuditMiddleware } from "../lib/super-audit";
 import { trackBackgroundTask } from "../lib/background-tasks";
@@ -235,17 +236,11 @@ function resolveNotificationModule(b: PlatformBroadcast): string {
 }
 
 async function readBroadcasts(): Promise<PlatformBroadcast[]> {
-  const existing = await prisma.setting.findFirst({
-    where: {
-      scope: "PLATFORM",
-      scopeId: null,
-      key: BROADCAST_SETTING_KEY,
-    },
-  });
-  if (!existing || !Array.isArray(existing.valueJson)) {
+  const existing = await readPlatformSettingJson<Partial<PlatformBroadcast>[]>(BROADCAST_SETTING_KEY, BROADCAST_SETTING_GROUP);
+  if (!existing || !Array.isArray(existing.value)) {
     return [];
   }
-  return (existing.valueJson as unknown as Partial<PlatformBroadcast>[]).map((raw) => ({
+  return existing.value.map((raw) => ({
     id: String(raw.id || crypto.randomUUID()),
     title: String(raw.title || ""),
     message: String(raw.message || ""),
@@ -274,36 +269,14 @@ async function readBroadcasts(): Promise<PlatformBroadcast[]> {
 }
 
 async function writeBroadcasts(items: PlatformBroadcast[], updatedBy?: string | null): Promise<void> {
-  const existing = await prisma.setting.findFirst({
-    where: {
-      scope: "PLATFORM",
-      scopeId: null,
-      key: BROADCAST_SETTING_KEY,
-    },
+  await upsertPlatformSettingJson({
+    group: BROADCAST_SETTING_GROUP,
+    key: BROADCAST_SETTING_KEY,
+    value: items,
+    valueType: "json",
+    isSecret: false,
+    updatedBy,
   });
-
-  if (existing) {
-    await prisma.setting.update({
-      where: { id: existing.id },
-      data: {
-        valueJson: items as any,
-        updatedBy: updatedBy ? updatedBy.slice(0, 36) : null,
-        version: existing.version + 1,
-      },
-    });
-  } else {
-    await prisma.setting.create({
-      data: {
-        scope: "PLATFORM",
-        scopeId: null,
-        group: BROADCAST_SETTING_GROUP,
-        key: BROADCAST_SETTING_KEY,
-        valueType: "json",
-        valueJson: items as any,
-        updatedBy: updatedBy ? updatedBy.slice(0, 36) : null,
-      },
-    });
-  }
 }
 
 function hydrateBroadcastStatus(b: PlatformBroadcast, now = new Date()): PlatformBroadcast {
@@ -324,19 +297,20 @@ async function dispatchBroadcastToAudience(
 ): Promise<BroadcastDeliveryStats> {
   let tenantIds: string[] = [];
 
+  const MAX_TENANTS_PER_FANOUT = 500;
   if (broadcast.audienceType === "tenants") {
-    tenantIds = Array.from(new Set(broadcast.targetTenantIds || []));
+    tenantIds = Array.from(new Set(broadcast.targetTenantIds || [])).slice(0, MAX_TENANTS_PER_FANOUT);
   } else if (broadcast.audienceType === "plans") {
-    // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (tenantSubscription) requires complete scoped set for transactional/business integrity
     const subs = await prisma.tenantSubscription.findMany({
       where: { planId: { in: broadcast.targetPlanIds || [] } },
       select: { tenantId: true },
+      take: MAX_TENANTS_PER_FANOUT,
     });
     tenantIds = Array.from(new Set(subs.map((s) => s.tenantId).filter(Boolean)));
   } else {
-    // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (tenant) requires complete scoped set for transactional/business integrity
     const tenants = await prisma.tenant.findMany({
       select: { id: true },
+      take: MAX_TENANTS_PER_FANOUT,
     });
     tenantIds = tenants.map((t) => t.id);
   }
@@ -350,18 +324,28 @@ async function dispatchBroadcastToAudience(
     };
   }
 
-  const [roleRows, profileRows] = await Promise.all([
-    // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (userRole) requires complete scoped set for transactional/business integrity
-    prisma.userRole.findMany({
-      where: { tenantId: { in: tenantIds } },
-      select: { userId: true, tenantId: true, role: true },
-    }),
-    // @bounded-exception: internal-service-helper — Internal FN dispatchBroadcastToAudience (profile) requires complete scoped set for transactional/business integrity
-    prisma.profile.findMany({
-      where: { tenantId: { in: tenantIds } },
-      select: { userId: true, tenantId: true },
-    }),
-  ]);
+  // Chunked bounded recipient lookup to avoid loading full platform history into RAM
+  const TENANT_CHUNK_SIZE = 50;
+  const MAX_ROWS_PER_CHUNK = 2000;
+  const roleRows: Array<{ userId: string | null; tenantId: string | null; role: string }> = [];
+  const profileRows: Array<{ userId: string | null; tenantId: string | null }> = [];
+  for (let c = 0; c < tenantIds.length; c += TENANT_CHUNK_SIZE) {
+    const chunk = tenantIds.slice(c, c + TENANT_CHUNK_SIZE);
+    const [chunkRoles, chunkProfiles] = await Promise.all([
+      prisma.userRole.findMany({
+        where: { tenantId: { in: chunk } },
+        select: { userId: true, tenantId: true, role: true },
+        take: MAX_ROWS_PER_CHUNK,
+      }),
+      prisma.profile.findMany({
+        where: { tenantId: { in: chunk } },
+        select: { userId: true, tenantId: true },
+        take: MAX_ROWS_PER_CHUNK,
+      }),
+    ]);
+    roleRows.push(...chunkRoles);
+    profileRows.push(...chunkProfiles);
+  }
 
   // Build map of `${tenantId}:${userId}` -> roles[]
   const recipientMap = new Map<string, { tenantId: string; userId: string; roles: string[] }>();

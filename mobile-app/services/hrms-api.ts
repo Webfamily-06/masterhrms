@@ -116,6 +116,13 @@ export interface MailFormAttachmentInput {
   mimeType?: string;
 }
 
+export interface WorkspaceRoleMemberSummary {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+}
+
 export interface WorkspaceRoleSummary {
   id: string;
   name: string;
@@ -125,6 +132,7 @@ export interface WorkspaceRoleSummary {
   isSystem: boolean;
   templateKey?: string | null;
   usersCount: number;
+  users?: WorkspaceRoleMemberSummary[];
   permissionsCount: number;
   permissionCodes: string[];
 }
@@ -181,7 +189,15 @@ export interface DashboardPayload {
   metrics?: { pendingLeavesCount?: number };
 }
 
-export type TeamApprovalKind = 'leave' | 'regularization' | 'profile_change';
+export type TeamApprovalKind =
+  | 'leave'
+  | 'regularization'
+  | 'profile_change'
+  | 'shift_swap'
+  | 'wfh'
+  | 'overtime'
+  | 'expense'
+  | 'encashment';
 
 export interface TeamApprovalItem extends Record<string, unknown> {
   id?: string | number;
@@ -189,19 +205,24 @@ export interface TeamApprovalItem extends Record<string, unknown> {
   reason?: string;
   title?: string;
   fieldCategory?: string;
+  fieldLabel?: string;
+  newValueSummary?: string | null;
+  sensitiveMasked?: boolean;
+  requestKind?: TeamApprovalKind;
   employeeName?: string;
   employee?: {
     firstName?: string;
     lastName?: string;
     [key: string]: unknown;
   };
-  requestKind?: TeamApprovalKind;
 }
 
 export interface OfflinePunchSyncItemResult {
   offlineClientUuid: string;
   status: 'synced' | 'duplicate' | 'rejected';
   punchId?: string;
+  attendanceId?: string;
+  syncedToCoreAttendance?: boolean;
   dedupeKey?: string;
   punchType?: 'check_in' | 'check_out';
   punchTime?: string;
@@ -211,6 +232,7 @@ export interface OfflinePunchSyncItemResult {
   code?: string;
   reason?: string;
   error?: string;
+  retryable?: boolean;
 }
 
 export interface OfflinePunchSyncV2Result {
@@ -1385,17 +1407,21 @@ export const hrmsApi = {
     accuracyMeters?: number | null;
     selfiePhotoUrl?: string | null;
     note?: string;
+    idempotencyKey?: string;
   }) {
     if (payload.captureMode === 'selfie_mobile' || payload.captureMode === 'field_gps') {
       return apiRequest<Record<string, unknown>>('/api/v1/me/smart-attendance/punch', {
         method: 'POST',
         body: payload,
+        idempotencyKey: payload.idempotencyKey,
       });
     }
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/punch', {
       method: 'POST',
+      idempotencyKey: payload.idempotencyKey,
       body: {
         type: payload.punchType,
+        captureMode: payload.captureMode,
         latitude: payload.latitude ?? undefined,
         longitude: payload.longitude ?? undefined,
         notes: payload.note || (payload.captureMode === 'wfh' ? 'Work From Home' : undefined),
@@ -2441,32 +2467,68 @@ export const hrmsApi = {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team/approvals');
     const data = unwrapData<Record<string, unknown>>(res, {});
     if (data && typeof data === 'object' && !Array.isArray(data)) {
-      const leaves: TeamApprovalItem[] = Array.isArray(data.leaves)
-        ? (data.leaves as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: 'leave' as const }))
-        : [];
-      const regularizations: TeamApprovalItem[] = Array.isArray(data.regularizations)
-        ? (data.regularizations as Record<string, unknown>[]).map((r) => ({
-            ...r,
-            requestKind: 'regularization' as const,
-          }))
-        : [];
-      const changeRequests: TeamApprovalItem[] = Array.isArray(data.changeRequests)
-        ? (data.changeRequests as Record<string, unknown>[]).map((r) => ({
-            ...r,
-            requestKind: 'profile_change' as const,
-          }))
-        : [];
-      return [...leaves, ...regularizations, ...changeRequests];
+      const tag = (key: string, kind: TeamApprovalKind): TeamApprovalItem[] =>
+        Array.isArray(data[key])
+          ? (data[key] as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: kind }))
+          : [];
+      return [
+        ...tag('leaves', 'leave'),
+        ...tag('regularizations', 'regularization'),
+        ...tag('changeRequests', 'profile_change'),
+        ...tag('shiftSwaps', 'shift_swap'),
+        ...tag('wfhRequests', 'wfh'),
+        ...tag('overtimeRequests', 'overtime'),
+        ...tag('expenseClaims', 'expense'),
+        ...tag('encashmentCompOff', 'encashment'),
+      ];
     }
     return asArray<TeamApprovalItem>(res, ['approvals', 'items', 'leaves']);
+  },
+
+  async getTeamApprovalsBundle(): Promise<{
+    items: TeamApprovalItem[];
+    history: Record<string, unknown>[];
+  }> {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team/approvals');
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const tag = (key: string, kind: TeamApprovalKind): TeamApprovalItem[] =>
+      Array.isArray(data[key])
+        ? (data[key] as Record<string, unknown>[]).map((r) => ({ ...r, requestKind: kind }))
+        : [];
+    return {
+      items: [
+        ...tag('leaves', 'leave'),
+        ...tag('regularizations', 'regularization'),
+        ...tag('changeRequests', 'profile_change'),
+        ...tag('shiftSwaps', 'shift_swap'),
+        ...tag('wfhRequests', 'wfh'),
+        ...tag('overtimeRequests', 'overtime'),
+        ...tag('expenseClaims', 'expense'),
+        ...tag('encashmentCompOff', 'encashment'),
+      ],
+      history: Array.isArray(data.history) ? (data.history as Record<string, unknown>[]) : [],
+    };
   },
 
   async actionTeamApproval(
     id: string,
     action: 'approve' | 'reject' | 'request_correction',
-    requestKind: 'leave' | 'regularization' | 'profile_change' = 'leave',
+    requestKind: TeamApprovalKind = 'leave',
     remarks?: string
   ) {
+    const safeBinaryAction: 'approve' | 'reject' = action === 'approve' ? 'approve' : 'reject';
+    if (requestKind === 'shift_swap') {
+      return this.actionTeamShiftSwap(id, safeBinaryAction, remarks);
+    }
+    if (requestKind === 'wfh') {
+      return this.actionTeamWfh(id, safeBinaryAction, remarks);
+    }
+    if (requestKind === 'overtime') {
+      return this.actionTeamOvertime(id, safeBinaryAction, remarks);
+    }
+    if (requestKind === 'expense') {
+      return this.actionTeamExpense(id, safeBinaryAction, remarks);
+    }
     const segment =
       requestKind === 'regularization'
         ? 'regularizations'
@@ -2685,7 +2747,25 @@ export const hrmsApi = {
 
   async getBreakState() {
     const res = await apiRequest<Record<string, unknown>>('/api/v1/masterhrms-suite/attendance/breaks?mine=1');
-    return unwrapData<Record<string, unknown>>(res, {});
+    const raw = unwrapData<Record<string, unknown>>(res, {});
+    const activeBreak = (raw.activeBreak as Record<string, unknown> | null | undefined) || null;
+    const breakStartedAt =
+      (typeof raw.breakStartedAt === 'string' && raw.breakStartedAt) ||
+      (typeof activeBreak?.startTime === 'string' && activeBreak.startTime) ||
+      null;
+    const onBreak = Boolean(raw.onBreak || activeBreak || breakStartedAt);
+    const totalBreakSeconds =
+      typeof raw.totalBreakSeconds === 'number'
+        ? raw.totalBreakSeconds
+        : Math.max(0, Math.round(Number(raw.totalMinutesToday ?? 0) * 60));
+    return {
+      ...raw,
+      activeBreak,
+      totalMinutesToday: Number(raw.totalMinutesToday ?? Math.round(totalBreakSeconds / 60)),
+      onBreak,
+      breakStartedAt,
+      totalBreakSeconds,
+    };
   },
 
   async startBreak(breakType = 'lunch', isPaid = false) {
@@ -3898,14 +3978,19 @@ export const hrmsApi = {
     if (Array.isArray(res)) return res as Record<string, unknown>[];
     const data = unwrapData<Record<string, unknown>>(res, {});
     const combined: Record<string, unknown>[] = [];
-    for (const key of ['wfh', 'wfhRequests', 'overtime', 'overtimeRequests', 'shiftSwaps', 'requests', 'items']) {
+    const seen = new Set<string>();
+    for (const key of ['wfh', 'wfhRequests', 'overtime', 'overtimeRequests', 'swaps', 'shiftSwaps', 'requests', 'items']) {
       if (Array.isArray(data[key])) {
-        combined.push(
-          ...(data[key] as Record<string, unknown>[]).map((r) => ({
+        const defaultCategory = key === 'swaps' || key === 'shiftSwaps' ? 'SHIFT_SWAP' : key;
+        for (const r of data[key] as Record<string, unknown>[]) {
+          const dedupeId = r.id ? `${defaultCategory}:${String(r.id)}` : '';
+          if (dedupeId && seen.has(dedupeId)) continue;
+          if (dedupeId) seen.add(dedupeId);
+          combined.push({
             ...r,
-            requestCategory: r.requestCategory || r.type || key,
-          }))
-        );
+            requestCategory: r.requestCategory || r.type || defaultCategory,
+          });
+        }
       }
     }
     return combined.length > 0 ? combined : asArray<Record<string, unknown>>(res, ['requests', 'items']);
@@ -3916,14 +4001,23 @@ export const hrmsApi = {
     date?: string;
     fromDate?: string;
     toDate?: string;
+    shiftDate?: string;
+    targetEmployeeId?: string;
     hours?: number;
     startTime?: string;
     endTime?: string;
     reason: string;
   }) {
+    const body =
+      payload.type === 'SHIFT_SWAP'
+        ? {
+            ...payload,
+            shiftDate: payload.shiftDate || payload.date,
+          }
+        : payload;
     return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/requests', {
       method: 'POST',
-      body: payload,
+      body,
     });
   },
 
@@ -3934,7 +4028,15 @@ export const hrmsApi = {
 
   async getMyAttendancePolicies() {
     const res = await apiRequest<unknown>('/api/v1/me/attendance/policies');
-    return asArray<Record<string, unknown>>(res, ['policies', 'items']);
+    const arr = asArray<Record<string, unknown>>(res, ['policies', 'items']);
+    if (arr.length > 0) return arr;
+    const single = unwrapData<Record<string, unknown>>(res, {});
+    if (single && typeof single === 'object' && !Array.isArray(single) && Object.keys(single).length > 0) {
+      if (single.id || single.name || single.graceMinutes !== undefined || single.fullDayHours !== undefined) {
+        return [single];
+      }
+    }
+    return [];
   },
 
   async getMyTimesheets() {
@@ -4405,10 +4507,22 @@ export const hrmsApi = {
     return unwrapData<Record<string, unknown>>(res, {});
   },
 
-  async submitMyResignation(payload: { lastWorkingDate?: string; reason: string; comments?: string }) {
+  async submitMyResignation(payload: {
+    requestedLastWorkingDay?: string;
+    lastWorkingDate?: string;
+    reason: string;
+    description?: string;
+    comments?: string;
+  }) {
+    const resolvedLwd = payload.requestedLastWorkingDay || payload.lastWorkingDate;
+    const resolvedDesc = payload.description ?? payload.comments;
     return apiRequest<Record<string, unknown>>('/api/v1/me/lifecycle/resignation', {
       method: 'POST',
-      body: payload,
+      body: {
+        ...(resolvedLwd ? { requestedLastWorkingDay: resolvedLwd } : {}),
+        reason: payload.reason,
+        ...(resolvedDesc ? { description: resolvedDesc } : {}),
+      },
     });
   },
 
@@ -4781,7 +4895,46 @@ export const hrmsApi = {
   // HR Attendance
   async getHrLiveAttendance() {
     const res = await apiRequest<unknown>('/api/v1/hr/attendance/live');
-    return unwrapData<Record<string, unknown>>(res, {});
+    const data = unwrapData<Record<string, unknown>>(res, {});
+    const todayPunches = Array.isArray(data.todayPunches)
+      ? (data.todayPunches as Record<string, unknown>[])
+      : Array.isArray(data.records)
+        ? (data.records as Record<string, unknown>[])
+        : Array.isArray(data.employees)
+          ? (data.employees as Record<string, unknown>[])
+          : [];
+    const rawSummary = (data.summary as Record<string, unknown> | undefined) || {};
+    const checkedIn = Number(rawSummary.checkedIn ?? 0) || 0;
+    const checkedOut = Number(rawSummary.checkedOut ?? 0) || 0;
+    const computedPresent =
+      rawSummary.present !== undefined
+        ? Number(rawSummary.present) || 0
+        : rawSummary.presentToday !== undefined
+          ? Number(rawSummary.presentToday) || 0
+          : checkedIn + checkedOut;
+    return {
+      ...data,
+      todayPunches,
+      records: todayPunches,
+      employees: todayPunches,
+      summary: {
+        ...rawSummary,
+        checkedIn,
+        checkedOut,
+        present: computedPresent,
+        presentToday: computedPresent,
+        late: Number(rawSummary.late ?? rawSummary.lateToday ?? 0) || 0,
+        lateToday: Number(rawSummary.lateToday ?? rawSummary.late ?? 0) || 0,
+        onLeave: Number(rawSummary.onLeave ?? 0) || 0,
+        wfh: Number(rawSummary.wfh ?? 0) || 0,
+        totalActive: Number(rawSummary.totalActive ?? 0) || 0,
+        notYetIn: Number(rawSummary.notYetIn ?? 0) || 0,
+      } as Record<string, unknown>,
+    };
+  },
+
+  async getHrAttendanceLive() {
+    return this.getHrLiveAttendance();
   },
 
   async getHrAttendanceRecords() {
@@ -4797,7 +4950,14 @@ export const hrmsApi = {
   async actionHrRegularization(id: string, action: 'approve' | 'reject', remarks?: string) {
     return apiRequest<Record<string, unknown>>(
       `/api/v1/hr/attendance/regularizations/${encodeURIComponent(id)}/action`,
-      { method: 'POST', body: { action, status: action === 'approve' ? 'approved' : 'rejected', remarks } }
+      {
+        method: 'POST',
+        body: {
+          action,
+          status: action === 'approve' ? 'approved' : 'rejected',
+          ...(remarks ? { comments: remarks, remarks } : {}),
+        },
+      }
     );
   },
 
@@ -4827,9 +4987,33 @@ export const hrmsApi = {
 
   async actionHrLeaveApplication(id: string, action: 'approve' | 'reject', remarks?: string) {
     const encoded = encodeURIComponent(id);
-    return apiRequest<Record<string, unknown>>(`/api/leave/requests/${encoded}/${action}`, {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/leave/applications/${encoded}/action`, {
       method: 'POST',
-      body: remarks ? { remarks, comment: remarks } : {},
+      body: {
+        action,
+        ...(remarks ? { comments: remarks } : {}),
+      },
+    });
+  },
+
+  async reverseHrLeaveApplication(id: string, reason?: string) {
+    const encoded = encodeURIComponent(id);
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/leave/applications/${encoded}/reverse`, {
+      method: 'POST',
+      body: {
+        reason: reason?.trim() || 'Reversed by HR via mobile',
+        comments: reason?.trim() || 'Reversed by HR via mobile',
+      },
+    });
+  },
+
+  async cancelHrLeaveApplication(id: string, reason?: string) {
+    const encoded = encodeURIComponent(id);
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/leave/applications/${encoded}/cancel`, {
+      method: 'POST',
+      body: {
+        reason: reason?.trim() || 'Cancelled by HR via mobile',
+      },
     });
   },
 
@@ -5064,6 +5248,36 @@ export const hrmsApi = {
   async getHrDocuments() {
     const res = await apiRequest<unknown>('/api/v1/hr/documents');
     return asArray<Record<string, unknown>>(res, ['documents', 'items']);
+  },
+
+  async updateHrDocumentStatus(id: string, status: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/documents/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: { status } }
+    );
+  },
+
+  async getHrDocumentRequests(status?: string) {
+    const qs = buildQueryString(status ? { status } : undefined);
+    const res = await apiRequest<unknown>(`/api/v1/hr/documents/requests${qs}`);
+    return asArray<Record<string, unknown>>(res, ['requests', 'data', 'items']);
+  },
+
+  async resolveHrDocumentRequest(
+    id: string,
+    status: 'ISSUED' | 'REJECTED',
+    rejectionNotes?: string
+  ) {
+    return apiRequest<Record<string, unknown>>(
+      `/api/v1/hr/documents/requests/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: {
+          status,
+          ...(rejectionNotes ? { rejectionNotes } : {}),
+        },
+      }
+    );
   },
 
   async getHrContracts() {
@@ -5424,7 +5638,7 @@ export const hrmsApi = {
   },
 
   async getMyDailyReports() {
-    const res = await apiRequest<Record<string, unknown>>('/api/attendance/my-daily-reports');
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/attendance/daily-reports');
     return asArray<Record<string, unknown>>(res, ['data', 'reports', 'items']);
   },
 
@@ -5437,7 +5651,7 @@ export const hrmsApi = {
     planForTomorrow?: string;
     status: 'draft' | 'submitted';
   }) {
-    return apiRequest<Record<string, unknown>>('/api/attendance/daily-report', {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/attendance/daily-reports', {
       method: 'POST',
       body: payload,
     });
@@ -5575,6 +5789,48 @@ export const hrmsApi = {
       method: 'POST',
       body: {},
     });
+  },
+
+  /**
+   * P4-HR09-006: Uploads a local proof/document attachment via `/api/v1/files/uploads`
+   * and returns a short `/api/v1/files/...` URL (never a raw base64 `data:...` URI).
+   */
+  async uploadProofAttachment(file: {
+    uri?: string;
+    dataUrl?: string;
+    name?: string;
+    mimeType?: string;
+    size?: number;
+    sizeBytes?: number;
+  }): Promise<{ fileUrl: string; fileId?: string; fileName: string }> {
+    const sourceUri = String(file.uri || file.dataUrl || '').trim();
+    if (!sourceUri) {
+      throw new Error('Selected attachment is missing a readable file source.');
+    }
+    const cleanName = String(file.name || `attachment-${Date.now()}`).trim();
+    const uploaded = await this.uploadPersonalFile({
+      uri: sourceUri,
+      name: cleanName,
+      mimeType: file.mimeType || 'application/octet-stream',
+      sizeBytes: file.sizeBytes ?? file.size,
+    });
+    const rec = (uploaded?.data as Record<string, unknown>) || uploaded;
+    const fileId = String(rec?.id || rec?.fileId || '').trim();
+    const explicitUrl = String(rec?.url || rec?.downloadUrl || rec?.streamUrl || '').trim();
+    const resolvedUrl =
+      explicitUrl && !explicitUrl.startsWith('data:') && explicitUrl.length <= 490
+        ? explicitUrl
+        : fileId
+          ? `/api/v1/files/${encodeURIComponent(fileId)}/download`
+          : '';
+    if (!resolvedUrl || resolvedUrl.startsWith('data:')) {
+      throw new Error('File upload did not return a valid document URL. Please retry.');
+    }
+    return {
+      fileUrl: resolvedUrl,
+      fileId: fileId || undefined,
+      fileName: cleanName,
+    };
   },
 
   async getHrLeaveEncashmentCompOffs() {
@@ -6031,6 +6287,71 @@ export const hrmsApi = {
     return asArray<Record<string, unknown>>(res, ['data', 'members', 'employees', 'items']);
   },
 
+  async getMyTeamDashboard() {
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/me/team/dashboard');
+    return unwrapData<Record<string, unknown>>(res, {});
+  },
+
+  async getMyTeamAttendance(params?: { startDate?: string; endDate?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/me/team/attendance${suffix}`);
+    return asArray<Record<string, unknown>>(res, ['data', 'records', 'items']);
+  },
+
+  async getMyTeamShifts(params?: { startDate?: string; endDate?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await apiRequest<Record<string, unknown>>(`/api/v1/me/team/shifts${suffix}`);
+    return unwrapData<{ rosters: Record<string, unknown>[]; swaps: Record<string, unknown>[] }>(res, {
+      rosters: [],
+      swaps: [],
+    });
+  },
+
+  async bulkActionTeamApprovals(payload: {
+    action: 'approve' | 'reject';
+    reason?: string;
+    items: Array<{ id: string; type: 'leave' | 'regularization' | 'profile_change' }>;
+  }) {
+    return apiRequest<Record<string, unknown>>('/api/v1/me/team/approvals/bulk-action', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  async actionTeamShiftSwap(id: string, action: 'approve' | 'reject', notes?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/shifts/swaps/${encodeURIComponent(id)}/manager-action`, {
+      method: 'PUT',
+      body: { action, managerNotes: notes },
+    });
+  },
+
+  async actionTeamWfh(id: string, action: 'approve' | 'reject', remarks?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/attendance/wfh-requests/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: { action, status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
+    });
+  },
+
+  async actionTeamOvertime(id: string, action: 'approve' | 'reject', remarks?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/v1/hr/attendance/overtime-requests/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: { action, status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
+    });
+  },
+
+  async actionTeamExpense(id: string, action: 'approve' | 'reject', approverNotes?: string) {
+    return apiRequest<Record<string, unknown>>(`/api/expenses/claims/${encodeURIComponent(id)}/status`, {
+      method: 'PUT',
+      body: { action: action === 'approve' ? 'manager_approve' : 'reject', approverNotes },
+    });
+  },
+
   async getPlatformApprovals() {
     return apiRequest<Record<string, unknown>>('/api/v1/me/approvals');
   },
@@ -6038,7 +6359,7 @@ export const hrmsApi = {
   async actSharedApproval(id: string, action: 'approve' | 'reject', comment?: string) {
     return apiRequest<Record<string, unknown>>(
       `/api/v1/shared/approvals/${encodeURIComponent(id)}/${action}`,
-      { method: 'POST', body: { comments: comment, remarks: comment } }
+      { method: 'POST', body: { comment, comments: comment, remarks: comment } }
     );
   },
 
@@ -6107,13 +6428,21 @@ export const hrmsApi = {
   },
 
   async createMyWfhRequest(payload: {
-    startDate: string;
-    endDate: string;
+    fromDate?: string;
+    toDate?: string;
+    startDate?: string;
+    endDate?: string;
     reason: string;
   }) {
+    const resolvedFrom = (payload.fromDate || payload.startDate || '').trim();
+    const resolvedTo = (payload.toDate || payload.endDate || resolvedFrom).trim();
     return apiRequest<Record<string, unknown>>('/api/wfh', {
       method: 'POST',
-      body: payload,
+      body: {
+        fromDate: resolvedFrom,
+        toDate: resolvedTo,
+        reason: payload.reason,
+      },
     });
   },
 
@@ -6124,12 +6453,18 @@ export const hrmsApi = {
 
   async createMyShiftSwap(payload: {
     targetEmployeeId?: string;
-    swapDate: string;
+    shiftDate?: string;
+    swapDate?: string;
     reason: string;
   }) {
+    const resolvedShiftDate = (payload.shiftDate || payload.swapDate || '').trim();
     return apiRequest<Record<string, unknown>>('/api/shifts/swaps', {
       method: 'POST',
-      body: payload,
+      body: {
+        targetEmployeeId: payload.targetEmployeeId,
+        shiftDate: resolvedShiftDate,
+        reason: payload.reason,
+      },
     });
   },
 
@@ -6449,8 +6784,14 @@ export const hrmsApi = {
   },
 
   async getHrDailyReports() {
-    const res = await apiRequest<Record<string, unknown>>('/api/attendance/daily-report');
+    const res = await apiRequest<Record<string, unknown>>('/api/v1/hr/attendance/daily-reports');
     return asArray<Record<string, unknown>>(res, ['records', 'reports', 'data', 'items']);
+  },
+
+  async getHrWfhRequests(status?: string) {
+    const qs = buildQueryString(status ? { status } : undefined);
+    const res = await apiRequest<Record<string, unknown>>(`/api/wfh${qs}`);
+    return asArray<Record<string, unknown>>(res, ['data', 'requests', 'items']);
   },
 
   async managerActShiftSwap(id: string, action: 'approve' | 'reject') {
@@ -6623,6 +6964,17 @@ export const hrmsApi = {
         isSystem: Boolean(r.isSystem),
         templateKey: typeof r.templateKey === 'string' ? r.templateKey : null,
         usersCount: Number(r.usersCount ?? 0) || 0,
+        users: Array.isArray(r.users)
+          ? (r.users as unknown[])
+              .filter((u): u is Record<string, unknown> => Boolean(u && typeof u === 'object'))
+              .map((u) => ({
+                id: String(u.id || ''),
+                name: String(u.name || u.email || 'Member'),
+                email: String(u.email || ''),
+                avatarUrl: typeof u.avatarUrl === 'string' ? u.avatarUrl : null,
+              }))
+              .filter((u) => Boolean(u.id || u.email))
+          : [],
         permissionsCount: Number(r.permissionsCount ?? (Array.isArray(r.permissionCodes) ? r.permissionCodes.length : 0)) || 0,
         permissionCodes: Array.isArray(r.permissionCodes)
           ? r.permissionCodes.map((c) => String(c || '')).filter(Boolean)

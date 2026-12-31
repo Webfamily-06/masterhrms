@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { createFileRoute, Link, Outlet, useChildMatches, Route } from "@/src/lib/router-compat";
 import { format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, unwrapArray } from "@/lib/api";
+import { api, apiRequestBlob, unwrapArray } from "@/lib/api";
 import { paydeskApi } from "@/lib/paydesk-api";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { cn } from "@/lib/utils";
@@ -1953,27 +1953,25 @@ function Employee360Page() {
                                     let downloadUrl = award.certificateUrl;
                                     if (!downloadUrl && award.id) {
                                       toast.info("Generating verified vector certificate...");
-                                      const genRes = await api.post(`/api/awards/${award.id}/certificate/generate`);
-                                      downloadUrl = `/api/awards/certificates/${genRes.data?.data?.id}/download`;
+                                      const genRes: any = await api.post(`/api/awards/${award.id}/certificate/generate`);
+                                      const certId = genRes?.data?.id || genRes?.id || genRes?.data?.data?.id;
+                                      if (!certId) {
+                                        throw new Error("Certificate ID was not returned by the server.");
+                                      }
+                                      downloadUrl = `/api/awards/certificates/${certId}/download`;
                                     }
                                     if (downloadUrl) {
-                                      const token = localStorage.getItem("auth_token") || localStorage.getItem("token");
-                                      const res = await fetch(downloadUrl, {
-                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                                      });
-                                      if (res.ok) {
-                                        const blob = await res.blob();
-                                        const url = window.URL.createObjectURL(blob);
-                                        const a = document.createElement("a");
-                                        a.href = url;
-                                        a.download = `certificate-${award.certificateNo || award.id}.pdf`;
-                                        document.body.appendChild(a);
-                                        a.click();
-                                        a.remove();
-                                        window.URL.revokeObjectURL(url);
-                                        toast.success("Certificate downloaded.");
-                                        return;
-                                      }
+                                      const blob = await apiRequestBlob(downloadUrl, { credentials: "include" });
+                                      const url = window.URL.createObjectURL(blob);
+                                      const a = document.createElement("a");
+                                      a.href = url;
+                                      a.download = `certificate-${award.certificateNo || award.id}.pdf`;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                      window.URL.revokeObjectURL(url);
+                                      toast.success("Certificate downloaded.");
+                                      return;
                                     }
                                     throw new Error("Unable to download certificate.");
                                   } catch (e: any) {
@@ -2661,7 +2659,25 @@ function Employee360Page() {
                             variant="outline"
                             size="sm"
                             className="h-8 gap-1.5 text-xs text-primary"
-                            onClick={() => toast.info(`Downloading payslip for ${ps.month} ${ps.year}...`)}
+                            onClick={async () => {
+                              try {
+                                const blob = await apiRequestBlob(
+                                  `/api/v1/hr/payroll/payslips/${ps.id}/download/pdf`,
+                                  { credentials: "include" }
+                                );
+                                const url = window.URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url;
+                                a.download = `Payslip_${emp.employeeCode || id}_${ps.year || ""}_${ps.month || ps.id}.pdf`;
+                                document.body.appendChild(a);
+                                a.click();
+                                a.remove();
+                                window.URL.revokeObjectURL(url);
+                                toast.success(`Downloaded payslip for ${ps.month} ${ps.year}`);
+                              } catch (err: any) {
+                                toast.error(err?.message || "Failed to download payslip PDF.");
+                              }
+                            }}
                           >
                             <PdfIcon className="size-3.5" />
                             Payslip PDF

@@ -297,8 +297,19 @@ export const updateEmployeeSchema = z
   );
 
 /**
- * FIX-046: Strict bulk CSV import schema rejecting unrecognized columns/mass-assignment keys.
+ * FIX-046 + P4-HR01-001: Strict bulk CSV import schema rejecting unrecognized columns &
+ * privilege-escalation mass-assignment keys (`userRole`, `workspaceRole`, `roleId`, `roles`, `permissions`, `tenantId`).
  */
+export const UNAUTHORIZED_BULK_IMPORT_KEYS = new Set([
+  "userRole",
+  "workspaceRole",
+  "roleId",
+  "roles",
+  "permissions",
+  "isSuperAdmin",
+  "tenantId",
+]);
+
 export const bulkEmployeeImportRowSchema = z
   .object({
     firstName: z.string().trim().min(1, "First name is required").max(100),
@@ -309,8 +320,12 @@ export const bulkEmployeeImportRowSchema = z
     phone: z.string().trim().max(30).nullable().optional(),
     position: z.string().trim().max(120).nullable().optional(),
     branch: z.string().trim().max(120).nullable().optional(),
+    branchId: z.string().trim().max(64).nullable().optional(),
     department: z.string().trim().max(120).nullable().optional(),
+    departmentId: z.string().trim().max(64).nullable().optional(),
     designation: z.string().trim().max(120).nullable().optional(),
+    designationId: z.string().trim().max(64).nullable().optional(),
+    managerId: z.string().trim().max(64).nullable().optional(),
     employmentType: z.enum(["full_time", "part_time", "contract", "intern", "fixed_term"]).optional(),
     status: z.enum(["active", "on_leave", "terminated"]).optional(),
     salary: z.union([z.number(), z.string()]).nullable().optional(),

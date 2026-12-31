@@ -50,6 +50,33 @@ function maskSecretField(val: unknown): string {
   return s.length <= 6 ? "***" : `${s.slice(0, 3)}••••${s.slice(-3)}`;
 }
 
+function isMaskedSecretPlaceholder(val: unknown): boolean {
+  if (typeof val !== "string") return false;
+  const s = val.trim();
+  if (!s) return false;
+  return s.includes("•") || /^\*{3,}$/.test(s);
+}
+
+function isAiGatewayAdminUser(req: AuthRequest): boolean {
+  if (!req.user) return false;
+  if (isSuperAdminUser(req) || isWorkspaceAdminUser(req) || isTenantAdminRole(req.user.roles)) {
+    return true;
+  }
+  const roles = (Array.isArray(req.user.roles) ? req.user.roles : [])
+    .map((r) => String(r).trim().toLowerCase());
+  const wsRole = req.user.workspaceRole
+    ? String(req.user.workspaceRole).trim().toLowerCase().replace(/[\s-]+/g, "_")
+    : "";
+  return (
+    roles.includes("company_admin") ||
+    roles.includes("owner") ||
+    roles.includes("workspace_admin") ||
+    wsRole === "company_admin" ||
+    wsRole === "owner" ||
+    wsRole === "workspace_admin"
+  );
+}
+
 aiRouter.get("/settings", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
@@ -88,21 +115,50 @@ aiRouter.post("/settings", requireAuth, requireAiGatewayAdmin, async (req: AuthR
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
     const slug = `tenant-${tenantId}-ai-settings`;
-    const settings = req.body;
+    const incoming = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, any>;
+
+    const existingPage = await prisma.cmsPage.findUnique({ where: { slug } });
+    const existing = ((existingPage?.content as Record<string, any>) || {}) as Record<string, any>;
+
+    const secretFields = ["openaiKey", "geminiKey", "claudeKey", "groqKey"] as const;
+    const mergedSettings: Record<string, any> = {
+      ...existing,
+      ...incoming,
+    };
+
+    for (const field of secretFields) {
+      const candidate = incoming[field];
+      if (candidate === undefined || isMaskedSecretPlaceholder(candidate)) {
+        // Never clobber an existing stored key with a masked placeholder (e.g. sk-••••xyz or ***)
+        mergedSettings[field] = existing[field] ?? "";
+      } else if (typeof candidate === "string") {
+        mergedSettings[field] = candidate.trim();
+      } else {
+        mergedSettings[field] = existing[field] ?? "";
+      }
+    }
 
     await prisma.cmsPage.upsert({
       where: { slug },
-      update: { content: settings, updatedAt: new Date() },
+      update: { content: mergedSettings, updatedAt: new Date() },
       create: {
         id: crypto.randomUUID(),
         slug,
         title: `AI Settings ${tenantId}`,
-        content: settings,
+        content: mergedSettings,
         published: true,
       },
     });
 
-    return res.json({ success: true, message: "AI API settings saved successfully", data: settings });
+    const maskedResponse = {
+      ...mergedSettings,
+      openaiKey: maskSecretField(mergedSettings.openaiKey),
+      geminiKey: maskSecretField(mergedSettings.geminiKey),
+      claudeKey: maskSecretField(mergedSettings.claudeKey),
+      groqKey: maskSecretField(mergedSettings.groqKey),
+    };
+
+    return res.json({ success: true, message: "AI API settings saved successfully", data: maskedResponse });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to save AI settings" });
   }
@@ -326,7 +382,7 @@ aiRouter.get("/templates", requireAuth, async (req: AuthRequest, res: Response) 
   }
 });
 
-aiRouter.post("/templates", requireAuth, async (req: AuthRequest, res: Response) => {
+aiRouter.post("/templates", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -350,7 +406,7 @@ aiRouter.post("/templates", requireAuth, async (req: AuthRequest, res: Response)
   }
 });
 
-aiRouter.put("/templates/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+aiRouter.put("/templates/:id", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -366,7 +422,7 @@ aiRouter.put("/templates/:id", requireAuth, async (req: AuthRequest, res: Respon
   }
 });
 
-aiRouter.delete("/templates/:id", requireAuth, async (req: AuthRequest, res: Response) => {
+aiRouter.delete("/templates/:id", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -392,10 +448,16 @@ aiRouter.get("/history", requireAuth, async (req: AuthRequest, res: Response) =>
     if (!tenantId) return;
 
     const { search, category } = req.query;
-    const history = await AiDocumentService.getHistory(tenantId, {
+    const allHistory = await AiDocumentService.getHistory(tenantId, {
       search: search ? String(search) : undefined,
       category: category ? String(category) : undefined,
     });
+
+    const history = isAiGatewayAdminUser(req)
+      ? allHistory
+      : req.user?.userId
+        ? allHistory.filter((item) => item.createdBy === req.user?.userId)
+        : [];
 
     return res.json({ success: true, data: history });
   } catch (err: any) {
@@ -436,6 +498,19 @@ aiRouter.delete("/history/:id", requireAuth, async (req: AuthRequest, res: Respo
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
+
+    const existing = await AiDocumentService.getDocument(tenantId, req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: "Document not found in history" });
+    }
+
+    if (!isAiGatewayAdminUser(req) && (!existing.createdBy || existing.createdBy !== req.user?.userId)) {
+      return res.status(403).json({
+        success: false,
+        error: "Forbidden: You can only delete your own AI document history items.",
+        code: "AI_HISTORY_FORBIDDEN",
+      });
+    }
 
     const deleted = await AiDocumentService.deleteHistoryItem(tenantId, req.params.id);
     if (!deleted) {
@@ -895,6 +970,7 @@ const requireHrOrAdminAi = requireRole(
   "super_admin",
   "tenant_admin",
   "workspace_admin",
+  "company_admin",
   "admin",
   "owner",
   "hr_admin",
@@ -911,7 +987,7 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
       prisma.jobPosting.findMany({
         where: { tenantId },
         include: {
-          department: true,
+          department: { select: { id: true, name: true } },
           _count: { select: { candidates: true } },
         },
         take: resolveSafeTake(req),
@@ -925,10 +1001,9 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
       prisma.employeeExit.count({ where: { tenantId } }),
     ]);
 
-    const totalOpenRoles = jobs.filter((j) => j.status === "published").length;
-    const totalOpenings = jobs
-      .filter((j) => j.status === "published")
-      .reduce((sum, j) => sum + (j.openingsCount || 1), 0);
+    const publishedJobs = jobs.filter((j) => j.status === "published" || j.status === "open");
+    const totalOpenRoles = publishedJobs.length;
+    const totalOpenings = publishedJobs.reduce((sum, j) => sum + (Number(j.openingsCount) || 1), 0);
 
     const totalCandidates = candidates.length;
     const hiredCount = candidates.filter((c) => c.stage === "hired").length;
@@ -936,44 +1011,66 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
     const screeningCount = candidates.filter((c) => c.stage === "screening").length;
     const appliedCount = candidates.filter((c) => c.stage === "applied").length;
 
-    const offerAcceptRate = totalCandidates > 0 ? Math.round((hiredCount / Math.max(1, hiredCount + interviewCount)) * 100) : 83;
-    const attritionRisk = employees > 0 ? Math.round((exits / employees) * 100 * 10) / 10 : 7.2;
-    const headcountNeed = totalOpenings || 23;
+    const offerDenominator = hiredCount + interviewCount;
+    const offerAcceptRate =
+      totalCandidates > 0 && offerDenominator > 0
+        ? Math.round((hiredCount / offerDenominator) * 100)
+        : 0;
+    const attritionRisk =
+      employees > 0 ? Math.round((exits / employees) * 100 * 10) / 10 : 0;
+    const headcountNeed = totalOpenings;
 
-    // Timeline forecast
-    const timeline = [
-      { month: "Jan", actual: 12, predicted: 15 },
-      { month: "Feb", actual: 18, predicted: 20 },
-      { month: "Mar", actual: 14, predicted: 18 },
-      { month: "Apr", actual: 22, predicted: 24 },
-      { month: "May", actual: 16, predicted: 21 },
-      { month: "Jun", actual: 25, predicted: 28 },
-      { month: "Jul", actual: 19, predicted: 22 },
-      { month: "Aug", actual: 28, predicted: 30 },
-      { month: "Sep", actual: 15, predicted: 21 },
-      { month: "Oct", actual: 20, predicted: 25 },
-      { month: "Nov", actual: 18, predicted: 22 },
-      { month: "Dec", actual: 24, predicted: 27 },
-    ];
+    // Build genuine 12-month hiring timeline from live JobCandidate & JobPosting rows
+    const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const actualByMonth = new Array<number>(12).fill(0);
+    const pipelineByMonth = new Array<number>(12).fill(0);
 
-    // Pipeline overview percentages
-    const appliedPct = totalCandidates > 0 ? Math.round((appliedCount / totalCandidates) * 100) : 59;
-    const screeningPct = totalCandidates > 0 ? Math.round((screeningCount / totalCandidates) * 100) : 21;
-    const interviewPct = totalCandidates > 0 ? Math.round((interviewCount / totalCandidates) * 100) : 12;
-    const acceptedPct = totalCandidates > 0 ? Math.round((hiredCount / totalCandidates) * 100) : 8;
+    for (const c of candidates) {
+      const dt = c.createdAt ? new Date(c.createdAt) : null;
+      if (!dt || Number.isNaN(dt.getTime())) continue;
+      const monthIdx = dt.getMonth();
+      if (c.stage === "hired") {
+        actualByMonth[monthIdx] += 1;
+      } else if (c.stage === "interview" || c.stage === "offer" || c.stage === "screening") {
+        pipelineByMonth[monthIdx] += 1;
+      }
+    }
 
-    // Open role pipeline rows
+    const openingsByMonth = new Array<number>(12).fill(0);
+    for (const j of publishedJobs) {
+      const dt = (j as any).createdAt ? new Date((j as any).createdAt) : null;
+      const monthIdx = dt && !Number.isNaN(dt.getTime()) ? dt.getMonth() : new Date().getMonth();
+      openingsByMonth[monthIdx] += Number(j.openingsCount) || 1;
+    }
+
+    const timeline = MONTH_LABELS.map((month, idx) => {
+      const actual = actualByMonth[idx];
+      const predicted = actual + Math.max(openingsByMonth[idx], Math.ceil(pipelineByMonth[idx] * 0.25));
+      return { month, actual, predicted };
+    });
+
+    const avgActualHire = hiredCount;
+    const avgPredictedHire = timeline.reduce((sum, m) => sum + m.predicted, 0);
+
+    // Live pipeline distribution percentages (0% when empty — no hardcoded placeholders)
+    const appliedPct = totalCandidates > 0 ? Math.round((appliedCount / totalCandidates) * 100) : 0;
+    const screeningPct = totalCandidates > 0 ? Math.round((screeningCount / totalCandidates) * 100) : 0;
+    const interviewPct = totalCandidates > 0 ? Math.round((interviewCount / totalCandidates) * 100) : 0;
+    const acceptedPct = totalCandidates > 0 ? Math.round((hiredCount / totalCandidates) * 100) : 0;
+
+    // Live open role pipeline rows (returns [] when no jobs exist)
     const rolePipelines = jobs.map((job) => {
-      const candCount = job._count.candidates;
-      const targetCount = (job.openingsCount || 1) * 5;
+      const candCount = job._count?.candidates ?? 0;
+      const openings = Number(job.openingsCount) || 1;
+      const targetCount = openings * 5;
       const fillPct = Math.min(100, Math.round((candCount / Math.max(1, targetCount)) * 100));
 
       return {
         id: job.id,
         role: job.title,
-        department: job.department?.name || "Operations",
-        urgency: job.openingsCount > 2 ? "High" : job.openingsCount > 1 ? "Medium" : "Low",
-        openings: job.openingsCount,
+        department: job.department?.name || "Unassigned",
+        urgency: openings > 2 ? "High" : openings > 1 ? "Medium" : "Low",
+        openings,
         candidatesCount: candCount,
         pipelineFill: fillPct,
       };
@@ -982,12 +1079,14 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
     return res.json({
       success: true,
       stats: {
-        avgActualHire: 169,
-        avgPredictedHire: 215,
+        avgActualHire,
+        avgPredictedHire,
         headcountNeed,
         attritionRisk,
-        openRoles: totalOpenRoles || 18,
+        openRoles: totalOpenRoles,
         offerAcceptRate,
+        activeEmployees: employees,
+        totalCandidates,
       },
       timeline,
       pipelineDistribution: {
@@ -996,12 +1095,7 @@ aiRouter.get("/hiring-forecast", requireAuth, requireHrOrAdminAi, async (req: Au
         interview: interviewPct,
         accepted: acceptedPct,
       },
-      rolePipelines: rolePipelines.length > 0 ? rolePipelines : [
-        { id: "1", role: "Office Management App", department: "Admin", urgency: "Medium", openings: 3, candidatesCount: 12, pipelineFill: 70 },
-        { id: "2", role: "PRO Requirements", department: "Human Resources", urgency: "High", openings: 5, candidatesCount: 15, pipelineFill: 85 },
-        { id: "3", role: "Hospital Administration", department: "Healthcare", urgency: "Low", openings: 2, candidatesCount: 4, pipelineFill: 40 },
-        { id: "4", role: "Web & App Development", department: "Engineering", urgency: "High", openings: 6, candidatesCount: 22, pipelineFill: 92 },
-      ],
+      rolePipelines,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to generate AI hiring forecast" });
@@ -1227,7 +1321,7 @@ function requireAiGatewayAdmin(req: AuthRequest, res: Response, next: () => void
   if (!req.user) {
     return res.status(401).json({ success: false, error: "Unauthorized" });
   }
-  if (isSuperAdminUser(req) || isWorkspaceAdminUser(req) || isTenantAdminRole(req.user.roles)) {
+  if (isAiGatewayAdminUser(req)) {
     return next();
   }
   return res.status(403).json({
@@ -1258,7 +1352,7 @@ function handleAiGatewayError(res: Response, err: unknown, fallbackMessage: stri
  * GET /api/ai/gateway/config
  * Returns tenant AI Gateway configuration with strictly masked credentials.
  */
-aiRouter.get("/gateway/config", requireAuth, async (req: AuthRequest, res: Response) => {
+aiRouter.get("/gateway/config", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -1341,7 +1435,7 @@ aiRouter.post("/gateway/test", requireAuth, requireAiGatewayAdmin, async (req: A
  * GET /api/ai/gateway/usage
  * Returns monthly token budget and per-capability usage telemetry.
  */
-aiRouter.get("/gateway/usage", requireAuth, async (req: AuthRequest, res: Response) => {
+aiRouter.get("/gateway/usage", requireAuth, requireAiGatewayAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;

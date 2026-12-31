@@ -7,6 +7,7 @@ import { OutboxService } from "./outbox.service";
 import { AuditService } from "./audit.service";
 import { maskBankAccount, maskPan, maskAadhaar } from "../lib/field-security";
 import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
+import { normalizePhoneE164 } from "../schemas/employee.schema";
 
 export type ChangeRequestCategory =
   | "personal"
@@ -262,11 +263,28 @@ export class EmployeeChangeRequestService {
     // Server-side field-level validation against allowlists
     this.validateChanges(category, changes);
 
-    // Mandate proof for banking and statutory tax changes
+    // P4-HR07-004: Mandate supporting documentary proof for banking and statutory/tax identity submissions
     if ((category === "banking" || category === "tax_identity") && !input.isDraft) {
-      if (!input.proofMediaId) {
-        // Warning: require document attachment for sensitive categories
-        // We log but don't strictly crash if draft, but mandate for active submission
+      const proofId = typeof input.proofMediaId === "string" ? input.proofMediaId.trim() : "";
+      if (!proofId) {
+        const err: any = new Error(
+          `Supporting documentary proof (proofMediaId) is required when submitting ${category.replace("_", " ")} change requests.`
+        );
+        err.statusCode = 400;
+        err.code = "PROOF_DOCUMENT_REQUIRED";
+        throw err;
+      }
+      if (typeof db.mediaFile?.findFirst === "function") {
+        const proofRecord = await db.mediaFile.findFirst({
+          where: { id: proofId, tenantId: input.tenantId },
+          select: { id: true },
+        });
+        if (!proofRecord) {
+          const err: any = new Error("Attached documentary proof was not found in this workspace.");
+          err.statusCode = 400;
+          err.code = "PROOF_DOCUMENT_NOT_FOUND";
+          throw err;
+        }
       }
     }
 
@@ -433,6 +451,32 @@ export class EmployeeChangeRequestService {
     }
 
     this.validateChanges(category, changes);
+
+    const effectiveProofId =
+      input.proofMediaId !== undefined ? input.proofMediaId : existing.proofMediaId;
+    if ((category === "banking" || category === "tax_identity") && input.submitNow) {
+      const proofId = typeof effectiveProofId === "string" ? effectiveProofId.trim() : "";
+      if (!proofId) {
+        const err: any = new Error(
+          `Supporting documentary proof (proofMediaId) is required when submitting ${category.replace("_", " ")} change requests.`
+        );
+        err.statusCode = 400;
+        err.code = "PROOF_DOCUMENT_REQUIRED";
+        throw err;
+      }
+      if (typeof db.mediaFile?.findFirst === "function") {
+        const proofRecord = await db.mediaFile.findFirst({
+          where: { id: proofId, tenantId: input.tenantId },
+          select: { id: true },
+        });
+        if (!proofRecord) {
+          const err: any = new Error("Attached documentary proof was not found in this workspace.");
+          err.statusCode = 400;
+          err.code = "PROOF_DOCUMENT_NOT_FOUND";
+          throw err;
+        }
+      }
+    }
 
     const affectedFields = Object.keys(changes);
     const nextStatus: ChangeRequestStatus = input.submitNow ? "PENDING" : existing.status as ChangeRequestStatus;
@@ -815,12 +859,20 @@ export class EmployeeChangeRequestService {
     });
 
     if (!changeReq || changeReq.tenantId !== input.tenantId) {
-      throw new Error("Change request not found.");
+      const err: any = new Error("Change request not found.");
+      err.statusCode = 404;
+      throw err;
     }
 
     // 2. Segregation of Duties: Approver cannot approve their own change request
-    if (input.reviewerEmployeeId && input.reviewerEmployeeId === changeReq.employeeId) {
-      throw new Error("Segregation of duties violation: You cannot approve or review your own change request.");
+    if (
+      (input.reviewerEmployeeId && input.reviewerEmployeeId === changeReq.employeeId) ||
+      (changeReq.employee?.userId && input.reviewerUserId === changeReq.employee.userId)
+    ) {
+      const err: any = new Error("Segregation of duties violation: You cannot approve or review your own change request.");
+      err.statusCode = 403;
+      err.code = "SELF_APPROVAL_FORBIDDEN";
+      throw err;
     }
 
     // 3. Authorization: Must be reporting manager or HR Admin
@@ -829,32 +881,79 @@ export class EmployeeChangeRequestService {
     );
 
     if (!isReportingManager && !input.isHrAdmin) {
-      throw new Error("You are not authorized to review this change request.");
+      const err: any = new Error("You are not authorized to review this change request.");
+      err.statusCode = 403;
+      err.code = "REVIEW_FORBIDDEN";
+      throw err;
     }
 
-    // 4. Status Check: Must be in PENDING status
+    // 4. Early Status Check (re-enforced atomically inside transaction via updateMany)
     if (changeReq.status !== "PENDING" && changeReq.status !== "SUBMITTED") {
-      throw new Error(`Cannot review request in '${changeReq.status}' status. Only PENDING requests can be reviewed.`);
+      const err: any = new Error(`Cannot review request in '${changeReq.status}' status. Only PENDING requests can be reviewed.`);
+      err.statusCode = 409;
+      err.code = "ALREADY_PROCESSED";
+      throw err;
     }
 
     const { action, reviewComments } = input;
+    const allowSensitiveView = Boolean(input.canViewSensitive);
 
     // Validate mandatory comments on Rejection or Correction Request
     if ((action === "reject" || action === "request_correction") && !reviewComments?.trim()) {
-      throw new Error(`A clear reason or comment is required when ${action === "reject" ? "rejecting" : "requesting correction on"} a change request.`);
+      const err: any = new Error(`A clear reason or comment is required when ${action === "reject" ? "rejecting" : "requesting correction on"} a change request.`);
+      err.statusCode = 400;
+      throw err;
     }
 
     // ─── ACTION A: REQUEST CORRECTION ───────────────────────────────────────
     if (action === "request_correction") {
-      const updated = await db.employeeChangeRequest.update({
-        where: { id: changeReq.id },
-        data: {
-          status: "CORRECTION_REQUESTED",
-          reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
-          reviewedAt: new Date(),
-          reviewComments: reviewComments?.trim(),
-        },
-      });
+      const runCorrectionTx = async (tx: any) => {
+        const claimed = await tx.employeeChangeRequest.updateMany({
+          where: {
+            id: changeReq.id,
+            tenantId: input.tenantId,
+            status: { in: ["PENDING", "SUBMITTED"] },
+          },
+          data: {
+            status: "CORRECTION_REQUESTED",
+            reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
+            reviewedAt: new Date(),
+            reviewComments: reviewComments?.trim(),
+          },
+        });
+        if (!claimed || Number(claimed.count || 0) === 0) {
+          const err: any = new Error("Change request was already reviewed by another approver.");
+          err.statusCode = 409;
+          err.code = "ALREADY_PROCESSED";
+          throw err;
+        }
+        const updated =
+          (typeof tx.employeeChangeRequest.findUnique === "function"
+            ? await tx.employeeChangeRequest.findUnique({ where: { id: changeReq.id } })
+            : null) || {
+            ...changeReq,
+            status: "CORRECTION_REQUESTED",
+            reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
+            reviewedAt: new Date(),
+            reviewComments: reviewComments?.trim(),
+          };
+
+        await AuditService.logMutation(
+          {
+            tenantId: input.tenantId,
+            actorId: input.reviewerUserId,
+            action: "PROFILE_CHANGE_REQUEST_CORRECTION_REQUESTED",
+            entityType: "EmployeeChangeRequest",
+            entityId: changeReq.id,
+            newState: { status: "CORRECTION_REQUESTED", comments: reviewComments },
+          },
+          tx
+        );
+
+        return updated;
+      };
+
+      const updated = input.tx ? await runCorrectionTx(input.tx) : await db.$transaction(runCorrectionTx);
 
       // Notify employee
       if (!input.suppressNotifications && changeReq.employee?.userId) {
@@ -873,40 +972,66 @@ export class EmployeeChangeRequestService {
         });
       }
 
-      await AuditService.logMutation(
-        {
-          tenantId: input.tenantId,
-          actorId: input.reviewerUserId,
-          action: "PROFILE_CHANGE_REQUEST_CORRECTION_REQUESTED",
-          entityType: "EmployeeChangeRequest",
-          entityId: changeReq.id,
-          newState: { status: "CORRECTION_REQUESTED", comments: reviewComments },
-        },
-        input.tx
-      );
-
       return {
         success: true,
         message: "Change request returned to employee for correction.",
-        data: this.formatRequestRecord(updated, true),
+        data: this.formatRequestRecord(updated, allowSensitiveView),
       };
     }
 
     // ─── ACTION B: REJECT ───────────────────────────────────────────────────
     if (action === "reject") {
-      const updated = await db.employeeChangeRequest.update({
-        where: { id: changeReq.id },
-        data: {
-          status: "REJECTED",
-          reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
-          reviewedAt: new Date(),
-          reviewComments: reviewComments?.trim(),
-        },
-      });
+      const runRejectTx = async (tx: any) => {
+        const claimed = await tx.employeeChangeRequest.updateMany({
+          where: {
+            id: changeReq.id,
+            tenantId: input.tenantId,
+            status: { in: ["PENDING", "SUBMITTED"] },
+          },
+          data: {
+            status: "REJECTED",
+            reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
+            reviewedAt: new Date(),
+            reviewComments: reviewComments?.trim(),
+          },
+        });
+        if (!claimed || Number(claimed.count || 0) === 0) {
+          const err: any = new Error("Change request was already reviewed by another approver.");
+          err.statusCode = 409;
+          err.code = "ALREADY_PROCESSED";
+          throw err;
+        }
+        const updated =
+          (typeof tx.employeeChangeRequest.findUnique === "function"
+            ? await tx.employeeChangeRequest.findUnique({ where: { id: changeReq.id } })
+            : null) || {
+            ...changeReq,
+            status: "REJECTED",
+            reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
+            reviewedAt: new Date(),
+            reviewComments: reviewComments?.trim(),
+          };
 
-      // Advance/reject linked workflow
+        await AuditService.logMutation(
+          {
+            tenantId: input.tenantId,
+            actorId: input.reviewerUserId,
+            action: "PROFILE_CHANGE_REQUEST_REJECTED",
+            entityType: "EmployeeChangeRequest",
+            entityId: changeReq.id,
+            newState: { status: "REJECTED", comments: reviewComments },
+          },
+          tx
+        );
+
+        return updated;
+      };
+
+      const updated = input.tx ? await runRejectTx(input.tx) : await db.$transaction(runRejectTx);
+
+      // Advance/reject linked workflow outside inner tx
       try {
-        const approvalReq = await db.approvalRequest.findFirst({
+        const approvalReq = await db.approvalRequest?.findFirst?.({
           where: {
             tenantId: input.tenantId,
             entityType: "EmployeeChangeRequest",
@@ -919,6 +1044,7 @@ export class EmployeeChangeRequestService {
             tenantId: input.tenantId,
             requestId: approvalReq.id,
             actorId: input.reviewerUserId,
+            actorRoles: input.isHrAdmin ? ["hr_admin"] : undefined,
             comment: reviewComments || "Rejected",
           });
         }
@@ -943,26 +1069,14 @@ export class EmployeeChangeRequestService {
         });
       }
 
-      await AuditService.logMutation(
-        {
-          tenantId: input.tenantId,
-          actorId: input.reviewerUserId,
-          action: "PROFILE_CHANGE_REQUEST_REJECTED",
-          entityType: "EmployeeChangeRequest",
-          entityId: changeReq.id,
-          newState: { status: "REJECTED", comments: reviewComments },
-        },
-        input.tx
-      );
-
       return {
         success: true,
         message: "Change request rejected.",
-        data: this.formatRequestRecord(updated, true),
+        data: this.formatRequestRecord(updated, allowSensitiveView),
       };
     }
 
-    // ─── ACTION C: APPROVE (ATOMIC TRANSACTION & PROFILE UPDATE) ─────────────
+    // ─── ACTION C: APPROVE (MULTI-STEP WORKFLOW CHECK + ATOMIC PROFILE UPDATE) ───
     if (action === "approve") {
       // Parse changes from newValueJson
       let proposedChanges: Record<string, any> = {};
@@ -973,7 +1087,7 @@ export class EmployeeChangeRequestService {
         proposedChanges = { [changeReq.fieldKey]: changeReq.newValueJson };
       }
 
-      // Filter proposed changes against strict category allowlists
+      // Filter proposed changes against strict category allowlists & align casing/normalization
       const category = this.normalizeCategory(changeReq.fieldCategory);
       const allowedKeys = new Set(ALLOWED_FIELDS_BY_CATEGORY[category]);
       const safeUpdateData: Record<string, any> = {};
@@ -982,6 +1096,11 @@ export class EmployeeChangeRequestService {
         if (allowedKeys.has(key) && !PROTECTED_SYSTEM_FIELDS.has(key)) {
           if (key === "dateOfBirth" && val) {
             safeUpdateData[key] = new Date(val);
+          } else if (key === "pan" || key === "bankIfsc") {
+            // P4-HR07-004: Align uppercase PAN/IFSC across plaintext and encrypted/blind-index columns
+            safeUpdateData[key] = val ? String(val).toUpperCase().trim() : null;
+          } else if (key === "phone" || key === "emergencyContactPhone") {
+            safeUpdateData[key] = normalizePhoneE164(val) || (val ? String(val).trim() : null);
           } else {
             safeUpdateData[key] = val;
           }
@@ -989,49 +1108,104 @@ export class EmployeeChangeRequestService {
       }
 
       if (Object.keys(safeUpdateData).length === 0) {
-        throw new Error("No allowed profile fields detected in change request to apply.");
+        const err: any = new Error("No allowed profile fields detected in change request to apply.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      // P4-HR07-004: Check linked ApprovalRequest BEFORE mutating Employee so multi-step workflows
+      // advance cleanly without prematurely overwriting Employee or marking EmployeeChangeRequest APPROVED!
+      let linkedApprovalReq: any = null;
+      try {
+        linkedApprovalReq = await db.approvalRequest?.findFirst?.({
+          where: {
+            tenantId: input.tenantId,
+            entityType: "EmployeeChangeRequest",
+            entityId: changeReq.id,
+            status: "PENDING",
+          },
+          include: { workflow: { include: { steps: { orderBy: { stepOrder: "asc" } } } } },
+        });
+      } catch {
+        linkedApprovalReq = null;
+      }
+
+      if (linkedApprovalReq) {
+        const totalSteps = Array.isArray(linkedApprovalReq.workflow?.steps)
+          ? linkedApprovalReq.workflow.steps.length
+          : 1;
+        const isMultiStepIntermediate = totalSteps > 1 && Number(linkedApprovalReq.currentStep || 1) < totalSteps;
+
+        const wfResult = await WorkflowService.approveStep({
+          tenantId: input.tenantId,
+          requestId: linkedApprovalReq.id,
+          actorId: input.reviewerUserId,
+          actorRoles: input.isHrAdmin ? ["hr_admin"] : undefined,
+          comment: reviewComments || "Approved",
+        });
+
+        // If workflow is still PENDING (advanced to next step), do NOT prematurely mark APPROVED or mutate Employee!
+        if (isMultiStepIntermediate || String(wfResult?.status || "").toUpperCase() === "PENDING") {
+          const stepUpdated = await db.employeeChangeRequest.update({
+            where: { id: changeReq.id },
+            data: {
+              reviewComments: reviewComments || `Step ${linkedApprovalReq.currentStep} approved; awaiting next approver.`,
+            },
+          });
+
+          return {
+            success: true,
+            pendingNextStep: true,
+            currentStep: wfResult?.currentStep ?? (Number(linkedApprovalReq.currentStep || 1) + 1),
+            message: "Approval step recorded. Change request remains pending for the next workflow approver.",
+            data: this.formatRequestRecord(stepUpdated, allowSensitiveView),
+          };
+        }
       }
 
       // Execute atomic transaction:
-      // 1. Reload Employee to detect stale concurrency conflicts
-      // 2. Apply updates to authoritative Employee record
-      // 3. Mark EmployeeChangeRequest as APPROVED
+      // 1. Atomically claim PENDING/SUBMITTED -> APPROVED (blocks concurrent double-approval race)
+      // 2. Apply updates to authoritative Employee record (uppercase PAN/IFSC + E.164 phone + PII dual-write)
+      // 3. Synchronize Profile (fullName / phone)
       // 4. Record Audit Log and Outbox Event
       const runTransactionLogic = async (tx: any) => {
-        // Concurrency Conflict Check:
+        const claimed = await tx.employeeChangeRequest.updateMany({
+          where: {
+            id: changeReq.id,
+            tenantId: input.tenantId,
+            status: { in: ["PENDING", "SUBMITTED"] },
+          },
+          data: {
+            status: "APPROVED",
+            reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
+            reviewedAt: new Date(),
+            reviewComments: reviewComments || "Approved by HR/Manager",
+          },
+        });
+
+        if (!claimed || Number(claimed.count || 0) === 0) {
+          const err: any = new Error("Change request was already reviewed by another approver.");
+          err.statusCode = 409;
+          err.code = "ALREADY_PROCESSED";
+          throw err;
+        }
+
         const currentEmp = await tx.employee.findUnique({
           where: { id: changeReq.employeeId },
         });
 
         if (!currentEmp) {
-          throw new Error("Target employee record no longer exists.");
+          const err: any = new Error("Target employee record no longer exists.");
+          err.statusCode = 404;
+          throw err;
         }
 
-        // Stale data conflict check if old values exist
         let oldSnapshot: Record<string, any> = {};
         try {
           if (changeReq.oldValueJson) {
             oldSnapshot = JSON.parse(changeReq.oldValueJson);
           }
         } catch {}
-
-        for (const [key, oldVal] of Object.entries(oldSnapshot)) {
-          const currentVal = currentEmp[key];
-          // If current value differs from snapshot AND differs from requested change,
-          // a conflicting change occurred after request was submitted
-          if (
-            oldVal !== null &&
-            currentVal !== null &&
-            currentVal !== undefined &&
-            String(currentVal) !== String(oldVal) &&
-            String(currentVal) !== String(safeUpdateData[key])
-          ) {
-            console.warn(
-              `[EmployeeChangeRequestService] Stale data conflict on field '${key}': current='${currentVal}', snapshot='${oldVal}'`
-            );
-            // We proceed with updating with authorized approved values while recording conflict note
-          }
-        }
 
         // Apply authoritative update to Employee table (including FIX-017 PII dual-write)
         const updatedEmployee = await tx.employee.update({
@@ -1042,38 +1216,50 @@ export class EmployeeChangeRequestService {
           },
         });
 
-        // Mark Change Request APPROVED
-        const approvedReq = await tx.employeeChangeRequest.update({
-          where: { id: changeReq.id },
-          data: {
+        // P4-HR07-004: Sync User Profile when firstName, lastName, or phone changes
+        if (
+          currentEmp.userId &&
+          (safeUpdateData.firstName !== undefined ||
+            safeUpdateData.lastName !== undefined ||
+            safeUpdateData.phone !== undefined) &&
+          typeof tx.profile?.upsert === "function"
+        ) {
+          const nextFirst = safeUpdateData.firstName ?? currentEmp.firstName ?? "";
+          const nextLast = safeUpdateData.lastName ?? currentEmp.lastName ?? "";
+          const profileUpdate: Record<string, any> = {};
+          if (safeUpdateData.firstName !== undefined || safeUpdateData.lastName !== undefined) {
+            profileUpdate.fullName = `${nextFirst} ${nextLast}`.trim();
+          }
+          if (safeUpdateData.phone !== undefined) {
+            profileUpdate.phone = safeUpdateData.phone;
+          }
+          if (Object.keys(profileUpdate).length > 0) {
+            await tx.profile
+              .upsert({
+                where: { userId: currentEmp.userId },
+                create: {
+                  userId: currentEmp.userId,
+                  tenantId: input.tenantId,
+                  email: currentEmp.email,
+                  fullName: `${nextFirst} ${nextLast}`.trim(),
+                  ...profileUpdate,
+                },
+                update: profileUpdate,
+              })
+              .catch(() => {});
+          }
+        }
+
+        const approvedReq =
+          (typeof tx.employeeChangeRequest.findUnique === "function"
+            ? await tx.employeeChangeRequest.findUnique({ where: { id: changeReq.id } })
+            : null) || {
+            ...changeReq,
             status: "APPROVED",
             reviewedBy: input.reviewerEmployeeId || input.reviewerUserId,
             reviewedAt: new Date(),
             reviewComments: reviewComments || "Approved by HR/Manager",
-          },
-        });
-
-        // Advance linked workflow
-        try {
-          const approvalReq = await tx.approvalRequest.findFirst({
-            where: {
-              tenantId: input.tenantId,
-              entityType: "EmployeeChangeRequest",
-              entityId: changeReq.id,
-              status: "PENDING",
-            },
-          });
-          if (approvalReq) {
-            await WorkflowService.approveStep({
-              tenantId: input.tenantId,
-              requestId: approvalReq.id,
-              actorId: input.reviewerUserId,
-              comment: reviewComments || "Approved",
-            });
-          }
-        } catch (wfErr) {
-          console.warn("[EmployeeChangeRequestService] Workflow approve notice:", wfErr);
-        }
+          };
 
         // Record Audit Mutation
         await AuditService.logMutation(
@@ -1137,11 +1323,13 @@ export class EmployeeChangeRequestService {
       return {
         success: true,
         message: "Change request approved and official profile record updated successfully.",
-        data: this.formatRequestRecord(result.approvedReq, true),
+        data: this.formatRequestRecord(result.approvedReq, allowSensitiveView),
       };
     }
 
-    throw new Error(`Invalid action: '${action}'. Allowed: approve, reject, request_correction.`);
+    const err: any = new Error(`Invalid action: '${action}'. Allowed: approve, reject, request_correction.`);
+    err.statusCode = 400;
+    throw err;
   }
 
   /**

@@ -1,0 +1,24 @@
+# Phase 5 — Gap Analysis Report (Manager Portal)
+
+| Finding ID | Module | Severity | Original Gap | Remediation Applied | Status |
+|---|---|---|---|---|---|
+| `P5-MGR01-001` | MGR-01 | P0 | `CMS/next.config.ts:505` redirected `/me/team/hub` → `/me/team` (307), making the Command Hub unreachable | Removed shadowing redirect; verified `/me/team/hub` routes to auth/hub directly | COMPLETED |
+| `P5-MGR01-002` | MGR-01 | P1 | Sidebar highlighted `/me/team` on `/me/team/hub`, lacked Team Absence Calendar link | Fixed active matching & added `/me/leave/team-calendar` link | COMPLETED |
+| `P5-MGR02-001` | MGR-02 | P0 | `POST /organization/manager-change-request` IDOR allowed targeting any employee | Enforced self / direct-report / HR-admin check (`403 MANAGER_CHANGE_SCOPE_FORBIDDEN`) | COMPLETED |
+| `P5-MGR02-002` | MGR-02 | P1 | Missing `/team/dashboard`, `/team/attendance`, `/team/leave-balances`, `/team/shifts`, `/team/reports/summary` & broken `probationEndDate` / `leaveBalance` references | Implemented all 5 endpoints using real `ProbationRecord` & `LeaveLedgerEntry` models | COMPLETED |
+| `P5-MGR02-003` | MGR-02 | P1 | Missing safe non-PII direct-report detail endpoint | Added `GET /api/v1/me/team/:employeeId` mounted after static routes (`403 TEAM_SCOPE_FORBIDDEN`) | COMPLETED |
+| `P5-MGR03-001` | MGR-03 | P1 | `GET /hr/attendance/live` & `/daily-reports` leaked tenant-wide stats to non-HR managers | Scoped both endpoints (+ yearly trend + projectTask counts) to `callerManagerEmployeeId` | COMPLETED |
+| `P5-MGR04-001` | MGR-04 | P1 | `GET /me/leave/team-calendar` lacked `?scope=direct_reports`, branch holiday filtering & `isManager` flag | Added scope filter, `branchId` holiday filter & `isManager` metadata; added UI toggle | COMPLETED |
+| `P5-MGR05-001` | MGR-05 | P1 | `shifts.routes.ts` allowed managers to mutate tenant shift definitions/rotations and non-report rosters/swaps | Added `requireStrictShiftHrAdmin` + direct-report scoping across roster & swaps (`managerId: true`) | COMPLETED |
+| `P5-MGR06-001` | MGR-06 | P0 | `expenses.routes.ts` skipped `managerId` check on `PUT /claims/:id/status` & `handleExpenseApprove`, unscoped `GET /claims` | Enforced `managerId === actorEmp.id` (`403 EXPENSE_MANAGER_SCOPE_FORBIDDEN`) while keeping `FINANCE_ROLE_REQUIRED` check first | COMPLETED |
+| `P5-MGR06-002` | MGR-06 | P0 | `GET /me/team/approvals` returned raw unmasked PII and omitted 5 approval queues + OOO delegations | Masked sensitive keys (`pan`/`aadhaar`/`bankAccount`/`ifsc`/`uan`/`esi`), added all 8 queues + optional delegation lookup | COMPLETED |
+| `P5-MGR06-003` | MGR-06 | P1 | `POST /team/profile-changes/:id/action` mapped all errors to HTTP 400 | Mapped `403`, `404`, `409` cleanly | COMPLETED |
+| `P5-MGR07-001` | MGR-07 | P1 | `okr.routes.ts` allowed managers to create OKRs, check-ins, and manager reviews for non-reports | Enforced direct-report scoping (`403 OKR_*_SCOPE_FORBIDDEN`) | COMPLETED |
+| `P5-MGR07-002` | MGR-07 | P1 | `hr-performance.routes.ts` allowed managers to edit tenant-wide cycles/indicators/categories/budget & non-report goals/reviews/PIPs | Added router-level `PERFORMANCE_HR_ADMIN_REQUIRED` lock + direct-report scoping on overview/goals/reviews/PIPs | COMPLETED |
+| `P5-MGR07-003` | MGR-07 | P1 | `me-performance.routes.ts` lacked `/team/goals` and `/team/reviews` | Added `GET /team/goals`, `GET /team/reviews`, `POST /team/reviews` (self-review blocked) | COMPLETED |
+| `P5-MGR08-001` | MGR-08 | P0 | `GET /team-workload/employee/:employeeId` had zero RBAC/manager guard; `/summary`, `/matrix`, `/rebalance` unscoped | Added `resolveWorkloadAllowedEmployeeIds` across all 4 endpoints (`403 WORKLOAD_SCOPE_FORBIDDEN`) | COMPLETED |
+| `P5-MGR08-002` | MGR-08 | P1 | `smart-reports` `project-progress` unscoped for managers | Scoped `project-progress` to manager owner/dept; confirmed `payroll-sheet` returns `403` | COMPLETED |
+| `P5-MGR08-003` | MGR-08 | P1 | Missing formula-safe CSV team summary export | Added `GET /me/team/reports/summary?format=csv` with `escapeTeamCsvCell` neutralization | COMPLETED |
+| `P5-MGR09-001` | MGR-09 | P1 | Mobile `MANAGER_ROLES` missed 5 manager tokens | Added `departmenthead`, `depthead`, `storemanager`, `operationsmanager`, `projectmanager` (NOT to `isHrUser`) | COMPLETED |
+| `P5-MGR09-002` | MGR-09 | P1 | Mobile deep links lacked manager web route mappings | Mapped `/manager-hub`, `/me/team/hub`, `/me/approvals`, `/me/team`, `/me/leave/team-calendar`, `/me/performance`, `/hr/approvals` | COMPLETED |
+| `P5-MGR09-003` | MGR-09 | P0 | Mobile `"Team Timesheets"` button routed non-HR managers to blocked `/hr/timesheets`; raw `<TextInput>` & missing error/tabs | Switched non-HR managers to in-panel `attendance` tab, added 4 tabs, `AppInput`, masked PII & error/retry UI | COMPLETED |

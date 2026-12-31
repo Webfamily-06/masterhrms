@@ -261,14 +261,69 @@ okrRouter.post("/objectives", async (req: AuthRequest, res: Response) => {
       category = "Strategy",
       title,
       description,
-      ownerId,
+      ownerId: requestedOwnerId,
       departmentId,
       alignmentType = "individual",
       keyResults = [],
     } = req.body;
 
+    const isHrOrAdmin = isHrAdminActor(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+    const isManagerOrAbove = isManagerOrAboveActor(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+    const normalizedAlignment = String(alignmentType || "individual").toLowerCase().trim();
+
+    if (
+      ["company", "organization", "department", "team"].includes(normalizedAlignment) &&
+      !isHrOrAdmin &&
+      !isManagerOrAbove
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Manager, HR, or Administrator privileges are required to create company or department OKRs.",
+      });
+    }
+
+    const callerEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+    const ownerId =
+      isHrOrAdmin || isManagerOrAbove
+        ? String(requestedOwnerId || callerEmp?.id || "").trim()
+        : String(callerEmp?.id || "").trim();
+
+    if (!isHrOrAdmin && !isManagerOrAbove && requestedOwnerId && String(requestedOwnerId) !== ownerId) {
+      return res.status(403).json({
+        error: "Forbidden: You can only create individual OKRs owned by yourself.",
+      });
+    }
+
     if (!cycleId || !title || !ownerId) {
       return res.status(400).json({ error: "Cycle, title, and owner are required." });
+    }
+
+    const [cycleRecord, ownerRecord, deptRecord] = await Promise.all([
+      prisma.okrCycle.findFirst({ where: { id: String(cycleId), tenantId }, select: { id: true } }),
+      prisma.employee.findFirst({ where: { id: ownerId, tenantId }, select: { id: true, managerId: true } }),
+      departmentId
+        ? prisma.department.findFirst({ where: { id: String(departmentId), tenantId }, select: { id: true } })
+        : Promise.resolve({ id: "ok" }),
+    ]);
+
+    if (!cycleRecord) {
+      return res.status(404).json({ error: "OKR cycle not found in this workspace." });
+    }
+    if (!ownerRecord) {
+      return res.status(400).json({ error: "Invalid ownerId for this workspace." });
+    }
+    if (
+      !isHrOrAdmin &&
+      isManagerOrAbove &&
+      ownerRecord.id !== callerEmp?.id &&
+      ownerRecord.managerId !== callerEmp?.id
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only create OKRs for themselves or their direct reports.",
+        code: "OKR_MANAGER_SCOPE_FORBIDDEN",
+      });
+    }
+    if (departmentId && !deptRecord) {
+      return res.status(400).json({ error: "Invalid departmentId for this workspace." });
     }
 
     const objective = await prisma.okrObjective.create({
@@ -364,13 +419,28 @@ okrRouter.post("/checkins", async (req: AuthRequest, res: Response) => {
 
     const kr = await prisma.okrKeyResult.findFirst({
       where: { id: String(keyResultId), objective: { tenantId } },
-      select: { id: true, objective: { select: { ownerId: true, tenantId: true } } },
+      select: {
+        id: true,
+        objective: {
+          select: {
+            ownerId: true,
+            tenantId: true,
+            owner: { select: { managerId: true } },
+          },
+        },
+      },
     });
     if (!kr) {
       return res.status(404).json({ error: "Key result not found in this workspace." });
     }
-    if (!canActOnBehalf && kr.objective.ownerId !== employeeId) {
-      return res.status(403).json({ error: "Forbidden: You can only post check-ins on your own OKR key results." });
+    const isHrOrAdminCheckin = isHrAdminActor(req, ["hrm.okr.manage", "hrm.performance.manage"]);
+    const isOwner = kr.objective.ownerId === callerEmp?.id;
+    const isDirectManager = Boolean(callerEmp?.id && (kr.objective as any)?.owner?.managerId === callerEmp.id);
+    if (!isHrOrAdminCheckin && !isOwner && !(canActOnBehalf && isDirectManager)) {
+      return res.status(403).json({
+        error: "Forbidden: You can only post check-ins on your own or your direct reports' OKR key results.",
+        code: "OKR_CHECKIN_SCOPE_FORBIDDEN",
+      });
     }
 
     // 1. Create checkin record
@@ -452,6 +522,20 @@ okrRouter.get("/reviews", async (req: AuthRequest, res: Response) => {
     const whereClause: any = {
       cycle: { tenantId },
     };
+    if (!isHrAdminActor(req, ["hrm.okr.manage", "hrm.performance.manage"])) {
+      const callerEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!callerEmp) {
+        return res.json({
+          reviews: [],
+          summary: { totalReviews: 0, completedCount: 0, pendingCount: 0, averageScore: "0.0" },
+        });
+      }
+      whereClause.OR = [
+        { employeeId: callerEmp.id },
+        { reviewerId: callerEmp.id },
+        { employee: { managerId: callerEmp.id } },
+      ];
+    }
     if (cycleId && cycleId !== "all") whereClause.cycleId = String(cycleId);
     if (employeeId) whereClause.employeeId = String(employeeId);
     if (reviewerId) whereClause.reviewerId = String(reviewerId);
@@ -502,9 +586,28 @@ okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
     const isManager = isManagerOrAboveActor(req, ["hrm.okr.review", "hrm.performance.manage"]);
     const normalizedType = String(reviewType || "self").toLowerCase().trim();
 
+    if (normalizedType === "hr" && !isHrAdmin) {
+      return res.status(403).json({
+        error: "Forbidden: HR or Administrator privileges are required to submit HR reviews.",
+      });
+    }
     if (normalizedType === "manager" && !isManager && !isHrAdmin) {
       return res.status(403).json({
         error: "Forbidden: Manager, HR, or Administrator privileges are required to submit manager appraisal reviews.",
+      });
+    }
+
+    const parsedRatingScore = Number(ratingScore);
+    if (
+      ratingScore === undefined ||
+      ratingScore === null ||
+      ratingScore === "" ||
+      !Number.isFinite(parsedRatingScore) ||
+      parsedRatingScore < 0 ||
+      parsedRatingScore > 100
+    ) {
+      return res.status(400).json({
+        error: "ratingScore must be a valid number between 0 and 5 (or 0 and 100).",
       });
     }
 
@@ -513,16 +616,35 @@ okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
       ? String(requestedReviewerId)
       : String(callerEmp?.id || "");
 
-    if (!cycleId || !employeeId || !reviewerId || ratingScore === undefined) {
+    if (!cycleId || !employeeId || !reviewerId) {
       return res.status(400).json({ error: "Cycle, employee, reviewer, and rating score are required." });
     }
 
     const [cycle, targetEmp] = await Promise.all([
       prisma.okrCycle.findFirst({ where: { id: String(cycleId), tenantId }, select: { id: true } }),
-      prisma.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true } }),
+      prisma.employee.findFirst({ where: { id: String(employeeId), tenantId }, select: { id: true, managerId: true } }),
     ]);
     if (!cycle || !targetEmp) {
       return res.status(404).json({ error: "OKR cycle or target employee not found in this workspace." });
+    }
+
+    if (!isHrAdmin) {
+      if (normalizedType === "self" && targetEmp.id !== callerEmp?.id) {
+        return res.status(403).json({
+          error: "Forbidden: You cannot submit a self-review on behalf of another employee.",
+        });
+      }
+      if (normalizedType !== "self" && targetEmp.id === callerEmp?.id) {
+        return res.status(403).json({
+          error: "Forbidden: You cannot submit a peer or manager review for yourself.",
+        });
+      }
+      if (normalizedType === "manager" && targetEmp.managerId !== callerEmp?.id) {
+        return res.status(403).json({
+          error: "Forbidden: Managers can only submit appraisal reviews for their direct reports.",
+          code: "OKR_REVIEW_SCOPE_FORBIDDEN",
+        });
+      }
     }
 
     const review = await prisma.okrReview.create({
@@ -531,7 +653,7 @@ okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
         employeeId: targetEmp.id,
         reviewerId,
         reviewType: normalizedType,
-        ratingScore: Number(ratingScore),
+        ratingScore: parsedRatingScore,
         feedbackText,
         status: "submitted",
       },
@@ -590,6 +712,18 @@ okrRouter.get("/appraisals", async (req: AuthRequest, res: Response) => {
       ...(employeeId ? { employeeId: String(employeeId) } : {}),
       ...(stage ? { stage: String(stage) } : {}),
     };
+
+    if (!isHrAdminActor(req, ["hrm.okr.manage", "hrm.performance.manage"])) {
+      const callerEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!callerEmp) {
+        return res.json({ appraisals: [] });
+      }
+      where.OR = [
+        { employeeId: callerEmp.id },
+        { managerId: callerEmp.id },
+        { employee: { managerId: callerEmp.id } },
+      ];
+    }
 
     const appraisals = await prisma.appraisalParticipant.findMany({
       where,

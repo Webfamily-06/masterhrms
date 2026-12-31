@@ -3,12 +3,23 @@ import { requireAuth, AuthRequest } from "../../middleware/auth";
 import { resolveTenantContext } from "../../middleware/tenant-context.middleware";
 import { requireEntitlement } from "../../middleware/entitlements";
 import {
+  isHrAdminActor,
+  requirePayrollFinanceGuard,
+} from "../../middleware/domain-rbac.middleware";
+import {
   InternalRemindersService,
   ReminderAccessError,
   ReminderQueryFilters,
 } from "./internal-reminders.service";
 
 export const internalRemindersRouter = Router();
+
+const requireInvoiceReminderSyncAdmin = requirePayrollFinanceGuard({
+  allowReads: false,
+  allowedPermissions: ["finance.invoices.manage", "billing.manage", "tenant.settings.manage"],
+  deniedMessage: "Forbidden: Finance or Workspace Administrator privileges are required to sync invoice due-date reminders.",
+  code: "INVOICE_REMINDER_SYNC_FORBIDDEN",
+});
 
 // Middleware: auth -> tenant resolution -> entitlement check
 internalRemindersRouter.use(
@@ -19,15 +30,16 @@ internalRemindersRouter.use(
 
 /**
  * GET /api/reminders
- * Lists contextual reminders for the current workspace.
+ * Lists contextual reminders for the current workspace (strictly scoped to caller unless Admin).
  */
 internalRemindersRouter.get("/", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId;
-    const userId = req.user?.userId;
+    const userId = req.user?.userId || (req.user as any)?.id;
+    const isAdmin = isHrAdminActor(req, ["reminders.manage", "tenant.settings.manage"]);
 
     const filters: ReminderQueryFilters = {
-      mine: req.query.mine === "true",
+      mine: isAdmin ? req.query.mine === "true" : true,
       entityType: req.query.entityType ? String(req.query.entityType) : undefined,
       completed: req.query.completed !== undefined ? req.query.completed === "true" : undefined,
       priority: req.query.priority ? String(req.query.priority) : undefined,
@@ -126,22 +138,24 @@ const handleSyncInvoices = async (req: AuthRequest, res: Response) => {
   }
 };
 
-internalRemindersRouter.post("/sync/invoices", handleSyncInvoices);
-internalRemindersRouter.post("/scan-due-dates", handleSyncInvoices);
+internalRemindersRouter.post("/sync/invoices", requireInvoiceReminderSyncAdmin, handleSyncInvoices);
+internalRemindersRouter.post("/scan-due-dates", requireInvoiceReminderSyncAdmin, handleSyncInvoices);
 
 /**
  * PATCH / PUT /api/reminders/:id/complete
- * Marks a reminder completed.
+ * Marks a reminder completed (owner or Admin RBAC enforced).
  */
 const handleCompleteReminder = async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId;
-    const userId = req.user?.userId;
+    const userId = req.user?.userId || (req.user as any)?.id;
     const { id } = req.params;
 
     const reminder = await InternalRemindersService.completeReminder(tenantId, id, userId, {
       ipAddress: req.ip,
       userAgent: req.get("user-agent"),
+      roles: req.user?.roles || [],
+      workspaceRole: (req.user as any)?.workspaceRole,
     });
 
     return res.json({
@@ -150,6 +164,9 @@ const handleCompleteReminder = async (req: AuthRequest, res: Response) => {
       message: "Reminder marked completed.",
     });
   } catch (err: any) {
+    if (err instanceof ReminderAccessError) {
+      return res.status(err.statusCode).json({ error: err.message, code: err.code });
+    }
     return res.status(400).json({ error: err.message || "Failed to complete reminder." });
   }
 };

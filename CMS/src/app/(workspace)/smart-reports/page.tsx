@@ -42,7 +42,7 @@ export default function SmartReportsParentPage() {
   const { isEntitled, isLoading: isNavLoading } = useNavigationResolver();
 
   const [categoryFilter, setCategoryFilter] = useState("all");
-  const hasEntitlement = isEntitled("smart-reports") || isEntitled("commerce") || true;
+  const hasEntitlement = isEntitled("smart-reports") || isEntitled("commerce");
 
   const catalogueQuery = useQuery({
     queryKey: ["smart-reports-catalogue", tenantId],
@@ -89,8 +89,11 @@ export default function SmartReportsParentPage() {
     );
   }
 
-  // If path is a sub-route (e.g. /smart-reports/attendance-summary), delegate to Outlet
-  if (pathname !== "/smart-reports" && pathname !== "/smart-reports/") {
+  // Only delegate to Outlet for true /smart-reports/<reportId> sub-routes.
+  // When embedded under /hr/reports or /hr/reports/custom, render the catalogue & builder directly.
+  const isSmartReportsSubRoute =
+    pathname.startsWith("/smart-reports/") && pathname !== "/smart-reports/";
+  if (isSmartReportsSubRoute) {
     return <Outlet />;
   }
 

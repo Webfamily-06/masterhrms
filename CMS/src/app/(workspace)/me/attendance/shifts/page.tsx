@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import { useMemo } from "react";
 import { Link } from "@/src/lib/router-compat";
 import { useQuery } from "@tanstack/react-query";
@@ -27,7 +28,7 @@ function formatDate(val?: string | null) {
 }
 
 export default function MeShiftsPage() {
-  const { data: shiftPayload, isLoading: loadingShifts, isFetching, refetch } = useQuery({
+  const { data: shiftPayload, isLoading: loadingShifts, isFetching, isError: isShiftsErr, refetch } = useQuery({
     queryKey: ["me-attendance-shifts"],
     queryFn: async () => {
       const res: any = await api.get("/api/v1/me/attendance/shifts");
@@ -39,12 +40,8 @@ export default function MeShiftsPage() {
   const { data: dashboardData, isLoading: loadingDash } = useQuery({
     queryKey: ["me-attendance-shifts-dashboard"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/dashboard");
-        return unwrapData<any>(res) || {};
-      } catch {
-        return {};
-      }
+      const res: any = await api.get("/api/v1/me/dashboard");
+      return unwrapData<any>(res) || {};
     },
     staleTime: 60_000,
   });
@@ -100,6 +97,7 @@ export default function MeShiftsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isShiftsErr && <MeQueryErrorBanner message="Unable to load shift schedule." onRetry={() => void refetch()} />}
       <PageHeader
         title="My Shifts & Work Schedule"
         description="View your assigned shift timing, grace window, upcoming roster entries, and shift swap activity."

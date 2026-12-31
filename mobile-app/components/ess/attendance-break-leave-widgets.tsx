@@ -14,7 +14,7 @@ import { showErrorToast, showSuccessToast } from '@/components/ui/toast-host';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { DarkTheme, LightTheme, Radius } from '@/theme/tokens';
-import { openSafeUrl } from '@/utils/external-links';
+import { openProtectedOrExternalUrl } from '@/utils/external-links';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { extractLeaveBalances, summarizeLeaveBalances } from '@/utils/leave-helpers';
 import { asNum, asStr, formatShortDate, statusTone } from './helpers';
@@ -88,9 +88,13 @@ export function BreakStopwatchCard({
   const [busy, setBusy] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
 
-  const startedAtIso = asStr(breakState?.breakStartedAt);
-  const onBreak = Boolean(startedAtIso);
-  const baseTotalSec = asNum(breakState?.totalBreakSeconds, 0);
+  const activeBreak = (breakState?.activeBreak as Record<string, unknown> | null | undefined) || null;
+  const startedAtIso = asStr(breakState?.breakStartedAt || activeBreak?.startTime);
+  const onBreak = Boolean(breakState?.onBreak || startedAtIso || activeBreak);
+  const baseTotalSec =
+    breakState?.totalBreakSeconds !== undefined
+      ? asNum(breakState.totalBreakSeconds, 0)
+      : Math.max(0, Math.round(asNum(breakState?.totalMinutesToday, 0) * 60));
 
   useEffect(() => {
     if (!startedAtIso) {
@@ -510,7 +514,13 @@ export function LeaveDetailAndCancelModal({
               label="View Supporting Attachment"
               variant="outline"
               icon={<AppSymbol name="doc" size={16} color={resolved.brandPrimary} />}
-              onPress={() => void openSafeUrl(attachmentUrl)}
+              onPress={async () => {
+                const res = await openProtectedOrExternalUrl(attachmentUrl, `${leaveName}-attachment`);
+                if (!res.opened) {
+                  notifyError();
+                  showErrorToast('Unable to open attachment', res.fallbackMessage || 'Could not load file.');
+                }
+              }}
             />
           ) : null}
 

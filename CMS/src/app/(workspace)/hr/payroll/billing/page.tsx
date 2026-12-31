@@ -89,6 +89,7 @@ export default function ContractStaffingBillingPage() {
       const token = getAuthToken();
       const resp = await fetch(`/api/v1/hr/payroll/runs/${selectedRunId}/tax-invoice/pdf`, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),

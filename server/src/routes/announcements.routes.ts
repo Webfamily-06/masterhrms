@@ -2,7 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import { requireHrAdminGuard, isHrAdminActor } from "../middleware/domain-rbac.middleware";
 import { getTenantDb } from "../context/tenant-context";
 import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { ChatService } from "../services/chat.service";
@@ -435,6 +435,10 @@ announcementsRouter.get("/", async (req: AuthRequest, res: Response) => {
 
     const { category, priority, status, search, departmentId, branchId } = req.query;
 
+    const canManageAnnouncements =
+      isHrAdminActor(req, ["hrm.announcements", "chat.announcements"]) ||
+      ChatService.hasChatPermission(req.user, "chat.announcements");
+
     const andFilters: any[] = [];
     const where: any = { tenantId };
 
@@ -451,7 +455,10 @@ announcementsRouter.get("/", async (req: AuthRequest, res: Response) => {
       where.priority = String(priority);
     }
 
-    if (status && status !== "all") {
+    // P3-CA12-003: Non-HR/Admin callers MUST only ever view published announcements
+    if (!canManageAnnouncements) {
+      where.status = "published";
+    } else if (status && status !== "all") {
       where.status = String(status);
     }
 
@@ -490,6 +497,16 @@ announcementsRouter.get("/", async (req: AuthRequest, res: Response) => {
     }
 
     const pagination = parsePaginationParams(req, "publishDate", 10);
+    const boundedTake = pagination.isPaginated ? pagination.limit : resolveSafeTake(req, 100);
+    const boundedSkip = pagination.isPaginated ? pagination.skip : resolveSafeSkip(req, boundedTake);
+
+    const callerUserId = req.user?.userId || (req.user as any)?.id;
+    const callerEmp = !canManageAnnouncements && callerUserId
+      ? await db.employee.findFirst({
+          where: { tenantId, userId: callerUserId },
+          select: { id: true },
+        })
+      : null;
 
     const [total, announcements] = await Promise.all([
       db.announcement.count({ where }),
@@ -538,7 +555,8 @@ announcementsRouter.get("/", async (req: AuthRequest, res: Response) => {
           { isPinned: "desc" },
           { publishDate: "desc" },
         ],
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+        skip: boundedSkip,
+        take: boundedTake,
       }),
     ]);
 
@@ -548,10 +566,22 @@ announcementsRouter.get("/", async (req: AuthRequest, res: Response) => {
     });
 
     const enriched = announcements.map((a: any) => {
-      const ackCount = a.acknowledgements?.length || 0;
+      const allAcks = Array.isArray(a.acknowledgements) ? a.acknowledgements : [];
+      const ackCount = allAcks.length;
       const uniqueViewsCount = a.views?.length || 0;
+      const visibleAcknowledgements = canManageAnnouncements
+        ? allAcks
+        : callerEmp?.id
+          ? allAcks.filter((ack: any) => ack.employeeId === callerEmp.id)
+          : [];
+      const acknowledgedByMe = Boolean(
+        callerEmp?.id && allAcks.some((ack: any) => ack.employeeId === callerEmp.id)
+      );
+
       return {
         ...a,
+        acknowledgements: visibleAcknowledgements,
+        acknowledgedByMe,
         totalEligibleEmployees: totalEmployees,
         uniqueViewsCount,
         acknowledgementCount: ackCount,
@@ -836,6 +866,30 @@ announcementsRouter.get("/:id", async (req: AuthRequest, res: Response) => {
 
     if (!announcement) {
       return res.status(404).json({ error: "Announcement not found." });
+    }
+
+    const canManageAnnouncements =
+      isHrAdminActor(req, ["hrm.announcements", "chat.announcements"]) ||
+      ChatService.hasChatPermission(req.user, "chat.announcements");
+
+    if (!canManageAnnouncements) {
+      if (announcement.status !== "published") {
+        return res.status(404).json({ error: "Announcement not found." });
+      }
+      const callerUserId = req.user?.userId || (req.user as any)?.id;
+      const callerEmp = callerUserId
+        ? await db.employee.findFirst({ where: { tenantId, userId: callerUserId }, select: { id: true } })
+        : null;
+      const allAcks = Array.isArray((announcement as any).acknowledgements)
+        ? (announcement as any).acknowledgements
+        : [];
+      return res.json({
+        ...announcement,
+        acknowledgementCount: allAcks.length,
+        acknowledgements: callerEmp?.id
+          ? allAcks.filter((ack: any) => ack.employeeId === callerEmp.id)
+          : [],
+      });
     }
 
     return res.json(announcement);

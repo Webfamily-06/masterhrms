@@ -112,16 +112,22 @@ export default function ApplyLeaveSheet() {
   };
 
   const applyMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.applyLeave({
+    mutationFn: async () => {
+      let uploadedAttachmentUrl: string | undefined;
+      if (attachment) {
+        const uploaded = await hrmsApi.uploadProofAttachment(attachment);
+        uploadedAttachmentUrl = uploaded.fileUrl;
+      }
+      return hrmsApi.applyLeave({
         leaveTypeId,
         startDate: startDate.trim(),
         endDate: effectiveEndDate.trim(),
         halfDay,
         halfDaySession: halfDay ? halfDaySession : undefined,
         reason: composeFullReason(),
-        attachmentUrl: attachment?.dataUrl,
-      }),
+        ...(uploadedAttachmentUrl ? { attachmentUrl: uploadedAttachmentUrl } : {}),
+      });
+    },
     onSuccess: async () => {
       notifySuccess();
       showSuccessToast('Leave application submitted', 'Your reporting manager has been notified.');
@@ -335,7 +341,18 @@ export default function ApplyLeaveSheet() {
                   />
                 </GroupedRow>
               ) : null}
-              {previewDays !== null ? (
+              {dryRunQuery.isError ? (
+                <GroupedRow isLast>
+                  <View style={styles.previewRow}>
+                    <AppSymbol name="exclamationmark.triangle" size={16} color={theme.danger} weight="semibold" />
+                    <AppText variant="captionSemiBold" color={theme.danger} style={styles.flex}>
+                      {dryRunQuery.error instanceof Error
+                        ? dryRunQuery.error.message
+                        : 'Selected leave dates conflict with policy or existing requests.'}
+                    </AppText>
+                  </View>
+                </GroupedRow>
+              ) : previewDays !== null ? (
                 <GroupedRow isLast>
                   <View style={styles.previewRow}>
                     <AppSymbol name="calendar" size={16} color={theme.brandPrimary} weight="semibold" />

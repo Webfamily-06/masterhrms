@@ -45,6 +45,7 @@ import {
   FileSearch,
   Globe,
   ArrowUpRight,
+  AlertTriangle,
 } from "lucide-react";
 import { useTenantHubTab } from "../../_shared/use-tenant-tab";
 
@@ -94,8 +95,8 @@ function resolveDateRangeWindow(range: HzDateRangeValue): {
   }
 
   return {
-    from: fromDate.toISOString(),
-    to: toDate.toISOString(),
+    from: format(fromDate, "yyyy-MM-dd"),
+    to: format(toDate, "yyyy-MM-dd"),
     label,
   };
 }
@@ -133,30 +134,29 @@ export default function TenantDashboardContent() {
     setIsMounted(true);
   }, []);
 
-  // M-P2-05: Wire HzDateRangeFilter into the queryKey & query params so changing date range triggers a live refetch
+  // M-P2-05 & P3-CA01-002: Wire YYYY-MM-DD date window into queryKey & query params; surface genuine errors instead of silent {}
   const {
     data: dash,
     isLoading: isDashLoading,
     isFetching: isDashFetching,
+    isError: isDashError,
+    error: dashError,
     refetch: refetchDash,
   } = useQuery<any>({
     queryKey: ["tenant-admin-dashboard-live", dateRange, dateWindow.from, dateWindow.to],
     queryFn: async () => {
-      try {
-        const res = await api.get<any>("/hr/dashboard", {
-          params: {
-            dateRange,
-            from: dateWindow.from,
-            to: dateWindow.to,
-          },
-        });
-        return res?.data || res || {};
-      } catch {
-        return {};
-      }
+      const res = await api.get<any>("/hr/dashboard", {
+        params: {
+          dateRange,
+          from: dateWindow.from,
+          to: dateWindow.to,
+        },
+      });
+      return res?.data || res || {};
     },
     enabled: canAccessHrTelemetry,
     staleTime: 30 * 1000,
+    retry: 1,
   });
 
   const { data: subscription } = useWorkspaceSubscription({
@@ -415,6 +415,34 @@ export default function TenantDashboardContent() {
           </>
         }
       />
+
+      {/* Honest API Error Alert Banner with Retry (P3-CA01-002) */}
+      {isDashError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span className="font-medium">
+              {(dashError as any)?.response?.data?.error ||
+                (dashError as any)?.message ||
+                "Unable to load live dashboard metrics. Displayed values may be incomplete."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetchDash()}
+            disabled={isDashFetching}
+            className="min-h-11 px-4 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold shrink-0"
+          >
+            <RefreshCw className={`size-3.5 mr-1.5 ${isDashFetching ? "animate-spin" : ""}`} />
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Tenant Action Summary Banner */}
       <div className="rounded-[20px] border border-border bg-card text-foreground p-4">

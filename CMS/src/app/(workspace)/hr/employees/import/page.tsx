@@ -59,7 +59,7 @@ const TARGET_FIELDS = [
   { key: "branch", label: "Branch" },
   { key: "employmentType", label: "Employment Type" },
   { key: "joinedAt", label: "Joined Date (YYYY-MM-DD)" },
-  { key: "salary", label: "Annual / Base Salary" },
+  { key: "salary", label: "Monthly Gross Salary (₹)" },
   { key: "status", label: "Status (active / on_leave)" },
   { key: "pan", label: "PAN Number" },
   { key: "aadhaar", label: "Aadhaar Number" },
@@ -90,9 +90,9 @@ const DEMO_CSV_HEADERS = [
 
 const DEMO_CSV_CONTENT = [
   DEMO_CSV_HEADERS.join(","),
-  "Aarav,Patel,aarav.patel@company.com,EMP-8001,+919876543210,Product Lead,,,full_time,2026-01-15,1400000,active,ABCDE1234F,234567890123,HDFC Bank,50100234567890,HDFC0001234",
-  "Meera,Nair,meera.nair@company.com,EMP-8002,+919876543211,UX Designer,,,full_time,2026-02-01,1100000,active,BCDEF2345G,345678901234,ICICI Bank,00040123456789,ICIC0000004",
-  "Kunal,Verma,kunal.verma@company.com,EMP-8003,+919876543212,Backend Engineer,,,full_time,2026-02-15,1300000,active,CDEFG3456H,456789012345,SBI Bank,30123456789012,SBIN0001234",
+  "Aarav,Patel,aarav.patel@company.com,EMP-8001,+919876543210,Product Lead,,,full_time,2026-01-15,120000,active,ABCDE1234F,234567890123,HDFC Bank,50100234567890,HDFC0001234",
+  "Meera,Nair,meera.nair@company.com,EMP-8002,+919876543211,UX Designer,,,full_time,2026-02-01,95000,active,BCDEF2345G,345678901234,ICICI Bank,00040123456789,ICIC0000004",
+  "Kunal,Verma,kunal.verma@company.com,EMP-8003,+919876543212,Backend Engineer,,,full_time,2026-02-15,110000,active,CDEFG3456H,456789012345,SBI Bank,30123456789012,SBIN0001234",
 ].join("\n");
 
 function parseCsvLine(line: string): string[] {
@@ -398,7 +398,7 @@ function EmployeeImportPage() {
               </div>
             )}
 
-            <div className="overflow-x-auto rounded-lg border border-border/80">
+            <div className="overflow-x-auto max-h-[520px] overflow-y-auto rounded-lg border border-border/80">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40">
@@ -409,7 +409,7 @@ function EmployeeImportPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {activeRows.slice(0, 20).map((row, rIdx) => {
+                  {activeRows.map((row, rIdx) => {
                     const rowErr = dryRunReport.errors.some((e) => e.row === rIdx + 1);
                     return (
                       <TableRow key={rIdx} className={rowErr ? "bg-rose-500/5" : ""}>
@@ -424,7 +424,7 @@ function EmployeeImportPage() {
                                   prev.map((item, idx) => (idx === rIdx ? { ...item, [h]: val } : item))
                                 );
                               }}
-                              className="h-7 text-xs"
+                              className="h-9 text-sm"
                             />
                           </TableCell>
                         ))}

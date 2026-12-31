@@ -24,6 +24,16 @@ export const expensesRouter = Router();
 expensesRouter.use(requireAuth, resolveTenantContext, requireCoreModule("finance"));
 const approvalService = new ReimbursementApprovalService(prisma as any);
 
+// CA-17: Strict non-PII employee projection (never leak salary, pan, aadhaar, bankAccount, bankIfsc)
+const SAFE_EXPENSE_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  department: { select: { id: true, name: true } },
+};
+
 // Configure disk-backed streaming memory buffer with strict 10MB early rejection
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -201,12 +211,33 @@ expensesRouter.get("/claims", requireAuth, async (req: AuthRequest, res: Respons
     const { status, categoryId, employeeId, search } = req.query;
 
     const where: any = { tenantId };
-    if (!isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
+    const isFinanceOrHrAdmin = isPayrollOrFinanceActor(req, ["finance.expenses", "hrm.expenses"]);
+    if (!isFinanceOrHrAdmin) {
       const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
       if (!actorEmp) {
         return res.json([]);
       }
-      where.employeeId = actorEmp.id;
+      if (isManagerOrAboveActor(req, ["hrm.expenses.approve"])) {
+        // P5-MGR06-001: Non-HR/non-Finance managers see only their own claims and their direct reports' claims
+        if (employeeId && employeeId !== "all") {
+          const requestedId = String(employeeId);
+          if (requestedId === actorEmp.id) {
+            where.employeeId = actorEmp.id;
+          } else {
+            where.AND = [
+              { employeeId: requestedId },
+              { employee: { managerId: actorEmp.id } },
+            ];
+          }
+        } else {
+          where.OR = [
+            { employeeId: actorEmp.id },
+            { employee: { managerId: actorEmp.id } },
+          ];
+        }
+      } else {
+        where.employeeId = actorEmp.id;
+      }
     } else if (employeeId && employeeId !== "all") {
       where.employeeId = String(employeeId);
     }
@@ -230,7 +261,7 @@ expensesRouter.get("/claims", requireAuth, async (req: AuthRequest, res: Respons
       where,
       include: {
         employee: {
-          include: { department: true },
+          select: SAFE_EXPENSE_EMPLOYEE_SELECT,
         },
         category: true,
       },
@@ -447,7 +478,7 @@ expensesRouter.post("/claims", requireAuth, async (req: AuthRequest, res: Respon
           status: "pending",
         },
         include: {
-          employee: { include: { department: true } },
+          employee: { select: SAFE_EXPENSE_EMPLOYEE_SELECT },
           category: true,
         },
       });
@@ -539,7 +570,7 @@ expensesRouter.get("/claims/:id", requireAuth, async (req: AuthRequest, res: Res
     const claim = await prisma.expenseClaim.findFirst({
       where: { id, tenantId },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_EXPENSE_EMPLOYEE_SELECT },
         category: true,
       },
     });
@@ -550,8 +581,13 @@ expensesRouter.get("/claims/:id", requireAuth, async (req: AuthRequest, res: Res
 
     if (!isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
       const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      const ownerRec = await prisma.employee.findFirst({
+        where: { id: claim.employeeId, tenantId },
+        select: { userId: true },
+      });
       const isOwner = Boolean(
-        claim.employee?.userId === req.user?.userId || (actorEmp && claim.employeeId === actorEmp.id)
+        (ownerRec?.userId && ownerRec.userId === req.user?.userId) ||
+          (actorEmp && claim.employeeId === actorEmp.id)
       );
       if (!isOwner) {
         return res.status(403).json({ error: "Forbidden: You can only view your own expense claims." });
@@ -607,7 +643,7 @@ expensesRouter.put("/claims/:id", requireAuth, async (req: AuthRequest, res: Res
         ...(expenseDate !== undefined && { expenseDate: new Date(expenseDate) }),
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_EXPENSE_EMPLOYEE_SELECT },
         category: true,
       },
     });
@@ -647,8 +683,20 @@ expensesRouter.post("/claims/:id/ocr-process", requireAuth, async (req: AuthRequ
 
     const claim = await prisma.expenseClaim.findFirst({
       where: { id, tenantId },
+      include: { employee: { select: { id: true, userId: true } } },
     });
     if (!claim) return res.status(404).json({ error: "Expense claim not found." });
+
+    if (!isPayrollOrFinanceActor(req, ["finance.expenses", "hrm.expenses"]) && !isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      const isOwner = Boolean(
+        (claim.employee?.userId && claim.employee.userId === req.user?.userId) ||
+          (actorEmp && claim.employeeId === actorEmp.id)
+      );
+      if (!isOwner) {
+        return res.status(403).json({ error: "Forbidden: You can only run OCR on your own expense claims." });
+      }
+    }
 
     if (!claim.storedDocumentId) {
       return res.status(400).json({ error: "Claim does not have an attached stored document for OCR." });
@@ -666,7 +714,7 @@ expensesRouter.post("/claims/:id/ocr-process", requireAuth, async (req: AuthRequ
         ocrStatus: ocrResult.success ? "completed" : "failed",
       },
       include: {
-        employee: { include: { department: true } },
+        employee: { select: SAFE_EXPENSE_EMPLOYEE_SELECT },
         category: true,
       },
     });
@@ -696,11 +744,12 @@ function resolveCanonicalExpenseApproverRole(req: AuthRequest): "finance" | "man
 async function assertNotSelfExpenseClaim(
   tenantId: string,
   claimId: string,
-  actorUserId?: string
+  actorUserId?: string,
+  approverRole?: "finance" | "manager"
 ): Promise<{ allowed: boolean; status?: number; error?: string; code?: string }> {
   const claim = await prisma.expenseClaim.findFirst({
     where: { id: claimId, tenantId },
-    include: { employee: { select: { id: true, userId: true } } },
+    include: { employee: { select: { id: true, userId: true, managerId: true } } },
   });
   if (!claim) {
     return { allowed: false, status: 404, error: "Expense claim not found.", code: "NOT_FOUND" };
@@ -717,6 +766,17 @@ async function assertNotSelfExpenseClaim(
       error: "Forbidden: You cannot approve, reject, or reimburse your own expense claim.",
       code: "SELF_APPROVAL_FORBIDDEN",
     };
+  }
+  // P5-MGR06-001: Manager-tier approvers may only review direct reports' expense claims
+  if (approverRole === "manager") {
+    if (!actorEmp || claim.employee?.managerId !== actorEmp.id) {
+      return {
+        allowed: false,
+        status: 403,
+        error: "Forbidden: Managers can only review expense claims submitted by their direct reports.",
+        code: "EXPENSE_MANAGER_SCOPE_FORBIDDEN",
+      };
+    }
   }
   return { allowed: true };
 }
@@ -745,11 +805,6 @@ expensesRouter.put(
         });
       }
 
-      const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
-      if (!selfCheck.allowed) {
-        return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
-      }
-
       // Map legacy status parameter to approval action if needed
       let approvalAction: "manager_approve" | "finance_approve" | "reject" = "manager_approve";
       if (action) {
@@ -767,6 +822,11 @@ expensesRouter.put(
           error: "Forbidden: Finance or Administrator privileges are required for finance-tier approval.",
           code: "FINANCE_ROLE_REQUIRED",
         });
+      }
+
+      const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId, approverRole);
+      if (!selfCheck.allowed) {
+        return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
       }
 
       const userName = req.user?.email || "Approver";
@@ -809,11 +869,6 @@ const handleExpenseApprove = async (req: AuthRequest, res: Response) => {
       });
     }
 
-    const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId);
-    if (!selfCheck.allowed) {
-      return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
-    }
-
     const approvalAction: "manager_approve" | "finance_approve" | "reject" =
       action || (approverRole === "finance" ? "finance_approve" : "manager_approve");
 
@@ -822,6 +877,11 @@ const handleExpenseApprove = async (req: AuthRequest, res: Response) => {
         error: "Forbidden: Finance or Administrator privileges are required for finance-tier approval.",
         code: "FINANCE_ROLE_REQUIRED",
       });
+    }
+
+    const selfCheck = await assertNotSelfExpenseClaim(tenantId, id, req.user?.userId, approverRole);
+    if (!selfCheck.allowed) {
+      return res.status(selfCheck.status || 403).json({ error: selfCheck.error, code: selfCheck.code });
     }
 
     const userName = req.user?.email || "Approver";
@@ -963,7 +1023,7 @@ expensesRouter.post(
         return tx.expenseClaim.findUnique({
           where: { id },
           include: {
-            employee: { include: { department: true } },
+            employee: { select: SAFE_EXPENSE_EMPLOYEE_SELECT },
             category: true,
           },
         });
@@ -1014,12 +1074,15 @@ expensesRouter.delete("/claims/:id", requireAuth, async (req: AuthRequest, res: 
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Tenant context is required.", code: "TENANT_CONTEXT_REQUIRED" });
+    }
 
     const existing = await prisma.expenseClaim.findUnique({
       where: { id },
       include: { employee: { select: { userId: true } } },
     });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Expense claim not found." });
     }
 
@@ -1067,15 +1130,38 @@ expensesRouter.delete("/claims/:id", requireAuth, async (req: AuthRequest, res: 
   }
 });
 
-// GET /api/expenses/summary (Aggregate spending analytics)
+// GET /api/expenses/summary (Aggregate spending analytics — role-scoped)
 expensesRouter.get("/summary", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
+    const summaryWhere: any = { tenantId };
+    const isFinanceOrAdmin = isPayrollOrFinanceActor(req, ["finance.expenses", "hrm.expenses"]);
+    if (!isFinanceOrAdmin) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.json({
+          totalClaims: 0,
+          pendingAmount: 0,
+          approvedAmount: 0,
+          reimbursedAmount: 0,
+          categorySpend: {},
+        });
+      }
+      if (isManagerOrAboveActor(req, ["finance.expenses", "hrm.expenses"])) {
+        summaryWhere.OR = [
+          { employeeId: actorEmp.id },
+          { employee: { managerId: actorEmp.id } },
+        ];
+      } else {
+        summaryWhere.employeeId = actorEmp.id;
+      }
+    }
+
     // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /summary (expenseClaim) totals
     const allClaims = await prisma.expenseClaim.findMany({
-      where: { tenantId },
+      where: summaryWhere,
       include: { category: true },
     });
 

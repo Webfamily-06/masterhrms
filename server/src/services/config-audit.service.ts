@@ -50,8 +50,7 @@ export class ConfigAuditService {
     }
 
     if (lower.includes("secret") || lower.includes("key") || lower.includes("token") || lower.includes("password")) {
-      if (value.length <= 6) return "******";
-      return `${value.slice(0, 3)}***${value.slice(-3)}`;
+      return `[CONFIGURED (${value.length} chars)]`;
     }
 
     return value;

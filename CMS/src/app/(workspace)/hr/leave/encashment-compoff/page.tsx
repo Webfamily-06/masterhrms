@@ -1124,7 +1124,7 @@ export default function HrLeaveEncashmentCompOffPage() {
 
       const res = await fetch(
         `/api/v1/hr/leave/encashment-compoff/transactions/export?${qs.toString()}`,
-        { headers: getAuthHeaders() }
+        { credentials: "include", headers: getAuthHeaders() }
       );
       if (!res.ok) {
         throw new Error(`Export failed with HTTP ${res.status}`);

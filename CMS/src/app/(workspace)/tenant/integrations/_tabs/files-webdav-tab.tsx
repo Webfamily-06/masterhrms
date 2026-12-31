@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { API_URL, getAuthHeaders } from "@/lib/api";
+import React, { useState, useEffect, useCallback } from "react";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +24,7 @@ import {
   Terminal,
   Info,
   Lock,
+  AlertTriangle,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/ui/page-header";
@@ -32,6 +34,9 @@ import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 export default function WebdavTokensPage() {
   const [tokens, setTokens] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   // Generate Token State
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
@@ -39,55 +44,66 @@ export default function WebdavTokensPage() {
   const [generatedResult, setGeneratedResult] = useState<any>(null);
   const [copied, setCopied] = useState(false);
 
-  const loadTokens = () => {
+  const loadTokens = useCallback(async () => {
     setLoading(true);
-    fetch(`${API_URL}/v1/files/webdav/tokens`, { headers: getAuthHeaders() })
-      .then((r) => r.json())
-      .then((d) => setTokens(d.tokens || []))
-      .catch((e) => console.warn(e))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    loadTokens();
+    setLoadError(null);
+    try {
+      const data = await api.get<{ tokens?: any[] }>("/v1/files/webdav/tokens");
+      setTokens(Array.isArray(data?.tokens) ? data.tokens : []);
+    } catch (err: any) {
+      const msg = err?.message || "Failed to load WebDAV mount tokens.";
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void loadTokens();
+  }, [loadTokens]);
+
   const handleGenerateToken = async () => {
-    if (!tokenName.trim()) return;
+    if (!tokenName.trim() || isGenerating) return;
+    setIsGenerating(true);
     try {
-      const res = await fetch(`${API_URL}/v1/files/webdav/tokens`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ tokenName: tokenName.trim() }),
+      const data = await api.post<any>("/v1/files/webdav/tokens", {
+        tokenName: tokenName.trim(),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setGeneratedResult(data);
-        setTokenName("");
-        loadTokens();
-      }
-    } catch (err) {
-      console.error(err);
+      setGeneratedResult(data);
+      setTokenName("");
+      toast.success("WebDAV mount token generated. Copy it now before closing.");
+      await loadTokens();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to generate WebDAV mount token.");
+    } finally {
+      setIsGenerating(false);
     }
   };
 
   const handleRevokeToken = async (id: string) => {
     if (!(await confirmAction("Are you sure you want to revoke this WebDAV mount token? Any mounted drives will lose access."))) return;
+    setRevokingId(id);
     try {
-      const res = await fetch(`${API_URL}/v1/files/webdav/tokens/${id}`, {
-        method: "DELETE",
-        headers: getAuthHeaders(),
-      });
-      if (res.ok) loadTokens();
-    } catch (err) {
-      console.error(err);
+      await api.delete(`/v1/files/webdav/tokens/${id}`);
+      toast.success("WebDAV mount token revoked.");
+      await loadTokens();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to revoke WebDAV mount token.");
+    } finally {
+      setRevokingId(null);
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      toast.success("WebDAV token copied to clipboard.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Unable to access clipboard. Please copy the token manually.");
+    }
   };
 
   const webdavUrl =
@@ -113,6 +129,21 @@ export default function WebdavTokensPage() {
         </div></>} />
 
       {/* Strict Read-Only Notification Banner */}
+      {loadError && (
+        <div
+          role="alert"
+          className="p-4 rounded-lg border border-destructive/40 bg-destructive/10 text-destructive flex items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void loadTokens()} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </div>
+      )}
+
       <div className="p-4 bg-muted/60 border rounded-lg flex items-start gap-3">
         <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
         <div className="text-xs space-y-1">
@@ -206,11 +237,12 @@ export default function WebdavTokensPage() {
                       <Button aria-label="Revoke Token"
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                        disabled={revokingId === tok.id}
+                        className="min-h-11 min-w-11 text-destructive hover:bg-destructive/10"
                         onClick={() => handleRevokeToken(tok.id)}
                         title="Revoke Token"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </Button>
                     </td>
                   </tr>
@@ -272,11 +304,11 @@ export default function WebdavTokensPage() {
           <DialogFooter>
             {!generatedResult ? (
               <>
-                <Button variant="outline" onClick={() => setIsGenerateOpen(false)}>
+                <Button variant="outline" className="min-h-11" onClick={() => setIsGenerateOpen(false)}>
                   Cancel
                 </Button>
-                <Button onClick={handleGenerateToken} disabled={!tokenName.trim()}>
-                  Generate Token
+                <Button className="min-h-11" onClick={handleGenerateToken} disabled={!tokenName.trim() || isGenerating}>
+                  {isGenerating ? "Generating..." : "Generate Token"}
                 </Button>
               </>
             ) : (

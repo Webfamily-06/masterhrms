@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 
 import { useState, useMemo } from "react";
@@ -96,45 +97,33 @@ export default function MePayrollOverviewPage() {
     description: "",
   });
 
-  const { data: payslips = [], isLoading } = useQuery<any[]>({
+  const { data: payslips = [], isLoading, isError: isSlipsErr, refetch: refetchSlips } = useQuery<any[]>({
     queryKey: ["me-payslips-overview"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/payslips");
-        return Array.isArray(res?.payslips)
-          ? res.payslips
-          : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res)
-              ? res
-              : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/v1/me/payroll/payslips");
+      return Array.isArray(res?.payslips)
+        ? res.payslips
+        : Array.isArray(res?.data)
+          ? res.data
+          : Array.isArray(res)
+            ? res
+            : [];
     },
   });
 
   const { data: statutoryData } = useQuery<any>({
     queryKey: ["me-payroll-statutory-summary"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/statutory-forms");
-        return res?.data || res || {};
-      } catch {
-        return {};
-      }
+      const res: any = await api.get("/api/v1/me/payroll/statutory-forms");
+      return res?.data || res || {};
     },
   });
 
   const { data: taxData } = useQuery<any>({
     queryKey: ["me-payroll-tax-summary"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/tax");
-        return res?.data || res || {};
-      } catch {
-        return {};
-      }
+      const res: any = await api.get("/api/v1/me/payroll/tax");
+      return res?.data || res || {};
     },
   });
 
@@ -284,6 +273,7 @@ export default function MePayrollOverviewPage() {
 
   return (
     <HzPageShell>
+      {isSlipsErr && <MeQueryErrorBanner message="Unable to load payroll overview." onRetry={() => void refetchSlips()} />}
       <HzPageHeader
         title="My Payslip & Compensation"
         description="Inspect itemized earnings & deductions, 6-month take-home trends, statutory tax & PF forms, or message Payroll."

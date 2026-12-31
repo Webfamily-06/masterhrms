@@ -3,7 +3,21 @@ import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/addons";
-import { requireFinanceOrOpsGuard } from "../middleware/domain-rbac.middleware";
+import {
+  isFinanceOrOpsActor,
+  requireFinanceOrOpsGuard,
+  resolveActorEmployee,
+} from "../middleware/domain-rbac.middleware";
+
+const SAFE_ASSET_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  position: true,
+  department: { select: { id: true, name: true } },
+};
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
@@ -553,7 +567,7 @@ assetsRouter.put("/:id", async (req: AuthRequest, res: Response) => {
       },
       include: {
         categoryRel: true,
-        assignedEmployee: true,
+        assignedEmployee: { select: SAFE_ASSET_EMPLOYEE_SELECT },
       },
     });
 
@@ -915,16 +929,38 @@ assetsRouter.get("/requests", async (req: AuthRequest, res: Response) => {
 assetsRouter.post("/requests", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const { employeeId, categoryName, itemName, quantity = 1, purpose, priority = "medium" } = req.body;
+    const { employeeId: requestedEmployeeId, categoryName, itemName, quantity = 1, purpose, priority = "medium" } = req.body;
 
-    if (!employeeId || !itemName || !purpose) {
+    const isOpsAdmin = isFinanceOrOpsActor(req, ["hrm.assets.manage", "assets.manage"]);
+    let resolvedEmployeeId = requestedEmployeeId ? String(requestedEmployeeId).trim() : "";
+
+    if (!isOpsAdmin) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.status(403).json({ error: "Forbidden: No linked employee profile found for this request." });
+      }
+      resolvedEmployeeId = actorEmp.id;
+    } else if (resolvedEmployeeId) {
+      const targetEmp = await prisma.employee.findFirst({
+        where: { id: resolvedEmployeeId, tenantId },
+        select: { id: true },
+      });
+      if (!targetEmp) {
+        return res.status(400).json({ error: "Invalid employeeId for this organization." });
+      }
+    } else {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      resolvedEmployeeId = actorEmp?.id || "";
+    }
+
+    if (!resolvedEmployeeId || !itemName || !purpose) {
       return res.status(400).json({ error: "Employee, item name, and business purpose are required." });
     }
 
     const request = await prisma.assetRequest.create({
       data: {
         tenantId,
-        employeeId,
+        employeeId: resolvedEmployeeId,
         categoryName: categoryName || "General IT",
         itemName,
         quantity: Number(quantity) || 1,

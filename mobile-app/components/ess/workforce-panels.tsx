@@ -22,6 +22,7 @@ import {
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import type { PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
@@ -31,6 +32,7 @@ import {
   isLeavePending,
   summarizeLeaveBalances,
 } from '@/utils/leave-helpers';
+import { LeaveDetailAndCancelModal } from './attendance-break-leave-widgets';
 import { AttendanceHistoryList } from './attendance-history-list';
 import { asNum, asStr, employeeDisplayName, formatShortDate, statusTone, todayIsoDate } from './helpers';
 
@@ -68,9 +70,11 @@ export function EssTimesheetPanel() {
   const [regError, setRegError] = useState<string | null>(null);
 
   // WFH / OT / Shift Swap form
+  const user = useAppStore((s) => s.user);
   const [reqType, setReqType] = useState<'WFH' | 'OVERTIME' | 'SHIFT_SWAP'>('WFH');
   const [reqDate, setReqDate] = useState(todayIsoDate);
   const [reqHours, setReqHours] = useState('2');
+  const [swapTargetEmployeeId, setSwapTargetEmployeeId] = useState('');
   const [reqReason, setReqReason] = useState('');
   const [reqError, setReqError] = useState<string | null>(null);
 
@@ -178,6 +182,24 @@ export function EssTimesheetPanel() {
     enabled: tab === 'requests',
   });
 
+  const peerDirectoryQuery = useQuery({
+    queryKey: ['ess-shift-swap-peers'],
+    queryFn: () => hrmsApi.getDirectory(),
+    enabled: tab === 'requests' && reqType === 'SHIFT_SWAP',
+    staleTime: 60_000,
+  });
+
+  const shiftSwapPeers = useMemo(() => {
+    const myEmail = String(user?.email || '').trim().toLowerCase();
+    return (peerDirectoryQuery.data || []).filter((p) => {
+      const pid = asStr(p.id);
+      const pEmail = asStr(p.email).trim().toLowerCase();
+      if (!pid) return false;
+      if (myEmail && pEmail && pEmail === myEmail) return false;
+      return true;
+    });
+  }, [peerDirectoryQuery.data, user?.email]);
+
   const shiftsQuery = useQuery({
     queryKey: ['ess-shifts'],
     queryFn: () => hrmsApi.getMyShifts(),
@@ -244,20 +266,34 @@ export function EssTimesheetPanel() {
   });
 
   const createReqMutation = useMutation({
-    mutationFn: () =>
-      hrmsApi.createMyAttendanceRequest({
+    mutationFn: () => {
+      if (reqType === 'SHIFT_SWAP') {
+        if (!swapTargetEmployeeId) {
+          return Promise.reject(new Error('Please select a peer colleague to swap shifts with.'));
+        }
+        return hrmsApi.createMyShiftSwap({
+          shiftDate: reqDate.trim(),
+          targetEmployeeId: swapTargetEmployeeId,
+          reason: reqReason.trim(),
+        });
+      }
+      return hrmsApi.createMyAttendanceRequest({
         type: reqType,
         date: reqDate.trim(),
         fromDate: reqDate.trim(),
         toDate: reqDate.trim(),
         hours: reqType === 'OVERTIME' ? Number(reqHours) || 1 : undefined,
         reason: reqReason.trim(),
-      }),
+      });
+    },
     onSuccess: async () => {
       setReqReason('');
       setReqError(null);
       void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['ess-attendance-requests'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-attendance-requests'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-shifts'] }),
+      ]);
     },
     onError: (err: unknown) => {
       void notifyError();
@@ -485,6 +521,11 @@ export function EssTimesheetPanel() {
 
           {timesheetsQuery.isLoading ? (
             <AttendanceLogSkeleton count={3} />
+          ) : timesheetsQuery.isError ? (
+            <ErrorState
+              message="Unable to load your timesheet entries."
+              onRetry={() => void timesheetsQuery.refetch()}
+            />
           ) : (timesheetsQuery.data || []).length === 0 ? (
             <EmptyState
               illustration="hours-logged"
@@ -598,6 +639,11 @@ export function EssTimesheetPanel() {
 
           {regQuery.isLoading ? (
             <ApprovalCardSkeleton count={3} />
+          ) : regQuery.isError ? (
+            <ErrorState
+              message="Unable to load your regularization requests."
+              onRetry={() => void regQuery.refetch()}
+            />
           ) : (regQuery.data || []).length === 0 ? (
             <EmptyState title="No Regularization Requests" message="Your missed-punch corrections will appear here." />
           ) : (
@@ -665,6 +711,52 @@ export function EssTimesheetPanel() {
                 </View>
               ) : null}
             </View>
+            {reqType === 'SHIFT_SWAP' ? (
+              <View style={{ gap: 6 }}>
+                <AppText variant="captionSemiBold" color={theme.textSecondary}>
+                  Swap With Colleague (Required)
+                </AppText>
+                {peerDirectoryQuery.isLoading ? (
+                  <AppText variant="caption" color={theme.textMuted}>
+                    Loading colleagues...
+                  </AppText>
+                ) : shiftSwapPeers.length === 0 ? (
+                  <AppText variant="caption" color={theme.textMuted}>
+                    No peer colleagues available in directory.
+                  </AppText>
+                ) : (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {shiftSwapPeers.slice(0, 20).map((peer, idx) => {
+                      const peerId = asStr(peer.id);
+                      const active = swapTargetEmployeeId === peerId;
+                      return (
+                        <Pressable
+                          key={peerId || String(idx)}
+                          onPress={() => {
+                            impactLight();
+                            setSwapTargetEmployeeId(peerId);
+                            setReqError(null);
+                          }}
+                          style={[
+                            styles.chipBtn,
+                            {
+                              minHeight: 44,
+                              justifyContent: 'center',
+                              backgroundColor: active ? theme.brandPrimary : theme.bgCanvas,
+                              borderColor: active ? theme.brandPrimary : theme.border,
+                            },
+                          ]}
+                        >
+                          <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
+                            {employeeDisplayName(peer)}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+              </View>
+            ) : null}
             <AppInput
               label="Reason"
               required
@@ -686,13 +778,22 @@ export function EssTimesheetPanel() {
               label={createReqMutation.isPending ? 'Submitting...' : `Submit ${reqType.replace('_', ' ')} Request`}
               variant="primary"
               loading={createReqMutation.isPending}
-              disabled={!reqDate.trim() || !reqReason.trim()}
+              disabled={
+                !reqDate.trim() ||
+                !reqReason.trim() ||
+                (reqType === 'SHIFT_SWAP' && !swapTargetEmployeeId)
+              }
               onPress={() => createReqMutation.mutate()}
             />
           </AppCard>
 
           {reqQuery.isLoading ? (
             <ApprovalCardSkeleton count={3} />
+          ) : reqQuery.isError ? (
+            <ErrorState
+              message="Unable to load attendance requests."
+              onRetry={() => void reqQuery.refetch()}
+            />
           ) : (reqQuery.data || []).length === 0 ? (
             <EmptyState title="No Attendance Requests" message="Submit a WFH, overtime, or shift swap request above." />
           ) : (
@@ -703,7 +804,7 @@ export function EssTimesheetPanel() {
                 return (
                   <GroupedRow
                     key={asStr(item.id) || String(idx)}
-                    title={`${cat} · ${formatShortDate(item.date || item.overtimeDate || item.fromDate || item.startDate)}`}
+                    title={`${cat} · ${formatShortDate(item.shiftDate || item.date || item.overtimeDate || item.fromDate || item.startDate)}`}
                     subtitle={asStr(item.reason, 'Attendance request')}
                     trailing={<AppBadge label={st} tone={statusTone(st)} />}
                     isLast={idx === (reqQuery.data || []).length - 1}
@@ -718,37 +819,110 @@ export function EssTimesheetPanel() {
       {tab === 'policies' ? (
         shiftsQuery.isLoading || policiesQuery.isLoading ? (
           <AttendanceLogSkeleton count={3} />
-        ) : (
-          <>
-            <AppCard padding={16} style={styles.formCard}>
-              <AppText variant="cardTitle">Assigned Shift</AppText>
-              <AppText variant="bodySemiBold" color={theme.brandPrimary}>
-                {asStr((shiftsQuery.data?.currentShift as Record<string, unknown> | undefined)?.name) ||
-                  asStr(shiftsQuery.data?.shiftName, 'Standard General Shift')}
-              </AppText>
-              <AppText variant="caption" color={theme.textSecondary}>
-                {asStr((shiftsQuery.data?.currentShift as Record<string, unknown> | undefined)?.startTime, '09:30')} –{' '}
-                {asStr((shiftsQuery.data?.currentShift as Record<string, unknown> | undefined)?.endTime, '18:30')}
-              </AppText>
-            </AppCard>
+        ) : shiftsQuery.isError || policiesQuery.isError ? (
+          <ErrorState
+            message="Unable to load shift schedule or attendance policies."
+            onRetry={() => {
+              void shiftsQuery.refetch();
+              void policiesQuery.refetch();
+            }}
+          />
+        ) : (() => {
+          const rosters = Array.isArray(shiftsQuery.data?.rosters)
+            ? (shiftsQuery.data?.rosters as Record<string, unknown>[])
+            : [];
+          const swaps = Array.isArray(shiftsQuery.data?.swaps)
+            ? (shiftsQuery.data?.swaps as Record<string, unknown>[])
+            : [];
+          const todayPrefix = todayIsoDate();
+          const todayRoster =
+            rosters.find((r) => asStr(r.rosterDate || r.date).startsWith(todayPrefix)) ||
+            rosters[0] ||
+            null;
+          const activeShift =
+            (todayRoster?.shift as Record<string, unknown> | undefined) ||
+            (shiftsQuery.data?.currentShift as Record<string, unknown> | undefined) ||
+            null;
+          const activeShiftName =
+            asStr(activeShift?.name) || asStr(shiftsQuery.data?.shiftName) || 'No Shift Roster Assigned';
+          const activeShiftWindow = activeShift
+            ? `${asStr(activeShift.startTime, '09:30')} – ${asStr(activeShift.endTime, '18:30')}`
+            : 'Contact HR if your shift roster is pending assignment';
 
-            {(policiesQuery.data || []).length === 0 ? (
-              <EmptyState title="Standard Attendance Policy" message="Company attendance rules apply to your shift." />
-            ) : (
-              <GroupedSection header="Attendance Policies">
-                {(policiesQuery.data || []).map((pol, idx) => (
-                  <GroupedRow
-                    key={asStr(pol.id) || String(idx)}
-                    title={asStr(pol.name || pol.title, 'Attendance Policy')}
-                    subtitle={asStr(pol.description, `Grace: ${asNum(pol.graceMinutes, 15)} mins`)}
-                    trailing={<AppBadge label={asStr(pol.status, 'ACTIVE').toUpperCase()} tone="info" />}
-                    isLast={idx === (policiesQuery.data || []).length - 1}
-                  />
-                ))}
-              </GroupedSection>
-            )}
-          </>
-        )
+          return (
+            <>
+              <AppCard padding={16} style={styles.formCard}>
+                <AppText variant="cardTitle">Current Assigned Shift</AppText>
+                <AppText variant="bodySemiBold" color={theme.brandPrimary}>
+                  {activeShiftName}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  {activeShiftWindow}
+                </AppText>
+              </AppCard>
+
+              {rosters.length > 0 ? (
+                <GroupedSection header={`Upcoming Shift Roster (${rosters.length})`}>
+                  {rosters.slice(0, 14).map((r, idx, arr) => {
+                    const sh = (r.shift as Record<string, unknown> | undefined) || {};
+                    return (
+                      <GroupedRow
+                        key={asStr(r.id) || String(idx)}
+                        title={`${formatShortDate(r.rosterDate || r.date)} · ${asStr(sh.name, 'Shift')}`}
+                        subtitle={`${asStr(sh.startTime, '09:30')} – ${asStr(sh.endTime, '18:30')}`}
+                        trailing={
+                          <AppBadge
+                            label={asStr(r.rosterDate || r.date).startsWith(todayPrefix) ? 'TODAY' : asStr(r.status, 'ROSTERED').toUpperCase()}
+                            tone={asStr(r.rosterDate || r.date).startsWith(todayPrefix) ? 'brand' : 'info'}
+                          />
+                        }
+                        isLast={idx === arr.length - 1}
+                      />
+                    );
+                  })}
+                </GroupedSection>
+              ) : null}
+
+              {swaps.length > 0 ? (
+                <GroupedSection header={`Shift Swap Requests (${swaps.length})`}>
+                  {swaps.slice(0, 10).map((sw, idx, arr) => {
+                    const st = asStr(sw.status, 'PENDING_PEER').toUpperCase();
+                    const peerObj = (sw.targetEmployee as Record<string, unknown> | undefined) || {};
+                    const peerName = employeeDisplayName(peerObj, 'Peer');
+                    return (
+                      <GroupedRow
+                        key={asStr(sw.id) || String(idx)}
+                        title={`${formatShortDate(sw.shiftDate || sw.date)} · With ${peerName}`}
+                        subtitle={asStr(sw.reason, 'Shift swap request')}
+                        trailing={<AppBadge label={st.replace(/_/g, ' ')} tone={statusTone(st)} />}
+                        isLast={idx === arr.length - 1}
+                      />
+                    );
+                  })}
+                </GroupedSection>
+              ) : null}
+
+              {(policiesQuery.data || []).length === 0 ? (
+                <EmptyState title="Standard Attendance Policy" message="Company attendance rules apply to your shift." />
+              ) : (
+                <GroupedSection header="Attendance Policies">
+                  {(policiesQuery.data || []).map((pol, idx) => (
+                    <GroupedRow
+                      key={asStr(pol.id) || String(idx)}
+                      title={asStr(pol.name || pol.title, 'Attendance Policy')}
+                      subtitle={
+                        asStr(pol.description) ||
+                        `Grace: ${asNum(pol.graceMinutes, 15)}m · Half-day: ${asNum(pol.halfDayHours, 4)}h · Full-day: ${asNum(pol.fullDayHours, 8)}h`
+                      }
+                      trailing={<AppBadge label={asStr(pol.status, 'ACTIVE').toUpperCase()} tone="info" />}
+                      isLast={idx === (policiesQuery.data || []).length - 1}
+                    />
+                  ))}
+                </GroupedSection>
+              )}
+            </>
+          );
+        })()
       ) : null}
       </SwipeTabView>
     </View>
@@ -771,6 +945,7 @@ export function EssLeavePanel() {
   const [emergencyPhone, setEmergencyPhone] = useState('');
   const [proof, setProof] = useState<PickedProofAttachment | null>(null);
   const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [selectedLeaveModal, setSelectedLeaveModal] = useState<Record<string, unknown> | null>(null);
 
   // Comp-Off Request state
   const [compWorkDate, setCompWorkDate] = useState(todayIsoDate);
@@ -855,11 +1030,16 @@ export function EssLeavePanel() {
   });
 
   const applyLeaveMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const parts = [leaveReason.trim()];
       if (travellingAbroad && abroadLocation.trim()) parts.push(`Travel Abroad: ${abroadLocation.trim()}`);
       if (emergencyContact.trim() || emergencyPhone.trim()) {
         parts.push(`Emergency Contact: ${[emergencyContact.trim(), emergencyPhone.trim()].filter(Boolean).join(' · ')}`);
+      }
+      let uploadedAttachmentUrl: string | undefined;
+      if (proof) {
+        const uploaded = await hrmsApi.uploadProofAttachment(proof);
+        uploadedAttachmentUrl = uploaded.fileUrl;
       }
       return hrmsApi.applyLeave({
         leaveTypeId: selectedLeaveTypeId,
@@ -868,7 +1048,7 @@ export function EssLeavePanel() {
         halfDay,
         halfDaySession: halfDay ? halfDaySession : undefined,
         reason: parts.filter(Boolean).join(' | '),
-        attachmentUrl: proof?.dataUrl,
+        ...(uploadedAttachmentUrl ? { attachmentUrl: uploadedAttachmentUrl } : {}),
       });
     },
     onSuccess: async () => {
@@ -890,20 +1070,6 @@ export function EssLeavePanel() {
     onError: (err: unknown) => {
       void notifyError();
       setLeaveError(err instanceof Error ? err.message : 'Unable to submit leave application.');
-    },
-  });
-
-  const cancelLeaveMutation = useMutation({
-    mutationFn: (id: string) => hrmsApi.cancelMyLeaveApplication(id, 'Cancelled via mobile'),
-    onSuccess: async () => {
-      void notifySuccess();
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['me-leaves'] }),
-        queryClient.invalidateQueries({ queryKey: ['ess-leave-balance'] }),
-      ]);
-    },
-    onError: () => {
-      void notifyError();
     },
   });
 
@@ -1101,7 +1267,16 @@ export function EssLeavePanel() {
               ) : null}
             </View>
 
-            {previewDays !== null ? (
+            {dryRunQuery.isError ? (
+              <View style={[styles.infoPill, { backgroundColor: theme.bgDangerSoft }]}>
+                <AppSymbol name="exclamationmark.triangle" size={14} color={theme.danger} weight="semibold" />
+                <AppText variant="captionSemiBold" color={theme.danger} style={styles.flex}>
+                  {dryRunQuery.error instanceof Error
+                    ? dryRunQuery.error.message
+                    : 'Selected leave dates conflict with policy or existing leave.'}
+                </AppText>
+              </View>
+            ) : previewDays !== null ? (
               <View style={[styles.infoPill, { backgroundColor: theme.bgInfoSoft }]}>
                 <AppSymbol name="calendar" size={14} color={theme.accentInfo} weight="semibold" />
                 <AppText variant="captionSemiBold" color={theme.accentInfo}>
@@ -1211,43 +1386,57 @@ export function EssLeavePanel() {
       {tab === 'history' ? (
         leavesQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
+        ) : leavesQuery.isError ? (
+          <ErrorState
+            message="Unable to load your leave applications."
+            onRetry={() => void leavesQuery.refetch()}
+          />
         ) : (leavesQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Applications" message="Your submitted leave requests will appear here." />
         ) : (
-          <GroupedSection header="Leave Applications">
-            {(leavesQuery.data || []).map((lv, idx) => {
-              const id = asStr(lv.id);
-              const st = asStr(lv.status, 'PENDING').toUpperCase();
-              const isPending = st === 'PENDING';
-              const range = `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)}`;
-              const halfLabel = lv.halfDay ? ' · Half-Day' : '';
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={asStr((lv.leaveType as Record<string, unknown> | undefined)?.name) || asStr(lv.leaveTypeName, 'Leave')}
-                  subtitle={`${range}${halfLabel} · ${asStr(lv.reason, 'Personal')}`}
-                  trailing={
-                    <View style={styles.trailingRow}>
-                      <AppBadge label={st} tone={statusTone(st)} />
-                      {isPending && id ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Cancel leave request"
-                          onPress={() => cancelLeaveMutation.mutate(id)}
-                          style={[styles.miniBtn, { backgroundColor: theme.bgDangerSoft }]}
-                        >
-                          <AppText variant="micro" color={theme.danger}>
-                            Cancel
-                          </AppText>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  }
-                  isLast={idx === (leavesQuery.data || []).length - 1}
-                />
-              );
-            })}
-          </GroupedSection>
+          <>
+            <GroupedSection header="Leave Applications">
+              {(leavesQuery.data || []).map((lv, idx) => {
+                const id = asStr(lv.id);
+                const st = asStr(lv.status, 'PENDING').toUpperCase();
+                const endIso = asStr(lv.endDate || lv.startDate).slice(0, 10);
+                const canCancel =
+                  st === 'PENDING' || (st === 'APPROVED' && Boolean(endIso) && endIso >= todayIsoDate());
+                const range = `${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)}`;
+                const halfLabel = lv.halfDay ? ' · Half-Day' : '';
+                return (
+                  <GroupedRow
+                    key={id || String(idx)}
+                    title={asStr((lv.leaveType as Record<string, unknown> | undefined)?.name) || asStr(lv.leaveTypeName, 'Leave')}
+                    subtitle={`${range}${halfLabel} · ${asStr(lv.reason, 'Personal')}`}
+                    onPress={() => setSelectedLeaveModal(lv)}
+                    trailing={
+                      <View style={styles.trailingRow}>
+                        <AppBadge label={st} tone={statusTone(st)} />
+                        {canCancel && id ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Cancel leave request"
+                            onPress={() => setSelectedLeaveModal(lv)}
+                            style={[styles.miniBtn, { minHeight: 44, justifyContent: 'center', backgroundColor: theme.bgDangerSoft }]}
+                          >
+                            <AppText variant="micro" color={theme.danger}>
+                              Cancel
+                            </AppText>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    }
+                    isLast={idx === (leavesQuery.data || []).length - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+            <LeaveDetailAndCancelModal
+              leave={selectedLeaveModal}
+              onClose={() => setSelectedLeaveModal(null)}
+            />
+          </>
         )
       ) : null}
 

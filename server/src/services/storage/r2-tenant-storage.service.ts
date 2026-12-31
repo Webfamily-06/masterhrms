@@ -26,14 +26,17 @@ export type R2ProvisionStatus =
   | "pending_remote_create"
   | "error";
 
+const ENV_R2_ACCOUNT_ID = String(process.env.R2_ACCOUNT_ID || "").trim();
+const ENV_R2_MASTER_BUCKET = String(process.env.R2_BUCKET_NAME || "masterhrms").trim() || "masterhrms";
+
 export const DEFAULT_R2_CONFIG = {
-  accountId: "6ee2405f8bca6108f0ce4f9d57058214",
-  masterBucket: "masterhrms",
-  location: "APAC",
-  s3Endpoint: "https://6ee2405f8bca6108f0ce4f9d57058214.r2.cloudflarestorage.com",
-  catalogUrl: "https://catalog.cloudflarestorage.com/6ee2405f8bca6108f0ce4f9d57058214/masterhrms",
-  warehouseName: "6ee2405f8bca6108f0ce4f9d57058214_masterhrms",
-  bucketPrefix: "masterhrms",
+  accountId: ENV_R2_ACCOUNT_ID,
+  masterBucket: ENV_R2_MASTER_BUCKET,
+  location: String(process.env.R2_LOCATION || "APAC").trim().toUpperCase(),
+  s3Endpoint: ENV_R2_ACCOUNT_ID ? `https://${ENV_R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "",
+  catalogUrl: ENV_R2_ACCOUNT_ID ? `https://catalog.cloudflarestorage.com/${ENV_R2_ACCOUNT_ID}/${ENV_R2_MASTER_BUCKET}` : "",
+  warehouseName: ENV_R2_ACCOUNT_ID ? `${ENV_R2_ACCOUNT_ID}_${ENV_R2_MASTER_BUCKET}` : "",
+  bucketPrefix: ENV_R2_MASTER_BUCKET,
   isolationMode: "dedicated_bucket" as R2IsolationMode,
   autoProvisionOnTenantCreate: true,
 };
@@ -219,12 +222,12 @@ export class R2TenantStorageService {
     const catalogUrl =
       String(values["storage.r2_catalog_url"] || "").trim() ||
       String(process.env.R2_CATALOG_URL || "").trim() ||
-      `https://catalog.cloudflarestorage.com/${accountId}/${masterBucket}`;
+      (accountId ? `https://catalog.cloudflarestorage.com/${accountId}/${masterBucket}` : "");
 
     const warehouseName =
       String(values["storage.r2_warehouse_name"] || "").trim() ||
       String(process.env.R2_WAREHOUSE_NAME || "").trim() ||
-      `${accountId}_${masterBucket}`;
+      (accountId ? `${accountId}_${masterBucket}` : "");
 
     const publicUrl =
       String(values["storage.r2_public_url"] || "").trim() ||

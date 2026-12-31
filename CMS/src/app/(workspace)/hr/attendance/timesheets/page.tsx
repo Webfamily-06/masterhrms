@@ -39,6 +39,7 @@ import {
   Edit,
   Trash2,
   Loader2,
+  Lock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -123,6 +124,16 @@ function formatStatusBadge(status: string) {
       </Badge>
     );
   }
+  if (s === "locked") {
+    return (
+      <Badge
+        variant="outline"
+        className="text-[10px] font-medium px-2 py-0 rounded-md bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
+      >
+        Locked
+      </Badge>
+    );
+  }
   if (s === "rejected") {
     return (
       <Badge
@@ -147,7 +158,7 @@ export default function HrAttendanceTimesheetsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [employeeFilter, setEmployeeFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "locked" | "rejected">("all");
   const [weekOffset, setWeekOffset] = useState(0);
 
   // Modals
@@ -229,11 +240,15 @@ export default function HrAttendanceTimesheetsPage() {
     },
   });
 
-  // 2. Fetch Timesheets
+  // 2. Fetch Timesheets scoped strictly to the active week date bounds (P4-HR02-014)
+  const weekStartYmd = weekDays[0]?.ymd;
+  const weekEndYmd = weekDays[6]?.ymd;
   const { data: timesheets = [], isLoading } = useQuery<TimesheetEntry[]>({
-    queryKey: ["hr-timesheets"],
+    queryKey: ["hr-timesheets", weekStartYmd, weekEndYmd],
     queryFn: async () => {
-      const res = await api.get("/v1/hr/attendance/timesheets");
+      const res = await api.get("/v1/hr/attendance/timesheets", {
+        params: { startDate: weekStartYmd, endDate: weekEndYmd, limit: 500 },
+      });
       return unwrapArray(res);
     },
   });
@@ -241,14 +256,16 @@ export default function HrAttendanceTimesheetsPage() {
   const counts = useMemo(() => {
     let pending = 0;
     let approved = 0;
+    let locked = 0;
     let rejected = 0;
     for (const t of timesheets) {
       const s = (t.status || "pending").toLowerCase();
       if (s === "approved") approved++;
+      else if (s === "locked") locked++;
       else if (s === "rejected") rejected++;
       else pending++;
     }
-    return { all: timesheets.length, pending, approved, rejected };
+    return { all: timesheets.length, pending, approved, locked, rejected };
   }, [timesheets]);
 
   // Filtered entries
@@ -457,6 +474,7 @@ export default function HrAttendanceTimesheetsPage() {
             { id: "all", label: "All", count: counts.all, icon: LayoutGrid },
             { id: "pending", label: "Pending", count: counts.pending, icon: Clock },
             { id: "approved", label: "Approved", count: counts.approved, icon: CheckCircle2 },
+            { id: "locked", label: "Locked", count: counts.locked, icon: Lock },
             { id: "rejected", label: "Rejected", count: counts.rejected, icon: XCircle },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -833,61 +851,76 @@ export default function HrAttendanceTimesheetsPage() {
                       </p>
                     </div>
 
-                    {/* 5-Action Pill Bar matching Screenshot 4 */}
-                    <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/80 bg-background p-1 shrink-0">
-                      <Button aria-label="View Entry"
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                        title="View Entry"
-                        onClick={() => setViewEntry(entry)}
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button aria-label="Edit Entry"
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                        title="Edit Entry"
-                        onClick={() => openEditModal(entry)}
-                      >
-                        <Edit className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button aria-label="Approve"
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-emerald-600"
-                        title="Approve"
-                        disabled={actionMutation.isPending}
-                        onClick={() => actionMutation.mutate({ id: entry.id, action: "approve" })}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button aria-label="Reject"
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-amber-600"
-                        title="Reject"
-                        disabled={actionMutation.isPending}
-                        onClick={() => actionMutation.mutate({ id: entry.id, action: "reject" })}
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button aria-label="Delete"
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 text-muted-foreground hover:text-rose-600"
-                        title="Delete"
-                        onClick={() => setDeleteTarget(entry)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
+                    {/* Action Pill Bar — P4-HR02-014: Hide Edit/Approve/Reject/Delete on approved or locked payroll entries */}
+                    {(() => {
+                      const st = String(entry.status || "pending").toLowerCase();
+                      const isLockedOrApproved = st === "approved" || st === "locked";
+                      const isPending = st === "pending";
+                      return (
+                        <div className="inline-flex items-center gap-0.5 rounded-lg border border-border/80 bg-background p-1 shrink-0">
+                          <Button aria-label="View Entry"
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                            title="View Entry"
+                            onClick={() => setViewEntry(entry)}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                          {!isLockedOrApproved && (
+                            <Button aria-label="Edit Entry"
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                              title="Edit Entry"
+                              onClick={() => openEditModal(entry)}
+                            >
+                              <Edit className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {isPending && (
+                            <>
+                              <Button aria-label="Approve"
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-muted-foreground hover:text-emerald-600"
+                                title="Approve"
+                                disabled={actionMutation.isPending}
+                                onClick={() => actionMutation.mutate({ id: entry.id, action: "approve" })}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button aria-label="Reject"
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-muted-foreground hover:text-amber-600"
+                                title="Reject"
+                                disabled={actionMutation.isPending}
+                                onClick={() => actionMutation.mutate({ id: entry.id, action: "reject" })}
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                              </Button>
+                            </>
+                          )}
+                          {!isLockedOrApproved && (
+                            <Button aria-label="Delete"
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground hover:text-rose-600"
+                              title="Delete"
+                              onClick={() => setDeleteTarget(entry)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })

@@ -144,8 +144,15 @@ export class RelievingLetterService {
   static async generateAndStoreRelievingLetter(
     tenantId: string,
     exitId: string,
-    uploadedById?: string
+    uploadedById?: string | { userId?: string | null; id?: string | null } | null
   ): Promise<RelievingLetterGenerationResult> {
+    const resolvedUploadedById =
+      typeof uploadedById === "string"
+        ? uploadedById.trim() || undefined
+        : uploadedById && typeof uploadedById === "object"
+          ? String(uploadedById.userId || uploadedById.id || "").trim() || undefined
+          : undefined;
+
     const exit = await prisma.employeeExit.findUnique({
       where: { id: exitId },
       include: {
@@ -204,10 +211,12 @@ export class RelievingLetterService {
       },
       "RelievingLetter",
       exit.id,
-      uploadedById
+      resolvedUploadedById
     );
 
-    // Create formal CompanyDocument record for employee documents vault
+    const downloadUrl = `/api/documents/${stored.id}/stream`;
+
+    // Create formal CompanyDocument record linked to the employee & StoredDocument stream
     const companyDoc = await prisma.companyDocument.create({
       data: {
         tenantId,
@@ -215,7 +224,7 @@ export class RelievingLetterService {
         documentCode: relievingLetterCode,
         title: `Relieving Letter & Service Certificate - ${employeeFullName}`,
         category: "Exit & Relieving",
-        fileUrl: `/api/documents/${stored.id}/stream`,
+        fileUrl: downloadUrl,
         fileName,
         fileSize: `${(pdfBuffer.length / 1024).toFixed(1)} KB`,
         fileType: "application/pdf",
@@ -232,7 +241,7 @@ export class RelievingLetterService {
       relievingLetterCode,
       documentId: stored.id,
       companyDocumentId: companyDoc.id,
-      downloadUrl: `/api/documents/${stored.id}/stream`,
+      downloadUrl,
       sha256Hash: stored.sha256Hash,
       fileName,
       fileSizeBytes: pdfBuffer.length,

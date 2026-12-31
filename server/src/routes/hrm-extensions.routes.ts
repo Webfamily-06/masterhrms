@@ -1,11 +1,15 @@
 import { Router, Response } from "express";
 import { prisma } from "../prisma";
-import { requireAuth, AuthRequest, requireRole, requireSuperAdmin } from "../middleware/auth";
+import { requireAuth, AuthRequest, requireRole, requireSuperAdmin, invalidateAuthCache } from "../middleware/auth";
+import { invalidateSubscriptionCache } from "../middleware/subscription";
+import * as workspacePolicySvc from "../services/workspace-policy.service";
+import * as cmsRoutesMod from "./cms.routes";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake } from "../lib/pagination";
-import { isValidIpOrCidr } from "../lib/ip-firewall";
+import { isValidIpOrCidr, matchIpOrCidr, normalizeIp } from "../lib/ip-firewall";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { TenantConnectionManager } from "../services/tenant-connection-manager.service";
 import { runBiometricAutoSync } from "../cron/biometric-sync";
 import { processDueRecurringInvoices } from "../services/recurring-invoice.service";
@@ -13,11 +17,13 @@ import { runSubscriptionExpiryRemindersCron } from "../cron/subscription-reminde
 import { runDocumentExpiryCron } from "../cron/document-expiry.cron";
 import { runProbationContractExpiryCron } from "../cron/probation-contract-expiry.cron";
 import { runReportingManagerChangeScheduler } from "../cron/reporting-manager-change.cron";
-import { getPlatformMaintenanceConfig, evaluateMaintenanceStatus } from "../middleware/maintenance";
+import { getPlatformMaintenanceConfig, evaluateMaintenanceStatus, invalidateMaintenanceCache } from "../middleware/maintenance";
 import { SettingsService } from "../services/settings/settings.service";
 import { getBaseDomain } from "../lib/workspace-host";
 import { AttendanceService } from "../services/attendance.service";
 import { LeaveService } from "../services/leave.service";
+import { NotificationService } from "../services/notification.service";
+import { writeSuperAuditLog, superAuditMiddleware } from "../lib/super-audit";
 
 export const overtimeRouter = Router();
 export const wfhRouter = Router();
@@ -48,14 +54,23 @@ async function resolveOvertimeCallerScope(req: AuthRequest, tenantId: string) {
     return { isHrAdmin: false, selfEmpId: null, allowedEmployeeIds: [] as string[] };
   }
   // @bounded-exception: internal-service-helper — Internal FN resolveOvertimeCallerScope (employee) requires complete scoped set for transactional/business integrity
-  const reports = await prisma.employee.findMany({
-    where: { tenantId, managerId: selfEmp.id },
-    select: { id: true },
-  });
+  const reports =
+    typeof (prisma.employee as any)?.findMany === "function"
+      ? await prisma.employee.findMany({
+          where: { tenantId, managerId: selfEmp.id },
+          select: { id: true, managerId: true },
+        })
+      : [];
+  const allowedSet = new Set<string>([selfEmp.id]);
+  for (const r of reports || []) {
+    if (r?.id && r.id !== selfEmp.id && r.managerId === selfEmp.id) {
+      allowedSet.add(r.id);
+    }
+  }
   return {
     isHrAdmin: false,
     selfEmpId: selfEmp.id,
-    allowedEmployeeIds: [selfEmp.id, ...reports.map((r) => r.id)],
+    allowedEmployeeIds: Array.from(allowedSet),
   };
 }
 
@@ -127,8 +142,16 @@ overtimeRouter.post("/", async (req: AuthRequest, res: Response) => {
     if (!tenantId) return;
 
     const { employeeId, overtimeDate, hoursRequested, overtimeType, reason } = req.body;
-    if (!overtimeDate || !hoursRequested) {
+    if (!overtimeDate || hoursRequested === undefined || hoursRequested === null || hoursRequested === "") {
       return res.status(400).json({ error: "employeeId, overtimeDate, hoursRequested are required" });
+    }
+
+    const parsedHours = Number(hoursRequested);
+    if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 24) {
+      return res.status(400).json({
+        error: "hoursRequested must be a valid number greater than 0 and at most 24.",
+        code: "INVALID_OVERTIME_HOURS",
+      });
     }
 
     const scope = await resolveOvertimeCallerScope(req, tenantId);
@@ -151,7 +174,11 @@ overtimeRouter.post("/", async (req: AuthRequest, res: Response) => {
       }
     }
 
-    const parsedDate = new Date(overtimeDate);
+    const rawOtDate = new Date(overtimeDate);
+    if (Number.isNaN(rawOtDate.getTime())) {
+      return res.status(400).json({ error: "Invalid overtimeDate." });
+    }
+    const parsedDate = new Date(Date.UTC(rawOtDate.getUTCFullYear(), rawOtDate.getUTCMonth(), rawOtDate.getUTCDate()));
     await AttendanceService.assertMonthUnlocked(tenantId, parsedDate);
 
     const record = await prisma.overtimeRequest.create({
@@ -159,7 +186,7 @@ overtimeRouter.post("/", async (req: AuthRequest, res: Response) => {
         tenantId,
         employeeId: targetEmployeeId,
         overtimeDate: parsedDate,
-        hoursRequested: parseFloat(hoursRequested),
+        hoursRequested: Math.round(parsedHours * 100) / 100,
         overtimeType: overtimeType || "regular",
         reason: reason || null,
         status: "pending",
@@ -193,6 +220,13 @@ overtimeRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
     });
     if (!existing) return res.status(404).json({ error: "Overtime request not found" });
 
+    if (existing.status !== "pending") {
+      return res.status(409).json({
+        error: `Overtime request has already been ${existing.status}.`,
+        code: "ALREADY_DECIDED",
+      });
+    }
+
     const scope = await resolveOvertimeCallerScope(req, tenantId);
     const callerUserId = (req.user as any)?.userId || (req.user as any)?.id;
     if (
@@ -217,8 +251,9 @@ overtimeRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
       await AttendanceService.assertMonthUnlocked(tenantId, existing.overtimeDate);
     }
 
-    const updated = await prisma.overtimeRequest.update({
-      where: { id: req.params.id },
+    // P4-HR02-011: Atomic pending-only claim + sync approved overtime to Attendance.overtimeMinutes
+    const claimed = await prisma.overtimeRequest.updateMany({
+      where: { id: req.params.id, tenantId, status: "pending" },
       data: {
         status,
         reviewedBy: callerUserId || null,
@@ -226,6 +261,65 @@ overtimeRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
         reviewRemarks: reviewRemarks || null,
       },
     });
+    if (claimed.count === 0) {
+      return res.status(409).json({
+        error: "Overtime request was already processed by another reviewer.",
+        code: "ALREADY_DECIDED",
+      });
+    }
+
+    if (status === "approved") {
+      const otDateUtc = new Date(
+        Date.UTC(
+          new Date(existing.overtimeDate).getUTCFullYear(),
+          new Date(existing.overtimeDate).getUTCMonth(),
+          new Date(existing.overtimeDate).getUTCDate()
+        )
+      );
+      const approvedOtMinutes = Math.round(Number(existing.hoursRequested || 0) * 60);
+      const att = await prisma.attendance.findUnique({
+        where: {
+          tenantId_employeeId_date: { tenantId, employeeId: existing.employeeId, date: otDateUtc },
+        },
+      });
+      if (att) {
+        await prisma.attendance.update({
+          where: { id: att.id },
+          data: {
+            overtimeMinutes: Math.max(Number(att.overtimeMinutes || 0), approvedOtMinutes),
+            notes: [att.notes, `[Approved OT: ${existing.hoursRequested}h]`].filter(Boolean).join(" | "),
+          },
+        });
+      } else {
+        await prisma.attendance.create({
+          data: {
+            tenantId,
+            employeeId: existing.employeeId,
+            date: otDateUtc,
+            status: "present",
+            overtimeMinutes: approvedOtMinutes,
+            notes: `[Approved OT: ${existing.hoursRequested}h]`,
+            source: "OVERTIME_APPROVAL",
+          },
+        });
+      }
+    }
+
+    const updated = await prisma.overtimeRequest.findFirst({ where: { id: req.params.id, tenantId } });
+
+    if (existing.employee?.userId) {
+      NotificationService.createNotification({
+        tenantId,
+        userId: existing.employee.userId,
+        title: status === "approved" ? "Overtime Request Approved" : "Overtime Request Rejected",
+        message:
+          status === "approved"
+            ? `Your overtime request (${existing.hoursRequested}h) has been approved.`
+            : `Your overtime request (${existing.hoursRequested}h) was rejected${reviewRemarks ? `: ${reviewRemarks}` : "."}`,
+        type: "ATTENDANCE",
+        actionUrl: "/me/attendance",
+      }).catch(() => {});
+    }
 
     res.json(updated);
   } catch (err: any) {
@@ -311,18 +405,26 @@ wfhRouter.get("/", async (req: AuthRequest, res: Response) => {
 
     const scope = await resolveOvertimeCallerScope(req, tenantId);
     if (!scope.isHrAdmin) {
-      if (!scope.selfEmpId) {
+      // P4-HR02-011: Allow Reporting Managers to view self + direct reports (matching PUT /wfh/:id/review scope)
+      if (!scope.allowedEmployeeIds || scope.allowedEmployeeIds.length === 0) {
         return res.json(formatPaginatedResponse([], 0, pagination));
       }
-      if (employeeId && employeeId !== "all" && String(employeeId) !== scope.selfEmpId) {
-        return res.status(403).json({ error: "Forbidden: You may only view your own WFH requests." });
+      if (employeeId && employeeId !== "all") {
+        if (!scope.allowedEmployeeIds.includes(String(employeeId))) {
+          return res.status(403).json({ error: "Forbidden: Requested employee is outside your organizational scope." });
+        }
+        where.employeeId = String(employeeId);
+      } else {
+        where.employeeId =
+          scope.allowedEmployeeIds.length === 1
+            ? scope.allowedEmployeeIds[0]
+            : { in: scope.allowedEmployeeIds };
       }
-      where.employeeId = scope.selfEmpId;
     } else if (employeeId && employeeId !== "all") {
       where.employeeId = String(employeeId);
     }
 
-    if (status && status !== "all") where.status = String(status);
+    if (status && status !== "all") where.status = String(status).trim().toLowerCase();
 
     if (pagination.search) {
       where.OR = [
@@ -377,9 +479,25 @@ wfhRouter.post("/", async (req: AuthRequest, res: Response) => {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { employeeId, fromDate, toDate, reason } = req.body;
-    if (!fromDate || !toDate) {
+    const { employeeId, reason } = req.body;
+    const rawFrom = req.body?.fromDate ?? req.body?.startDate;
+    const rawTo = req.body?.toDate ?? req.body?.endDate;
+    if (!rawFrom || !rawTo) {
       return res.status(400).json({ error: "fromDate and toDate are required" });
+    }
+
+    const fromDt = new Date(rawFrom);
+    const toDt = new Date(rawTo);
+    if (Number.isNaN(fromDt.getTime()) || Number.isNaN(toDt.getTime())) {
+      return res.status(400).json({ error: "Invalid fromDate or toDate format." });
+    }
+    const parsedFrom = new Date(Date.UTC(fromDt.getUTCFullYear(), fromDt.getUTCMonth(), fromDt.getUTCDate()));
+    const parsedTo = new Date(Date.UTC(toDt.getUTCFullYear(), toDt.getUTCMonth(), toDt.getUTCDate()));
+    if (parsedTo.getTime() < parsedFrom.getTime()) {
+      return res.status(400).json({
+        error: "toDate must be on or after fromDate.",
+        code: "INVALID_DATE_RANGE",
+      });
     }
 
     const scope = await resolveOvertimeCallerScope(req, tenantId);
@@ -407,12 +525,39 @@ wfhRouter.post("/", async (req: AuthRequest, res: Response) => {
       }
     }
 
+    // P4-HR02-011: Enforce month lock on all months spanned by [parsedFrom, parsedTo]
+    const monthCursor = new Date(Date.UTC(parsedFrom.getUTCFullYear(), parsedFrom.getUTCMonth(), 1));
+    const endMonth = new Date(Date.UTC(parsedTo.getUTCFullYear(), parsedTo.getUTCMonth(), 1));
+    while (monthCursor <= endMonth) {
+      await AttendanceService.assertMonthUnlocked(tenantId, new Date(monthCursor));
+      monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1);
+    }
+
+    // P4-HR02-011: Block WFH requests overlapping an approved full-day leave
+    const conflictingLeave = await prisma.leaveRequest.findFirst({
+      where: {
+        tenantId,
+        employeeId: targetEmployeeId,
+        status: "approved",
+        halfDay: false,
+        startDate: { lte: parsedTo },
+        endDate: { gte: parsedFrom },
+      },
+      select: { id: true, startDate: true, endDate: true },
+    });
+    if (conflictingLeave) {
+      return res.status(409).json({
+        error: "WFH dates conflict with an already approved full-day leave request.",
+        code: "APPROVED_LEAVE_CONFLICT",
+      });
+    }
+
     const record = await prisma.wfhRequest.create({
       data: {
         tenantId,
         employeeId: targetEmployeeId,
-        fromDate: new Date(fromDate),
-        toDate: new Date(toDate),
+        fromDate: parsedFrom,
+        toDate: parsedTo,
         reason: reason || null,
         status: "pending",
       },
@@ -423,6 +568,7 @@ wfhRouter.post("/", async (req: AuthRequest, res: Response) => {
 
     res.status(201).json(record);
   } catch (err: any) {
+    if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
     res.status(500).json({ error: err.message });
   }
 });
@@ -444,6 +590,18 @@ wfhRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
     });
     if (!existing) return res.status(404).json({ error: "WFH request not found" });
 
+    // P4-HR02-011: Enforce strict status transition guards
+    const expectedPrevStatus = status === "completed" ? "approved" : "pending";
+    if (existing.status !== expectedPrevStatus) {
+      return res.status(409).json({
+        error:
+          status === "completed"
+            ? `Only approved WFH requests can be marked completed (current status: '${existing.status}').`
+            : `WFH request has already been ${existing.status}.`,
+        code: "ALREADY_DECIDED",
+      });
+    }
+
     const scope = await resolveOvertimeCallerScope(req, tenantId);
     const callerUserId = (req.user as any)?.userId || (req.user as any)?.id;
     if (
@@ -464,8 +622,50 @@ wfhRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
       });
     }
 
-    const updated = await prisma.wfhRequest.update({
-      where: { id: req.params.id },
+    const fromUtc = new Date(
+      Date.UTC(
+        new Date(existing.fromDate).getUTCFullYear(),
+        new Date(existing.fromDate).getUTCMonth(),
+        new Date(existing.fromDate).getUTCDate()
+      )
+    );
+    const toUtc = new Date(
+      Date.UTC(
+        new Date(existing.toDate).getUTCFullYear(),
+        new Date(existing.toDate).getUTCMonth(),
+        new Date(existing.toDate).getUTCDate()
+      )
+    );
+
+    if (status === "approved") {
+      const mCursor = new Date(Date.UTC(fromUtc.getUTCFullYear(), fromUtc.getUTCMonth(), 1));
+      const mEnd = new Date(Date.UTC(toUtc.getUTCFullYear(), toUtc.getUTCMonth(), 1));
+      while (mCursor <= mEnd) {
+        await AttendanceService.assertMonthUnlocked(tenantId, new Date(mCursor));
+        mCursor.setUTCMonth(mCursor.getUTCMonth() + 1);
+      }
+
+      const conflictingLeave = await prisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: existing.employeeId,
+          status: "approved",
+          halfDay: false,
+          startDate: { lte: toUtc },
+          endDate: { gte: fromUtc },
+        },
+        select: { id: true },
+      });
+      if (conflictingLeave) {
+        return res.status(409).json({
+          error: "Cannot approve WFH request that overlaps an approved full-day leave.",
+          code: "APPROVED_LEAVE_CONFLICT",
+        });
+      }
+    }
+
+    const claimed = await prisma.wfhRequest.updateMany({
+      where: { id: req.params.id, tenantId, status: expectedPrevStatus },
       data: {
         status,
         reviewedBy: callerUserId || null,
@@ -473,9 +673,71 @@ wfhRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
         reviewRemarks: reviewRemarks || null,
       },
     });
+    if (claimed.count === 0) {
+      return res.status(409).json({
+        error: "WFH request was already processed by another reviewer.",
+        code: "ALREADY_DECIDED",
+      });
+    }
+
+    // P4-HR02-011: Sync approved WFH dates into Attendance ledger with valid enum `present` + `[WFH]` work mode note
+    if (status === "approved") {
+      const maxSyncDays = 31;
+      let synced = 0;
+      for (let ms = fromUtc.getTime(); ms <= toUtc.getTime() && synced < maxSyncDays; ms += 86_400_000) {
+        const d = new Date(ms);
+        const existingAtt = await prisma.attendance.findUnique({
+          where: {
+            tenantId_employeeId_date: { tenantId, employeeId: existing.employeeId, date: d },
+          },
+        });
+        if (existingAtt?.status === "on_leave") continue;
+        const wfhNote = `[WFH] Approved Work From Home${existing.reason ? `: ${existing.reason}` : ""}`;
+        if (existingAtt) {
+          const nextNotes = existingAtt.notes?.includes("[WFH]")
+            ? existingAtt.notes
+            : [existingAtt.notes, wfhNote].filter(Boolean).join(" | ");
+          await prisma.attendance.update({
+            where: { id: existingAtt.id },
+            data: { notes: nextNotes },
+          });
+        } else {
+          await prisma.attendance.create({
+            data: {
+              tenantId,
+              employeeId: existing.employeeId,
+              date: d,
+              status: "present",
+              notes: wfhNote,
+              source: "WFH_APPROVAL",
+            },
+          });
+        }
+        synced++;
+      }
+    }
+
+    const updated = await prisma.wfhRequest.findFirst({ where: { id: req.params.id, tenantId } });
+
+    if (existing.employee?.userId) {
+      NotificationService.createNotification({
+        tenantId,
+        userId: existing.employee.userId,
+        title: `WFH Request ${status.charAt(0).toUpperCase() + status.slice(1)}`,
+        message:
+          status === "approved"
+            ? "Your Work From Home request has been approved and synced to attendance."
+            : status === "completed"
+            ? "Your Work From Home period has been marked completed."
+            : `Your Work From Home request was rejected${reviewRemarks ? `: ${reviewRemarks}` : "."}`,
+        type: "ATTENDANCE",
+        actionUrl: "/me/attendance",
+      }).catch(() => {});
+    }
 
     res.json(updated);
   } catch (err: any) {
+    if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
     res.status(500).json({ error: err.message });
   }
 });
@@ -994,7 +1256,87 @@ providentFundRouter.delete("/:id", requireRole("admin", "tenant_admin", "hr_admi
 
 // ─── BANNED IP ROUTES ───────────────────────────────────────────────────────
 
-bannedIpRouter.use(requireAuth, resolveTenantContext);
+function requireFirewallWorkspaceAdmin(req: AuthRequest, res: Response, next: Function) {
+  if (!req.user) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  const denied = Array.isArray(req.user.deniedPermissions) ? req.user.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("system.firewall.manage", denied) ||
+      matchesPermissionCode("tenant.security.manage", denied) ||
+      matchesPermissionCode("tenant.settings.manage", denied))
+  ) {
+    return res.status(403).json({
+      error: "Forbidden: Firewall management permission is explicitly denied for your account.",
+      code: "RBAC_EXPLICIT_DENY",
+    });
+  }
+  const roles = (req.user.roles || []).map((r) => String(r).toLowerCase().trim());
+  const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+  const perms = (req.user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const isWorkspaceAdmin =
+    roles.some((r) =>
+      [
+        "super_admin",
+        "admin",
+        "tenant_admin",
+        "workspace_admin",
+        "organization_admin",
+        "company_admin",
+        "owner",
+      ].includes(r)
+    ) ||
+    [
+      "superadmin",
+      "admin",
+      "administrator",
+      "tenantadmin",
+      "workspaceadmin",
+      "organizationadmin",
+      "companyadmin",
+      "owner",
+    ].includes(wsRole) ||
+    perms.includes("*") ||
+    perms.includes("system.firewall.manage") ||
+    perms.includes("tenant.security.manage");
+
+  if (!isWorkspaceAdmin) {
+    return res.status(403).json({
+      error: "Forbidden: Only Workspace Administrators can view or manage IP firewall rules.",
+      code: "WORKSPACE_ADMIN_REQUIRED",
+    });
+  }
+  return next();
+}
+
+function isWildcardOrSelfLockoutBan(req: AuthRequest, rule: string): { blocked: boolean; reason?: string } {
+  const trimmed = rule.trim();
+  // Block wildcard CIDR bans such as 0.0.0.0/0, ::/0, or any /0 prefix
+  if (trimmed.includes("/")) {
+    const [, prefixStr] = trimmed.split("/");
+    if (Number.parseInt(prefixStr, 10) === 0) {
+      return {
+        blocked: true,
+        reason: "Wildcard CIDR ranges (0.0.0.0/0 or ::/0) are blocked to prevent total workspace self-lockout.",
+      };
+    }
+  }
+  const rawCallerIp =
+    String(req.headers["cf-connecting-ip"] || "").trim() ||
+    String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() ||
+    String(req.ip || req.socket?.remoteAddress || "").trim();
+  const callerIp = normalizeIp(rawCallerIp);
+  if (callerIp && matchIpOrCidr(callerIp, trimmed)) {
+    return {
+      blocked: true,
+      reason: `Cannot ban your own current IP address (${callerIp}) to prevent self-lockout.`,
+    };
+  }
+  return { blocked: false };
+}
+
+bannedIpRouter.use(requireAuth, resolveTenantContext, requireFirewallWorkspaceAdmin);
 
 // GET /api/banned-ips
 bannedIpRouter.get("/", async (req: AuthRequest, res: Response) => {
@@ -1029,7 +1371,7 @@ bannedIpRouter.get("/", async (req: AuthRequest, res: Response) => {
 });
 
 // POST /api/banned-ips
-bannedIpRouter.post("/", requireRole("admin", "tenant_admin", "hr_admin"), async (req: AuthRequest, res: Response) => {
+bannedIpRouter.post("/", requireRole("super_admin", "tenant_admin", "admin", "workspace_admin", "company_admin", "owner"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -1046,20 +1388,42 @@ bannedIpRouter.post("/", requireRole("admin", "tenant_admin", "hr_admin"), async
       });
     }
 
+    const lockoutCheck = isWildcardOrSelfLockoutBan(req, trimmedIp);
+    if (lockoutCheck.blocked) {
+      return res.status(400).json({
+        error: lockoutCheck.reason,
+        code: "SELF_LOCKOUT_PREVENTED",
+      });
+    }
+
     const record = await prisma.bannedIp.upsert({
       where: { tenantId_ipAddress: { tenantId, ipAddress: trimmedIp } },
       update: { reason, isActive: true },
       create: { tenantId, ipAddress: trimmedIp, reason, isActive: true },
     });
 
+    await writeSuperAuditLog(req, {
+      action: "banned_ip.upsert",
+      entityType: "BannedIp",
+      entityId: record.id,
+      tenantId,
+      after: { ipAddress: record.ipAddress, reason: record.reason, isActive: record.isActive },
+    });
+
     res.status(201).json(record);
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({
+        error: "This IP address or CIDR range is already in the banned list.",
+        code: "DUPLICATE_BANNED_IP",
+      });
+    }
     res.status(500).json({ error: err.message });
   }
 });
 
 // PUT /api/banned-ips/:id
-bannedIpRouter.put("/:id", requireRole("admin", "tenant_admin", "hr_admin"), async (req: AuthRequest, res: Response) => {
+bannedIpRouter.put("/:id", requireRole("super_admin", "tenant_admin", "admin", "workspace_admin", "company_admin", "owner"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -1068,11 +1432,23 @@ bannedIpRouter.put("/:id", requireRole("admin", "tenant_admin", "hr_admin"), asy
     if (!existing) return res.status(404).json({ error: "Not found" });
 
     const { ipAddress, reason, isActive } = req.body;
+    const nextIp = ipAddress !== undefined ? String(ipAddress).trim() : existing.ipAddress;
+    const nextActive = isActive !== undefined ? Boolean(isActive) : existing.isActive;
 
     if (ipAddress !== undefined) {
-      if (!isValidIpOrCidr(String(ipAddress).trim())) {
+      if (!isValidIpOrCidr(nextIp)) {
         return res.status(400).json({
           error: "Invalid IP address or CIDR range format.",
+        });
+      }
+    }
+
+    if (nextActive) {
+      const lockoutCheck = isWildcardOrSelfLockoutBan(req, nextIp);
+      if (lockoutCheck.blocked) {
+        return res.status(400).json({
+          error: lockoutCheck.reason,
+          code: "SELF_LOCKOUT_PREVENTED",
         });
       }
     }
@@ -1080,20 +1456,35 @@ bannedIpRouter.put("/:id", requireRole("admin", "tenant_admin", "hr_admin"), asy
     const updated = await prisma.bannedIp.update({
       where: { id: req.params.id },
       data: {
-        ipAddress: ipAddress ? String(ipAddress).trim() : existing.ipAddress,
+        ipAddress: nextIp,
         reason: reason !== undefined ? reason : existing.reason,
-        isActive: isActive !== undefined ? Boolean(isActive) : existing.isActive,
+        isActive: nextActive,
       },
+    });
+
+    await writeSuperAuditLog(req, {
+      action: "banned_ip.update",
+      entityType: "BannedIp",
+      entityId: updated.id,
+      tenantId,
+      before: { ipAddress: existing.ipAddress, reason: existing.reason, isActive: existing.isActive },
+      after: { ipAddress: updated.ipAddress, reason: updated.reason, isActive: updated.isActive },
     });
 
     res.json(updated);
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({
+        error: "This IP address or CIDR range already exists in your banned IP list.",
+        code: "DUPLICATE_BANNED_IP",
+      });
+    }
     res.status(500).json({ error: err.message });
   }
 });
 
 // DELETE /api/banned-ips/:id
-bannedIpRouter.delete("/:id", requireRole("admin", "tenant_admin", "hr_admin"), async (req: AuthRequest, res: Response) => {
+bannedIpRouter.delete("/:id", requireRole("super_admin", "tenant_admin", "admin", "workspace_admin", "company_admin", "owner"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -1102,6 +1493,13 @@ bannedIpRouter.delete("/:id", requireRole("admin", "tenant_admin", "hr_admin"), 
     if (!existing) return res.status(404).json({ error: "Not found" });
 
     await prisma.bannedIp.delete({ where: { id: req.params.id } });
+    await writeSuperAuditLog(req, {
+      action: "banned_ip.delete",
+      entityType: "BannedIp",
+      entityId: existing.id,
+      tenantId,
+      before: { ipAddress: existing.ipAddress, reason: existing.reason },
+    });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1140,7 +1538,7 @@ systemMaintenanceRouter.get("/maintenance-status", async (_req, res: Response) =
   }
 });
 
-systemMaintenanceRouter.use(requireAuth);
+systemMaintenanceRouter.use(requireAuth, superAuditMiddleware("system-maintenance"));
 
 // GET /api/system/config — Safe, non-secret workspace/platform configuration for authenticated clients
 systemMaintenanceRouter.get("/config", async (req: AuthRequest, res: Response) => {
@@ -1181,14 +1579,34 @@ systemMaintenanceRouter.post("/clear-cache", requireRole("admin", "super_admin",
     const { cacheType = "all" } = req.body;
 
     let evictedPool = false;
-    // Evict tenant connection pool cache if tenant context is present
+    const invalidatedCaches: string[] = [];
+
     if (tenantId && (cacheType === "runtime" || cacheType === "all")) {
       evictedPool = await TenantConnectionManager.getInstance().evictTenant(tenantId);
+      invalidateAuthCache(undefined, tenantId);
+      invalidateSubscriptionCache(tenantId);
+      (workspacePolicySvc as any).invalidateWorkspacePolicyCache?.(tenantId);
+      invalidatedCaches.push("tenant_auth", "tenant_subscription", "tenant_workspace_policy");
     }
 
-    // Trigger Node GC if available
-    if (global.gc) {
-      global.gc();
+    if (isSuper) {
+      invalidateAuthCache();
+      invalidateSubscriptionCache();
+      invalidateMaintenanceCache();
+      (workspacePolicySvc as any).invalidateWorkspacePolicyCache?.();
+      (cmsRoutesMod as any).invalidateCmsAddonsCache?.();
+      invalidatedCaches.push("platform_auth", "platform_subscription", "platform_maintenance", "platform_workspace_policy", "platform_cms_addons");
+      // Restrict global V8 garbage collection strictly to Platform Super Admin
+      if (global.gc) {
+        global.gc();
+        invalidatedCaches.push("v8_gc");
+      }
+      await writeSuperAuditLog(req, {
+        action: "system.clear_cache",
+        entityType: "SystemCache",
+        entityId: "platform",
+        after: { cacheType, invalidatedCaches },
+      });
     }
     const memUsage = process.memoryUsage();
 
@@ -1196,11 +1614,12 @@ systemMaintenanceRouter.post("/clear-cache", requireRole("admin", "super_admin",
       success: true,
       scope: isSuper ? "platform" : "tenant",
       message: isSuper
-        ? "Platform system cache and runtime memory cleared successfully."
+        ? "Platform system caches flushed successfully."
         : `System cache cleared for workspace context (${tenantId}).`,
       clearedAt: new Date().toISOString(),
       cacheType,
       evictedConnectionPool: evictedPool,
+      invalidatedCaches,
       memory: {
         heapUsedMb: Math.round((memUsage.heapUsed / 1024 / 1024) * 100) / 100,
         heapTotalMb: Math.round((memUsage.heapTotal / 1024 / 1024) * 100) / 100,
@@ -1422,6 +1841,7 @@ systemMaintenanceRouter.post("/cronjobs/:id/run", requireAuth, requireSuperAdmin
 
     const startTime = Date.now();
     let executionError: string | null = null;
+    let handlerMatched = true;
 
     // Dispatch background job handler with proper platform vs tenant isolation context
     if (existing.code.includes("biometric") || existing.code === "biometric_punch_sync") {
@@ -1465,9 +1885,19 @@ systemMaintenanceRouter.post("/cronjobs/:id/run", requireAuth, requireSuperAdmin
       } catch (e: any) {
         executionError = e.message || "Execution failed";
       }
+    } else {
+      handlerMatched = false;
     }
 
-    const duration = Math.max(15, Date.now() - startTime + Math.floor(100 + Math.random() * 200));
+    if (!handlerMatched) {
+      return res.status(501).json({
+        success: false,
+        code: "UNMAPPED_CRON_JOB",
+        error: `No server-side worker handler is registered for cron job code '${existing.code}'.`,
+      });
+    }
+
+    const duration = Math.max(1, Date.now() - startTime);
     const now = new Date();
     const next = new Date(now.getTime() + 5 * 60 * 1000);
 

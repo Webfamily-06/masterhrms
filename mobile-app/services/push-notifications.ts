@@ -181,7 +181,46 @@ function getEasProjectId(): string | undefined {
   if (typeof extraEasId === 'string' && extraEasId.trim().length > 0) {
     return extraEasId.trim();
   }
+  const envEasId =
+    typeof process !== 'undefined' ? process.env?.EXPO_PUBLIC_EAS_PROJECT_ID : undefined;
+  if (typeof envEasId === 'string' && envEasId.trim().length > 0) {
+    return envEasId.trim();
+  }
   return undefined;
+}
+
+export interface PushConfigDiagnostics {
+  hasEasProjectId: boolean;
+  source: 'easConfig' | 'expoConfig.extra.eas' | 'env' | 'none';
+  platform: string;
+  isExpoGoRuntime: boolean;
+  nativeFallbackSupported: boolean;
+}
+
+export function getPushConfigDiagnostics(): PushConfigDiagnostics {
+  const easConfigId = (Constants.easConfig as { projectId?: unknown } | null)?.projectId;
+  const extraEasId = (
+    Constants.expoConfig?.extra as { eas?: { projectId?: unknown } } | undefined
+  )?.eas?.projectId;
+  const envEasId =
+    typeof process !== 'undefined' ? process.env?.EXPO_PUBLIC_EAS_PROJECT_ID : undefined;
+
+  let source: PushConfigDiagnostics['source'] = 'none';
+  if (typeof easConfigId === 'string' && easConfigId.trim().length > 0) {
+    source = 'easConfig';
+  } else if (typeof extraEasId === 'string' && extraEasId.trim().length > 0) {
+    source = 'expoConfig.extra.eas';
+  } else if (typeof envEasId === 'string' && envEasId.trim().length > 0) {
+    source = 'env';
+  }
+
+  return {
+    hasEasProjectId: source !== 'none',
+    source,
+    platform: Platform.OS,
+    isExpoGoRuntime: isExpoGo(),
+    nativeFallbackSupported: Platform.OS === 'android' || Platform.OS === 'ios',
+  };
 }
 
 function isPermissionGranted(perms: {

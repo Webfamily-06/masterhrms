@@ -1,11 +1,13 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { TrainingService } from "../services/training.service.js";
 import { meLmsRouter } from "./alumni-lms.routes.js";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meTrainingRouter = Router();
+meTrainingRouter.use(requireAuth, resolveTenantContext);
 meTrainingRouter.use("/lms", meLmsRouter);
 
 async function resolveEmployee(req: AuthRequest) {

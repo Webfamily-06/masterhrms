@@ -5,8 +5,33 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
 import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
+import { prisma } from "../prisma";
 
 export const teamWorkloadRouter = Router();
+
+const WORKLOAD_HR_PERMS = ["project.dashboard.view", "project.projects.manage", "hrm.timesheets.manage"];
+
+async function resolveWorkloadAllowedEmployeeIds(
+  req: AuthRequest,
+  tenantId: string
+): Promise<string[] | null> {
+  if (isHrOrAdminUser(req, WORKLOAD_HR_PERMS)) {
+    return null; // Tenant-wide HR/Admin visibility
+  }
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId) return [];
+  const callerEmp = await prisma.employee.findFirst({
+    where: { tenantId, userId },
+    select: { id: true },
+  });
+  if (!callerEmp) return [];
+  const reports = await prisma.employee.findMany({
+    where: { tenantId, managerId: callerEmp.id },
+    select: { id: true },
+    take: 500,
+  });
+  return Array.from(new Set([callerEmp.id, ...reports.map((r: any) => r.id)]));
+}
 
 function requireWorkloadManager(req: AuthRequest, res: Response, next: NextFunction) {
   if (isHrOrAdminUser(req, ["project.dashboard.view", "project.projects.manage", "hrm.timesheets.manage"])) {
@@ -59,6 +84,30 @@ teamWorkloadRouter.get("/summary", requireWorkloadManager, async (req: AuthReque
       endDate: endDate ? new Date(String(endDate)) : undefined,
     });
 
+    const allowedIds = await resolveWorkloadAllowedEmployeeIds(req, tenantId);
+    if (allowedIds !== null) {
+      const allowedSet = new Set(allowedIds);
+      const filtered = (summary.workloads || []).filter((w: any) => allowedSet.has(w.employeeId));
+      const totalAssignedTasks = filtered.reduce((s: number, w: any) => s + Number(w.assignedTasksCount || 0), 0);
+      const totalLoggedHours = Number(filtered.reduce((s: number, w: any) => s + Number(w.loggedHours || 0), 0).toFixed(1));
+      const overAllocatedCount = filtered.filter((w: any) => w.isOverAllocated).length;
+      const averageUtilizationRate =
+        filtered.length > 0
+          ? Number((filtered.reduce((s: number, w: any) => s + Number(w.utilizationRate || 0), 0) / filtered.length).toFixed(1))
+          : 0;
+      return res.json({
+        summary: {
+          ...summary,
+          totalEmployees: filtered.length,
+          totalAssignedTasks,
+          totalLoggedHours,
+          overAllocatedCount,
+          averageUtilizationRate,
+          workloads: filtered,
+        },
+      });
+    }
+
     return res.json({ summary });
   } catch (err: any) {
     console.error("[team-workload:summary] error:", err);
@@ -91,6 +140,28 @@ teamWorkloadRouter.get("/matrix", requireWorkloadManager, async (req: AuthReques
       departmentId: departmentId ? String(departmentId) : undefined,
       standardDailyHours: parsedDailyHours,
     });
+
+    const allowedIds = await resolveWorkloadAllowedEmployeeIds(req, tenantId);
+    if (allowedIds !== null) {
+      const allowedSet = new Set(allowedIds);
+      const filtered = (matrix.employees || []).filter((e: any) => allowedSet.has(e.employeeId));
+      const totalAllocatedHours = Number(filtered.reduce((s: number, e: any) => s + Number(e.totalAllocatedHours || 0), 0).toFixed(1));
+      const totalAvailableHours = Number(filtered.reduce((s: number, e: any) => s + Number(e.totalAvailableHours || 0), 0).toFixed(1));
+      return res.json({
+        matrix: {
+          ...matrix,
+          totalEmployees: filtered.length,
+          overAllocatedCount: filtered.filter((e: any) => e.overAllocated).length,
+          totalAllocatedHours,
+          totalAvailableHours,
+          averageUtilizationRate:
+            filtered.length > 0
+              ? Number((filtered.reduce((s: number, e: any) => s + Number(e.utilizationRate || 0), 0) / filtered.length).toFixed(1))
+              : 0,
+          employees: filtered,
+        },
+      });
+    }
 
     return res.json({ matrix });
   } catch (err: any) {
@@ -128,6 +199,18 @@ teamWorkloadRouter.get("/rebalance", requireWorkloadManager, async (req: AuthReq
       standardDailyHours: parsedDailyHours,
     });
 
+    const allowedIds = await resolveWorkloadAllowedEmployeeIds(req, tenantId);
+    if (allowedIds !== null) {
+      const allowedSet = new Set(allowedIds);
+      const filteredSuggestions = (rebalance.suggestions || []).filter(
+        (s: any) => allowedSet.has(s.fromEmployeeId) && allowedSet.has(s.toEmployeeId)
+      );
+      return res.json({
+        rebalance: { ...rebalance, suggestions: filteredSuggestions },
+        suggestions: filteredSuggestions,
+      });
+    }
+
     return res.json({ rebalance, suggestions: rebalance.suggestions });
   } catch (err: any) {
     if (err?.message === "Invalid weekStartDate parameter.") {
@@ -140,13 +223,23 @@ teamWorkloadRouter.get("/rebalance", requireWorkloadManager, async (req: AuthReq
 
 /**
  * GET /api/team-workload/employee/:employeeId
- * Specific employee workload details
+ * Specific employee workload details (P5-MGR08-001: HR/Admin, self, or direct manager only)
  */
 teamWorkloadRouter.get("/employee/:employeeId", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const workload = await TeamWorkloadService.getEmployeeWorkload(tenantId, req.params.employeeId);
+    const targetEmployeeId = String(req.params.employeeId);
+
+    const allowedIds = await resolveWorkloadAllowedEmployeeIds(req, tenantId);
+    if (allowedIds !== null && !allowedIds.includes(targetEmployeeId)) {
+      return res.status(403).json({
+        error: "Forbidden: You can only view workload details for yourself or your direct reports.",
+        code: "WORKLOAD_SCOPE_FORBIDDEN",
+      });
+    }
+
+    const workload = await TeamWorkloadService.getEmployeeWorkload(tenantId, targetEmployeeId);
 
     if (!workload) {
       return res.status(404).json({ error: "Employee workload not found." });

@@ -162,16 +162,40 @@ export default function MyProfileSheet() {
   };
 
   const updateProfileMutation = useMutation({
-    mutationFn: (overrideAvatar?: string) =>
-      hrmsApi.updateMyProfile({
-        phone: phone.trim(),
-        gender: gender.trim() || undefined,
-        address: address.trim(),
-        emergencyContactName: emergName.trim(),
-        emergencyContactPhone: emergPhone.trim(),
-        emergencyContactRelation: emergRelation.trim(),
-        ...(overrideAvatar ? { avatarUrl: overrideAvatar } : {}),
-      }),
+    mutationFn: (overrideAvatar?: string) => {
+      const initial = profileQuery.data || {};
+      const payload: {
+        phone?: string;
+        gender?: string;
+        emergencyContactName?: string;
+        emergencyContactPhone?: string;
+        emergencyContactRelation?: string;
+        avatarUrl?: string;
+      } = {};
+      if (phone.trim() !== asStr(initial.phone).trim()) {
+        payload.phone = phone.trim();
+      }
+      if (gender.trim() && gender.trim() !== asStr(initial.gender).trim()) {
+        payload.gender = gender.trim();
+      }
+      if (emergName.trim() !== asStr(initial.emergencyContactName).trim()) {
+        payload.emergencyContactName = emergName.trim();
+      }
+      if (emergPhone.trim() !== asStr(initial.emergencyContactPhone).trim()) {
+        payload.emergencyContactPhone = emergPhone.trim();
+      }
+      if (emergRelation.trim() !== asStr(initial.emergencyContactRelation).trim()) {
+        payload.emergencyContactRelation = emergRelation.trim();
+      }
+      if (overrideAvatar) {
+        payload.avatarUrl = overrideAvatar;
+      }
+      // P4-HR09-010: Never send unchanged `address` on PUT /me/profile; address updates route via Profile Change Request.
+      if (Object.keys(payload).length === 0) {
+        return Promise.resolve(initial);
+      }
+      return hrmsApi.updateMyProfile(payload);
+    },
     onSuccess: async (updated) => {
       void notifySuccess();
       setSaveBanner({ tone: 'success', text: 'Profile details updated successfully.' });
@@ -536,19 +560,24 @@ export default function MyProfileSheet() {
                 </View>
               </GroupedRow>
               <GroupedRow isLast>
-                <AppInput
-                  variant="multiline"
-                  label="Present Address"
-                  value={address}
-                  onChangeText={setAddress}
-                  placeholder="Residential street, city, postal code"
-                  autoComplete="street-address"
-                  textContentType="fullStreetAddress"
-                  autoCapitalize="sentences"
-                  maxLength={240}
-                  showCounter
-                  helperText="Address updates may require HR verification."
-                />
+                <View style={{ gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <AppText variant="captionSemiBold">Present Address</AppText>
+                    <AppBadge label="HR VERIFIED" tone="info" />
+                  </View>
+                  <AppText variant="body" color={address.trim() ? theme.textPrimary : theme.textMuted} selectable>
+                    {address.trim() || 'No residential address on file'}
+                  </AppText>
+                  <AppText variant="caption" color={theme.textSecondary}>
+                    Residential address updates require HR verification via a Profile Change Request.
+                  </AppText>
+                  <AppButton
+                    testID="request-address-change-cta"
+                    label="Request Address Change"
+                    variant="outline"
+                    onPress={() => router.push('/sheets/profile-change-request')}
+                  />
+                </View>
               </GroupedRow>
             </GroupedSection>
 

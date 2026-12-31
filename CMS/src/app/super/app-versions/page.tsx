@@ -12,7 +12,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { toast } from "sonner";
+
+const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const SAFE_HTTP_URL_REGEX = /^https?:\/\/.+/i;
 
 type PlatformKey = "android" | "ios" | "web";
 
@@ -44,6 +48,7 @@ export default function SuperAppVersionsPage() {
   const [androidPackageId, setAndroidPackageId] = React.useState("com.masterhrms.app");
   const [updateDeadline, setUpdateDeadline] = React.useState("");
   const [rolloutPct, setRolloutPct] = React.useState(100);
+  const [confirmForceUpdateOpen, setConfirmForceUpdateOpen] = React.useState(false);
 
   // Live Semver Test Tool
   const [testVersion, setTestVersion] = React.useState("1.9.5");
@@ -101,7 +106,9 @@ export default function SuperAppVersionsPage() {
         storeUrl: storeUrl.trim(),
         androidPackageId: platform === "android" ? androidPackageId.trim() : undefined,
         updateDeadline: updateDeadline ? new Date(updateDeadline).toISOString() : null,
-        rolloutPercentage: Number(rolloutPct) || 100,
+        rolloutPercentage: Number.isFinite(Number(rolloutPct))
+          ? Math.min(100, Math.max(0, Math.round(Number(rolloutPct))))
+          : 100,
       });
     },
     onSuccess: () => {
@@ -112,6 +119,32 @@ export default function SuperAppVersionsPage() {
       toast.error(err?.response?.data?.error || err?.message || "Failed to save version policy");
     },
   });
+
+  const validateAndSubmit = () => {
+    const lv = latestVersion.trim();
+    const mv = minVersion.trim();
+    const rv = recommendedVersion.trim();
+    const url = storeUrl.trim();
+    if (!SEMVER_REGEX.test(lv) || !SEMVER_REGEX.test(mv) || !SEMVER_REGEX.test(rv)) {
+      toast.error("All version fields must follow semantic versioning (e.g. 2.0.6).");
+      return;
+    }
+    if (url && !SAFE_HTTP_URL_REGEX.test(url)) {
+      toast.error("Store / update URL must begin with http:// or https://.");
+      return;
+    }
+    const pct = Number(rolloutPct);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      toast.error("Rollout percentage must be between 0 and 100.");
+      return;
+    }
+    const enablingForceUpdate = forceUpdate && !currentPolicy?.forceUpdate;
+    if (enablingForceUpdate) {
+      setConfirmForceUpdateOpen(true);
+      return;
+    }
+    saveMut.mutate();
+  };
 
   const runLiveTest = async () => {
     try {
@@ -130,6 +163,26 @@ export default function SuperAppVersionsPage() {
         title="App Versions & Store Links"
         description="Configure Android Play Store links, iOS App Store links, Web release versions, Force Update rules, Minimum Version Blocks, and Deprecation windows."
       />
+
+      {policiesQuery.isError && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <div>
+            <AlertTitle className="text-xs font-bold">Failed to load version policies</AlertTitle>
+            <AlertDescription className="text-xs">
+              {(policiesQuery.error as any)?.message || "Could not reach /super/version-policy."}
+            </AlertDescription>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => policiesQuery.refetch()} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </Alert>
+      )}
+
+      {policiesQuery.isLoading && (
+        <Alert variant="ghost-info">
+          <AlertDescription className="text-xs">Loading live version policies...</AlertDescription>
+        </Alert>
+      )}
 
       {/* Platform Tabs */}
       <div className="flex flex-wrap gap-2">
@@ -224,7 +277,7 @@ export default function SuperAppVersionsPage() {
                 />
               </div>
 
-              {platform === "android" ? (
+              {platform === "android" && (
                 <div className="space-y-1.5">
                   <Label htmlFor="ver-pkg" className="text-xs">Android Package ID (for market:// deep link)</Label>
                   <Input
@@ -234,19 +287,22 @@ export default function SuperAppVersionsPage() {
                     placeholder="com.masterhrms.app"
                   />
                 </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <Label htmlFor="ver-rollout" className="text-xs">Rollout Percentage (0–100%)</Label>
-                  <Input
-                    id="ver-rollout"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={rolloutPct}
-                    onChange={(e) => setRolloutPct(Number(e.target.value))}
-                  />
-                </div>
               )}
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ver-rollout" className="text-xs">Rollout Percentage (0–100%)</Label>
+                <Input
+                  id="ver-rollout"
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={rolloutPct}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    setRolloutPct(Number.isFinite(parsed) ? parsed : 0);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5">
@@ -292,7 +348,7 @@ export default function SuperAppVersionsPage() {
             </div>
 
             <div className="flex justify-end pt-2">
-              <Button variant="primary" size="sm" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>
+              <Button variant="primary" size="sm" disabled={saveMut.isPending} onClick={validateAndSubmit} className="min-h-11">
                 <i className="ph-duotone ph-floppy-disk mr-1.5" />
                 {saveMut.isPending ? "Saving..." : `Save ${platform.toUpperCase()} Policy`}
               </Button>
@@ -368,6 +424,28 @@ export default function SuperAppVersionsPage() {
           </Card>
         </div>
       </div>
+
+      <ConfirmationDialog
+        open={confirmForceUpdateOpen}
+        onOpenChange={(open) => {
+          if (!open && !saveMut.isPending) setConfirmForceUpdateOpen(false);
+        }}
+        variant="destructive"
+        title={`Enable Force Update for ${platform.toUpperCase()}?`}
+        description={
+          <>
+            Enabling Force Update immediately blocks all <strong className="text-foreground">{platform.toUpperCase()}</strong> clients running below{" "}
+            <strong className="text-foreground">v{latestVersion.trim()}</strong> from accessing MasterHRMS until they update.
+          </>
+        }
+        confirmLabel={saveMut.isPending ? "Saving..." : "Confirm Force Update"}
+        isLoading={saveMut.isPending}
+        onConfirm={() => {
+          saveMut.mutate(undefined, {
+            onSettled: () => setConfirmForceUpdateOpen(false),
+          });
+        }}
+      />
     </div>
   );
 }

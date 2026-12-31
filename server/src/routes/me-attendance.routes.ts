@@ -422,13 +422,13 @@ meAttendanceRouter.get("/policies", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// GET /api/v1/me/attendance/requests (Unified OT, WFH)
+// GET /api/v1/me/attendance/requests (Unified OT, WFH & Shift Swaps)
 meAttendanceRouter.get("/requests", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
 
-    const [overtime, wfh] = await Promise.all([
+    const [overtime, wfh, swaps] = await Promise.all([
       rawPrisma.overtimeRequest.findMany({
         where: { tenantId, employeeId: employee.id },
         orderBy: { createdAt: "desc" },
@@ -439,20 +439,44 @@ meAttendanceRouter.get("/requests", async (req: AuthRequest, res: Response) => {
         orderBy: { createdAt: "desc" },
         take: resolveSafeTake(req),
       }),
+      rawPrisma.shiftSwapRequest.findMany({
+        where: {
+          tenantId,
+          OR: [{ requesterEmployeeId: employee.id }, { targetEmployeeId: employee.id }],
+        },
+        include: {
+          requesterEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+          targetEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: resolveSafeTake(req),
+      }),
     ]);
 
-    return res.json({ overtime, wfh });
+    return res.json({ overtime, wfh, swaps });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }
 });
 
-// POST /api/v1/me/attendance/requests (Submit OT or WFH)
+// POST /api/v1/me/attendance/requests (Submit OT, WFH, or Shift Swap)
 meAttendanceRouter.post("/requests", requireNonAlumniActiveEmployee, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
     const employee = await getSelfEmployee(req);
-    const { type, date, fromDate, toDate, hours, startTime, endTime, reason } = req.body;
+    const {
+      type,
+      date,
+      fromDate,
+      toDate,
+      shiftDate,
+      swapDate,
+      targetEmployeeId,
+      hours,
+      startTime,
+      endTime,
+      reason,
+    } = req.body;
     const cleanReason = String(reason || "").trim();
 
     if (cleanReason.length < 3 || cleanReason.length > 300) {
@@ -524,6 +548,45 @@ meAttendanceRouter.post("/requests", requireNonAlumniActiveEmployee, async (req:
         },
       });
       return res.status(201).json(wfh);
+    } else if (type === "SHIFT_SWAP") {
+      const cleanShiftDate = String(shiftDate || swapDate || date || "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanShiftDate)) {
+        return res.status(400).json({ error: "Shift swap date must be in YYYY-MM-DD format." });
+      }
+      const parsedShiftDate = new Date(`${cleanShiftDate}T00:00:00.000Z`);
+      if (Number.isNaN(parsedShiftDate.getTime())) {
+        return res.status(400).json({ error: "Invalid shift swap date." });
+      }
+      const cleanTargetId = String(targetEmployeeId || "").trim();
+      if (!cleanTargetId) {
+        return res.status(400).json({ error: "A target peer employee (targetEmployeeId) is required for shift swaps." });
+      }
+      if (cleanTargetId === employee.id) {
+        return res.status(400).json({ error: "Cannot request a shift swap with yourself." });
+      }
+      const targetEmp = await rawPrisma.employee.findFirst({
+        where: { id: cleanTargetId, tenantId },
+        select: { id: true },
+      });
+      if (!targetEmp) {
+        return res.status(404).json({ error: "Target peer employee not found in this workspace." });
+      }
+
+      const swap = await rawPrisma.shiftSwapRequest.create({
+        data: {
+          tenantId,
+          requesterEmployeeId: employee.id,
+          targetEmployeeId: targetEmp.id,
+          shiftDate: parsedShiftDate,
+          reason: cleanReason,
+          status: "pending_peer",
+        },
+        include: {
+          requesterEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+          targetEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+        },
+      });
+      return res.status(201).json(swap);
     }
 
     return res.status(400).json({ error: "Unknown request type" });

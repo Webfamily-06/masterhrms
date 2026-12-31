@@ -7,6 +7,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { getCurrentFinancialYear, normalizeFinancialYear } from "../utils/financial-year";
+import { readEmployeePii } from "../lib/pii-encryption";
 import {
   EMPLOYEE_AVATAR_SELECT,
   enrichPayslip,
@@ -666,13 +667,20 @@ mePayrollRouter.get("/statutory-forms", async (req: AuthRequest, res: Response) 
     const employee = await resolveCurrentEmployee(req);
     if (!employee) return res.status(404).json({ error: "Employee profile not found" });
 
+    const pii = readEmployeePii(employee as any);
+    const maskTail = (val?: string | null) => {
+      if (!val) return "Not provided";
+      const clean = String(val).trim();
+      if (!clean) return "Not provided";
+      return clean.length <= 4 ? `••••${clean}` : `••••${clean.slice(-4)}`;
+    };
     return res.json({
       employeeInfo: {
         id: employee.id,
         code: employee.employeeCode,
         name: `${employee.firstName} ${employee.lastName}`,
-        pan: employee.pan ? `••••${employee.pan.slice(-4)}` : "Not provided",
-        uan: employee.uan || "Not provided",
+        pan: maskTail(pii.pan),
+        uan: maskTail(pii.uan),
       },
       availableForms: [
         { code: "FORM_16", title: "Form 16 Annual Tax Certificate", available: true, year: "2025-26" },
@@ -736,8 +744,15 @@ mePayrollRouter.get("/statutory-forms/:code/download", async (req: AuthRequest, 
     doc.fontSize(10).font("Helvetica");
     doc.text(`Name: ${employee.firstName} ${employee.lastName}`);
     doc.text(`Employee Code: ${employee.employeeCode || "N/A"}`);
-    doc.text(`PAN: ${employee.pan || "Not Provided"}`);
-    doc.text(`UAN: ${employee.uan || "Not Provided"}`);
+    const pdfPii = readEmployeePii(employee as any);
+    const maskPdfTail = (val?: string | null) => {
+      if (!val) return "Not Provided";
+      const clean = String(val).trim();
+      if (!clean) return "Not Provided";
+      return clean.length <= 4 ? `••••${clean}` : `••••${clean.slice(-4)}`;
+    };
+    doc.text(`PAN: ${maskPdfTail(pdfPii.pan)}`);
+    doc.text(`UAN: ${maskPdfTail(pdfPii.uan)}`);
     doc.moveDown(1);
 
     doc.fontSize(11).font("Helvetica-Bold").text("Payroll & Statutory Summary (Last 12 Published Payslips)");

@@ -312,8 +312,56 @@ organizationRouter.use(
 // 5. HOLIDAYS MASTER (/holidays)
 // Middleware to normalize date and auto-populate year
 // =========================================================================
+const ALLOWED_BUILTIN_HOLIDAY_TYPES = new Set([
+  "public",
+  "public holiday",
+  "national",
+  "company",
+  "company-specific",
+  "optional",
+  "optional holiday",
+  "restricted",
+  "restricted holiday",
+  "religious",
+  "regional",
+  "state",
+  "festival",
+  "floating",
+  "statutory",
+]);
+
+function parseHolidayUtcDate(raw: unknown): Date | null {
+  if (raw instanceof Date) {
+    if (Number.isNaN(raw.getTime())) return null;
+    return new Date(Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 0, 0, 0, 0));
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const [y, m, d] = trimmed.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+        return null;
+      }
+      return dt;
+    }
+    const dt = new Date(trimmed);
+    if (Number.isNaN(dt.getTime())) return null;
+    return new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), 0, 0, 0, 0));
+  }
+  return null;
+}
+
+function doBranchScopesOverlap(a: string[], b: string[]): boolean {
+  const listA = Array.isArray(a) ? a.filter(Boolean) : [];
+  const listB = Array.isArray(b) ? b.filter(Boolean) : [];
+  if (listA.length === 0 || listB.length === 0) return true;
+  return listA.some((id) => listB.includes(id));
+}
+
 const holidayDateNormalizer = async (req: any, res: any, next: any) => {
-  if (req.method === "POST" || req.method === "PUT") {
+  if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
     // Map title to name if needed and delete title to avoid Prisma unknown argument error
     if (req.body && req.body.title) {
       if (!req.body.name) {
@@ -322,53 +370,166 @@ const holidayDateNormalizer = async (req: any, res: any, next: any) => {
       delete req.body.title;
     }
 
-    if (req.body && req.body.date) {
-      const d = new Date(req.body.date);
-      if (isNaN(d.getTime())) {
+    const tenantId = req.user?.tenantId;
+    const db = getTenantDb(req);
+    const pathSegments = String(req.path || "").split("/").filter(Boolean);
+    const targetId =
+      req.method === "PUT" || req.method === "PATCH"
+        ? req.params?.id || pathSegments[0] || null
+        : null;
+
+    if (req.body && req.body.date !== undefined) {
+      const utcDate = parseHolidayUtcDate(req.body.date);
+      if (!utcDate) {
         return res.status(400).json({ error: "Invalid holiday date provided" });
       }
-      req.body.date = d;
-      if (!req.body.year) {
-        req.body.year = d.getFullYear();
+      // P4-HR05-002: Normalize date to UTC midnight and ALWAYS recompute UTC year
+      req.body.date = utcDate;
+      req.body.year = utcDate.getUTCFullYear();
+    }
+
+    if (req.method === "POST") {
+      if (!req.body?.name || !String(req.body.name).trim()) {
+        return res.status(400).json({ error: "Holiday title is required" });
+      }
+      if (!req.body?.date) {
+        return res.status(400).json({ error: "Holiday date is required" });
       }
     }
 
-    // On POST creation, validate required fields and duplicate date
-    if (req.method === "POST") {
-      if (!req.body.name || !String(req.body.name).trim()) {
-        return res.status(400).json({ error: "Holiday title is required" });
+    // P4-HR05-002: Validate holiday type against allowed built-in or tenant custom HolidayType
+    if (req.body && req.body.type !== undefined) {
+      const rawType = String(req.body.type ?? "").trim();
+      if (!rawType) {
+        return res.status(400).json({
+          error: "Holiday type cannot be empty.",
+          code: "INVALID_HOLIDAY_TYPE",
+        });
       }
-      if (!req.body.date) {
-        return res.status(400).json({ error: "Holiday date is required" });
-      }
-
-      // Check duplicate date in same tenant
-      try {
-        const tenantId = req.user?.tenantId;
-        if (tenantId && req.body.date) {
-          const db = getTenantDb(req);
-          const startOfDay = new Date(req.body.date);
-          startOfDay.setHours(0, 0, 0, 0);
-          const endOfDay = new Date(req.body.date);
-          endOfDay.setHours(23, 59, 59, 999);
-
-          const existing = await db.holiday.findFirst({
-            where: {
-              tenantId,
-              date: { gte: startOfDay, lte: endOfDay },
-              status: "active",
-            },
-            select: { id: true, name: true },
-          });
-
-          if (existing) {
-            return res.status(400).json({
-              error: `An active holiday ('${existing.name}') is already scheduled for this date.`,
-            });
-          }
+      if (!ALLOWED_BUILTIN_HOLIDAY_TYPES.has(rawType.toLowerCase())) {
+        let customTypeMatch: any = null;
+        if (tenantId && db?.holidayType?.findFirst) {
+          customTypeMatch = await db.holidayType
+            .findFirst({
+              where: {
+                tenantId,
+                status: "active",
+                name: { equals: rawType, mode: "insensitive" },
+              },
+              select: { id: true },
+            })
+            .catch(() => null);
         }
-      } catch (err: any) {
-        console.warn("[holidayDateNormalizer] duplicate check warning:", err.message);
+        if (!customTypeMatch) {
+          return res.status(400).json({
+            error: `Invalid holiday type '${rawType}'. Use a standard holiday category or a configured tenant holiday type.`,
+            code: "INVALID_HOLIDAY_TYPE",
+          });
+        }
+      }
+      req.body.type = rawType;
+    }
+
+    // P4-HR05-002: Validate branchIds belong to the authenticated tenantId
+    if (req.body && req.body.branchIds !== undefined) {
+      if (!Array.isArray(req.body.branchIds)) {
+        return res.status(400).json({
+          error: "branchIds must be an array of branch IDs.",
+          code: "INVALID_BRANCH_IDS",
+        });
+      }
+      const cleanedBranchIds: string[] = Array.from(
+        new Set<string>(req.body.branchIds.map((b: any) => String(b || "").trim()).filter(Boolean))
+      );
+      if (cleanedBranchIds.length > 0 && tenantId) {
+        const validBranches = await db.branch.findMany({
+          where: { tenantId, id: { in: cleanedBranchIds } },
+          select: { id: true },
+          take: 500,
+        });
+        if (validBranches.length !== cleanedBranchIds.length) {
+          return res.status(400).json({
+            error: "One or more branchIds do not belong to this organization.",
+            code: "INVALID_BRANCH_IDS",
+          });
+        }
+      }
+      req.body.branchIds = cleanedBranchIds;
+    }
+
+    // P4-HR05-002: Enforce branch-scoped UTC duplicate-date check on BOTH POST and PUT/PATCH
+    if (tenantId) {
+      let existingTarget: { id: string; date: Date; branchIds: string[]; status: string } | null = null;
+      if (targetId) {
+        existingTarget = await db.holiday.findFirst({
+          where: { id: targetId, tenantId },
+          select: { id: true, date: true, branchIds: true, status: true },
+        });
+        if (!existingTarget) {
+          return res.status(404).json({ error: "Holiday not found" });
+        }
+      }
+
+      const effectiveDate: Date | null =
+        req.body?.date instanceof Date
+          ? req.body.date
+          : existingTarget?.date
+            ? parseHolidayUtcDate(existingTarget.date)
+            : null;
+      const effectiveBranchIds: string[] =
+        req.body?.branchIds !== undefined
+          ? req.body.branchIds
+          : Array.isArray(existingTarget?.branchIds)
+            ? existingTarget.branchIds
+            : [];
+      const effectiveStatus = String(
+        req.body?.status !== undefined ? req.body.status : existingTarget?.status || "active"
+      ).toLowerCase();
+
+      if (effectiveDate && effectiveStatus === "active") {
+        const startOfDay = new Date(
+          Date.UTC(
+            effectiveDate.getUTCFullYear(),
+            effectiveDate.getUTCMonth(),
+            effectiveDate.getUTCDate(),
+            0,
+            0,
+            0,
+            0
+          )
+        );
+        const endOfDay = new Date(
+          Date.UTC(
+            effectiveDate.getUTCFullYear(),
+            effectiveDate.getUTCMonth(),
+            effectiveDate.getUTCDate(),
+            23,
+            59,
+            59,
+            999
+          )
+        );
+
+        const sameDateHolidays = await db.holiday.findMany({
+          where: {
+            tenantId,
+            date: { gte: startOfDay, lte: endOfDay },
+            status: "active",
+            ...(targetId ? { NOT: { id: targetId } } : {}),
+          },
+          select: { id: true, name: true, branchIds: true },
+          take: 500,
+        });
+
+        const conflicting = (Array.isArray(sameDateHolidays) ? sameDateHolidays : []).find((h: any) =>
+          doBranchScopesOverlap(effectiveBranchIds, Array.isArray(h.branchIds) ? h.branchIds : [])
+        );
+        if (conflicting) {
+          return res.status(409).json({
+            error: `An active holiday ('${conflicting.name}') is already scheduled for this date and branch scope.`,
+            code: "DUPLICATE_HOLIDAY_DATE",
+          });
+        }
       }
     }
   }
@@ -389,6 +550,8 @@ organizationRouter.get("/holidays", requireAuth, async (req: AuthRequest, res: R
     const branchIdFilter = String(req.query.branchId || "").trim();
     const yearFilter = String(req.query.year || "").trim();
     const statusFilter = String(req.query.status || "all").trim();
+    const fromDateFilter = String(req.query.fromDate || "").trim();
+    const toDateFilter = String(req.query.toDate || "").trim();
     const sortByRaw = String(req.query.sortBy || "date");
     const allowedSortFields = new Set(["date", "name", "type", "year", "status", "createdAt"]);
     const sortBy = allowedSortFields.has(sortByRaw) ? sortByRaw : "date";
@@ -404,6 +567,23 @@ organizationRouter.get("/holidays", requireAuth, async (req: AuthRequest, res: R
       const y = Number(yearFilter);
       if (!Number.isNaN(y) && y > 1900) {
         andFilters.push({ year: y });
+      }
+    }
+
+    if (fromDateFilter) {
+      const fromUtc = parseHolidayUtcDate(fromDateFilter);
+      if (fromUtc) {
+        andFilters.push({ date: { gte: fromUtc } });
+      }
+    }
+
+    if (toDateFilter) {
+      const toUtc = parseHolidayUtcDate(toDateFilter);
+      if (toUtc) {
+        const toEndUtc = new Date(
+          Date.UTC(toUtc.getUTCFullYear(), toUtc.getUTCMonth(), toUtc.getUTCDate(), 23, 59, 59, 999)
+        );
+        andFilters.push({ date: { lte: toEndUtc } });
       }
     }
 
@@ -470,8 +650,7 @@ organizationRouter.get("/holidays", requireAuth, async (req: AuthRequest, res: R
         db.branch.findMany({
           where: { tenantId },
           select: { id: true, name: true },
-          take: resolveSafeTake(req),
-          skip: resolveSafeSkip(req, resolveSafeTake(req)),
+          take: 500,
         }),
       ]);
 
@@ -770,6 +949,58 @@ const handleCreateManagerChange = async (req: AuthRequest, res: Response) => {
 organizationRouter.post("/manager-change-request", requireAuth, requireOrgWriteGuard, handleCreateManagerChange);
 organizationRouter.post("/manager-changes", requireAuth, requireOrgWriteGuard, handleCreateManagerChange);
 
+function isOrgManagerChangeHrAdmin(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const roles = (user.roles || []).map((r: string) => String(r || "").toLowerCase().trim());
+  const wsRole = String((user as any).workspaceRole || "").toLowerCase().trim();
+  const perms = user.permissions || [];
+  const denied = new Set(
+    ((user as any).deniedPermissions || []).map((p: string) => String(p || "").toLowerCase().trim())
+  );
+  if (denied.has("hrm.organization.manage") && denied.has("hrm.employees.manage")) {
+    return false;
+  }
+  const adminRoles = new Set([
+    "super_admin",
+    "tenant_admin",
+    "workspace_admin",
+    "company_admin",
+    "owner",
+    "admin",
+    "hr_admin",
+    "hr_manager",
+    "workspace admin",
+    "tenant admin",
+    "company admin",
+    "hr admin",
+    "hr manager",
+  ]);
+  if (roles.some((r: string) => adminRoles.has(r)) || adminRoles.has(wsRole)) {
+    return true;
+  }
+  return perms.some((p: string) =>
+    ["*", "hrm.organization.manage", "hrm.employees.manage", "hrm.employees.manage_all"].includes(p)
+  );
+}
+
+async function resolveOrgCallerEmployee(req: AuthRequest, tenantId: string) {
+  const userId = req.user?.userId;
+  const email = req.user?.email;
+  if (!userId && !email) return null;
+  const db = getTenantDb(req);
+  return db.employee.findFirst({
+    where: {
+      tenantId,
+      OR: [
+        ...(userId ? [{ userId }] : []),
+        ...(email ? [{ email }] : []),
+      ],
+    },
+    select: { id: true, managerId: true },
+  });
+}
+
 // 8.2 Manager Change Overview KPI Metrics
 // GET /manager-changes/overview
 organizationRouter.get(
@@ -779,6 +1010,11 @@ organizationRouter.get(
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+      if (!isOrgManagerChangeHrAdmin(req)) {
+        return res.status(403).json({
+          error: "Forbidden: HR or Workspace Administrator privileges are required to view manager change overview.",
+        });
+      }
 
       const overview = await ReportingManagerChangeService.getOverview(tenantId);
       return res.json({ success: true, ...overview });
@@ -798,8 +1034,39 @@ organizationRouter.get(
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
 
+      if (isOrgManagerChangeHrAdmin(req)) {
+        const result = await ReportingManagerChangeService.getRequests(tenantId, req.query as any);
+        return res.json({ success: true, ...result });
+      }
+
+      const callerEmp = await resolveOrgCallerEmployee(req, tenantId);
+      if (!callerEmp) {
+        return res.status(403).json({
+          error: "Forbidden: HR or Workspace Administrator privileges are required to list manager change requests.",
+        });
+      }
+
       const result = await ReportingManagerChangeService.getRequests(tenantId, req.query as any);
-      return res.json({ success: true, ...result });
+      const rawItems = Array.isArray((result as any)?.requests)
+        ? (result as any).requests
+        : Array.isArray((result as any)?.data)
+          ? (result as any).data
+          : [];
+      const scopedItems = rawItems.filter(
+        (item: any) =>
+          item.employeeId === callerEmp.id ||
+          item.oldManagerId === callerEmp.id ||
+          item.newManagerId === callerEmp.id ||
+          item.requestedBy === req.user?.userId
+      );
+
+      return res.json({
+        success: true,
+        ...result,
+        ...(Array.isArray((result as any)?.requests) ? { requests: scopedItems } : {}),
+        ...(Array.isArray((result as any)?.data) ? { data: scopedItems } : {}),
+        total: scopedItems.length,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -836,6 +1103,21 @@ organizationRouter.get(
 
       if (!transfer) {
         return res.status(404).json({ error: "Manager change request not found." });
+      }
+
+      if (!isOrgManagerChangeHrAdmin(req)) {
+        const callerEmp = await resolveOrgCallerEmployee(req, tenantId);
+        const isInvolved =
+          Boolean(callerEmp) &&
+          (transfer.employeeId === callerEmp!.id ||
+            transfer.oldManagerId === callerEmp!.id ||
+            transfer.newManagerId === callerEmp!.id ||
+            (transfer as any).requestedBy === req.user?.userId);
+        if (!isInvolved) {
+          return res.status(403).json({
+            error: "Forbidden: You are not authorized to view this manager change request.",
+          });
+        }
       }
 
       let oldManager = null;
@@ -914,6 +1196,26 @@ organizationRouter.get(
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
+
+      if (!isOrgManagerChangeHrAdmin(req)) {
+        const callerEmp = await resolveOrgCallerEmployee(req, tenantId);
+        const db = getTenantDb(req);
+        const targetEmp = await db.employee.findFirst({
+          where: { id: req.params.id, tenantId },
+          select: { id: true, managerId: true },
+        });
+        if (!targetEmp) {
+          return res.status(404).json({ error: "Employee not found." });
+        }
+        const isSelfOrDirectManager =
+          Boolean(callerEmp) &&
+          (callerEmp!.id === targetEmp.id || targetEmp.managerId === callerEmp!.id);
+        if (!isSelfOrDirectManager) {
+          return res.status(403).json({
+            error: "Forbidden: You are not authorized to view this employee's manager change history.",
+          });
+        }
+      }
 
       const history = await ReportingManagerChangeService.getEmployeeManagerHistory(
         tenantId,

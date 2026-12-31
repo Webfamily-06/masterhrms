@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   Bell,
   CalendarDays,
+  Hash,
   Layers,
   ShieldCheck,
   Sliders,
@@ -24,6 +25,7 @@ import {
 const HR_SETTINGS_TABS = [
   "company-profile",
   "policies",
+  "system-id",
   "working-days",
   "reminders",
   "approvals",
@@ -35,6 +37,8 @@ type HrSettingsTab = (typeof HR_SETTINGS_TABS)[number];
 
 const TAB_ALIASES: Record<string, HrSettingsTab> = {
   "hr-policies": "policies",
+  "employee-id": "system-id",
+  "employee-system-id": "system-id",
   organization: "working-days",
   "office-timings": "working-days",
   "workspace-branding": "company-profile",
@@ -62,6 +66,10 @@ const PoliciesTab = dynamic(() => import("./_tabs/policies-tab"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading HR Policies & Letters..." />,
 });
+const SystemIdTab = dynamic(() => import("./_tabs/system-id-tab"), {
+  ssr: false,
+  loading: () => <HrHubTabLoader label="Loading Employee System ID Settings..." />,
+});
 const WorkingDaysTab = dynamic(() => import("./_tabs/working-days-tab"), {
   ssr: false,
   loading: () => <HrHubTabLoader label="Loading Working Days & Timings..." />,
@@ -86,6 +94,7 @@ const ServicesTab = dynamic(() => import("./_tabs/services-tab"), {
 const TAB_ITEMS: ReadonlyArray<HrHubTabItem<HrSettingsTab>> = [
   { id: "company-profile", label: "Company Profile", icon: Building2 },
   { id: "policies", label: "HR Policies", icon: Sliders },
+  { id: "system-id", label: "System ID", icon: Hash },
   { id: "working-days", label: "Working Days", icon: CalendarDays },
   { id: "reminders", label: "Reminders", icon: Bell },
   { id: "approvals", label: "Approvals", icon: Workflow },
@@ -119,6 +128,7 @@ function HrSettingsHubContent() {
       <div>
         {activeTab === "company-profile" && <CompanyProfileTab />}
         {activeTab === "policies" && <PoliciesTab />}
+        {activeTab === "system-id" && <SystemIdTab />}
         {activeTab === "working-days" && <WorkingDaysTab />}
         {activeTab === "reminders" && <RemindersTab />}
         {activeTab === "approvals" && <ApprovalsTab />}

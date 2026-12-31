@@ -39,7 +39,8 @@ import { useAppStore } from '@/store/app-store';
 import { Radius, type ThemePalette } from '@/theme/tokens';
 import { normalizeHelpdeskStatus } from '@/utils/contract-helpers';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
-import { canAccessSuperAppModule } from '@/utils/permissions';
+import { canAccessSuperAppModule, hasAnyPermission, isWorkspaceAdmin } from '@/utils/permissions';
+import { isHrUser } from '@/utils/roles';
 
 type TicketStatusFilter = 'all' | 'open' | 'in_progress' | 'resolved';
 type TicketStage = 'open' | 'in_progress' | 'resolved';
@@ -229,6 +230,7 @@ interface TicketRowProps {
   index: number;
   theme: ThemePalette;
   themeStyles: ThemeStyles;
+  canSwipeStatus: boolean;
   onSelect: (ticket: MobileSupportTicket) => void;
   onMoveStage: (ticket: MobileSupportTicket, direction: 1 | -1) => void;
 }
@@ -238,6 +240,7 @@ const TicketRow = memo(function TicketRow({
   index,
   theme,
   themeStyles,
+  canSwipeStatus,
   onSelect,
   onMoveStage,
 }: TicketRowProps) {
@@ -246,8 +249,8 @@ const TicketRow = memo(function TicketRow({
   const replyCount = Array.isArray(ticket.comments) ? ticket.comments.length : 0;
   const createdLabel = formatShortDate(ticket.createdAt);
   const normalizedStage = normalizeTicketStatus(ticket.status);
-  const canAdvance = normalizedStage !== 'resolved' && normalizedStage !== 'closed';
-  const canRewind = normalizedStage !== 'open';
+  const canAdvance = canSwipeStatus && normalizedStage !== 'resolved' && normalizedStage !== 'closed';
+  const canRewind = canSwipeStatus && normalizedStage !== 'open';
 
   const handlePress = useCallback(() => {
     onSelect(ticket);
@@ -347,9 +350,11 @@ const TicketRow = memo(function TicketRow({
               </View>
 
               <View style={styles.footerRight}>
-                <AppText variant="micro" color={theme.textMuted}>
-                  {canAdvance ? 'Swipe →' : '← Reopen'}
-                </AppText>
+                {canSwipeStatus ? (
+                  <AppText variant="micro" color={theme.textMuted}>
+                    {canAdvance ? 'Swipe →' : '← Reopen'}
+                  </AppText>
+                ) : null}
                 <View style={styles.metaInline}>
                   <AppSymbol name="bubble.and.bubble" size={13} color={theme.textMuted} weight="medium" />
                   <AppText variant="micro" color={theme.textSecondary} tabular>
@@ -377,6 +382,18 @@ export default function SupportTicketsScreen() {
   const user = useAppStore((s) => s.user);
   const mobileBootstrap = useAppStore((s) => s.mobileBootstrap);
   const moduleAllowed = canAccessSuperAppModule(user, 'tickets', mobileBootstrap);
+  const canManageTicketStatus = useMemo(
+    () =>
+      isWorkspaceAdmin(user) ||
+      isHrUser(user) ||
+      hasAnyPermission(user, [
+        'support.tickets.manage',
+        'support.tickets.approve',
+        'hrm.helpdesk.manage',
+        'helpdesk.manage',
+      ]),
+    [user]
+  );
   const themeStyles = useMemo(() => createThemeStyles(theme), [theme]);
 
   const [statusFilter, setStatusFilter] = useState<TicketStatusFilter>('all');
@@ -655,11 +672,12 @@ export default function SupportTicketsScreen() {
         index={index}
         theme={theme}
         themeStyles={themeStyles}
+        canSwipeStatus={canManageTicketStatus}
         onSelect={handleSelectTicket}
         onMoveStage={handleMoveStage}
       />
     ),
-    [handleMoveStage, handleSelectTicket, theme, themeStyles]
+    [canManageTicketStatus, handleMoveStage, handleSelectTicket, theme, themeStyles]
   );
 
   const listExtraData = useMemo(

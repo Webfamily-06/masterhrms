@@ -6,6 +6,25 @@ import { isHrOrAdminUser, requireHrOrAdmin } from "../middleware/hr-rbac.middlew
 import { documentService } from "../services/document.service.js";
 import { ContractLifecycleService } from "../services/contract-lifecycle.service.js";
 import { AuditService } from "../services/audit.service.js";
+import { NotificationService } from "../services/notification.service.js";
+import { validateDocumentUploadPayload } from "../lib/document-upload-validation.js";
+
+export function isSafeHrDocumentUrl(rawUrl: unknown): boolean {
+  if (rawUrl === null || rawUrl === undefined || rawUrl === "") return true;
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.includes("..") && !trimmed.includes("\\");
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 export const hrDocumentsRouter = Router();
 
@@ -933,16 +952,31 @@ hrDocumentsRouter.delete("/contract-templates/:id", requireAuth, async (req: Aut
 // =========================================================================
 // 5. HR DOCUMENTS (COMPANY DOCUMENTS VAULT)
 // =========================================================================
-function normalizeHrDocStatus(rawStatus: string | null | undefined, expiryDate?: Date | null): string {
+const PRESERVED_HR_DOC_STATUSES = new Set([
+  "draft",
+  "under_review",
+  "pending_verification",
+  "pending_signature",
+  "approved",
+  "published",
+  "verified",
+  "signed",
+  "rejected",
+  "superseded",
+  "archived",
+  "expired",
+]);
+
+export function normalizeHrDocStatus(rawStatus: string | null | undefined, expiryDate?: Date | null): string {
   const s = String(rawStatus || "published").toLowerCase().trim();
   let mapped = s;
-  if (s === "verified" || s === "active") mapped = "published";
-  else if (s === "pending_signature" || s === "pending") mapped = "under_review";
-  else if (!["draft", "under_review", "approved", "published", "archived", "expired"].includes(s)) {
-    mapped = "published";
+  if (s === "active") mapped = "published";
+  else if (s === "pending") mapped = "pending_verification";
+  else if (!PRESERVED_HR_DOC_STATUSES.has(s)) {
+    mapped = "under_review";
   }
 
-  if (expiryDate && mapped === "published") {
+  if (expiryDate && (mapped === "published" || mapped === "verified" || mapped === "signed")) {
     const todayStr = new Date().toISOString().split("T")[0];
     const expStr = new Date(expiryDate).toISOString().split("T")[0];
     if (expStr < todayStr) return "expired";
@@ -1052,6 +1086,26 @@ hrDocumentsRouter.post("/", requireAuth, async (req: AuthRequest, res: Response)
 
     if (!title || !String(title).trim()) {
       return res.status(400).json({ error: "Document title is required." });
+    }
+
+    const uploadValidation = validateDocumentUploadPayload({
+      category: category || "General",
+      fileName: fileName ? String(fileName).trim() : undefined,
+      fileType: fileType ? String(fileType).trim() : undefined,
+      fileUrl: typeof fileUrl === "string" ? fileUrl : undefined,
+    });
+    if (!uploadValidation.valid) {
+      return res.status(uploadValidation.statusCode || 400).json({
+        error: uploadValidation.error,
+        code: uploadValidation.code || "INVALID_DOCUMENT_SIGNATURE",
+      });
+    }
+
+    if (fileUrl !== undefined && fileUrl !== null && String(fileUrl).trim() !== "" && !isSafeHrDocumentUrl(fileUrl)) {
+      return res.status(400).json({
+        error: "Invalid fileUrl scheme. Only https:, http:, or safe relative /api/... paths are permitted.",
+        code: "UNSAFE_DOCUMENT_URL",
+      });
     }
 
     let resolvedEmployeeId: string | null = null;
@@ -1267,6 +1321,18 @@ hrDocumentsRouter.post("/contracts", requireAuth, async (req: AuthRequest, res: 
       return res.status(400).json({ error: "Employee and Start Date are required." });
     }
 
+    // P4-HR06-006: Verify employee belongs to caller tenant
+    const targetEmp = await prisma.employee.findFirst({
+      where: { id: String(employeeId), tenantId },
+      select: { id: true },
+    });
+    if (!targetEmp) {
+      return res.status(404).json({
+        error: "Employee not found in this workspace.",
+        code: "EMPLOYEE_NOT_FOUND",
+      });
+    }
+
     let resolvedTitle = title;
     let noticeDays = 30;
     if (contractTypeId) {
@@ -1274,10 +1340,14 @@ hrDocumentsRouter.post("/contracts", requireAuth, async (req: AuthRequest, res: 
         where: { id: contractTypeId, tenantId },
         select: { name: true, noticePeriodDays: true },
       });
-      if (ct) {
-        if (!resolvedTitle) resolvedTitle = ct.name;
-        noticeDays = ct.noticePeriodDays ?? 30;
+      if (!ct) {
+        return res.status(404).json({
+          error: "Contract type not found in this workspace.",
+          code: "CONTRACT_TYPE_NOT_FOUND",
+        });
       }
+      if (!resolvedTitle) resolvedTitle = ct.name;
+      noticeDays = ct.noticePeriodDays ?? 30;
     }
 
     const year = new Date().getFullYear();
@@ -1459,13 +1529,32 @@ hrDocumentsRouter.put("/contracts/:id", requireAuth, async (req: AuthRequest, re
       status,
     } = req.body || {};
 
+    if (employeeId) {
+      const empOk = await prisma.employee.findFirst({
+        where: { id: String(employeeId), tenantId },
+        select: { id: true },
+      });
+      if (!empOk) {
+        return res.status(404).json({
+          error: "Employee not found in this workspace.",
+          code: "EMPLOYEE_NOT_FOUND",
+        });
+      }
+    }
+
     let resolvedTitle = title;
-    if (contractTypeId && !resolvedTitle) {
+    if (contractTypeId) {
       const ct = await prisma.contractType.findFirst({
         where: { id: contractTypeId, tenantId },
         select: { name: true },
       });
-      if (ct) resolvedTitle = ct.name;
+      if (!ct) {
+        return res.status(404).json({
+          error: "Contract type not found in this workspace.",
+          code: "CONTRACT_TYPE_NOT_FOUND",
+        });
+      }
+      if (!resolvedTitle) resolvedTitle = ct.name;
     }
 
     const updated = await prisma.employeeContract.update({
@@ -1595,6 +1684,30 @@ hrDocumentsRouter.post("/acknowledgements", requireAuth, async (req: AuthRequest
       return res.status(400).json({ error: "Document and User are required." });
     }
 
+    // P4-HR06-006: Verify both documentId and employeeId belong to caller tenant
+    const [targetDoc, targetEmp] = await Promise.all([
+      prisma.companyDocument.findFirst({
+        where: { id: String(documentId), tenantId },
+        select: { id: true },
+      }),
+      prisma.employee.findFirst({
+        where: { id: String(employeeId), tenantId },
+        select: { id: true },
+      }),
+    ]);
+    if (!targetDoc) {
+      return res.status(404).json({
+        error: "Document not found in this workspace.",
+        code: "DOCUMENT_NOT_FOUND",
+      });
+    }
+    if (!targetEmp) {
+      return res.status(404).json({
+        error: "Employee not found in this workspace.",
+        code: "EMPLOYEE_NOT_FOUND",
+      });
+    }
+
     let assignedByName = req.user?.email?.split("@")[0] || "HR Manager";
     let assignedByEmail = req.user?.email || "";
     let assignedByAvatar: string | null = null;
@@ -1613,8 +1726,8 @@ hrDocumentsRouter.post("/acknowledgements", requireAuth, async (req: AuthRequest
     const created = await prisma.documentAcknowledgement.create({
       data: {
         tenantId,
-        documentId,
-        employeeId,
+        documentId: targetDoc.id,
+        employeeId: targetEmp.id,
         status: String(status || "pending").toLowerCase(),
         dueDate: dueDate ? new Date(dueDate) : null,
         comments: note ?? comments ?? null,
@@ -1626,6 +1739,12 @@ hrDocumentsRouter.post("/acknowledgements", requireAuth, async (req: AuthRequest
     });
     return res.status(201).json(formatAckRecord(created));
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({
+        error: "This employee is already assigned to acknowledge this document.",
+        code: "ACKNOWLEDGEMENT_ALREADY_EXISTS",
+      });
+    }
     return res.status(400).json({ error: err.message });
   }
 });
@@ -1639,6 +1758,33 @@ hrDocumentsRouter.put("/acknowledgements/:id", requireAuth, async (req: AuthRequ
     if (!existing) return res.status(404).json({ error: "Acknowledgment not found." });
 
     const { documentId, employeeId, dueDate, status, note, comments } = req.body || {};
+
+    if (documentId && documentId !== existing.documentId) {
+      const targetDoc = await prisma.companyDocument.findFirst({
+        where: { id: String(documentId), tenantId },
+        select: { id: true },
+      });
+      if (!targetDoc) {
+        return res.status(404).json({
+          error: "Document not found in this workspace.",
+          code: "DOCUMENT_NOT_FOUND",
+        });
+      }
+    }
+
+    if (employeeId && employeeId !== existing.employeeId) {
+      const targetEmp = await prisma.employee.findFirst({
+        where: { id: String(employeeId), tenantId },
+        select: { id: true },
+      });
+      if (!targetEmp) {
+        return res.status(404).json({
+          error: "Employee not found in this workspace.",
+          code: "EMPLOYEE_NOT_FOUND",
+        });
+      }
+    }
+
     const nextStatus = status ? String(status).toLowerCase() : existing.status;
 
     const updated = await prisma.documentAcknowledgement.update({
@@ -1659,6 +1805,12 @@ hrDocumentsRouter.put("/acknowledgements/:id", requireAuth, async (req: AuthRequ
     });
     return res.json(formatAckRecord(updated));
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      return res.status(409).json({
+        error: "An acknowledgement assignment already exists for this employee and document.",
+        code: "ACKNOWLEDGEMENT_ALREADY_EXISTS",
+      });
+    }
     return res.status(400).json({ error: err.message });
   }
 });
@@ -1683,6 +1835,14 @@ hrDocumentsRouter.patch("/acknowledgements/:id/acknowledge", requireAuth, async 
           code: "OWNERSHIP_REQUIRED",
         });
       }
+    }
+
+    // P4-HR06-006: Guard against overwriting already-acknowledged timestamp
+    if (String(existing.status || "").toLowerCase() === "acknowledged" || Boolean(existing.acknowledgedAt)) {
+      return res.status(409).json({
+        error: "This document has already been acknowledged. The original acknowledgement timestamp cannot be overwritten.",
+        code: "ALREADY_ACKNOWLEDGED",
+      });
     }
 
     const noteText = req.body?.note ?? req.body?.comments;
@@ -1750,7 +1910,10 @@ hrDocumentsRouter.post("/letters/generate", requireAuth, async (req: AuthRequest
     });
     return res.status(201).json(letter);
   } catch (err: any) {
-    return res.status(400).json({ error: err.message });
+    return res.status(err?.status || 400).json({
+      error: err.message,
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -1969,6 +2132,28 @@ hrDocumentsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Respons
       status,
     } = req.body || {};
 
+    if (fileUrl !== undefined || fileName !== undefined || fileType !== undefined) {
+      const uploadValidation = validateDocumentUploadPayload({
+        category: category || existing.category || "General",
+        fileName: fileName !== undefined ? String(fileName || "").trim() : undefined,
+        fileType: fileType !== undefined ? String(fileType || "").trim() : undefined,
+        fileUrl: typeof fileUrl === "string" ? fileUrl : undefined,
+      });
+      if (!uploadValidation.valid) {
+        return res.status(uploadValidation.statusCode || 400).json({
+          error: uploadValidation.error,
+          code: uploadValidation.code || "INVALID_DOCUMENT_SIGNATURE",
+        });
+      }
+    }
+
+    if (fileUrl !== undefined && fileUrl !== null && String(fileUrl).trim() !== "" && !isSafeHrDocumentUrl(fileUrl)) {
+      return res.status(400).json({
+        error: "Invalid fileUrl scheme. Only https:, http:, or safe relative /api/... paths are permitted.",
+        code: "UNSAFE_DOCUMENT_URL",
+      });
+    }
+
     const categories = await prisma.documentCategory.findMany({
       where: { tenantId },
       select: { id: true, name: true, color: true, icon: true },
@@ -1981,8 +2166,10 @@ hrDocumentsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Respons
     }
 
     // Bump minor version if a new file is uploaded
-    let nextVersion = existing.version || "1.0";
-    if (fileUrl && fileUrl !== existing.fileUrl) {
+    const previousVersion = existing.version || "1.0";
+    let nextVersion = previousVersion;
+    const versionBumped = Boolean(fileUrl && String(fileUrl).trim() && String(fileUrl).trim() !== existing.fileUrl);
+    if (versionBumped) {
       const parts = nextVersion.split(".");
       const major = parseInt(parts[0] || "1", 10) || 1;
       const minor = (parseInt(parts[1] || "0", 10) || 0) + 1;
@@ -2019,7 +2206,68 @@ hrDocumentsRouter.put("/:id", requireAuth, async (req: AuthRequest, res: Respons
         version: nextVersion,
       },
     });
-    return res.json(formatHrDocument(updated, catMap));
+
+    // P4-HR06-006: When policy file version is bumped, reset previously acknowledged records to pending
+    // for re-acknowledgement while preserving prior acknowledgement audit context in comments (no schema change).
+    let reacknowledgementsTriggered = 0;
+    if (versionBumped && typeof prisma.documentAcknowledgement?.findMany === "function") {
+      try {
+        const priorAcks = await prisma.documentAcknowledgement.findMany({
+          where: {
+            tenantId,
+            documentId: existing.id,
+            status: "acknowledged",
+          },
+          include: {
+            employee: { select: { id: true, userId: true } },
+          },
+          take: 500,
+        });
+
+        for (const ack of priorAcks) {
+          const prevDate = ack.acknowledgedAt
+            ? new Date(ack.acknowledgedAt).toISOString().slice(0, 10)
+            : "unknown";
+          const auditMarker = `[Re-ack required for v${nextVersion}; prior v${previousVersion} acknowledged on ${prevDate}]`;
+          const mergedComments = ack.comments ? `${ack.comments}\n${auditMarker}` : auditMarker;
+
+          await prisma.documentAcknowledgement.update({
+            where: { id: ack.id },
+            data: {
+              status: "pending",
+              acknowledgedAt: null,
+              comments: mergedComments,
+            },
+          });
+          reacknowledgementsTriggered++;
+
+          const empUserId = (ack as any).employee?.userId;
+          if (empUserId) {
+            await NotificationService.createNotification({
+              tenantId,
+              userId: empUserId,
+              title: `Policy Updated (v${nextVersion}): ${updated.title}`,
+              message: `"${updated.title}" has been updated from v${previousVersion} to v${nextVersion}. Please review and re-acknowledge.`,
+              type: "DOCUMENT_REACKNOWLEDGEMENT_REQUIRED",
+              actionUrl: "/me/documents",
+              metadata: {
+                documentId: updated.id,
+                previousVersion,
+                newVersion: nextVersion,
+                acknowledgementId: ack.id,
+              },
+            }).catch(() => {});
+          }
+        }
+      } catch (reAckErr: any) {
+        console.warn("[hrDocuments.put] Re-acknowledgement reset warning:", reAckErr?.message);
+      }
+    }
+
+    return res.json({
+      ...formatHrDocument(updated, catMap),
+      ...(versionBumped ? { reacknowledgementsTriggered } : {}),
+    });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
   }

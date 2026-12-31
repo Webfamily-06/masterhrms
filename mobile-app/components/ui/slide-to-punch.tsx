@@ -19,7 +19,7 @@ import { AppText } from './app-text';
 interface SlideToPunchProps {
   checkedIn: boolean;
   loading?: boolean;
-  onPunch: () => void;
+  onPunch: () => void | boolean | Promise<void | boolean>;
   testID?: string;
 }
 
@@ -39,15 +39,18 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const [trackWidth, setTrackWidth] = useState(300);
+  const [submitting, setSubmitting] = useState(false);
   const [morphConfirmed, setMorphConfirmed] = useState(false);
-  const [confirmedStamp, setConfirmedStamp] = useState<string>('');
+  const [confirmedLabel, setConfirmedLabel] = useState<string>('');
   const maxSlide = Math.max(120, trackWidth - THUMB_SIZE - TRACK_PADDING * 2);
 
   const translateX = useSharedValue(0);
   const confirmProgress = useSharedValue(0);
 
+  const isBusy = loading || submitting;
+
   useEffect(() => {
-    const active = loading || morphConfirmed;
+    const active = isBusy || morphConfirmed;
     if (reducedMotion) {
       confirmProgress.set(withTiming(active ? 1 : 0, { duration: 140 }));
       return;
@@ -55,30 +58,44 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
     confirmProgress.set(
       withSpring(active ? 1 : 0, { damping: 18, stiffness: 260, mass: 0.8 })
     );
-  }, [confirmProgress, loading, morphConfirmed, reducedMotion]);
+  }, [confirmProgress, isBusy, morphConfirmed, reducedMotion]);
 
   useEffect(() => {
-    if (!loading && morphConfirmed) {
+    if (!isBusy && morphConfirmed) {
       const t = setTimeout(() => setMorphConfirmed(false), 1150);
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [loading, morphConfirmed]);
+  }, [isBusy, morphConfirmed]);
 
+  // P4-HR09-017: Drive green confirmation strictly from settled onPunch() success;
+  // never flash an optimistic green confirmed banner before rejection or error.
   const triggerCommit = useCallback(() => {
-    if (loading || morphConfirmed) return;
-    if (Platform.OS !== 'web') {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    }
-    setConfirmedStamp(
-      new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    );
-    setMorphConfirmed(true);
-    onPunch();
-  }, [loading, morphConfirmed, onPunch]);
+    if (isBusy || morphConfirmed) return;
+    const actionLabel = checkedIn ? 'Clocked Out' : 'Clocked In';
+    setSubmitting(true);
+    void Promise.resolve()
+      .then(() => onPunch())
+      .then((outcome) => {
+        if (outcome === false) return;
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        }
+        const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setConfirmedLabel(`${actionLabel} · ${stamp}`);
+        setMorphConfirmed(true);
+      })
+      .catch(() => {
+        // Error is surfaced by caller; never show green confirmed banner
+        setMorphConfirmed(false);
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  }, [checkedIn, isBusy, morphConfirmed, onPunch]);
 
   const pan = Gesture.Pan()
-    .enabled(!loading && !morphConfirmed)
+    .enabled(!isBusy && !morphConfirmed)
     .onUpdate((e) => {
       const clamped = Math.max(0, Math.min(maxSlide, e.translationX));
       translateX.set(clamped);
@@ -117,7 +134,7 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
 
   const fillColor = checkedIn ? theme.danger : theme.brandPrimary;
   const trackBg = checkedIn ? theme.bgDangerSoft : theme.bgBrandSoft;
-  const isConfirming = loading || morphConfirmed;
+  const isConfirming = isBusy || morphConfirmed;
 
   return (
     <View style={styles.outer}>
@@ -126,7 +143,7 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
           testID={testID}
           accessibilityRole="button"
           accessibilityLabel={checkedIn ? 'Slide or tap to Punch Out' : 'Slide or tap to Punch In'}
-          accessibilityState={{ busy: loading }}
+          accessibilityState={{ busy: isBusy }}
           onPress={triggerCommit}
           disabled={isConfirming}
           onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
@@ -134,7 +151,7 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
             styles.track,
             {
               backgroundColor: trackBg,
-              borderColor: isConfirming ? theme.success : fillColor,
+              borderColor: morphConfirmed ? theme.success : fillColor,
             },
           ]}
         >
@@ -173,27 +190,29 @@ export function SlideToPunch({ checkedIn, loading = false, onPunch, testID }: Sl
             <AppSymbol name="checkmark" size={16} color={fillColor} weight="semibold" />
           </View>
 
-          {/* In-Place Spring Emerald Confirmation Morph Pill */}
+          {/* In-Place Spring Overlay Pill (Neutral/Brand while recording; Emerald only after settled success) */}
           <Animated.View
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
               styles.emeraldMorph,
-              { backgroundColor: theme.success },
+              { backgroundColor: morphConfirmed ? theme.success : fillColor },
               emeraldOverlayStyle,
             ]}
           >
-            <View style={styles.emeraldCheckCircle}>
-              <AppSymbol name="checkmark" size={16} color="#047857" weight="bold" />
-            </View>
+            {morphConfirmed ? (
+              <View style={styles.emeraldCheckCircle}>
+                <AppSymbol name="checkmark" size={16} color="#047857" weight="bold" />
+              </View>
+            ) : (
+              <AppSymbol name="clock" size={16} color="#FFFFFF" weight="semibold" />
+            )}
             <AppText variant="bodySemiBold" color="#FFFFFF" numberOfLines={1}>
-              {loading
+              {isBusy
                 ? checkedIn
-                  ? 'Confirming Clock-Out...'
-                  : 'Confirming Clock-In...'
-                : confirmedStamp
-                  ? `${checkedIn ? 'Clocked In' : 'Clocked Out'} · ${confirmedStamp}`
-                  : 'Confirmed'}
+                  ? 'Recording Clock-Out...'
+                  : 'Recording Clock-In...'
+                : confirmedLabel || 'Confirmed'}
             </AppText>
           </Animated.View>
         </Pressable>

@@ -710,19 +710,54 @@ complianceRouter.get("/forms/:formType", requireAuth, async (req: AuthRequest, r
       where: { id: tenantId },
     });
 
+    const establishmentName = tenant?.name?.trim() || null;
+    const establishmentCode =
+      String((tenant as any)?.pfEstablishmentCode || (tenant as any)?.tan || "").trim() || null;
+
+    const missingCompanyFields: string[] = [];
+    if (!establishmentName) missingCompanyFields.push("establishmentName");
+    if (!establishmentCode) missingCompanyFields.push("establishmentCode");
+
+    const employeeFullName = employee
+      ? `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || null
+      : null;
+    const employeeUan = employee?.uan ? String(employee.uan).trim() : null;
+    const employeePfAccountNumber =
+      String((employee as any)?.pfAccountNumber || (employee as any)?.pfNumber || "").trim() || null;
+    const employeeEsiNumber = employee?.esiNumber ? String(employee.esiNumber).trim() : null;
+    const employeeDateOfJoining = employee?.joinedAt
+      ? new Date(employee.joinedAt).toISOString().split("T")[0]
+      : null;
+
+    const missingEmployeeFields: string[] = [];
+    if (!employee) {
+      missingEmployeeFields.push("employee");
+    } else {
+      if (!employeeUan && !normalizedType.includes("esi")) missingEmployeeFields.push("uan");
+      if (!employeePfAccountNumber && !normalizedType.includes("esi")) missingEmployeeFields.push("pfAccountNumber");
+      if (!employeeEsiNumber && normalizedType.includes("esi")) missingEmployeeFields.push("esiNumber");
+      if (!employeeDateOfJoining) missingEmployeeFields.push("dateOfJoining");
+    }
+
     const commonMetadata = {
       formType: normalizedType,
-      establishmentName: tenant?.name || "Acme Enterprises Ltd",
-      establishmentCode: "DLCPM0012345000",
+      establishmentName,
+      establishmentCode,
+      missingCompanySetup: missingCompanyFields.length > 0,
+      missingCompanyFields,
+      missingEmployeeStatutory: missingEmployeeFields.length > 0,
+      missingEmployeeFields,
       generatedAt: new Date().toISOString(),
       employeeDetails: {
-        id: employee?.id || "EMP-PREVIEW",
-        name: employee ? `${employee.firstName} ${employee.lastName}` : "Employee Name",
-        uan: employee?.uan || "100987654321",
-        pfAccountNumber: "DLCPM0012345000/1029",
-        esiNumber: employee?.esiNumber || "31000987650001001",
-        dateOfJoining: employee?.joinedAt ? employee.joinedAt.toISOString().split("T")[0] : "2022-01-15",
-        dateOfExit: null,
+        id: employee?.id || null,
+        name: employeeFullName,
+        uan: employeeUan,
+        pfAccountNumber: employeePfAccountNumber,
+        esiNumber: employeeEsiNumber,
+        dateOfJoining: employeeDateOfJoining,
+        dateOfExit: (employee as any)?.exitDate
+          ? new Date((employee as any).exitDate).toISOString().split("T")[0]
+          : null,
       },
     };
 

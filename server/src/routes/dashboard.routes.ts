@@ -167,7 +167,7 @@ const requireHrmDashboardGuard = requireHrAdminGuard({
 });
 
 const requireTenantDashboardGuard = requireWorkspaceAdminRoleGuard({
-  allowedPermissions: ["tenant.dashboard.manage", "tenant.settings.manage"],
+  allowedPermissions: ["tenant.dashboard.view", "tenant.dashboard.manage", "tenant.settings.manage"],
   deniedMessage: "Forbidden: Workspace Administrator privileges are required to view tenant command center metrics.",
 });
 
@@ -2552,40 +2552,43 @@ dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req: AuthRequ
       tenantMods,
       recentAudits,
       recentAuditLogs,
+      storageAgg,
+      tenantUsageRow,
+      storedDocAgg,
     ] = await Promise.all([
       withRetry(() =>
         rawPrisma.tenant.findUnique({
           where: { id: tenantId },
           select: { id: true, name: true, slug: true, timezone: true, currency: true, createdAt: true },
         })
-      ).catch(() => null),
+      ),
       resolveBranding({ scope: "TENANT", tenantId }).catch(() => null),
-      withRetry(() => rawPrisma.userRole.count({ where: { tenantId } })).catch(() => 0),
-      withRetry(() => rawPrisma.employee.count({ where: { tenantId } })).catch(() => 0),
-      withRetry(() => rawPrisma.employee.count({ where: { tenantId, status: "active" } })).catch(() => 0),
+      withRetry(() => rawPrisma.userRole.count({ where: { tenantId } })),
+      withRetry(() => rawPrisma.employee.count({ where: { tenantId } })),
+      withRetry(() => rawPrisma.employee.count({ where: { tenantId, status: "active" } })),
       withRetry(() =>
         rawPrisma.employee.aggregate({
           where: { tenantId, status: { not: "terminated" } },
           _sum: { salary: true },
         })
-      ).catch(() => ({ _sum: { salary: null } })),
-      withRetry(() => rawPrisma.department.count({ where: { tenantId } })).catch(() => 0),
+      ),
+      withRetry(() => rawPrisma.department.count({ where: { tenantId } })),
       withRetry(() =>
         rawPrisma.tenantSubscription.findFirst({
           where: { tenantId },
           orderBy: { createdAt: "desc" },
         })
-      ).catch(() => null),
+      ),
       withRetry(() =>
         rawPrisma.tenantAddon.findMany({
           where: { tenantId, status: "active" },
           orderBy: { createdAt: "desc" },
           take: 12,
         })
-      ).catch(() => []),
-      withRetry(() => rawPrisma.workspaceRole.count({ where: { tenantId, isActive: true } })).catch(() => 0),
+      ),
+      withRetry(() => rawPrisma.workspaceRole.count({ where: { tenantId, isActive: true } })),
       // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /tenant (tenantModule) totals
-      withRetry(() => rawPrisma.tenantModule.findMany({ where: { tenantId } })).catch(() => []),
+      withRetry(() => rawPrisma.tenantModule.findMany({ where: { tenantId } })),
       withRetry(() =>
         rawPrisma.settingAudit.findMany({
           where: { scope: "TENANT", scopeId: tenantId },
@@ -2602,6 +2605,32 @@ dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req: AuthRequ
           select: { id: true, action: true, entityType: true, actorEmail: true, createdAt: true },
         })
       ).catch(() => []),
+      typeof (rawPrisma as any)?.storageUsage?.aggregate === "function"
+        ? withRetry(() =>
+            (rawPrisma as any).storageUsage.aggregate({
+              where: { tenantId },
+              _sum: { usedBytes: true },
+              _count: { id: true },
+            })
+          ).catch(() => null)
+        : Promise.resolve(null),
+      typeof (rawPrisma as any)?.tenantUsage?.findUnique === "function"
+        ? withRetry(() =>
+            (rawPrisma as any).tenantUsage.findUnique({
+              where: { tenantId },
+              select: { storageBytes: true, storageMb: true },
+            })
+          ).catch(() => null)
+        : Promise.resolve(null),
+      typeof (rawPrisma as any)?.storedDocument?.aggregate === "function"
+        ? withRetry(() =>
+            (rawPrisma as any).storedDocument.aggregate({
+              where: { tenantId },
+              _sum: { sizeBytes: true },
+              _count: { id: true },
+            })
+          ).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const addonSlugs = tenantAddons.map((a) => a.addonSlug);
@@ -2660,7 +2689,20 @@ dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req: AuthRequ
       .slice(0, 6);
 
     const totalStorageGb = subscription?.storageLimitGb ? Number(subscription.storageLimitGb) : 10;
-    const usedGb = 0;
+    let usedGb: number | null = null;
+    if (storageAgg && storageAgg._sum?.usedBytes !== undefined && storageAgg._sum?.usedBytes !== null) {
+      usedGb = Number((Number(storageAgg._sum.usedBytes) / (1024 ** 3)).toFixed(3));
+    } else if (tenantUsageRow && (tenantUsageRow.storageBytes !== undefined || tenantUsageRow.storageMb !== undefined)) {
+      const bytes = Number(tenantUsageRow.storageBytes ?? 0);
+      const mb = Number(tenantUsageRow.storageMb ?? 0);
+      usedGb = bytes > 0 ? Number((bytes / (1024 ** 3)).toFixed(3)) : Number((mb / 1024).toFixed(3));
+    } else if (storedDocAgg && storedDocAgg._sum?.sizeBytes !== undefined && storedDocAgg._sum?.sizeBytes !== null) {
+      usedGb = Number((Number(storedDocAgg._sum.sizeBytes) / (1024 ** 3)).toFixed(3));
+    }
+    const storagePct =
+      usedGb !== null && totalStorageGb > 0
+        ? Number(((usedGb / totalStorageGb) * 100).toFixed(1))
+        : null;
     const disabledModsCount = Array.isArray(tenantMods)
       ? tenantMods.filter((m: any) => m.isEnabled === false).length
       : 0;
@@ -2668,7 +2710,9 @@ dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req: AuthRequ
     const resolvedTimezone = branding?.locale?.timezone || tenant?.timezone || "Asia/Kolkata";
     const resolvedCurrency = branding?.locale?.defaultCurrency || tenant?.currency || "INR";
     const resolvedCurrencySymbol = branding?.locale?.currencySymbol || "₹";
-    const maxEmps = subscription?.employeeLimit ? Number(subscription.employeeLimit) : 50;
+    const subAny = subscription as any;
+    const rawMaxEmps = subAny?.maxEmployees ?? subAny?.employeeLimit;
+    const maxEmps = rawMaxEmps ? Number(rawMaxEmps) : 50;
     const quotaPercentage = maxEmps > 0 ? Math.min(100, Math.round((employeeCount / maxEmps) * 100)) : 0;
     const grossPayroll = Number(salaryAgg._sum?.salary || 0);
 
@@ -2707,37 +2751,17 @@ dashboardRouter.get("/tenant", requireTenantDashboardGuard, async (req: AuthRequ
       storageUsage: {
         usedGB: usedGb,
         totalGB: totalStorageGb,
-        percentage: Number(((usedGb / totalStorageGb) * 100).toFixed(1)),
+        percentage: storagePct,
       },
-      storageUsageFormatted: `${usedGb} GB / ${totalStorageGb} GB`,
-      systemHealth: "100.0%",
+      storageUsageFormatted: usedGb !== null ? `${usedGb} GB / ${totalStorageGb} GB` : null,
+      systemHealth: null,
       recentAudits: combinedAudits,
     });
   } catch (err: any) {
     console.error("[/dashboard/tenant] error:", err);
-    return res.json({
-      workspace: null,
-      planName: "Starter",
-      subscriptionStatus: "active",
-      planType: "Starter",
-      billingCycle: "monthly",
-      userCount: 0,
-      activeUsers: 0,
-      employeeCount: 0,
-      totalEmployees: 0,
-      activeEmployees: 0,
-      maxEmployees: 50,
-      quotaPercentage: 0,
-      grossPayroll: 0,
-      departmentCount: 0,
-      activeAddonsCount: 0,
-      rolesCount: 0,
-      disabledModulesCount: 0,
-      addons: [],
-      storageUsage: { usedGB: 0, totalGB: 10, percentage: 0 },
-      storageUsageFormatted: "0 GB / 10 GB",
-      systemHealth: "100.0%",
-      recentAudits: [],
+    return res.status(500).json({
+      error: "Failed to load tenant command center dashboard metrics.",
+      code: "TENANT_DASHBOARD_LOAD_FAILED",
     });
   }
 });

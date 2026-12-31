@@ -187,7 +187,9 @@ const PRIORITY_BADGE: Record<string, "destructive" | "warning" | "info" | "secon
 };
 
 function escapeCsvCell(val: unknown): string {
-  return `"${String(val ?? "").replace(/"/g, '""')}"`;
+  const raw = String(val ?? "");
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function SupportDeskAdmin() {
@@ -208,6 +210,9 @@ function SupportDeskAdmin() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [activateTarget, setActivateTarget] = useState<any | null>(null);
+  const [resolveTarget, setResolveTarget] = useState<any | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 15;
 
   const [newTicket, setNewTicket] = useState({
     tenantId: "",
@@ -222,6 +227,8 @@ function SupportDeskAdmin() {
   const {
     data: tickets = [],
     isLoading: isTicketsLoading,
+    isError: isTicketsError,
+    error: ticketsError,
     isFetching: isTicketsFetching,
     refetch: refetchTickets,
   } = useQuery<any[]>({
@@ -312,12 +319,14 @@ function SupportDeskAdmin() {
       id,
       status,
       priority,
+      adminNotes,
     }: {
       id: string;
       status?: string;
       priority?: string;
+      adminNotes?: string;
     }) => {
-      const res = await api.put(`/support/platform/tickets/${id}`, { status, priority });
+      const res = await api.put(`/support/platform/tickets/${id}`, { status, priority, adminNotes });
       return res?.data || res;
     },
     onSuccess: () => {
@@ -444,6 +453,13 @@ function SupportDeskAdmin() {
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
   }, [tickets, searchQuery, statusFilter, priorityFilter, typeFilter, dateRangeFilter, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTickets.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedTickets = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredTickets.slice(start, start + pageSize);
+  }, [filteredTickets, safePage]);
 
   const exportCsv = () => {
     if (filteredTickets.length === 0) {
@@ -678,6 +694,14 @@ function SupportDeskAdmin() {
                       Loading cross-tenant support tickets...
                     </TableCell>
                   </TableRow>
+                ) : isTicketsError ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center text-destructive py-10 text-xs space-y-2">
+                      <p className="font-semibold">Failed to load support tickets</p>
+                      <p className="text-muted-foreground">{(ticketsError as any)?.message || "Request error"}</p>
+                      <Button size="sm" variant="outline" onClick={() => refetchTickets()}>Retry</Button>
+                    </TableCell>
+                  </TableRow>
                 ) : filteredTickets.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="text-center text-muted-foreground py-14 text-xs">
@@ -685,7 +709,7 @@ function SupportDeskAdmin() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filteredTickets.map((t: any) => {
+                  paginatedTickets.map((t: any) => {
                     const reqMeta = resolveRequestTypeMeta(t.requestType);
                     const TypeIcon = reqMeta.icon;
                     const stMeta = STATUS_BADGE[String(t.status || "open").toLowerCase()] || {
@@ -786,6 +810,22 @@ function SupportDeskAdmin() {
                 )}
               </TableBody>
             </Table>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between px-4 py-3 border-t border-border/60 bg-muted/20 text-xs text-muted-foreground">
+                <div>
+                  Showing {(safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, filteredTickets.length)} of {filteredTickets.length} tickets
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}>
+                    Previous
+                  </Button>
+                  <span className="text-[11px] px-2 font-medium">Page {safePage} of {totalPages}</span>
+                  <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages}>
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -929,8 +969,19 @@ function SupportDeskAdmin() {
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Responding Agent</Label>
-                  <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
+                  <Label className="text-[11px] text-muted-foreground">Assigned Support Agent</Label>
+                  <Select
+                    value={selectedAgentId}
+                    onValueChange={(val) => {
+                      setSelectedAgentId(val);
+                      const matched = agents.find((a) => a.id === val);
+                      const assignmentNote = matched
+                        ? `Assigned Agent: ${matched.name} (${matched.agentId || matched.id})`
+                        : "Assigned Agent: Super Admin (Default)";
+                      updateTicketMut.mutate({ id: selectedTicket.id, adminNotes: assignmentNote });
+                    }}
+                    disabled={updateTicketMut.isPending}
+                  >
                     <SelectTrigger className="h-8 text-xs bg-background">
                       <SelectValue placeholder="Select agent..." />
                     </SelectTrigger>
@@ -1056,7 +1107,7 @@ function SupportDeskAdmin() {
               <Button
                 size="sm"
                 variant="success"
-                onClick={() => actionTicketMut.mutate({ id: selectedTicket.id, status: "resolved" })}
+                onClick={() => setResolveTarget(selectedTicket)}
                 disabled={actionTicketMut.isPending}
                 className="mr-auto"
               >
@@ -1220,6 +1271,32 @@ function SupportDeskAdmin() {
         onConfirm={() => {
           if (activateTarget) {
             actionTicketMut.mutate({ id: activateTarget.id, action: "activate_addon" });
+          }
+        }}
+      />
+
+      {/* ─── CONFIRM RESOLVE TICKET ─── */}
+      <ConfirmationDialog
+        open={Boolean(resolveTarget)}
+        onOpenChange={(open) => !open && !actionTicketMut.isPending && setResolveTarget(null)}
+        title="Mark Ticket as Resolved?"
+        description={
+          resolveTarget ? (
+            <>
+              Confirm marking <strong className="text-foreground">{resolveTarget.ticketCode}</strong> (
+              {resolveTarget.subject}) as resolved? The tenant will see the ticket closed.
+            </>
+          ) : undefined
+        }
+        confirmLabel="Mark Resolved"
+        variant="default"
+        isLoading={actionTicketMut.isPending}
+        onConfirm={() => {
+          if (resolveTarget) {
+            actionTicketMut.mutate(
+              { id: resolveTarget.id, status: "resolved" },
+              { onSettled: () => setResolveTarget(null) }
+            );
           }
         }}
       />

@@ -50,11 +50,45 @@ export class ActivityLogsService {
 
     if (params.dateFrom || params.dateTo) {
       where.createdAt = {};
+      let parsedFrom: Date | undefined;
+      let parsedTo: Date | undefined;
+
       if (params.dateFrom) {
-        where.createdAt.gte = new Date(params.dateFrom);
+        const rawFrom = String(params.dateFrom).trim();
+        parsedFrom = /^\d{4}-\d{2}-\d{2}$/.test(rawFrom)
+          ? new Date(`${rawFrom}T00:00:00.000Z`)
+          : new Date(rawFrom);
+        if (Number.isNaN(parsedFrom.getTime())) {
+          const err: any = new Error(`Invalid dateFrom parameter: '${rawFrom}'`);
+          err.status = 400;
+          err.statusCode = 400;
+          err.code = "INVALID_DATE_FILTER";
+          throw err;
+        }
+        where.createdAt.gte = parsedFrom;
       }
+
       if (params.dateTo) {
-        where.createdAt.lte = new Date(params.dateTo);
+        const rawTo = String(params.dateTo).trim();
+        parsedTo = /^\d{4}-\d{2}-\d{2}$/.test(rawTo)
+          ? new Date(`${rawTo}T23:59:59.999Z`)
+          : new Date(rawTo);
+        if (Number.isNaN(parsedTo.getTime())) {
+          const err: any = new Error(`Invalid dateTo parameter: '${rawTo}'`);
+          err.status = 400;
+          err.statusCode = 400;
+          err.code = "INVALID_DATE_FILTER";
+          throw err;
+        }
+        where.createdAt.lte = parsedTo;
+      }
+
+      if (parsedFrom && parsedTo && parsedFrom.getTime() > parsedTo.getTime()) {
+        const err: any = new Error("dateFrom must be earlier than or equal to dateTo.");
+        err.status = 400;
+        err.statusCode = 400;
+        err.code = "INVALID_DATE_RANGE";
+        throw err;
       }
     }
 

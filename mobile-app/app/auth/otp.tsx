@@ -20,6 +20,7 @@ export default function OtpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const mfaPending = useAppStore((s) => s.mfaPending);
+  const setMfaPending = useAppStore((s) => s.setMfaPending);
   const setSession = useAppStore((s) => s.setSession);
 
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -27,6 +28,7 @@ export default function OtpScreen() {
   const [backupMode, setBackupMode] = useState(false);
   const [backupCode, setBackupCode] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
+  const [devVerifyBusy, setDevVerifyBusy] = useState(false);
   const [resendNotice, setResendNotice] = useState<{
     tone: 'success' | 'error';
     text: string;
@@ -136,7 +138,15 @@ export default function OtpScreen() {
       return;
     }
     try {
-      await hrmsApi.resendOtp(mfaPending.mfaToken);
+      const resendRes = await hrmsApi.resendOtp(mfaPending.mfaToken);
+      if (
+        typeof __DEV__ !== 'undefined' &&
+        __DEV__ &&
+        typeof resendRes?.devOtp === 'string' &&
+        resendRes.devOtp.trim()
+      ) {
+        setMfaPending({ ...mfaPending, devOtp: resendRes.devOtp.trim() });
+      }
       void notifySuccess();
       setResendNotice({
         tone: 'success',
@@ -151,6 +161,33 @@ export default function OtpScreen() {
             ? err.message
             : 'Unable to resend verification code right now.',
       });
+    }
+  };
+
+  const devOtpCode =
+    typeof __DEV__ !== 'undefined' && __DEV__ && !isTotp && mfaPending?.devOtp
+      ? mfaPending.devOtp
+      : null;
+
+  const handleUseDevOtp = async () => {
+    if (!devOtpCode || devVerifyBusy) return;
+    setDevVerifyBusy(true);
+    try {
+      const res = await handleVerify(devOtpCode);
+      const verified = typeof res === 'object' && res !== null ? res.ok : Boolean(res);
+      if (verified) {
+        void notifySuccess();
+        proceedToWorkspace();
+      } else {
+        const errText = typeof res === 'object' && res !== null ? res.error : undefined;
+        void notifyError();
+        setResendNotice({
+          tone: 'error',
+          text: errText || 'Verification failed. Please try again.',
+        });
+      }
+    } finally {
+      setDevVerifyBusy(false);
     }
   };
 
@@ -193,6 +230,32 @@ export default function OtpScreen() {
         ]}
       >
         <View style={styles.contentWrap}>
+          {devOtpCode && !backupMode ? (
+            <View
+              testID="otp-dev-banner"
+              style={[
+                styles.devOtpBanner,
+                { backgroundColor: theme.bgInfoSoft, borderColor: theme.accentInfo },
+              ]}
+            >
+              <View style={styles.devOtpTextWrap}>
+                <AppText variant="micro" color={theme.accentInfo}>
+                  LOCAL DEV OTP
+                </AppText>
+                <AppText variant="h2" color={theme.textPrimary} style={styles.devOtpCode}>
+                  {devOtpCode}
+                </AppText>
+              </View>
+              <AppButton
+                label={devVerifyBusy ? 'Verifying…' : 'Verify Now'}
+                variant="primary"
+                loading={devVerifyBusy}
+                disabled={devVerifyBusy}
+                onPress={() => void handleUseDevOtp()}
+              />
+            </View>
+          ) : null}
+
           {!backupMode ? (
             <AnimatedMobileOtp
               testID="otp-verification-card"
@@ -459,5 +522,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
+  },
+  devOtpBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: Radius.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+  },
+  devOtpTextWrap: {
+    gap: 2,
+  },
+  devOtpCode: {
+    letterSpacing: 3,
+    fontVariant: ['tabular-nums'],
   },
 });

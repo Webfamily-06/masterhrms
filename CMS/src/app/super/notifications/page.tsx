@@ -8,8 +8,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 import {
   ChannelHealth,
   GlobalNotificationItem,
@@ -59,6 +61,8 @@ export default function SuperNotificationsPage() {
   const [section, setSection] = React.useState<SectionKey>("overview");
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all");
+  const [listPage, setListPage] = React.useState(1);
+  const listLimit = 25;
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [reportNotificationId, setReportNotificationId] = React.useState<string | undefined>(undefined);
   const [wizardTemplate, setWizardTemplate] = React.useState<NotificationTemplateItem | null>(null);
@@ -76,7 +80,7 @@ export default function SuperNotificationsPage() {
 
   // 2. Notification Lists (adapts to active section)
   const listQuery = useQuery({
-    queryKey: ["super-notif-list", section, search, statusFilter, categoryFilter],
+    queryKey: ["super-notif-list", section, search, statusFilter, categoryFilter, listPage],
     enabled: ["all", "scheduled", "maintenance", "popups"].includes(section),
     queryFn: async () => {
       const res = await api.get("/super/notifications", {
@@ -91,7 +95,8 @@ export default function SuperNotificationsPage() {
           category: categoryFilter !== "all" ? categoryFilter : undefined,
           maintenanceOnly: section === "maintenance" ? "true" : undefined,
           popupOnly: section === "popups" ? "true" : undefined,
-          limit: 50,
+          page: listPage,
+          limit: listLimit,
         },
       });
       return (res as any)?.data || res || { items: [], total: 0 };
@@ -286,7 +291,11 @@ export default function SuperNotificationsPage() {
                           size="xs"
                           variant="primary"
                           disabled={publishMut.isPending}
-                          onClick={() => publishMut.mutate(item.id)}
+                          onClick={async () => {
+                            if (await confirmAction(`Publish "${item.title}" to ${item.targetTenantCount} tenant(s) and ${item.targetUserCount} user(s) now?`)) {
+                              publishMut.mutate(item.id);
+                            }
+                          }}
                         >
                           Publish
                         </Button>
@@ -306,7 +315,11 @@ export default function SuperNotificationsPage() {
                           size="xs"
                           variant="ghost"
                           disabled={cancelMut.isPending}
-                          onClick={() => cancelMut.mutate(item.id)}
+                          onClick={async () => {
+                            if (await confirmAction(`Cancel notification "${item.title}"?`)) {
+                              cancelMut.mutate(item.id);
+                            }
+                          }}
                         >
                           Cancel
                         </Button>
@@ -316,7 +329,11 @@ export default function SuperNotificationsPage() {
                           size="xs"
                           variant="ghost"
                           disabled={deleteMut.isPending}
-                          onClick={() => deleteMut.mutate(item.id)}
+                          onClick={async () => {
+                            if (await confirmAction(`Permanently delete notification "${item.title}"?`)) {
+                              deleteMut.mutate(item.id);
+                            }
+                          }}
                         >
                           <i className="ph ph-trash text-rose-600" />
                         </Button>
@@ -328,12 +345,34 @@ export default function SuperNotificationsPage() {
             })}
           </tbody>
         </table>
+        {(Number(listQuery.data?.total || 0) > listLimit || listPage > 1) && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border/70 text-xs text-muted-foreground">
+            <span>
+              Page {listPage} of {Math.max(1, Math.ceil(Number(listQuery.data?.total || items.length) / listLimit))} ({Number(listQuery.data?.total || items.length)} total)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="outline" disabled={listPage <= 1} onClick={() => setListPage((p) => Math.max(1, p - 1))}>Previous</Button>
+              <Button size="xs" variant="outline" disabled={listPage * listLimit >= Number(listQuery.data?.total || 0)} onClick={() => setListPage((p) => p + 1)}>Next</Button>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {(overviewQuery.isError || listQuery.isError) && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <span className="text-xs">
+            Failed to load notification data: {((listQuery.error || overviewQuery.error) as any)?.message || "Request failed."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => { overviewQuery.refetch(); listQuery.refetch(); }} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </Alert>
+      )}
+
       <PageHeader
         title="Global Notification & Communication Center"
         description="Orchestrate tenant-safe announcements, mobile push notifications, in-app popups, maintenance lifecycles, automated wishes, and delivery telemetry."

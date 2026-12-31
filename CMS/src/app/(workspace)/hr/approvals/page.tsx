@@ -57,6 +57,43 @@ const CHANGE_CHECKLIST_OPTIONS = [
   "Supporting attachment / proof missing",
 ];
 
+const PENDING_STATUSES = new Set([
+  "PENDING",
+  "SUBMITTED",
+  "DRAFT",
+  "UNDER_REVIEW",
+  "ATTENTION",
+  "OPEN",
+  "IN_PROGRESS",
+  "ESCALATED",
+  "REOPENED",
+  "PENDING_MANAGER",
+  "PENDING_PEER",
+]);
+
+function isItemActionable(item: any): boolean {
+  if (!item || item.source === "alert") return false;
+  const st = String(item.status || "").toUpperCase();
+  if (item.source === "shift_swap" && st === "PENDING_PEER") return false;
+  if (item.actionable === false) return false;
+  if (item.source === "helpdesk_ticket") {
+    return ["OPEN", "IN_PROGRESS", "PENDING", "ESCALATED", "REOPENED"].includes(st);
+  }
+  return [
+    "PENDING",
+    "SUBMITTED",
+    "DRAFT",
+    "UNDER_REVIEW",
+    "PENDING_MANAGER",
+    "CORRECTION_REQUESTED",
+    "CHANGES_REQUESTED",
+  ].includes(st);
+}
+
+function supportsChangesAction(source: string): boolean {
+  return source !== "leave" && source !== "workflow";
+}
+
 function HrApprovalsPage() {
   const queryClient = useQueryClient();
   const [categoryTab, setCategoryTab] = useState<InboxCategory>("All");
@@ -87,18 +124,20 @@ function HrApprovalsPage() {
   const [decisionCompleted, setDecisionCompleted] = useState<ApprovalVisualState | null>(null);
   const [statusPreviewItem, setStatusPreviewItem] = useState<any | null>(null);
 
-  const { data: unifiedData = { items: [] }, isLoading } = useQuery<{
+  const {
+    data: unifiedData = { items: [] },
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery<{
     items: any[];
   }>({
     queryKey: ["lumen-unified-inbox"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/figma-suite/inbox/unified");
-        const items = res?.items || res?.data?.items || [];
-        return { items };
-      } catch {
-        return { items: [] };
-      }
+      const res: any = await api.get("/api/v1/figma-suite/inbox/unified");
+      const items = res?.items || res?.data?.items || [];
+      return { items };
     },
   });
 
@@ -190,10 +229,7 @@ function HrApprovalsPage() {
     return unifiedItems.filter((item: any) => {
       if (categoryTab !== "All" && item.category !== categoryTab) return false;
       if (statusFilter !== "ALL") {
-        if (
-          statusFilter === "PENDING" &&
-          !["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(item.status)
-        ) {
+        if (statusFilter === "PENDING" && !PENDING_STATUSES.has(String(item.status || "").toUpperCase())) {
           return false;
         }
         if (
@@ -228,10 +264,10 @@ function HrApprovalsPage() {
 
   const counts = useMemo(() => {
     const pending = unifiedItems.filter((i: any) =>
-      ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "ATTENTION", "PENDING_PEER"].includes(i.status)
+      PENDING_STATUSES.has(String(i.status || "").toUpperCase())
     ).length;
-    const approved = unifiedItems.filter((i: any) => i.status === "APPROVED").length;
-    const rejected = unifiedItems.filter((i: any) => i.status === "REJECTED").length;
+    const approved = unifiedItems.filter((i: any) => ["APPROVED", "RESOLVED"].includes(String(i.status || "").toUpperCase())).length;
+    const rejected = unifiedItems.filter((i: any) => ["REJECTED", "CLOSED"].includes(String(i.status || "").toUpperCase())).length;
     const alerts = unifiedItems.filter((i: any) => i.category === "Alerts").length;
     return { total: unifiedItems.length, pending, approved, rejected, alerts };
   }, [unifiedItems]);
@@ -353,6 +389,15 @@ function HrApprovalsPage() {
                         Loading unified approval stream...
                       </TableCell>
                     </TableRow>
+                  ) : isError ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-32 text-center text-xs text-destructive space-y-2">
+                        <p>{(error as any)?.message || "Failed to load unified approval inbox."}</p>
+                        <Button size="sm" variant="outline" className="min-h-11" onClick={() => refetch()}>
+                          Retry
+                        </Button>
+                      </TableCell>
+                    </TableRow>
                   ) : filteredItems.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5} className="h-32 text-center text-xs text-muted-foreground">
@@ -375,9 +420,8 @@ function HrApprovalsPage() {
                           </TableCell>
                         </TableRow>
                         {group.items.map((item) => {
-                          const canAct =
-                            item.source !== "alert" &&
-                            ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "PENDING_PEER", "CORRECTION_REQUESTED", "CHANGES_REQUESTED"].includes(item.status);
+                          const canAct = isItemActionable(item);
+                          const awaitingPeer = item.source === "shift_swap" && String(item.status || "").toUpperCase() === "PENDING_PEER";
                           return (
                             <TableRow
                               key={`${item.source}-${item.id}`}
@@ -399,9 +443,9 @@ function HrApprovalsPage() {
                               <TableCell>
                                 <Badge
                                   variant={
-                                    item.status === "APPROVED"
+                                    item.status === "APPROVED" || item.status === "RESOLVED"
                                       ? "success"
-                                      : item.status === "REJECTED"
+                                      : item.status === "REJECTED" || item.status === "CLOSED"
                                       ? "destructive"
                                       : "warning"
                                   }
@@ -421,9 +465,11 @@ function HrApprovalsPage() {
                               <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                                 {canAct ? (
                                   <div className="inline-flex items-center gap-1">
-                                    <Button size="xs" variant="outline" onClick={() => openDecisionModal("changes", item)} title="Request Changes">
-                                      <MessageSquareWarning className="size-3.5 text-amber-600" />
-                                    </Button>
+                                    {supportsChangesAction(item.source) && (
+                                      <Button size="xs" variant="outline" onClick={() => openDecisionModal("changes", item)} title="Request Changes">
+                                        <MessageSquareWarning className="size-3.5 text-amber-600" />
+                                      </Button>
+                                    )}
                                     <Button size="xs" variant="outline" onClick={() => openDecisionModal("reject", item)} title="Reject">
                                       <X className="size-3.5 text-rose-600" />
                                     </Button>
@@ -431,6 +477,10 @@ function HrApprovalsPage() {
                                       <Check className="size-3.5" />
                                     </Button>
                                   </div>
+                                ) : awaitingPeer ? (
+                                  <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                    Awaiting Peer
+                                  </Badge>
                                 ) : (
                                   <Button size="xs" variant="ghost" onClick={() => setSelectedItem(item)}>
                                     Inspect Log
@@ -568,22 +618,21 @@ function HrApprovalsPage() {
                   ))}
                 </div>
 
-                {selectedItem.source !== "alert" &&
-                  ["PENDING", "SUBMITTED", "DRAFT", "UNDER_REVIEW", "PENDING_PEER", "CORRECTION_REQUESTED", "CHANGES_REQUESTED"].includes(
-                    selectedItem.status
-                  ) && (
-                    <div className="grid grid-cols-3 gap-2 pt-2">
-                      <Button size="sm" variant="outline" onClick={() => openDecisionModal("changes", selectedItem)}>
+                {isItemActionable(selectedItem) && (
+                  <div className={cn("grid gap-2 pt-2", supportsChangesAction(selectedItem.source) ? "grid-cols-3" : "grid-cols-2")}>
+                    {supportsChangesAction(selectedItem.source) && (
+                      <Button size="sm" variant="outline" className="min-h-11" onClick={() => openDecisionModal("changes", selectedItem)}>
                         Changes
                       </Button>
-                      <Button size="sm" variant="destructive" onClick={() => openDecisionModal("reject", selectedItem)}>
-                        Reject
-                      </Button>
-                      <Button size="sm" onClick={() => openDecisionModal("approve", selectedItem)}>
-                        Approve
-                      </Button>
-                    </div>
-                  )}
+                    )}
+                    <Button size="sm" variant="destructive" className="min-h-11" onClick={() => openDecisionModal("reject", selectedItem)}>
+                      Reject
+                    </Button>
+                    <Button size="sm" className="min-h-11" onClick={() => openDecisionModal("approve", selectedItem)}>
+                      Approve
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -645,7 +694,12 @@ function HrApprovalsPage() {
         primaryLoading={decisionMutation.isPending}
         primaryDisabled={
           !decisionCompleted &&
-          (decisionMutation.isPending || (decisionModal.action === "reject" && !decisionComments.trim()))
+          (decisionMutation.isPending ||
+            (decisionModal.action === "reject" && !decisionComments.trim()) ||
+            (decisionModal.action === "changes" &&
+              decisionModal.source === "profile_change" &&
+              !decisionComments.trim() &&
+              checklist.length === 0))
         }
         secondaryLabel={decisionCompleted ? undefined : "Cancel"}
         onSecondaryClick={closeDecisionModal}
@@ -712,6 +766,8 @@ function HrApprovalsPage() {
               placeholder={
                 decisionModal.action === "reject"
                   ? "Provide a clear reason for rejection (required)..."
+                  : decisionModal.action === "changes" && decisionModal.source === "profile_change"
+                  ? "Provide correction remarks or select a checklist item above (required)..."
                   : "Add optional administrative remarks..."
               }
               value={decisionComments}

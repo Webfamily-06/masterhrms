@@ -24,7 +24,13 @@ function isValidPunchType(val: unknown): val is OfflinePunchItem['punchType'] {
 }
 
 function isValidCaptureMode(val: unknown): val is OfflinePunchItem['captureMode'] {
-  return val === 'offline_sync' || val === 'selfie_mobile' || val === 'field_gps';
+  return (
+    val === 'offline_sync' ||
+    val === 'selfie_mobile' ||
+    val === 'field_gps' ||
+    val === 'office_gps' ||
+    val === 'wfh'
+  );
 }
 
 export function normalizeOfflinePunchItem(item: OfflinePunchItem): OfflinePunchItem | null {
@@ -139,6 +145,7 @@ export interface OfflinePunchReconciliation {
 }
 
 export function isRetryablePunchRejection(item: OfflinePunchSyncItemResult): boolean {
+  if (typeof item.retryable === 'boolean') return item.retryable;
   const code = String(item.code || '').trim().toUpperCase();
   if (code && RETRYABLE_REJECT_CODES.has(code)) return true;
   const reason = `${item.reason || ''} ${item.error || ''}`.toLowerCase();
@@ -216,5 +223,32 @@ export function reconcileOfflinePunchSyncV2(
     duplicateUuids,
     retryableUuids,
     droppedUuids,
+  };
+}
+
+/**
+ * Reconciles a completed sync batch against the *latest* in-memory offline queue so
+ * any punches buffered concurrently while the network sync was in-flight are preserved.
+ */
+export function reconcileOfflinePunchSyncWithCurrentQueue(
+  currentQueue: readonly OfflinePunchItem[],
+  syncedBatch: readonly OfflinePunchItem[],
+  result: OfflinePunchSyncV2Result
+): OfflinePunchReconciliation {
+  const batchReconciled = reconcileOfflinePunchSyncV2(syncedBatch, result);
+  const syncedBatchUuids = new Set(
+    dedupeOfflinePunchQueue(syncedBatch).map((item) => item.offlineClientUuid)
+  );
+  const concurrentAdditions = dedupeOfflinePunchQueue(currentQueue).filter(
+    (item) => !syncedBatchUuids.has(item.offlineClientUuid)
+  );
+  const mergedRemaining = dedupeOfflinePunchQueue([
+    ...batchReconciled.remainingQueue,
+    ...concurrentAdditions,
+  ]).sort((a, b) => a.punchTime.localeCompare(b.punchTime));
+
+  return {
+    ...batchReconciled,
+    remainingQueue: mergedRemaining,
   };
 }

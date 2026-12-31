@@ -49,13 +49,17 @@ export type BackupSnapshot = {
 
 export type BackupVerificationReport = {
   success: boolean;
+  verificationType?: string;
+  archiveIntegrityPassed?: boolean;
   filename: string;
   checksumSha256: string;
   uncompressedSizeBytes: number;
   statementCount: number;
   tablesDetected: string[];
+  truncatedTablesDetected?: string[];
   disposableSchemaTested: string;
   disposableRestorePassed: boolean;
+  liveRestoreNotExecutedReason?: string;
   durationMs: number;
   message: string;
 };
@@ -71,14 +75,19 @@ function formatBytes(bytes: number): string {
 function BackupRestoreAdmin() {
   const qc = useQueryClient();
   const [downloadingName, setDownloadingName] = useState<string | null>(null);
+  const [confirmGenerateOpen, setConfirmGenerateOpen] = useState(false);
   const [verifyTarget, setVerifyTarget] = useState<BackupSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BackupSnapshot | null>(null);
   const [verificationReport, setVerificationReport] = useState<BackupVerificationReport | null>(null);
   const [copiedChecksum, setCopiedChecksum] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
 
   const {
     data: snapshots = [],
     isLoading,
+    isError: isSnapshotsError,
+    error: snapshotsError,
     refetch,
     isRefetching,
   } = useQuery<BackupSnapshot[]>({
@@ -112,10 +121,10 @@ function BackupRestoreAdmin() {
     onSuccess: (report) => {
       setVerifyTarget(null);
       setVerificationReport(report);
-      if (report.disposableRestorePassed) {
-        toast.success(report.message || `Backup "${report.filename}" verified successfully.`);
+      if (report.archiveIntegrityPassed || report.success) {
+        toast.info(`Archive integrity verified for "${report.filename}" (live staging replay not executed).`);
       } else {
-        toast.warning(report.message || `Verification completed with warnings for "${report.filename}".`);
+        toast.warning(report.message || `Verification failed for "${report.filename}".`);
       }
     },
     onError: (err: any) => {
@@ -171,7 +180,7 @@ function BackupRestoreAdmin() {
     <div className="w-full min-w-0 space-y-5 page-enter">
       <PageHeader
         title="Database Backup & Recovery"
-        description="Generate full SQL database archives, download encrypted dumps, and run non-destructive disposable-schema restore verifications."
+        description="Generate gzipped SQL snapshots (unencrypted at rest), download archives via Super Admin auth, and run read-only archive integrity & SQL syntax checks."
         icon={Database}
         badge={
           <Badge variant="soft" className="gap-1.5">
@@ -193,8 +202,9 @@ function BackupRestoreAdmin() {
             <Button
               variant="primary"
               size="sm"
-              onClick={() => generateBackupMutation.mutate()}
+              onClick={() => setConfirmGenerateOpen(true)}
               disabled={generateBackupMutation.isPending}
+              className="min-h-11"
             >
               {generateBackupMutation.isPending ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -207,11 +217,22 @@ function BackupRestoreAdmin() {
         }
       />
 
-      <Alert variant="ghost-success" icon={<ShieldCheck className="size-4" />}>
+      <Alert variant="ghost-warning" icon={<AlertTriangle className="size-4" />}>
         <span className="text-xs leading-relaxed">
-          <strong>Secure Isolated Storage:</strong> All database backups are generated in protected non-public filesystem storage and streamed strictly through Super Admin authentication. Restore verification runs inside an isolated disposable schema and never mutates live production tables.
+          <strong>Infrastructure Recovery Disclosure (REM-04):</strong> Production Supabase Free Tier does <strong>not</strong> include automated Point-in-Time Recovery (PITR), and local server disk archives are ephemeral on container/host restarts and are <strong>gzip-compressed SQL (not encrypted at rest)</strong>. Download verified snapshots to durable, encrypted off-site storage. Verification performs read-only SHA-256 &amp; SQL parse checks and does not run DDL against production.
         </span>
       </Alert>
+
+      {isSnapshotsError && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <span className="text-xs">
+            Failed to load backup snapshots: {(snapshotsError as any)?.message || "Request failed."}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => refetch()} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </Alert>
+      )}
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -278,12 +299,12 @@ function BackupRestoreAdmin() {
                     <Database className="size-8 text-muted-foreground/40 mx-auto mb-2" />
                     <p className="font-medium text-foreground">No database snapshots found</p>
                     <p className="mt-1">
-                      Click &ldquo;Export Backup Now&rdquo; to generate a complete SQL recovery archive.
+                      Click &ldquo;Export Backup Now&rdquo; to generate a gzipped SQL snapshot.
                     </p>
                   </td>
                 </tr>
               ) : (
-                snapshots.map((s) => {
+                snapshots.slice((page - 1) * pageSize, page * pageSize).map((s) => {
                   const isDownloading = downloadingName === s.name;
                   return (
                     <tr key={s.id} className="hover:bg-muted/40 transition-colors">
@@ -323,10 +344,10 @@ function BackupRestoreAdmin() {
                             variant="soft"
                             onClick={() => setVerifyTarget(s)}
                             disabled={verifyRestoreMutation.isPending}
-                            title="Verify Checksum & Disposable Restore"
+                            title="Verify Archive Checksum & SQL Integrity (Read-Only)"
                           >
                             <FileCheck2 className="size-3" />
-                            Verify Restore
+                            Verify Archive
                           </Button>
                           <Button
                             size="xs"
@@ -347,7 +368,35 @@ function BackupRestoreAdmin() {
             </tbody>
           </table>
         </div>
+        {snapshots.length > pageSize && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border/70 text-xs text-muted-foreground">
+            <span>
+              Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, snapshots.length)} of {snapshots.length} snapshots
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="min-h-11">Previous</Button>
+              <Button variant="outline" size="sm" disabled={page * pageSize >= snapshots.length} onClick={() => setPage((p) => p + 1)} className="min-h-11">Next</Button>
+            </div>
+          </div>
+        )}
       </Card>
+
+      {/* Confirm Export Backup Now Dialog */}
+      <ConfirmationDialog
+        open={confirmGenerateOpen}
+        onOpenChange={(open) => {
+          if (!open && !generateBackupMutation.isPending) setConfirmGenerateOpen(false);
+        }}
+        title="Generate New SQL Database Snapshot?"
+        description="This creates a gzipped SQL snapshot (.sql.gz, unencrypted on local server disk). If pg_dump is unavailable, the Prisma fallback exporter caps tables at 10,000 rows per table."
+        confirmLabel={generateBackupMutation.isPending ? "Generating..." : "Export Backup Now"}
+        isLoading={generateBackupMutation.isPending}
+        onConfirm={() => {
+          generateBackupMutation.mutate(undefined, {
+            onSettled: () => setConfirmGenerateOpen(false),
+          });
+        }}
+      />
 
       {/* Confirm Verify Restore Dialog */}
       <ConfirmationDialog
@@ -355,11 +404,11 @@ function BackupRestoreAdmin() {
         onOpenChange={(open) => {
           if (!open && !verifyRestoreMutation.isPending) setVerifyTarget(null);
         }}
-        title="Verify Backup Integrity & Disposable Restore"
+        title="Verify Archive Checksum & SQL Integrity (Read-Only)"
         description={
           verifyTarget ? (
             <>
-              Run SHA-256 integrity verification, SQL statement parsing, and a non-destructive disposable-schema restore check on{" "}
+              Run read-only SHA-256 checksum verification, gzip decompression, and SQL statement parsing on{" "}
               <span className="font-semibold text-foreground">{verifyTarget.name}</span> ({verifyTarget.size})?
             </>
           ) : undefined
@@ -375,7 +424,7 @@ function BackupRestoreAdmin() {
         }}
       >
         <p className="text-muted-foreground">
-          This executes in an isolated temporary schema that is automatically dropped after verification. Live production data will not be modified.
+          Read-only archive verification never executes DDL or writes against the production database. Full SQL replay requires an isolated non-production staging PostgreSQL target.
         </p>
       </ConfirmationDialog>
 
@@ -503,17 +552,30 @@ function BackupRestoreAdmin() {
                 </p>
               </div>
 
-              {/* Disposable Schema Tested */}
-              <div className="flex items-center justify-between p-3 rounded-lg border border-border/80 bg-muted/20">
-                <div>
-                  <span className="text-[11px] text-muted-foreground block">Disposable Schema Tested</span>
-                  <span className="font-semibold text-foreground">
-                    {verificationReport.disposableSchemaTested || "N/A"}
-                  </span>
+              {/* Honest Verification Mode Breakdown */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between p-3 rounded-lg border border-border/80 bg-muted/20">
+                  <div>
+                    <span className="text-[11px] text-muted-foreground block">Archive SHA-256 &amp; SQL Parse Integrity</span>
+                    <span className="font-semibold text-foreground">
+                      {verificationReport.verificationType || "archive_integrity_and_sql_parse"}
+                    </span>
+                  </div>
+                  <Badge variant={verificationReport.archiveIntegrityPassed ? "success" : "destructive"}>
+                    {verificationReport.archiveIntegrityPassed ? "VERIFIED" : "FAILED"}
+                  </Badge>
                 </div>
-                <Badge variant={verificationReport.disposableRestorePassed ? "success" : "destructive"}>
-                  {verificationReport.disposableRestorePassed ? "PASSED" : "FAILED"}
-                </Badge>
+                <div className="flex items-center justify-between p-3 rounded-lg border border-amber-500/30 bg-amber-500/5 gap-3">
+                  <div>
+                    <span className="text-[11px] text-muted-foreground block">Live Staging PostgreSQL Replay</span>
+                    <span className="text-xs text-foreground">
+                      {verificationReport.liveRestoreNotExecutedReason || "Not executed on production DB."}
+                    </span>
+                  </div>
+                  <Badge variant="warning" className="shrink-0">
+                    NOT EXECUTED
+                  </Badge>
+                </div>
               </div>
 
               {/* Detected Tables */}
@@ -525,7 +587,7 @@ function BackupRestoreAdmin() {
                 {verificationReport.tablesDetected && verificationReport.tablesDetected.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-3 rounded-lg border border-border/80 bg-muted/20">
                     {verificationReport.tablesDetected.map((tbl) => (
-                      <Badge key={tbl} variant="outline"className="text-[10px]">
+                      <Badge key={tbl} variant="outline" className="text-[10px]">
                         {tbl}
                       </Badge>
                     ))}

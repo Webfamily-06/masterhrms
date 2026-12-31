@@ -1,4 +1,6 @@
 import { rawPrisma } from "../prisma";
+import { isWorkingDay, resolveEmployeeWorkingDaysConfig } from "../lib/working-days";
+import { isHolidayApplicableToEmployee } from "../lib/leave-policy-guards";
 
 export interface SandwichLeaveEvaluation {
   employeeId: string;
@@ -143,7 +145,7 @@ export class SandwichLeaveService {
     const searchEnd = new Date(normEnd);
     searchEnd.setUTCDate(searchEnd.getUTCDate() + 10);
 
-    const [existingLeaves, holidays, shiftRosters, attendancePolicy] = await Promise.all([
+    const [existingLeaves, holidays, shiftRosters, attendancePolicies, workingDaySettings] = await Promise.all([
       rawPrisma.leaveRequest.findMany({
         where: {
           tenantId,
@@ -169,17 +171,39 @@ export class SandwichLeaveService {
           rosterDate: { gte: searchStart, lte: searchEnd },
         },
       }),
-      rawPrisma.attendancePolicy.findFirst({
-        where: {
-          tenantId,
-          OR: [
-            { branchId: employee.branchId, departmentId: employee.departmentId },
-            { branchId: employee.branchId, departmentId: null },
-            { isDefault: true },
-          ],
-        },
-        orderBy: { isDefault: "asc" },
-      }),
+      rawPrisma.attendancePolicy.findMany
+        ? rawPrisma.attendancePolicy
+            .findMany({
+              where: { tenantId },
+              orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+            })
+            .catch(() => [])
+        : rawPrisma.attendancePolicy
+            .findFirst({
+              where: {
+                tenantId,
+                OR: [
+                  { branchId: employee.branchId, departmentId: employee.departmentId },
+                  { branchId: employee.branchId, departmentId: null },
+                  { isDefault: true },
+                ],
+              },
+              orderBy: { isDefault: "asc" },
+            })
+            .then((p) => (p ? [p] : []))
+            .catch(() => []),
+      rawPrisma.setting?.findMany
+        ? rawPrisma.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                key: { in: ["working_days", "working_days_canonical", "saturday_policy", "hr_policies"] },
+              },
+              select: { group: true, key: true, valueJson: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     // Build map of leave days (ignoring half-day leaves for sandwich triggers)
@@ -216,10 +240,11 @@ export class SandwichLeaveService {
 
     const holidayMap = new Map<string, string>();
     for (const h of holidays) {
-      const hdStr = new Date(h.date).toISOString().slice(0, 10);
-      if (!h.branchIds || h.branchIds.length === 0 || (employee.branchId && h.branchIds.includes(employee.branchId))) {
-        holidayMap.set(hdStr, h.name);
+      if (!isHolidayApplicableToEmployee(h, employee, { excludeOptionalRestricted: true })) {
+        continue;
       }
+      const hdStr = new Date(h.date).toISOString().slice(0, 10);
+      holidayMap.set(hdStr, h.name);
     }
 
     const rosterMap = new Map<string, string>();
@@ -227,8 +252,40 @@ export class SandwichLeaveService {
       rosterMap.set(new Date(r.rosterDate).toISOString().slice(0, 10), r.status);
     }
 
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-    const workingDaysConfig = (attendancePolicy?.workingDays || "Mon,Tue,Wed,Thu,Fri").toLowerCase();
+    const settingsArr = Array.isArray(workingDaySettings) ? workingDaySettings : [];
+    const canonicalRow = settingsArr.find((s: any) => s.key === "working_days_canonical");
+    const workingDaysRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
+      settingsArr.find((s: any) => s.key === "working_days");
+    const satPolicyRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
+      settingsArr.find((s: any) => s.key === "saturday_policy");
+    const hrPoliciesRow = settingsArr.find((s: any) => s.key === "hr_policies");
+    const hrPoliciesVal = hrPoliciesRow?.valueJson as any;
+
+    const tenantWorkingDaysSetting =
+      canonicalRow?.valueJson ??
+      workingDaysRow?.valueJson ??
+      (workingDaysRow as any)?.value ??
+      hrPoliciesVal?.working_days ??
+      hrPoliciesVal?.workingDays;
+    const tenantSaturdayPolicySetting =
+      satPolicyRow?.valueJson ??
+      (satPolicyRow as any)?.value ??
+      hrPoliciesVal?.saturday_policy ??
+      hrPoliciesVal?.saturdayPolicy;
+
+    const normalizedPolicies = (attendancePolicies || []).map((p: any) => ({
+      ...p,
+      workingDays: p.workingDaysCanonicalJson ?? p.workingDays,
+    }));
+
+    const resolvedWorkCfg = resolveEmployeeWorkingDaysConfig({
+      policies: normalizedPolicies,
+      tenantWorkingDaysSetting,
+      tenantSaturdayPolicySetting,
+      employee: { branchId: employee.branchId, departmentId: employee.departmentId },
+    });
 
     const isNonWorkingDay = (d: Date): { isNonWorking: boolean; type: "WEEKLY_OFF" | "HOLIDAY"; name?: string } => {
       const dStr = d.toISOString().slice(0, 10);
@@ -242,8 +299,7 @@ export class SandwichLeaveService {
       if (rosterStatus && rosterStatus !== "weekly_off") {
         return { isNonWorking: false, type: "WEEKLY_OFF" };
       }
-      const dayName = dayNames[d.getUTCDay()];
-      if (!workingDaysConfig.includes(dayName)) {
+      if (!isWorkingDay(d, resolvedWorkCfg.workingDaysInput, resolvedWorkCfg.saturdayPolicy)) {
         return { isNonWorking: true, type: "WEEKLY_OFF" };
       }
       return { isNonWorking: false, type: "WEEKLY_OFF" };

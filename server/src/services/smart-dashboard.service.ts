@@ -23,17 +23,29 @@ export class SmartDashboardService {
     tenantId: string,
     user?: any
   ): Promise<DashboardCapabilities> {
+    const normalizedRoles: string[] = Array.isArray(user?.roles)
+      ? user.roles.map((r: any) => String(r).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const normalizedWorkspaceRole = user?.workspaceRole
+      ? String(user.workspaceRole).trim().toLowerCase().replace(/[\s-]+/g, "_")
+      : "";
+
     const isSuperAdmin = Boolean(
-      user?.roles?.includes("super_admin") ||
-      user?.roles?.includes("platform_admin")
+      normalizedRoles.includes("super_admin") ||
+      normalizedRoles.includes("platform_admin")
     );
 
     const isWorkspaceAdmin = Boolean(
       isSuperAdmin ||
-      user?.roles?.includes("admin") ||
-      user?.roles?.includes("tenant_admin") ||
-      user?.workspaceRole === "admin" ||
-      user?.workspaceRole === "Workspace Admin"
+      normalizedRoles.includes("admin") ||
+      normalizedRoles.includes("tenant_admin") ||
+      normalizedRoles.includes("workspace_admin") ||
+      normalizedRoles.includes("company_admin") ||
+      normalizedRoles.includes("owner") ||
+      normalizedWorkspaceRole === "admin" ||
+      normalizedWorkspaceRole === "workspace_admin" ||
+      normalizedWorkspaceRole === "company_admin" ||
+      normalizedWorkspaceRole === "owner"
     );
 
     // 1. Authoritative entitlement checks across canonical module keys
@@ -67,76 +79,160 @@ export class SmartDashboardService {
     let purchases = purEnt.entitled;
 
     // 2. User-level Role & Permission checks (RBAC)
+    // Strictly require exact/module-scoped dashboard or admin permissions —
+    // never allow leaf self-service perms (e.g. hrm.leave.view, finance.expenses.create)
+    // to unlock executive company-wide KPIs.
     if (user && !isSuperAdmin && !isWorkspaceAdmin) {
-      const userRoles: string[] = Array.isArray(user.roles)
-        ? user.roles.map((r: any) => String(r).toLowerCase())
-        : [];
+      const userRoles = normalizedRoles;
       const userPerms: string[] = Array.isArray(user.permissions)
-        ? user.permissions.map((p: any) => String(p).toLowerCase())
+        ? user.permissions.map((p: any) => String(p).trim().toLowerCase()).filter(Boolean)
         : [];
+      const deniedPerms = new Set<string>(
+        Array.isArray(user.deniedPermissions)
+          ? user.deniedPermissions.map((p: any) => String(p).trim().toLowerCase()).filter(Boolean)
+          : []
+      );
 
-      const hasPerm = (prefix: string) => userPerms.some((p) => p.includes(prefix) || p === "*");
+      const GLOBAL_DASHBOARD_PERMS = new Set([
+        "*",
+        "admin",
+        "admin.*",
+        "dashboard.executive",
+        "smart_dashboard.view",
+        "smart_dashboard.manage",
+      ]);
+
+      const MODULE_DASHBOARD_PERMS: Record<string, Set<string>> = {
+        hrm: new Set([
+          "hrm.*",
+          "hrms.*",
+          "hrm.manage",
+          "hrm.manage_all",
+          "hrm.admin",
+          "hrm.dashboard.view",
+          "hrm.analytics.view",
+          "hrm.reports.view",
+          "hrm.employees.manage",
+        ]),
+        financial: new Set([
+          "finance.*",
+          "accounting.*",
+          "finance.manage",
+          "finance.manage_all",
+          "finance.admin",
+          "finance.dashboard.view",
+          "finance.analytics.view",
+          "finance.reports.view",
+          "accounting.reports.view",
+          "ledger.view",
+        ]),
+        sales: new Set([
+          "sales.*",
+          "sales.manage",
+          "sales.admin",
+          "sales.dashboard.view",
+          "sales.analytics.view",
+          "sales.reports.view",
+        ]),
+        crm: new Set([
+          "crm.*",
+          "crm.manage",
+          "crm.admin",
+          "crm.dashboard.view",
+          "crm.analytics.view",
+          "crm.reports.view",
+        ]),
+        pos: new Set([
+          "pos.*",
+          "pos.manage",
+          "pos.admin",
+          "pos.dashboard.view",
+          "pos.analytics.view",
+          "pos.reports.view",
+        ]),
+        inventory: new Set([
+          "inventory.*",
+          "inventory.manage",
+          "inventory.admin",
+          "inventory.dashboard.view",
+          "inventory.analytics.view",
+          "inventory.reports.view",
+        ]),
+        projects: new Set([
+          "projects.*",
+          "projects.manage",
+          "projects.admin",
+          "projects.dashboard.view",
+          "projects.analytics.view",
+          "projects.reports.view",
+        ]),
+        purchases: new Set([
+          "purchases.*",
+          "procurement.*",
+          "purchases.manage",
+          "purchases.admin",
+          "purchases.dashboard.view",
+          "purchases.analytics.view",
+          "purchases.reports.view",
+        ]),
+      };
+
+      const isModuleDenied = (moduleKey: string): boolean => {
+        if (deniedPerms.has("*") || deniedPerms.has("smart_dashboard.view") || deniedPerms.has("dashboard.executive")) {
+          return true;
+        }
+        const modPerms = MODULE_DASHBOARD_PERMS[moduleKey];
+        if (!modPerms) return false;
+        return Array.from(modPerms).some((p) => deniedPerms.has(p));
+      };
+
+      const hasModulePerm = (moduleKey: string): boolean => {
+        if (isModuleDenied(moduleKey)) return false;
+        const modPerms = MODULE_DASHBOARD_PERMS[moduleKey];
+        return userPerms.some(
+          (p) => !deniedPerms.has(p) && (GLOBAL_DASHBOARD_PERMS.has(p) || Boolean(modPerms?.has(p)))
+        );
+      };
+
       const hasRole = (roleList: string[]) => userRoles.some((r) => roleList.includes(r));
 
-      const isHrUser = hasRole(["hr", "hr_admin", "hr_manager"]);
-      const isSalesUser = hasRole(["sales", "sales_admin", "sales_manager", "sales_agent", "crm_admin"]);
-      const isPosUser = hasRole(["pos_admin", "pos_manager", "cashier", "store_keeper", "retail_staff"]);
-      const isFinanceUser = hasRole(["finance_admin", "finance_manager", "accountant", "payroll_manager", "bookkeeper"]);
-      const isInventoryUser = hasRole(["inventory_admin", "inventory_manager", "warehouse_manager", "stock_keeper"]);
-      const isProjectUser = hasRole(["project_admin", "project_manager", "scrum_master", "developer"]);
-      const isProcurementUser = hasRole(["purchase_admin", "purchase_manager", "procurement_manager", "buyer"]);
+      const isHrUser = hasRole(["hr", "hr_admin", "hr_manager", "hr_director"]);
+      const isSalesUser = hasRole(["sales", "sales_admin", "sales_manager", "crm_admin", "crm_manager"]);
+      const isPosUser = hasRole(["pos_admin", "pos_manager", "store_manager"]);
+      const isFinanceUser = hasRole(["finance_admin", "finance_director", "finance_manager", "accountant", "cfo", "bookkeeper"]);
+      const isInventoryUser = hasRole(["inventory_admin", "inventory_manager", "warehouse_manager"]);
+      const isProjectUser = hasRole(["project_admin", "project_manager"]);
+      const isProcurementUser = hasRole(["purchase_admin", "purchase_manager", "procurement_manager"]);
 
       if (userPerms.length > 0) {
-        if (!hasPerm("hrm") && !hasPerm("employee") && !hasPerm("staff")) {
-          hrm = false;
-        }
-        if (!hasPerm("finance") && !hasPerm("account") && !hasPerm("ledger")) {
-          financial = false;
-        }
-        if (!hasPerm("sale") && !hasPerm("invoice")) {
-          sales = false;
-        }
-        if (!hasPerm("crm") && !hasPerm("lead") && !hasPerm("deal")) {
-          crm = false;
-        }
-        if (!hasPerm("pos") && !hasPerm("cashier")) {
-          pos = false;
-        }
-        if (!hasPerm("inventory") && !hasPerm("product") && !hasPerm("stock")) {
-          inventory = false;
-        }
-        if (!hasPerm("project") && !hasPerm("task")) {
-          projects = false;
-        }
-        if (!hasPerm("purchase") && !hasPerm("procurement") && !hasPerm("vendor")) {
-          purchases = false;
-        }
+        if (!hasModulePerm("hrm")) hrm = false;
+        if (!hasModulePerm("financial")) financial = false;
+        if (!hasModulePerm("sales")) sales = false;
+        if (!hasModulePerm("crm")) crm = false;
+        if (!hasModulePerm("pos")) pos = false;
+        if (!hasModulePerm("inventory")) inventory = false;
+        if (!hasModulePerm("projects")) projects = false;
+        if (!hasModulePerm("purchases")) purchases = false;
       } else if (userRoles.length > 0) {
         // Role-based boundary enforcement (e.g. HR-only roles never leak CRM or POS)
-        if (!isHrUser) {
-          hrm = false;
-        }
-        if (!isFinanceUser) {
-          financial = false;
-        }
-        if (!isSalesUser) {
-          sales = false;
-        }
-        if (!isSalesUser) {
-          crm = false;
-        }
-        if (!isPosUser) {
-          pos = false;
-        }
-        if (!isInventoryUser && !isPosUser) {
-          inventory = false;
-        }
-        if (!isProjectUser) {
-          projects = false;
-        }
-        if (!isProcurementUser) {
-          purchases = false;
-        }
+        if (!isHrUser || isModuleDenied("hrm")) hrm = false;
+        if (!isFinanceUser || isModuleDenied("financial")) financial = false;
+        if (!isSalesUser || isModuleDenied("sales")) sales = false;
+        if (!isSalesUser || isModuleDenied("crm")) crm = false;
+        if (!isPosUser || isModuleDenied("pos")) pos = false;
+        if ((!isInventoryUser && !isPosUser) || isModuleDenied("inventory")) inventory = false;
+        if (!isProjectUser || isModuleDenied("projects")) projects = false;
+        if (!isProcurementUser || isModuleDenied("purchases")) purchases = false;
+      } else {
+        // Fail closed when user has neither executive roles nor permissions
+        hrm = false;
+        financial = false;
+        sales = false;
+        crm = false;
+        pos = false;
+        inventory = false;
+        projects = false;
+        purchases = false;
       }
     }
 

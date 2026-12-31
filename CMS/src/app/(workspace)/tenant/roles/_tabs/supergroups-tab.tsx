@@ -25,6 +25,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
   Network,
   Plus,
   Eye,
@@ -188,7 +198,15 @@ export default function SupergroupsTab() {
   >("manager");
   const [simResult, setSimResult] = useState<any>(null);
 
-  const { data: optionsData } = useQuery<BuilderOptions>({
+  // Destructive delete confirmation targets (P3-CA04-003)
+  const [deleteGroupTarget, setDeleteGroupTarget] = useState<SupergroupItem | null>(null);
+  const [deleteDelegationTarget, setDeleteDelegationTarget] = useState<any | null>(null);
+
+  const {
+    data: optionsData,
+    isError: isOptionsError,
+    refetch: refetchOptions,
+  } = useQuery<BuilderOptions>({
     queryKey: ["supergroups-options"],
     queryFn: async () => {
       const res = await api.get("/v1/supergroups/options");
@@ -200,6 +218,8 @@ export default function SupergroupsTab() {
   const {
     data: sgResponse,
     isLoading: loadingGroups,
+    isError: isGroupsError,
+    error: groupsError,
     refetch: refetchGroups,
   } = useQuery<{ data: SupergroupItem[]; summary?: any }>({
     queryKey: ["supergroups-list"],
@@ -207,7 +227,13 @@ export default function SupergroupsTab() {
     staleTime: 15_000,
   });
 
-  const { data: delegationsResponse, isLoading: loadingDelegations } = useQuery<{
+  const {
+    data: delegationsResponse,
+    isLoading: loadingDelegations,
+    isError: isDelegationsError,
+    error: delegationsError,
+    refetch: refetchDelegations,
+  } = useQuery<{
     data: any[];
   }>({
     queryKey: ["supergroups-delegations"],
@@ -331,6 +357,7 @@ export default function SupergroupsTab() {
     mutationFn: (id: string) => api.delete(`/v1/supergroups/${id}`),
     onSuccess: () => {
       toast.success("Supergroup deleted.");
+      setDeleteGroupTarget(null);
       queryClient.invalidateQueries({ queryKey: ["supergroups-list"] });
     },
     onError: (err: any) => {
@@ -364,6 +391,7 @@ export default function SupergroupsTab() {
     mutationFn: (id: string) => api.delete(`/v1/supergroups/delegations/${id}`),
     onSuccess: () => {
       toast.success("OOO Delegation rule revoked.");
+      setDeleteDelegationTarget(null);
       queryClient.invalidateQueries({ queryKey: ["supergroups-delegations"] });
     },
     onError: (err: any) => {
@@ -387,6 +415,34 @@ export default function SupergroupsTab() {
 
   return (
     <div className="space-y-6">
+      {(isGroupsError || isOptionsError) && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="font-medium">
+              {(groupsError as any)?.response?.data?.error ||
+                (groupsError as any)?.message ||
+                "Failed to load dynamic supergroups or builder metadata."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              refetchGroups();
+              refetchOptions();
+            }}
+            className="min-h-11 px-4 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Retry
+          </Button>
+        </div>
+      )}
+
       {/* KPI Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
@@ -1094,8 +1150,8 @@ export default function SupergroupsTab() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => deleteGroupMutation.mutate(sg.id)}
+                        className="min-h-11 min-w-11 text-destructive hover:text-destructive"
+                        onClick={() => setDeleteGroupTarget(sg)}
                         aria-label={`Delete ${sg.name}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1278,7 +1334,30 @@ export default function SupergroupsTab() {
               </div>
             </div>
 
-            {loadingDelegations ? (
+            {isDelegationsError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">
+                    {(delegationsError as any)?.response?.data?.error ||
+                      (delegationsError as any)?.message ||
+                      "Failed to load OOO delegation rules."}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => refetchDelegations()}
+                  className="min-h-11 px-4 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Retry
+                </Button>
+              </div>
+            ) : loadingDelegations ? (
               <div className="text-xs text-muted-foreground text-center py-4">
                 Loading OOO delegation rules...
               </div>
@@ -1319,8 +1398,8 @@ export default function SupergroupsTab() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="text-destructive hover:text-destructive"
-                      onClick={() => deleteDelegationMutation.mutate(d.id)}
+                      className="min-h-11 min-w-11 text-destructive hover:text-destructive"
+                      onClick={() => setDeleteDelegationTarget(d)}
                       aria-label="Revoke OOO Delegation"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1450,6 +1529,59 @@ export default function SupergroupsTab() {
           </CardContent>
         </Card>
       </div>
+      {/* Destructive Delete Confirmation Dialogs (P3-CA04-003) */}
+      <AlertDialog
+        open={Boolean(deleteGroupTarget)}
+        onOpenChange={(open) => !open && setDeleteGroupTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Supergroup &quot;{deleteGroupTarget?.name}&quot;?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes this dynamic rule and detaches its downstream RBAC, Asset Kit, LMS, and SCIM 2.0 group bindings.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteGroupMutation.isPending}
+              onClick={() => deleteGroupTarget && deleteGroupMutation.mutate(deleteGroupTarget.id)}
+            >
+              {deleteGroupMutation.isPending ? "Deleting..." : "Delete Supergroup"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(deleteDelegationTarget)}
+        onOpenChange={(open) => !open && setDeleteDelegationTarget(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke OOO Approval Delegation?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Approvals from{" "}
+              <strong>{deleteDelegationTarget?.manager?.fullName || deleteDelegationTarget?.managerId}</strong>{" "}
+              will no longer automatically route to{" "}
+              <strong>{deleteDelegationTarget?.delegate?.fullName || deleteDelegationTarget?.delegateId}</strong>.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="min-h-11 bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={deleteDelegationMutation.isPending}
+              onClick={() =>
+                deleteDelegationTarget && deleteDelegationMutation.mutate(deleteDelegationTarget.id)
+              }
+            >
+              {deleteDelegationMutation.isPending ? "Revoking..." : "Revoke Delegation"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

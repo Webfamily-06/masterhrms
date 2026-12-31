@@ -8,6 +8,10 @@ import {
   SCOPED_TENANT_MODELS,
   ROOT_TENANT_MODEL,
 } from "../config/tenant-models.config";
+import {
+  AUDIT_IMMUTABLE_MODEL,
+  wrapAuditLogDelegate,
+} from "../lib/audit-immutability-guard";
 
 export class TenantContextRequiredError extends Error {
   public status: number;
@@ -75,6 +79,9 @@ export function createDynamicPrismaProxy(fallbackClient?: PrismaClient): PrismaC
             };
           }
           return val.bind(targetClient);
+        }
+        if (pasModel === AUDIT_IMMUTABLE_MODEL && val && typeof val === "object") {
+          return wrapAuditLogDelegate(val);
         }
         return val;
       }

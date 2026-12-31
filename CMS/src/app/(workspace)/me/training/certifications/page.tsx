@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 
 import { useState } from "react";
@@ -110,15 +111,11 @@ export default function EmployeeCertificationsPage() {
   };
 
   // Fetch all certifications
-  const { data: certsData, isLoading } = useQuery({
+  const { data: certsData, isLoading, isError: isCertsErr, refetch: refetchCerts } = useQuery({
     queryKey: ["my-training-certifications"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/training/certifications");
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/v1/me/training/certifications");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
   const allCerts: any[] = Array.isArray(certsData) ? certsData : [];
@@ -141,6 +138,7 @@ export default function EmployeeCertificationsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isCertsErr && <MeQueryErrorBanner message="Unable to load certifications." onRetry={() => void refetchCerts()} />}
       {/* Page Header */}
       <PageHeader
         title="My Certifications & Badges"

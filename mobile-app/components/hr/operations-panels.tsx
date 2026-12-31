@@ -26,6 +26,7 @@ import {
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -187,8 +188,13 @@ export function HrApprovalsPanel() {
     onSuccess: async (_res, vars) => {
       void notifySuccess();
       setDecisionNotice({ tone: 'success', text: `Leave ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
-      await queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] });
-      await queryClient.invalidateQueries({ queryKey: ['hr-dashboard'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-dashboard'] }),
+      ]);
     },
     onError: (err) => void handleDecisionError(err, 'hr-leave-apps-pending'),
   });
@@ -199,7 +205,11 @@ export function HrApprovalsPanel() {
     onSuccess: async (_res, vars) => {
       void notifySuccess();
       setDecisionNotice({ tone: 'success', text: `Regularization ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
-      await queryClient.invalidateQueries({ queryKey: ['hr-regs'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-regs'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-regularizations'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+      ]);
     },
     onError: (err) => void handleDecisionError(err, 'hr-regs'),
   });
@@ -271,6 +281,8 @@ export function HrApprovalsPanel() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
         queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-regs'] }),
         queryClient.invalidateQueries({ queryKey: ['hr-regularizations'] }),
         queryClient.invalidateQueries({ queryKey: ['hr-profile-changes'] }),
         queryClient.invalidateQueries({ queryKey: ['hr-reimbursements'] }),
@@ -1577,13 +1589,14 @@ export function HrAttendancePanel() {
   const queryClient = useQueryClient();
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
   const now = new Date();
-  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'shifts' | 'heatmap' | 'swaps' | 'daily-reports' | 'verification'>('live');
+  const [tab, setTab] = useState<'live' | 'records' | 'overtime' | 'wfh' | 'shifts' | 'heatmap' | 'swaps' | 'daily-reports' | 'verification'>('live');
   const [heatmapMonth, setHeatmapMonth] = useState<number>(now.getMonth() + 1);
   const [heatmapYear, setHeatmapYear] = useState<number>(now.getFullYear());
 
   const liveQuery = useQuery({ queryKey: ['hr-att-live'], queryFn: () => hrmsApi.getHrLiveAttendance(), enabled: tab === 'live' });
   const recordsQuery = useQuery({ queryKey: ['hr-att-records'], queryFn: () => hrmsApi.getHrAttendanceRecords(), enabled: tab === 'records' });
   const otQuery = useQuery({ queryKey: ['hr-att-ot'], queryFn: () => hrmsApi.getHrOvertimeRequests(), enabled: tab === 'overtime' });
+  const wfhQuery = useQuery({ queryKey: ['hr-att-wfh'], queryFn: () => hrmsApi.getHrWfhRequests(), enabled: tab === 'wfh' });
   const shiftsQuery = useQuery({ queryKey: ['hr-att-shifts'], queryFn: () => hrmsApi.getHrShifts(), enabled: tab === 'shifts' });
   const heatmapQuery = useQuery({
     queryKey: ['paydesk-attendance-heatmap', heatmapMonth, heatmapYear],
@@ -1614,8 +1627,33 @@ export function HrAttendancePanel() {
     onError: () => void notifyError(),
   });
 
-  const liveSummary = (liveQuery.data?.summary as Record<string, unknown> | undefined) || liveQuery.data || {};
-  const liveRows = (Array.isArray(liveQuery.data?.records) ? liveQuery.data.records : Array.isArray(liveQuery.data?.employees) ? liveQuery.data.employees : []) as Record<string, unknown>[];
+  const wfhMut = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: 'approved' | 'rejected' }) =>
+      hrmsApi.reviewHrWfhRequest(id, status),
+    onSuccess: async () => {
+      void notifySuccess();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-att-wfh'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+      ]);
+    },
+    onError: () => void notifyError(),
+  });
+
+  const liveSummary = ((liveQuery.data?.summary || liveQuery.data || {}) as Record<string, unknown>);
+  const livePresentCount = asNum(
+    liveSummary.present ?? liveSummary.presentToday,
+    asNum(liveSummary.checkedIn, 0) + asNum(liveSummary.checkedOut, 0)
+  );
+  const liveRows = (
+    Array.isArray(liveQuery.data?.todayPunches)
+      ? liveQuery.data.todayPunches
+      : Array.isArray(liveQuery.data?.records)
+        ? liveQuery.data.records
+        : Array.isArray(liveQuery.data?.employees)
+          ? liveQuery.data.employees
+          : []
+  ) as Record<string, unknown>[];
 
   const heatmapModel = useMemo(() => {
     const raw = (heatmapQuery.data || {}) as Record<string, unknown>;
@@ -1694,6 +1732,7 @@ export function HrAttendancePanel() {
           { key: 'live', label: 'Live Today' },
           { key: 'records', label: 'Records' },
           { key: 'overtime', label: 'Overtime' },
+          { key: 'wfh', label: 'WFH Queue' },
           { key: 'shifts', label: 'Shifts' },
           { key: 'heatmap', label: 'OT Heatmap' },
           { key: 'swaps', label: 'Shift Swaps' },
@@ -1703,7 +1742,7 @@ export function HrAttendancePanel() {
       />
 
       <SwipeTabView
-        tabs={['live', 'records', 'overtime', 'shifts', 'heatmap', 'swaps', 'daily-reports', 'verification'] as const}
+        tabs={['live', 'records', 'overtime', 'wfh', 'shifts', 'heatmap', 'swaps', 'daily-reports', 'verification'] as const}
         value={tab}
         onChange={setTab}
         style={styles.stack}
@@ -1711,12 +1750,17 @@ export function HrAttendancePanel() {
       {tab === 'live' ? (
         liveQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
+        ) : liveQuery.isError ? (
+          <ErrorState
+            message="Unable to load live attendance feed."
+            onRetry={() => void liveQuery.refetch()}
+          />
         ) : (
           <>
             <View style={styles.kpiRow}>
               <AppCard padding={14} style={styles.kpiCard}>
                 <AppText variant="h1" color={theme.success} tabular>
-                  {asNum(liveSummary.present ?? liveSummary.presentToday, 0)}
+                  {livePresentCount}
                 </AppText>
                 <AppText variant="caption" color={theme.textSecondary}>Present</AppText>
               </AppCard>
@@ -1755,6 +1799,11 @@ export function HrAttendancePanel() {
       {tab === 'records' ? (
         recordsQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
+        ) : recordsQuery.isError ? (
+          <ErrorState
+            message="Unable to load attendance logs."
+            onRetry={() => void recordsQuery.refetch()}
+          />
         ) : (
           <AttendanceHistoryList
             records={recordsQuery.data || []}
@@ -1770,6 +1819,11 @@ export function HrAttendancePanel() {
       {tab === 'overtime' ? (
         otQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
+        ) : otQuery.isError ? (
+          <ErrorState
+            message="Unable to load overtime requests."
+            onRetry={() => void otQuery.refetch()}
+          />
         ) : (otQuery.data || []).length === 0 ? (
           <EmptyState title="No Overtime Requests" message="Employee overtime claims will appear here." />
         ) : (
@@ -1777,11 +1831,13 @@ export function HrAttendancePanel() {
             {(otQuery.data || []).map((ot, idx) => {
               const id = asStr(ot.id);
               const st = asStr(ot.status, 'PENDING').toUpperCase();
+              const otHours = asNum(ot.hoursRequested ?? ot.hours, 0);
+              const otDateLabel = formatShortDate(ot.overtimeDate || ot.date);
               return (
                 <GroupedRow
                   key={id || String(idx)}
-                  title={`${employeeDisplayName(ot)} · ${asNum(ot.hours, 0)}h`}
-                  subtitle={`${formatShortDate(ot.date)} · ${asStr(ot.reason, 'Overtime')}`}
+                  title={`${employeeDisplayName(ot)} · ${otHours}h`}
+                  subtitle={`${otDateLabel} · ${asStr(ot.reason, 'Overtime')}`}
                   trailing={
                     st === 'PENDING' && id ? (
                       <ActionButtons
@@ -1801,9 +1857,54 @@ export function HrAttendancePanel() {
         )
       ) : null}
 
+      {tab === 'wfh' ? (
+        wfhQuery.isLoading ? (
+          <ApprovalCardSkeleton count={3} />
+        ) : wfhQuery.isError ? (
+          <ErrorState
+            message="Unable to load WFH requests."
+            onRetry={() => void wfhQuery.refetch()}
+          />
+        ) : (wfhQuery.data || []).length === 0 ? (
+          <EmptyState title="No WFH Requests" message="Employee Work From Home requests appear here for HR review." />
+        ) : (
+          <GroupedSection header={`WFH Approval Queue (${(wfhQuery.data || []).length})`}>
+            {(wfhQuery.data || []).map((wfh, idx) => {
+              const id = asStr(wfh.id);
+              const st = asStr(wfh.status, 'PENDING').toUpperCase();
+              const range = `${formatShortDate(wfh.fromDate || wfh.startDate)} → ${formatShortDate(wfh.toDate || wfh.endDate || wfh.fromDate)}`;
+              return (
+                <GroupedRow
+                  key={id || String(idx)}
+                  title={employeeDisplayName(wfh)}
+                  subtitle={`${range} · ${asStr(wfh.reason, 'Work From Home')}`}
+                  trailing={
+                    st === 'PENDING' && id ? (
+                      <ActionButtons
+                        disabled={wfhMut.isPending}
+                        onApprove={() => wfhMut.mutate({ id, status: 'approved' })}
+                        onReject={() => wfhMut.mutate({ id, status: 'rejected' })}
+                      />
+                    ) : (
+                      <AppBadge label={st} tone={statusTone(st)} />
+                    )
+                  }
+                  isLast={idx === (wfhQuery.data || []).length - 1}
+                />
+              );
+            })}
+          </GroupedSection>
+        )
+      ) : null}
+
       {tab === 'shifts' ? (
         shiftsQuery.isLoading ? (
           <AttendanceLogSkeleton count={3} />
+        ) : shiftsQuery.isError ? (
+          <ErrorState
+            message="Unable to load shift definitions."
+            onRetry={() => void shiftsQuery.refetch()}
+          />
         ) : (shiftsQuery.data || []).length === 0 ? (
           <EmptyState title="No Shifts Configured" message="Work shifts configured in HR settings will appear here." />
         ) : (
@@ -1937,24 +2038,36 @@ export function HrAttendancePanel() {
       {tab === 'swaps' ? (
         swapsQuery.isLoading ? (
           <ApprovalCardSkeleton />
+        ) : swapsQuery.isError ? (
+          <ErrorState
+            message="Unable to load shift swap requests."
+            onRetry={() => void swapsQuery.refetch()}
+          />
         ) : (swapsQuery.data || []).length === 0 ? (
           <EmptyState title="No Shift Swaps" message="Shift swap requests pending HR/manager review appear here." />
         ) : (
           <GroupedSection header={`Shift Swap Requests (${(swapsQuery.data || []).length})`}>
-            {(swapsQuery.data || []).map((sw, idx) => (
-              <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
-                  <AppBadge label={asStr(sw.status, 'PENDING').toUpperCase()} tone={statusTone(sw.status)} />
-                </View>
-                <AppText variant="caption" color={theme.textSecondary}>{formatShortDate(sw.swapDate || sw.date)} · {asStr(sw.reason, 'Shift Swap')}</AppText>
-                <ActionButtons
-                  disabled={swapMut.isPending}
-                  onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
-                  onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
-                />
-              </AppCard>
-            ))}
+            {(swapsQuery.data || []).map((sw, idx) => {
+              const rawStatus = asStr(sw.status, 'pending_peer').toLowerCase();
+              const isPendingManager = rawStatus === 'pending_manager';
+              const swapDateLabel = formatShortDate(sw.shiftDate || sw.swapDate || sw.date);
+              return (
+                <AppCard key={asStr(sw.id, `sw-${idx}`)} padding={12} style={{ marginBottom: 8, gap: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <AppText variant="bodySemiBold">{employeeDisplayName(sw)}</AppText>
+                    <AppBadge label={rawStatus.replace(/_/g, ' ').toUpperCase()} tone={statusTone(sw.status)} />
+                  </View>
+                  <AppText variant="caption" color={theme.textSecondary}>{swapDateLabel} · {asStr(sw.reason, 'Shift Swap')}</AppText>
+                  {isPendingManager ? (
+                    <ActionButtons
+                      disabled={swapMut.isPending}
+                      onApprove={() => swapMut.mutate({ id: asStr(sw.id), action: 'approve' })}
+                      onReject={() => swapMut.mutate({ id: asStr(sw.id), action: 'reject' })}
+                    />
+                  ) : null}
+                </AppCard>
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -1962,21 +2075,30 @@ export function HrAttendancePanel() {
       {tab === 'daily-reports' ? (
         dailyReportsQuery.isLoading ? (
           <ApprovalCardSkeleton />
+        ) : dailyReportsQuery.isError ? (
+          <ErrorState
+            message="Unable to load daily work reports."
+            onRetry={() => void dailyReportsQuery.refetch()}
+          />
         ) : (dailyReportsQuery.data || []).length === 0 ? (
           <EmptyState title="No Daily Work Reports" message="Submitted employee daily work reports appear here." />
         ) : (
           <GroupedSection header={`Daily Reports (${(dailyReportsQuery.data || []).length})`}>
-            {(dailyReportsQuery.data || []).map((dr, idx) => (
-              <GroupedRow
-                key={asStr(dr.id, `dr-${idx}`)}
-                icon="doc"
-                iconBg={theme.bgInfoSoft}
-                iconColor={theme.accentInfo}
-                title={employeeDisplayName(dr)}
-                subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${asStr(dr.summary, 'Daily Report')}`}
-                isLast={idx === (dailyReportsQuery.data || []).length - 1}
-              />
-            ))}
+            {(dailyReportsQuery.data || []).map((dr, idx) => {
+              const nestedDr = dr.dailyReport as Record<string, unknown> | undefined;
+              const summaryText = asStr(dr.reportSummary || nestedDr?.summary || dr.summary, 'Daily Report');
+              return (
+                <GroupedRow
+                  key={asStr(dr.id, `dr-${idx}`)}
+                  icon="doc"
+                  iconBg={theme.bgInfoSoft}
+                  iconColor={theme.accentInfo}
+                  title={employeeDisplayName(dr)}
+                  subtitle={`${formatShortDate(dr.date)} · ${asNum(dr.hours, 0)}h · ${summaryText}`}
+                  isLast={idx === (dailyReportsQuery.data || []).length - 1}
+                />
+              );
+            })}
           </GroupedSection>
         )
       ) : null}
@@ -1984,6 +2106,11 @@ export function HrAttendancePanel() {
       {tab === 'verification' ? (
         verificationQuery.isLoading ? (
           <ApprovalCardSkeleton />
+        ) : verificationQuery.isError ? (
+          <ErrorState
+            message="Unable to load attendance verification rules."
+            onRetry={() => void verificationQuery.refetch()}
+          />
         ) : (
           <View style={styles.stack}>
             <GroupedSection header={`Geofences (${verificationQuery.data?.geofences.length ?? 0}) · Office Sites (${verificationQuery.data?.sites.length ?? 0})`}>
@@ -2024,6 +2151,9 @@ export function HrLeavePanel() {
   const theme = useAppTheme();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'apps' | 'compoff' | 'balances' | 'types'>('apps');
+  const [reverseTarget, setReverseTarget] = useState<{ id: string; employeeName: string; mode: 'reverse' | 'cancel' } | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [leaveFeedback, setLeaveFeedback] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   const appsQuery = useQuery({ queryKey: ['hr-leave-apps'], queryFn: () => hrmsApi.getHrLeaveApplications(), enabled: tab === 'apps' });
   const compOffQuery = useQuery({
@@ -2036,11 +2166,46 @@ export function HrLeavePanel() {
 
   const actionMut = useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'approve' | 'reject' }) => hrmsApi.actionHrLeaveApplication(id, action),
-    onSuccess: async () => {
+    onSuccess: async (_res, vars) => {
       void notifySuccess();
-      await queryClient.invalidateQueries({ queryKey: ['hr-leave-apps'] });
+      setLeaveFeedback({ tone: 'success', text: `Leave application ${vars.action === 'approve' ? 'approved' : 'rejected'}.` });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+      ]);
     },
-    onError: () => void notifyError(),
+    onError: (err: unknown) => {
+      void notifyError();
+      setLeaveFeedback({ tone: 'danger', text: err instanceof Error ? err.message : 'Unable to process leave action.' });
+    },
+  });
+
+  const reverseLeaveMut = useMutation({
+    mutationFn: ({ id, reason, mode }: { id: string; reason: string; mode: 'reverse' | 'cancel' }) =>
+      mode === 'reverse'
+        ? hrmsApi.reverseHrLeaveApplication(id, reason)
+        : hrmsApi.cancelHrLeaveApplication(id, reason),
+    onSuccess: async (_res, vars) => {
+      void notifySuccess();
+      setReverseTarget(null);
+      setReverseReason('');
+      setLeaveFeedback({
+        tone: 'success',
+        text: vars.mode === 'reverse' ? 'Leave decision reversed and balance restored.' : 'Leave application cancelled.',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-apps-pending'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-leave-balances'] }),
+        queryClient.invalidateQueries({ queryKey: ['hr-unified-inbox'] }),
+      ]);
+    },
+    onError: (err: unknown) => {
+      void notifyError();
+      setLeaveFeedback({ tone: 'danger', text: err instanceof Error ? err.message : 'Unable to reverse or cancel leave.' });
+    },
   });
 
   const compOffMut = useMutation({
@@ -2052,6 +2217,55 @@ export function HrLeavePanel() {
     },
     onError: () => void notifyError(),
   });
+
+  const flattenedBalances = useMemo(() => {
+    const rawList = balQuery.data || [];
+    const rows: Array<{
+      key: string;
+      employeeName: string;
+      leaveTypeName: string;
+      available: number;
+      used: number;
+      allocated: number;
+    }> = [];
+    for (let i = 0; i < rawList.length; i += 1) {
+      const empRow = rawList[i];
+      const empName = employeeDisplayName(empRow);
+      const nested = Array.isArray(empRow.balances)
+        ? (empRow.balances as Record<string, unknown>[])
+        : null;
+      if (nested && nested.length > 0) {
+        nested.forEach((entry, j) => {
+          const ltObj = entry.leaveType as Record<string, unknown> | undefined;
+          const avail = asNum(entry.available ?? entry.remaining ?? entry.balance, 0);
+          const used = asNum(entry.used ?? entry.taken, 0);
+          const alloc = asNum(entry.allocated ?? entry.entitled ?? entry.total, avail + used);
+          rows.push({
+            key: `${asStr(empRow.employeeId || empRow.id, String(i))}-${asStr(entry.leaveTypeId || entry.id, String(j))}`,
+            employeeName: empName,
+            leaveTypeName: asStr(entry.leaveTypeName || ltObj?.name || entry.name, 'Leave'),
+            available: avail,
+            used,
+            allocated: alloc,
+          });
+        });
+      } else {
+        const ltObj = empRow.leaveType as Record<string, unknown> | undefined;
+        const avail = asNum(empRow.available ?? empRow.remaining ?? empRow.balance, 0);
+        const used = asNum(empRow.used ?? empRow.taken, 0);
+        const alloc = asNum(empRow.allocated ?? empRow.entitled ?? empRow.total, avail + used);
+        rows.push({
+          key: asStr(empRow.id || empRow.employeeId, String(i)),
+          employeeName: empName,
+          leaveTypeName: asStr(ltObj?.name || empRow.leaveTypeName, 'Leave Quota'),
+          available: avail,
+          used,
+          allocated: alloc,
+        });
+      }
+    }
+    return rows;
+  }, [balQuery.data]);
 
   return (
     <View style={styles.stack}>
@@ -2075,6 +2289,11 @@ export function HrLeavePanel() {
       {tab === 'compoff' ? (
         compOffQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
+        ) : compOffQuery.isError ? (
+          <ErrorState
+            message="Unable to load comp-off & encashment requests."
+            onRetry={() => void compOffQuery.refetch()}
+          />
         ) : (compOffQuery.data || []).length === 0 ? (
           <EmptyState title="No Comp-Off or Encashment Requests" message="Employee comp-off credits and leave encashment claims appear here." />
         ) : (
@@ -2111,51 +2330,157 @@ export function HrLeavePanel() {
       {tab === 'apps' ? (
         appsQuery.isLoading ? (
           <ApprovalCardSkeleton count={3} />
+        ) : appsQuery.isError ? (
+          <ErrorState
+            message="Unable to load leave applications."
+            onRetry={() => void appsQuery.refetch()}
+          />
         ) : (appsQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Applications" message="Employee leave requests will appear here." />
         ) : (
-          <GroupedSection header="All Leave Applications">
-            {(appsQuery.data || []).slice(0, 40).map((lv, idx) => {
-              const id = asStr(lv.id);
-              const st = asStr(lv.status, 'PENDING').toUpperCase();
-              return (
-                <GroupedRow
-                  key={id || String(idx)}
-                  title={employeeDisplayName(lv)}
-                  subtitle={`${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr((lv.leaveType as Record<string, unknown> | undefined)?.name || lv.leaveTypeName, 'Leave')}`}
-                  trailing={
-                    st === 'PENDING' && id ? (
-                      <ActionButtons
-                        disabled={actionMut.isPending}
-                        onApprove={() => actionMut.mutate({ id, action: 'approve' })}
-                        onReject={() => actionMut.mutate({ id, action: 'reject' })}
-                      />
-                    ) : (
-                      <AppBadge label={st} tone={statusTone(st)} />
-                    )
-                  }
-                  isLast={idx === Math.min((appsQuery.data || []).length, 40) - 1}
+          <View style={styles.stack}>
+            {leaveFeedback ? (
+              <AppCard
+                padding={12}
+                style={{
+                  backgroundColor: leaveFeedback.tone === 'success' ? theme.bgSuccessSoft : theme.bgDangerSoft,
+                }}
+              >
+                <AppText
+                  variant="captionSemiBold"
+                  color={leaveFeedback.tone === 'success' ? theme.success : theme.danger}
+                >
+                  {leaveFeedback.text}
+                </AppText>
+              </AppCard>
+            ) : null}
+
+            {reverseTarget ? (
+              <AppCard padding={14} style={{ gap: 10, borderColor: theme.danger, borderWidth: 1 }}>
+                <AppText variant="cardTitle" color={theme.danger}>
+                  {reverseTarget.mode === 'reverse' ? 'Reverse Leave Decision' : 'Cancel Leave Application'}
+                </AppText>
+                <AppText variant="caption" color={theme.textSecondary}>
+                  {`Provide a reason for ${reverseTarget.mode === 'reverse' ? 'reversing' : 'cancelling'} ${reverseTarget.employeeName}'s leave:`}
+                </AppText>
+                <AppInput
+                  testID="hr-leave-reverse-reason-input"
+                  label="Reversal / Cancellation Reason"
+                  required
+                  variant="multiline"
+                  value={reverseReason}
+                  onChangeText={setReverseReason}
+                  placeholder="Reason for HR reversal or cancellation..."
+                  maxLength={250}
+                  showCounter
                 />
-              );
-            })}
-          </GroupedSection>
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <AppButton
+                      label="Dismiss"
+                      variant="outline"
+                      onPress={() => {
+                        setReverseTarget(null);
+                        setReverseReason('');
+                      }}
+                    />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <AppButton
+                      testID="hr-leave-reverse-confirm-btn"
+                      label={reverseLeaveMut.isPending ? 'Processing...' : 'Confirm'}
+                      variant="danger"
+                      loading={reverseLeaveMut.isPending}
+                      disabled={reverseReason.trim().length < 3 || reverseLeaveMut.isPending}
+                      onPress={() =>
+                        reverseLeaveMut.mutate({
+                          id: reverseTarget.id,
+                          reason: reverseReason.trim(),
+                          mode: reverseTarget.mode,
+                        })
+                      }
+                    />
+                  </View>
+                </View>
+              </AppCard>
+            ) : null}
+
+            <GroupedSection header="All Leave Applications">
+              {(appsQuery.data || []).slice(0, 40).map((lv, idx) => {
+                const id = asStr(lv.id);
+                const st = asStr(lv.status, 'PENDING').toUpperCase();
+                const empName = employeeDisplayName(lv);
+                const canReverse = st === 'APPROVED' || st === 'REJECTED';
+                return (
+                  <GroupedRow
+                    key={id || String(idx)}
+                    title={empName}
+                    subtitle={`${formatShortDate(lv.startDate)} → ${formatShortDate(lv.endDate)} · ${asStr((lv.leaveType as Record<string, unknown> | undefined)?.name || lv.leaveTypeName, 'Leave')}`}
+                    trailing={
+                      st === 'PENDING' && id ? (
+                        <ActionButtons
+                          disabled={actionMut.isPending}
+                          onApprove={() => actionMut.mutate({ id, action: 'approve' })}
+                          onReject={() => actionMut.mutate({ id, action: 'reject' })}
+                        />
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <AppBadge label={st} tone={statusTone(st)} />
+                          {canReverse && id ? (
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`Reverse leave for ${empName}`}
+                              onPress={() => {
+                                setLeaveFeedback(null);
+                                setReverseReason('');
+                                setReverseTarget({ id, employeeName: empName, mode: 'reverse' });
+                              }}
+                              style={{
+                                minHeight: 44,
+                                minWidth: 44,
+                                paddingHorizontal: 10,
+                                borderRadius: Radius.sm,
+                                backgroundColor: theme.bgDangerSoft,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <AppText variant="micro" color={theme.danger}>
+                                Reverse
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      )
+                    }
+                    isLast={idx === Math.min((appsQuery.data || []).length, 40) - 1}
+                  />
+                );
+              })}
+            </GroupedSection>
+          </View>
         )
       ) : null}
 
       {tab === 'balances' ? (
         balQuery.isLoading ? (
           <EmployeeRowSkeleton count={5} />
-        ) : (balQuery.data || []).length === 0 ? (
+        ) : balQuery.isError ? (
+          <ErrorState
+            message="Unable to load employee leave balances."
+            onRetry={() => void balQuery.refetch()}
+          />
+        ) : flattenedBalances.length === 0 ? (
           <EmptyState title="No Balances" message="Employee leave allocations will appear here." />
         ) : (
-          <GroupedSection header="Employee Leave Balances">
-            {(balQuery.data || []).slice(0, 40).map((b, idx) => (
+          <GroupedSection header={`Employee Leave Balances (${flattenedBalances.length})`}>
+            {flattenedBalances.slice(0, 60).map((b, idx, arr) => (
               <GroupedRow
-                key={asStr(b.id) || String(idx)}
-                title={employeeDisplayName(b)}
-                subtitle={asStr((b.leaveType as Record<string, unknown> | undefined)?.name || b.leaveTypeName, 'Leave Quota')}
-                trailing={<AppBadge label={`${asNum(b.available ?? b.remaining ?? b.balance, 0)} d`} tone="info" />}
-                isLast={idx === Math.min((balQuery.data || []).length, 40) - 1}
+                key={b.key}
+                title={b.employeeName}
+                subtitle={`${b.leaveTypeName} · Used ${b.used} / ${b.allocated} d`}
+                trailing={<AppBadge label={`${b.available} d`} tone={b.available > 0 ? 'info' : 'warning'} />}
+                isLast={idx === arr.length - 1}
               />
             ))}
           </GroupedSection>
@@ -2165,6 +2490,11 @@ export function HrLeavePanel() {
       {tab === 'types' ? (
         typesQuery.isLoading ? (
           <EmployeeRowSkeleton count={4} />
+        ) : typesQuery.isError ? (
+          <ErrorState
+            message="Unable to load leave types."
+            onRetry={() => void typesQuery.refetch()}
+          />
         ) : (typesQuery.data || []).length === 0 ? (
           <EmptyState title="No Leave Types" message="Configure leave types in HR settings." />
         ) : (

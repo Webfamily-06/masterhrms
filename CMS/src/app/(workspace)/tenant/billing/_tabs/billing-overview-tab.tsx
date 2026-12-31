@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AccessDenied } from "@/components/access-denied";
 import { usePermissions } from "@/lib/permissions";
 import { EmptyState } from "@/components/system-states/empty-state";
@@ -59,7 +60,7 @@ export default function TenantBillingPage() {
   const [receiptDataUrl, setReceiptDataUrl] = useState("");
   const [receiptFileName, setReceiptFileName] = useState("");
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["tenant-billing-invoices"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/billing/invoices");
@@ -91,6 +92,7 @@ export default function TenantBillingPage() {
       const res = await fetch(`${API_URL}/billing/invoices/${encodeURIComponent(inv.id)}/download`, {
         method: "GET",
         headers,
+        credentials: "include",
       });
       if (!res.ok) {
         let errMsg = `Failed to download invoice PDF (HTTP ${res.status})`;
@@ -173,6 +175,7 @@ export default function TenantBillingPage() {
         itemName: subscription?.planName || "Workspace Subscription Plan",
         itemType: "plan",
         amount: numericAmount,
+        billingCycle: matchedInvoice?.billingCycle || (isAnnual ? "annual" : "monthly"),
         referenceNo: trimmedRef,
         receiptUrl: receiptDataUrl,
         paymentMethod,
@@ -207,7 +210,7 @@ export default function TenantBillingPage() {
         title="Tenant Billing, Invoices & Bank Transfers"
         description="View your active SaaS subscription plan, download official GST/platform PDF invoices, and submit NEFT/RTGS/IMPS bank transfer UTR references."
         actions={
-          <Link href="/tenant/subscription">
+          <Link href="/tenant/billing?tab=subscription">
             <Button size="sm" variant="outline" className="gap-1.5">
               <i className="ph ph-crown" />
               Manage Plan
@@ -215,6 +218,19 @@ export default function TenantBillingPage() {
           </Link>
         }
       />
+
+      {isError && (
+        <Alert variant="danger">
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <AlertDescription className="text-xs">
+              {(error as any)?.message || "Failed to load billing summary and invoices. Please retry."}
+            </AlertDescription>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {subscription?.cancelledAt && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300">

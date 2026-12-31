@@ -9,6 +9,7 @@ import { TenantMailSettings } from "@/components/email/tenant-mail-settings";
 import { UserEmailAccountsSettings } from "@/components/settings/user-email-accounts-settings";
 import { MailPreferencesCard } from "@/components/email/mail-preferences-card";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Mail, Server, UserCheck, Send, Save } from "lucide-react";
+import { Mail, Server, UserCheck, Send, Save, Loader2, RefreshCw } from "lucide-react";
 
 export default function CommsEmailServerTab() {
   const searchParams = useSearchParams();
@@ -51,7 +52,13 @@ export default function CommsEmailServerTab() {
     if (s === "smtp" || s === "accounts" || s === "routing") setSub(s);
   }, [searchParams]);
 
-  const { data: settingsData } = useQuery({
+  const {
+    data: settingsData,
+    isLoading: isSettingsLoading,
+    isError: isSettingsError,
+    error: settingsError,
+    refetch: refetchSettings,
+  } = useQuery({
     queryKey: ["tenant-system-settings", "email-server"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/system-settings");
@@ -60,6 +67,8 @@ export default function CommsEmailServerTab() {
     enabled: sub === "smtp",
     staleTime: 30_000,
   });
+
+  const isSmtpBlocked = isSettingsLoading || isSettingsError || !settingsData;
 
   useEffect(() => {
     if (settingsData?.email) {
@@ -148,15 +157,40 @@ export default function CommsEmailServerTab() {
             <Button
               type="button"
               size="sm"
-              disabled={saveSmtpMutation.isPending}
+              disabled={saveSmtpMutation.isPending || isSmtpBlocked}
               onClick={() => saveSmtpMutation.mutate()}
-              className="text-xs gap-1.5"
+              className="text-xs gap-1.5 min-h-11"
             >
               <Save className="h-3.5 w-3.5" />
               {saveSmtpMutation.isPending ? "Saving..." : "Save Mail Server"}
             </Button>
           </CardHeader>
           <CardContent className="space-y-4">
+            {isSettingsLoading ? (
+              <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <span>Loading workspace SMTP configuration...</span>
+              </div>
+            ) : isSettingsError ? (
+              <Alert variant="danger">
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                  <AlertDescription className="text-xs">
+                    {(settingsError as any)?.message ||
+                      "Unable to load existing SMTP settings. Editing is disabled to prevent overwriting live mail configuration."}
+                  </AlertDescription>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => refetchSettings()}
+                    className="gap-1.5 min-h-11"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> Retry
+                  </Button>
+                </div>
+              </Alert>
+            ) : (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold">Provider</Label>
@@ -257,14 +291,16 @@ export default function CommsEmailServerTab() {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={testSmtpMutation.isPending}
+                disabled={testSmtpMutation.isPending || isSmtpBlocked}
                 onClick={() => testSmtpMutation.mutate()}
-                className="text-xs gap-1.5"
+                className="text-xs gap-1.5 min-h-11"
               >
                 <Send className="h-3.5 w-3.5" />
                 {testSmtpMutation.isPending ? "Sending..." : "Send Test Message"}
               </Button>
             </div>
+            </>
+            )}
           </CardContent>
         </Card>
       )}

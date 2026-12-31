@@ -5,7 +5,7 @@ import { rawPrisma as prisma } from "../prisma";
 import { decryptSecret, encryptSecret } from "./settings/settings.service";
 
 const DIGITAL_WALLET_CONFIG_SLUG = "system-platform-digital-wallet";
-const DEFAULT_GOOGLE_PROJECT_ID = "device-streaming-0088b1c6";
+const DEFAULT_GOOGLE_PROJECT_ID = String(process.env.GOOGLE_CLOUD_PROJECT_ID || "").trim();
 const DEFAULT_PRODUCTION_DOMAIN = "https://masterhrms.com";
 
 export const MASTERHRMS_GOOGLE_SUITE_APIS = [

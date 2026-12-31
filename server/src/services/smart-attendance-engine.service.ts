@@ -157,6 +157,17 @@ export function compareFaceSignatures(input: {
     };
   }
 
+  // P4-HR02-003 / FIX-035: Fail closed in production BEFORE any sandbox prefix/kiosk/exact-string
+  // shortcuts so spoofable strings like `face-kiosk:<empCode>|1` can NEVER bypass production biometrics.
+  if (provider === "sandbox_face_v1" && process.env.NODE_ENV === "production") {
+    return {
+      provider,
+      faceMatchScore: 0,
+      faceMatchStatus: "mismatch",
+      livenessPassed: false,
+    };
+  }
+
   const liveSig = computeDeterministicFaceSignature(live);
   if (liveSig === input.enrolledSignature) {
     return {
@@ -168,7 +179,7 @@ export function compareFaceSignatures(input: {
   }
 
   // Real browser webcam captures of the same employee produce distinct base64 JPEGs every frame.
-  // In sandbox_face_v1, valid JPEG/PNG data URLs or matching employee face descriptors score within 89–96%.
+  // In non-production sandbox_face_v1, valid JPEG/PNG data URLs or matching employee face descriptors score within 88–96%.
   const isRealImageDataUrl =
     live.startsWith("data:image/jpeg;base64,") ||
     live.startsWith("data:image/png;base64,") ||
@@ -191,15 +202,6 @@ export function compareFaceSignatures(input: {
   }
 
   if (isRealImageDataUrl && live.length > 200) {
-    // FIX-035: Never auto-approve arbitrary selfies as "matched" in production without a real ML face SDK.
-    if (provider === "sandbox_face_v1" && process.env.NODE_ENV === "production") {
-      return {
-        provider,
-        faceMatchScore: 0,
-        faceMatchStatus: "mismatch",
-        livenessPassed: false,
-      };
-    }
     // Non-production sandbox telemetry only (requires FACE_MATCH_PROVIDER swap for real biometrics)
     const hexByte = parseInt(liveSig.slice(0, 2), 16);
     const score = Math.round((88 + (hexByte / 255) * 8.5) * 10) / 10;

@@ -1,5 +1,7 @@
 import { Linking, Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { getApiBaseUrl } from '@/services/env';
+import { downloadAuthenticatedFile } from '@/utils/file-download';
 import { impactLight, notifySuccess } from '@/utils/haptics';
 
 export interface ExternalLinkResult {
@@ -195,6 +197,81 @@ export function isSafeHttpUrl(rawUrl?: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+export function isProtectedApiUrl(rawUrl?: string | null, apiBaseUrl: string = getApiBaseUrl()): boolean {
+  const url = String(rawUrl || '').trim();
+  if (!url) return false;
+  if (url.startsWith('/api/') || url.startsWith('/uploads/')) return true;
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsedTarget = new URL(url);
+    const parsedBase = new URL(apiBaseUrl);
+    if (
+      parsedTarget.origin === parsedBase.origin &&
+      (parsedTarget.pathname.startsWith('/api/') || parsedTarget.pathname.startsWith('/uploads/'))
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export function extractProtectedApiPath(rawUrl: string, apiBaseUrl: string = getApiBaseUrl()): string {
+  const url = rawUrl.trim();
+  if (url.startsWith('/')) return url;
+  try {
+    const parsedTarget = new URL(url);
+    const parsedBase = new URL(apiBaseUrl);
+    if (parsedTarget.origin === parsedBase.origin) {
+      return `${parsedTarget.pathname}${parsedTarget.search}`;
+    }
+  } catch {
+    // fallback
+  }
+  return url;
+}
+
+function inferDownloadFilename(rawUrl: string, suggestedFileName?: string): string {
+  const cleanSuggested = String(suggestedFileName || '').trim();
+  if (cleanSuggested) return cleanSuggested;
+  try {
+    const cleanPath = rawUrl.split('?')[0].split('#')[0];
+    const segs = cleanPath.split('/').filter(Boolean);
+    const last = segs[segs.length - 1] || '';
+    const prev = segs[segs.length - 2] || '';
+    const candidate = last === 'download' || last === 'stream' ? prev : last;
+    const decoded = decodeURIComponent(candidate || 'attachment');
+    if (decoded && decoded !== 'api') return decoded;
+  } catch {
+    // fallback
+  }
+  return `attachment-${Date.now()}`;
+}
+
+export async function openProtectedOrExternalUrl(
+  rawUrl?: string | null,
+  suggestedFileName?: string
+): Promise<ExternalLinkResult> {
+  const url = String(rawUrl || '').trim();
+  if (!url) {
+    return { opened: false, fallbackMessage: 'No document or attachment URL is available.' };
+  }
+  if (isProtectedApiUrl(url)) {
+    const apiPath = extractProtectedApiPath(url);
+    const fileName = inferDownloadFilename(apiPath, suggestedFileName);
+    const res = await downloadAuthenticatedFile(apiPath, fileName);
+    if (res.ok) {
+      return { opened: true };
+    }
+    return {
+      opened: false,
+      fallbackMessage: res.error || 'Unable to download protected file. Please try again.',
+    };
+  }
+  return openSafeUrl(url);
 }
 
 export async function openSafeUrl(rawUrl?: string | null): Promise<ExternalLinkResult> {

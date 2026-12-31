@@ -71,12 +71,14 @@ export default function SuperEnquiriesPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [modeFilter, setModeFilter] = useState<string>('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 15;
   const [activeEnquiry, setActiveEnquiry] = useState<EnquiryRecord | null>(null);
   const [editStatus, setEditStatus] = useState<EnquiryRecord['status']>('NEW');
   const [editNotes, setEditNotes] = useState('');
   const [editAssignedTo, setEditAssignedTo] = useState('');
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: ['super-cms-enquiries'],
     queryFn: async () => {
       const res: any = await api.get('/cms/enquiries');
@@ -144,6 +146,13 @@ export default function SuperEnquiriesPage() {
     });
   }, [enquiries, search, statusFilter, modeFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedEnquiries = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage]);
+
   const openDetails = (item: EnquiryRecord) => {
     setActiveEnquiry(item);
     setEditStatus(item.status);
@@ -183,7 +192,11 @@ export default function SuperEnquiriesPage() {
         (e.message || '').replace(/\r?\n/g, ' '),
         e.submittedAt,
       ]
-        .map((val) => `"${String(val ?? '').replace(/"/g, '""')}"`)
+        .map((val) => {
+          const raw = String(val ?? '');
+          const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+          return `"${safe.replace(/"/g, '""')}"`;
+        })
         .join(',')
     );
     const csv = [headers.join(','), ...rows].join('\n');
@@ -342,6 +355,14 @@ export default function SuperEnquiriesPage() {
                     Loading live enquiries...
                   </td>
                 </tr>
+              ) : isError ? (
+                <tr>
+                  <td colSpan={6} className="p-10 text-center text-destructive space-y-2">
+                    <p className="font-semibold">Failed to load enquiries</p>
+                    <p className="text-xs text-muted-foreground">{(error as any)?.message || 'Request failed'}</p>
+                    <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+                  </td>
+                </tr>
               ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="p-10 text-center text-muted-foreground">
@@ -351,7 +372,7 @@ export default function SuperEnquiriesPage() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((item) => (
+                paginatedEnquiries.map((item) => (
                   <tr
                     key={item.id}
                     className="hover:bg-muted/40 transition-colors cursor-pointer"
@@ -429,6 +450,22 @@ export default function SuperEnquiriesPage() {
             </tbody>
           </table>
         </div>
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border/60 bg-muted/20 text-xs text-muted-foreground">
+            <div>
+              Showing {(safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, filtered.length)} of {filtered.length} enquiries
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}>
+                Previous
+              </Button>
+              <span className="text-[11px] px-2 font-medium">Page {safePage} of {totalPages}</span>
+              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Enquiry Detail & Follow-up Modal */}

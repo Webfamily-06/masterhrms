@@ -1,0 +1,132 @@
+Permission_Code,Module_IDs,Enforced_Routers,Roles_Default_Scope,Self_Service_Rule
+attendance.bulk_updated,HR-02,hr-attendance.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+documents.manage,HR-06,hr-documents.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+helpdesk.manage,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+helpdesk.sla_policies.updated,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.sla_policy.created,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.sla_policy.deleted,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+helpdesk.sla_policy.updated,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket_updated,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket.created,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket.deleted,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+helpdesk.ticket.escalated,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket.escalated_to_project,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket.status_changed,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+helpdesk.ticket.updated,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.auto_generate,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.company_prefix,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.location_prefix,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.separator,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.sequence_digits,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hr.employee_id.sequence_start,HR-01,hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.analytics,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.announcements,HR-01,announcements.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.approvals.manage,HR-01; HR-08,hr-copilot-1on1.routes.ts; hr-dashboard.routes.ts; hr-recruitment.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.assets.manage,HR-01,hr-assets.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.attendance.kiosk,HR-02,attendance-verification.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.attendance.manage,HR-01; HR-02; HR-04,attendance-verification.routes.ts; attendance.routes.ts; biometric.routes.ts; hr-attendance.routes.ts; hr-copilot-1on1.routes.ts; hrm-extensions.routes.ts; shifts.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.attendance.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.attendances.manage_all,HR-04,shifts.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.attendances.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.award-types,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.award-types.manage,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.awards.create,HR-01,awards.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.awards.delete,HR-01,awards.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.awards.edit,HR-01,awards.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.awards.manage,HR-01,awards.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.awards.view,HR-01,awards.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.benefits.manage,HR-02,hrm-extensions.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.biometric.manage,HR-02,biometric.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.biometric.view,HR-02,biometric.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.branches,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.branches.manage,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.calendar,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.calendar.create,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.calendar.manage,HR-01,calendar.routes.ts; hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.calendar.view,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.collaboration,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.collaboration.view,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.dashboard,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.departments,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.departments.manage,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.designations,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.designations.manage,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.documents,HR-06,document-types.routes.ts; hr-documents.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.documents.delete,HR-06,documents.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.documents.manage,HR-06,documents.routes.ts; hr-documents.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.documents.verify,HR-06,documents.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.employees,HR-02,hrm-extensions.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.employees.create,HR-01,employees.routes.ts; hr-employees.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.employees.edit,HR-01; HR-07,employee-self-service.routes.ts; employees.routes.ts; hr-employees.routes.ts; hr-profile-changes.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.employees.manage,HR-01; HR-05; HR-07,employees.routes.ts; hr-org-entities.routes.ts; hr-profile-changes.routes.ts; organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.employees.manage_all,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.employees.view,HR-07,hr-profile-changes.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.employees.view_sensitive,HR-01; HR-07,employees.routes.ts; hr-profile-changes.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Blocked for self-service / SoD enforced
+hrm.event-types.manage,HR-01,calendar.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.events,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.events.create,HR-01; HR-09,calendar.routes.ts; hr-collaboration.routes.ts; me-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.events.delete,HR-01; HR-09,hr-collaboration.routes.ts; me-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.events.manage,HR-01,calendar.routes.ts; hr-collaboration.routes.ts; hr-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.events.manage_all,HR-01,calendar.routes.ts; hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.events.view,HR-01; HR-09,calendar.routes.ts; hr-collaboration.routes.ts; me-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.events.view_calendar,HR-01,calendar.routes.ts; hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.field_ops.manage,HR-02,field-operations.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.helpdesk,HR-07,helpdesk.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.holidays,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.holidays.manage,HR-05,organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.hr-settings.manage,HR-01,calendar.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave-applications.approve,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave-applications.manage,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave-applications.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.leave.,HR-03,hr-leave-encashment-compoff.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.leave.approve,HR-03; HR-08,hr-dashboard.routes.ts; hr-leave.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave.create,HR-03,hr-leave.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.leave.delete,HR-03,hr-leave.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave.edit,HR-03,hr-leave.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.leave.manage,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave.manage_all,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.leave.view,HR-03; HR-08,hr-dashboard.routes.ts; hr-leave.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.lifecycle,HR-01; HR-02,hrm-extensions.routes.ts; offboarding.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.meetings.create,HR-01,hr-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.meetings.edit,HR-01,hr-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.meetings.manage,HR-01,calendar.routes.ts; hr-meetings.routes.ts; hr-zoom-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.meetings.manage_all,HR-01,hr-zoom-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.meetings.view,HR-01,hr-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.offboarding,HR-01,offboarding.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.offers.approve,HR-01,hr-recruitment.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.onboarding,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.organization.manage,HR-01; HR-05,awards.routes.ts; hr-org-entities.routes.ts; organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll,HR-08,hr-dashboard.routes.ts; hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll.,HR-03,hr-leave-encashment-compoff.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll.approve,HR-08,hr-dashboard.routes.ts; hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll.manage,HR-01; HR-02; HR-08,employees.routes.ts; hr-copilot-1on1.routes.ts; hr-payroll.routes.ts; hrm-extensions.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll.run,HR-08,hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.payroll.view,HR-08,hr-dashboard.routes.ts; hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Blocked for self-service / SoD enforced
+hrm.payrolls.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Blocked for self-service / SoD enforced
+hrm.payslip.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.performance,HR-01,hr-performance.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.performance.manage,HR-01,hr-copilot-1on1.routes.ts; hr-performance.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.recruitment.create,HR-01,hr-recruitment.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.recruitment.manage,HR-01; HR-05,hr-recruitment.routes.ts; organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.recruitment.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.settings,HR-09,hr-mail-templates.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.settings.manage,HR-01,hr-copilot-1on1.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.shifts.manage,HR-04,shifts.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.shifts.manage_all,HR-04,shifts.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.timesheets.manage,HR-02,timesheets.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.todo,HR-01,hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.todo.view,HR-01,calendar.routes.ts; hr-collaboration.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.training,HR-01,hr-training.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.training.manage,HR-01,hr-training.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+hrm.view,HR-08,hr-dashboard.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+hrm.warnings,HR-01,warnings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Self-scoped where applicable
+hrm.zoom.manage,HR-01,hr-zoom-meetings.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+payroll.approved,HR-08,hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+payroll.calculated,HR-08,hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+payroll.manage,HR-02; HR-08,hr-payroll.routes.ts; timesheets.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+payroll.published,HR-08,hr-payroll.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+settings.manage,HR-01; HR-09,hr-copilot-1on1.routes.ts; hr-mail-templates.routes.ts; hr-org-entities.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+tenant.audit-logs.view,HR-07,platform-foundation.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+tenant.audit.view,HR-07,platform-foundation.routes.ts,Workspace Admin; HR Admin; HR Manager; Manager (scoped),Self-scoped where applicable
+tenant.security.manage,HR-02,hrm-extensions.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced
+tenant.settings.manage,HR-02; HR-05,hrm-extensions.routes.ts; organization.routes.ts,Workspace Admin; HR Admin; HR Manager (explicit write),Blocked for self-service / SoD enforced

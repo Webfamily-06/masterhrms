@@ -1309,10 +1309,12 @@ export interface CalendarRolePermHolder {
 
 const ELEVATED_CALENDAR_ROLES = new Set([
   'admin',
-  'super_admin',
   'tenant_admin',
   'tenant_owner',
   'workspace_admin',
+  'company_admin',
+  'companyadmin',
+  'administrator',
   'owner',
   'hr',
   'hr_admin',
@@ -1321,15 +1323,26 @@ const ELEVATED_CALENDAR_ROLES = new Set([
 
 const CONFLICT_OVERRIDE_ROLES = new Set([
   'admin',
-  'super_admin',
   'tenant_admin',
   'tenant_owner',
   'workspace_admin',
+  'company_admin',
+  'companyadmin',
+  'administrator',
   'owner',
   'hr',
   'hr_admin',
   'hr_manager',
   'manager',
+]);
+
+const BLOCKED_MOBILE_SUPER_ROLES = new Set([
+  'super_admin',
+  'superadmin',
+  'platform_admin',
+  'platformadmin',
+  'root_admin',
+  'rootadmin',
 ]);
 
 function collectRolePermSets(user?: CalendarRolePermHolder | null) {
@@ -1380,10 +1393,13 @@ export function isExplicitCalendarPermissionDenied(
 }
 
 export function hasElevatedCalendarAccess(user?: CalendarRolePermHolder | null): boolean {
+  const { roleCandidates, perms } = collectRolePermSets(user);
+  if (roleCandidates.some((r) => BLOCKED_MOBILE_SUPER_ROLES.has(r))) {
+    return false;
+  }
   if (isExplicitCalendarPermissionDenied('hrm.events.view', user)) {
     return false;
   }
-  const { roleCandidates, perms } = collectRolePermSets(user);
   if (roleCandidates.some((r) => ELEVATED_CALENDAR_ROLES.has(r))) {
     return true;
   }
@@ -1411,10 +1427,13 @@ export function hasElevatedCalendarAccess(user?: CalendarRolePermHolder | null):
 export function canOverrideSchedulingConflicts(
   user?: CalendarRolePermHolder | null
 ): boolean {
+  const { roleCandidates, perms } = collectRolePermSets(user);
+  if (roleCandidates.some((r) => BLOCKED_MOBILE_SUPER_ROLES.has(r))) {
+    return false;
+  }
   if (isExplicitCalendarPermissionDenied('hrm.events.manage', user)) {
     return false;
   }
-  const { roleCandidates, perms } = collectRolePermSets(user);
   if (roleCandidates.some((r) => CONFLICT_OVERRIDE_ROLES.has(r))) {
     return true;
   }

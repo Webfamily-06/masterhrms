@@ -23,6 +23,112 @@ import {
 } from "../services/biometric-attendance-evaluator.service";
 import { AttendanceService, MonthLockedError } from "../services/attendance.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { SsrfGuardService, SsrfGuardError } from "../services/security/ssrf-guard.service";
+import { AuditService } from "../services/audit.service";
+
+const RFC1918_PRIVATE_IPV4_RE = /^(?:10\.(?:\d{1,3}\.){2}\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})$/;
+
+function isValidRfc1918DottedIpv4(host: string): boolean {
+  if (!RFC1918_PRIVATE_IPV4_RE.test(host)) return false;
+  return host.split(".").every((octet) => {
+    const n = Number(octet);
+    return Number.isInteger(n) && n >= 0 && n <= 255;
+  });
+}
+
+/**
+ * Validates biometric hardware target host/IP via SsrfGuardService.
+ * Strictly blocks loopback (127.0.0.0/8, ::1), unspecified (0.0.0.0/8, ::), link-local/IMDS (169.254.0.0/16),
+ * metadata/internal hostnames, and private IPs unless RFC1918 LAN is explicitly opted in for local hardware.
+ */
+async function assertSafeBiometricHost(
+  rawHost: string,
+  options?: { allowPrivateLan?: boolean }
+): Promise<string> {
+  const host = String(rawHost || "").trim();
+  if (!host || /[\s/\\@:?#[\x00-\x1f\x7f]/.test(host.replace(/^\[|\]$/g, ""))) {
+    throw new SsrfGuardError("INVALID_URL", "Invalid biometric device host or IP address.");
+  }
+
+  const allowPrivateLan =
+    Boolean(options?.allowPrivateLan) || process.env.BIOMETRIC_ALLOW_PRIVATE_LAN === "true";
+
+  // Allow explicitly opted-in RFC1918 LAN IPv4 addresses (NEVER loopback/0.0.0.0/169.254.x.x/metadata)
+  if (allowPrivateLan && isValidRfc1918DottedIpv4(host)) {
+    return host;
+  }
+
+  const isIpLiteral = net.isIP(host.replace(/^\[|\]$/g, "")) !== 0;
+  if (isIpLiteral) {
+    const check = SsrfGuardService.isBlockedIpAddress(host);
+    if (check.blocked) {
+      throw new SsrfGuardError(
+        "PRIVATE_IP_BLOCKED",
+        check.reason || `Biometric target IP '${host}' is blocked by SSRF policy.`
+      );
+    }
+    return check.normalizedIp || host;
+  }
+
+  // Hostname or non-standard IP notation -> validate through full SsrfGuardService (DNS + metadata checks)
+  const safe = await SsrfGuardService.assertSafeOutboundUrl(`https://${host}`, {
+    allowHttpInDev: false,
+  });
+  return safe.hostname;
+}
+
+function maskBiometricApiKey(key?: string | null): string | null {
+  if (!key) return null;
+  const str = String(key);
+  if (str.length <= 8) return "••••••••";
+  return `${str.slice(0, 8)}••••••••${str.slice(-4)}`;
+}
+
+function sanitizeBiometricDevice<T extends Record<string, any>>(device: T): Omit<T, "apiKey"> & {
+  hasApiKey: boolean;
+  apiKeyMasked: string | null;
+} {
+  if (!device || typeof device !== "object") return device as any;
+  const { apiKey, ...rest } = device;
+  return {
+    ...rest,
+    hasApiKey: Boolean(apiKey),
+    apiKeyMasked: maskBiometricApiKey(apiKey),
+  };
+}
+
+function normalizeCallerIp(req: Request): string {
+  const forwarded = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim();
+  const raw = forwarded || req.ip || req.socket?.remoteAddress || "";
+  return String(raw).trim().replace(/^::ffff:/i, "");
+}
+
+function isAdmsRequestAuthorized(req: Request, device: { apiKey?: string | null; ipAddress?: string | null }): boolean {
+  const authHeader = String(req.headers.authorization || "");
+  const bearerKey = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const providedKey = String(
+    req.headers["x-biometric-key"] ||
+      req.headers["x-device-api-key"] ||
+      bearerKey ||
+      req.query.apiKey ||
+      req.query.key ||
+      req.query.token ||
+      (req.body && typeof req.body === "object" ? req.body.apiKey || req.body.key || req.body.token : "") ||
+      ""
+  ).trim();
+
+  if (providedKey) {
+    return Boolean(device.apiKey && timingSafeEqualString(providedKey, String(device.apiKey)));
+  }
+
+  // No API key supplied: only allow when request originates from the device's explicitly registered static IP
+  const registeredIp = String(device.ipAddress || "").trim().replace(/^::ffff:/i, "");
+  if (!registeredIp || registeredIp === "0.0.0.0") {
+    return false;
+  }
+  const callerIp = normalizeCallerIp(req);
+  return Boolean(callerIp && timingSafeEqualString(callerIp, registeredIp));
+}
 
 export const biometricRouter = Router();
 export const publicBiometricRouter = Router();
@@ -474,22 +580,35 @@ biometricRouter.use((req, res, next) => {
   return next();
 });
 
-// Enforce Biometric Cloud Sync Add-on Entitlement & HR/Admin RBAC on all management endpoints (M-P0-03)
+// Enforce Biometric Cloud Sync Add-on Entitlement & split Read vs Write HR/Admin RBAC (P3-CA08-002)
 // Hardware push endpoints live on publicBiometricRouter, iclockRouter, and the early POST /matrix/push hook above.
+const biometricReadGuard = requireHrAdminGuard({
+  allowReads: false,
+  allowedPermissions: ["hrm.biometric.view", "hrm.biometric.manage", "hrm.attendance.manage"],
+  deniedMessage: "Forbidden: Biometric view, HR, or Workspace Administrator privileges are required.",
+});
+const biometricWriteGuard = requireHrAdminGuard({
+  allowReads: false,
+  allowedPermissions: ["hrm.biometric.manage", "hrm.attendance.manage"],
+  deniedMessage: "Forbidden: HR, Biometric Management, or Workspace Administrator privileges are required for biometric mutations.",
+});
+
 biometricRouter.use(
   requireAuth,
   resolveTenantContext,
-  requireHrAdminGuard({
-    allowReads: false,
-    allowedPermissions: ["hrm.biometric.manage", "hrm.biometric.view", "hrm.attendance.manage"],
-    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required for biometric configuration and operations.",
-  }),
+  (req: AuthRequest, res: Response, next) => {
+    const method = req.method.toUpperCase();
+    if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+      return biometricReadGuard(req, res, next);
+    }
+    return biometricWriteGuard(req, res, next);
+  },
   requireEntitlement("biometric-sync")
 );
 
 /**
  * GET /api/biometric/devices
- * List all real biometric terminals registered for tenant
+ * List all real biometric terminals registered for tenant (masks apiKey — never leaks plaintext keys in list responses)
  */
 biometricRouter.get("/devices", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
@@ -508,7 +627,7 @@ biometricRouter.get("/devices", requireAuth, async (req: AuthRequest, res: Respo
       skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
 
-    return res.json(devices);
+    return res.json(devices.map((d) => sanitizeBiometricDevice(d)));
   } catch (err: any) {
     console.error("[GET /api/biometric/devices] error:", err);
     return res.status(err.status || 500).json({ error: err.message || "Failed to fetch biometric devices." });
@@ -675,7 +794,7 @@ biometricRouter.get("/devices/:id/passport", requireAuth, async (req: AuthReques
     const uniqueStaffInPeriod = periodUniqueStaff.size;
 
     return res.json({
-      device,
+      device: sanitizeBiometricDevice(device),
       period,
       stats: {
         totalFingerprints,
@@ -701,16 +820,31 @@ biometricRouter.get("/devices/:id/passport", requireAuth, async (req: AuthReques
 biometricRouter.post("/devices/:id/sync-now", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const tenantId = req.user?.tenantId;
     const device = await prisma.biometricDevice.findUnique({ where: { id } });
-    if (!device) return res.status(404).json({ error: "Device not found." });
+    if (!device || (tenantId && device.tenantId !== tenantId)) {
+      return res.status(404).json({ error: "Device not found." });
+    }
 
     let pulledRecordsCount = 0;
     let syncMessage = "";
 
-    // 1. Direct Local TCP/IP Query (If IP is specified)
-    if (device.ipAddress && device.ipAddress !== "0.0.0.0" && device.ipAddress.includes(".")) {
+    // 1. Direct Local TCP/IP Query (If IP is specified) — guarded by SsrfGuardService
+    if (device.ipAddress && device.ipAddress.trim()) {
+      let safeHost: string;
       try {
-        const zkResult = await pullAttendanceLogsFromZkDevice(device.ipAddress, device.port || 4370, 4000);
+        safeHost = await assertSafeBiometricHost(device.ipAddress, {
+          allowPrivateLan: Boolean(req.body?.allowPrivateLan),
+        });
+      } catch (ssrfErr: any) {
+        return res.status(400).json({
+          error: ssrfErr?.message || "Biometric device IP address blocked by SSRF security policy.",
+          code: "SSRF_BLOCKED_TARGET",
+        });
+      }
+
+      try {
+        const zkResult = await pullAttendanceLogsFromZkDevice(safeHost, device.port || 4370, 4000);
         if (zkResult.records && zkResult.records.length > 0) {
           for (const rec of zkResult.records) {
             await processBiometricPunch({
@@ -725,7 +859,7 @@ biometricRouter.post("/devices/:id/sync-now", requireAuth, async (req: AuthReque
           }
           syncMessage = `Successfully pulled ${pulledRecordsCount} attendance punch logs directly from machine memory!`;
         } else {
-          syncMessage = `Connected to ${device.deviceName} (${device.ipAddress}:${device.port}). Device is online. (0 new unread logs in hardware buffer).`;
+          syncMessage = `Connected to ${device.deviceName} (${safeHost}:${device.port}). Device is online. (0 new unread logs in hardware buffer).`;
         }
       } catch (tcpErr: any) {
         console.warn("[SYNC-NOW DIRECT TCP QUERY] Warning:", tcpErr.message);
@@ -753,7 +887,7 @@ biometricRouter.post("/devices/:id/sync-now", requireAuth, async (req: AuthReque
       success: true,
       message: syncMessage,
       pulledRecordsCount,
-      device: updated,
+      device: sanitizeBiometricDevice(updated),
     });
   } catch (err: any) {
     return res.status(err.status || 500).json({ error: err.message || "Sync failed." });
@@ -778,14 +912,23 @@ biometricRouter.get("/devices/:id/hardware-users", requireAuth, async (req: Auth
 
     let hardwareUsers: any[] = [];
     let hardwareInfo: any = null;
+    let tcpPullBlocked = false;
+    let tcpPullBlockedReason: string | null = null;
 
-    // 1. Try live LAN TCP pull if device has a LAN IP
-    if (device.ipAddress && device.ipAddress.includes(".")) {
+    // 1. Try live LAN TCP pull ONLY if device IP passes SSRF guard
+    if (device.ipAddress && device.ipAddress.trim()) {
       try {
-        const zkResult = await pullAttendanceLogsFromZkDevice(device.ipAddress, device.port || 4370, 6000);
+        const safeHost = await assertSafeBiometricHost(device.ipAddress, {
+          allowPrivateLan: req.query.allowPrivateLan === "true",
+        });
+        const zkResult = await pullAttendanceLogsFromZkDevice(safeHost, device.port || 4370, 6000);
         hardwareUsers = zkResult.users || [];
         hardwareInfo = zkResult.info || null;
-      } catch {
+      } catch (pullErr: any) {
+        if (pullErr instanceof SsrfGuardError) {
+          tcpPullBlocked = true;
+          tcpPullBlockedReason = pullErr.message;
+        }
         // Non-fatal when server is in cloud and machine is behind office NAT
       }
     }
@@ -951,8 +1094,10 @@ biometricRouter.get("/devices/:id/hardware-users", requireAuth, async (req: Auth
     });
 
     return res.json({
-      device,
+      device: sanitizeBiometricDevice(device),
       hardwareInfo,
+      tcpPullBlocked,
+      tcpPullBlockedReason,
       lastSnapshotAt: cachedSnapshot?.syncedAt || null,
       totalHardwareUsers: mappedUsers.length,
       matchedCount: mappedUsers.filter((u: any) => u.isMatched).length,
@@ -985,12 +1130,24 @@ biometricRouter.post("/devices/:id/apply-sync", requireAuth, async (req: AuthReq
       return res.status(404).json({ error: "Biometric device not found." });
     }
 
-    if (!device.ipAddress || !device.ipAddress.includes(".")) {
+    if (!device.ipAddress || !device.ipAddress.trim()) {
       return res.status(400).json({ error: "Device IP address is required for direct hardware sync." });
     }
 
+    let safeApplyHost: string;
+    try {
+      safeApplyHost = await assertSafeBiometricHost(device.ipAddress, {
+        allowPrivateLan: Boolean(req.body?.allowPrivateLan),
+      });
+    } catch (ssrfErr: any) {
+      return res.status(400).json({
+        error: ssrfErr?.message || "Biometric device IP address blocked by SSRF security policy.",
+        code: "SSRF_BLOCKED_TARGET",
+      });
+    }
+
     // 1. Query Hardware for Live Users and Attendance Logs
-    const zkResult = await pullAttendanceLogsFromZkDevice(device.ipAddress, device.port || 4370, 15000);
+    const zkResult = await pullAttendanceLogsFromZkDevice(safeApplyHost, device.port || 4370, 15000);
     if (!zkResult.success && zkResult.records.length === 0 && zkResult.users.length === 0) {
       return res.status(500).json({ error: zkResult.message || "Could not connect to biometric device." });
     }
@@ -1188,7 +1345,7 @@ biometricRouter.post("/devices/:id/apply-sync", requireAuth, async (req: AuthReq
       attendanceDaysCalculated,
       totalHardwareUsers: zkResult.users.length,
       totalHardwareLogs: zkResult.records.length,
-      device: updatedDevice,
+      device: sanitizeBiometricDevice(updatedDevice),
     });
   } catch (err: any) {
     console.error("[POST /api/biometric/devices/:id/apply-sync] error:", err);
@@ -1211,8 +1368,24 @@ biometricRouter.post("/devices/:id/map-employee", requireAuth, async (req: AuthR
       return res.status(400).json({ error: "Employee ID and Biometric ID are required." });
     }
 
+    const device = await prisma.biometricDevice.findFirst({
+      where: { id, tenantId },
+      select: { id: true, deviceName: true },
+    });
+    if (!device) {
+      return res.status(404).json({ error: "Biometric device not found." });
+    }
+
+    const empRecord = await prisma.employee.findFirst({
+      where: { id: employeeId, tenantId },
+      select: { id: true, employeeCode: true },
+    });
+    if (!empRecord) {
+      return res.status(404).json({ error: "Employee not found in this organization." });
+    }
+
     const updatedEmployee = await prisma.employee.update({
-      where: { id: employeeId },
+      where: { id: empRecord.id },
       data: { employeeCode: String(biometricId).trim() },
     });
 
@@ -1226,6 +1399,17 @@ biometricRouter.post("/devices/:id/map-employee", requireAuth, async (req: AuthR
         employeeId: updatedEmployee.id,
         syncStatus: "processed",
       },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.employee.mapped",
+      entityType: "BiometricDevice",
+      entityId: device.id,
+      oldState: { employeeId: empRecord.id, employeeCode: empRecord.employeeCode },
+      newState: { employeeId: updatedEmployee.id, biometricId: String(biometricId).trim() },
     });
 
     return res.json({
@@ -1323,14 +1507,28 @@ biometricRouter.post("/probe", requireAuth, async (req: AuthRequest, res: Respon
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const { ipAddress, port = 4370, deviceName, location } = req.body;
+    const { ipAddress, port = 4370, deviceName, location, allowPrivateLan } = req.body;
 
     if (!ipAddress) {
       return res.status(400).json({ error: "IP Address is required for network probe." });
     }
 
-    const host = String(ipAddress).trim();
+    let host: string;
+    try {
+      host = await assertSafeBiometricHost(String(ipAddress), {
+        allowPrivateLan: Boolean(allowPrivateLan),
+      });
+    } catch (ssrfErr: any) {
+      return res.status(400).json({
+        error: ssrfErr?.message || "Target IP address or host is blocked by SSRF policy.",
+        code: "SSRF_BLOCKED_TARGET",
+      });
+    }
+
     const targetPort = Number(port) || 4370;
+    if (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535) {
+      return res.status(400).json({ error: "Valid TCP port (1-65535) is required." });
+    }
     const startTime = Date.now();
 
     // Perform TCP Socket Handshake Probe
@@ -1374,7 +1572,9 @@ biometricRouter.post("/probe", requireAuth, async (req: AuthRequest, res: Respon
       where: { tenantId, ipAddress: host, port: targetPort },
     });
 
+    let createdNewDevice = false;
     if (!device) {
+      createdNewDevice = true;
       device = await prisma.biometricDevice.create({
         data: {
           tenantId,
@@ -1403,11 +1603,23 @@ biometricRouter.post("/probe", requireAuth, async (req: AuthRequest, res: Respon
       });
     }
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: createdNewDevice ? "biometric.device.probed_created" : "biometric.device.probed",
+      entityType: "BiometricDevice",
+      entityId: device.id,
+      newState: { deviceName: device.deviceName, ipAddress: host, port: targetPort },
+    });
+
     return res.json({
       success: true,
       message: `Successfully connected & discovered hardware terminal at ${host}:${targetPort}!`,
       latencyMs: `${probeResult.latencyMs}ms`,
-      device,
+      device: createdNewDevice
+        ? { ...sanitizeBiometricDevice(device), apiKey: device.apiKey }
+        : sanitizeBiometricDevice(device),
     });
   } catch (err: any) {
     console.error("[POST /api/biometric/probe] error:", err);
@@ -1463,10 +1675,69 @@ biometricRouter.post("/devices", requireAuth, async (req: AuthRequest, res: Resp
       },
     });
 
-    return res.status(201).json(newDevice);
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.device.created",
+      entityType: "BiometricDevice",
+      entityId: newDevice.id,
+      newState: {
+        deviceName: newDevice.deviceName,
+        serialNumber: newDevice.serialNumber,
+        syncProtocol: newDevice.syncProtocol,
+      },
+    });
+
+    return res.status(201).json({
+      ...sanitizeBiometricDevice(newDevice),
+      apiKey: newDevice.apiKey,
+    });
   } catch (err: any) {
     console.error("[POST /api/biometric/devices] error:", err);
     return res.status(err.status || 500).json({ error: err.message || "Failed to register biometric device." });
+  }
+});
+
+/**
+ * POST /api/biometric/devices/:id/rotate-key
+ * Rotates a device API key, returning the new raw key ONCE and emitting an audit event.
+ */
+biometricRouter.post("/devices/:id/rotate-key", requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const existing = await prisma.biometricDevice.findFirst({
+      where: { id, tenantId },
+    });
+    if (!existing) {
+      return res.status(404).json({ error: "Biometric device not found." });
+    }
+
+    const nextApiKey = `bio_key_${crypto.randomBytes(16).toString("hex")}`;
+    const updated = await prisma.biometricDevice.update({
+      where: { id: existing.id },
+      data: { apiKey: nextApiKey },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.device.key_rotated",
+      entityType: "BiometricDevice",
+      entityId: updated.id,
+      newState: { deviceName: updated.deviceName, serialNumber: updated.serialNumber },
+    });
+
+    return res.json({
+      success: true,
+      device: { ...sanitizeBiometricDevice(updated), apiKey: nextApiKey },
+    });
+  } catch (err: any) {
+    return res.status(err.status || 500).json({ error: err.message || "Failed to rotate device API key." });
   }
 });
 
@@ -1477,6 +1748,14 @@ biometricRouter.post("/devices", requireAuth, async (req: AuthRequest, res: Resp
 biometricRouter.put("/devices/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const existing = await prisma.biometricDevice.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      return res.status(404).json({ error: "Biometric device not found." });
+    }
+
     const {
       deviceName,
       deviceModel,
@@ -1491,13 +1770,13 @@ biometricRouter.put("/devices/:id", requireAuth, async (req: AuthRequest, res: R
     } = req.body;
 
     const updated = await prisma.biometricDevice.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         deviceName,
         deviceModel,
         deviceType,
         purpose: purpose ? String(purpose) : undefined,
-        ipAddress: ipAddress ? ipAddress.trim() : undefined,
+        ipAddress: ipAddress !== undefined ? (ipAddress ? ipAddress.trim() : null) : undefined,
         port: port ? Number(port) : undefined,
         serialNumber,
         location,
@@ -1506,7 +1785,18 @@ biometricRouter.put("/devices/:id", requireAuth, async (req: AuthRequest, res: R
       },
     });
 
-    return res.json(updated);
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.device.updated",
+      entityType: "BiometricDevice",
+      entityId: updated.id,
+      oldState: { deviceName: existing.deviceName, status: existing.status, ipAddress: existing.ipAddress },
+      newState: { deviceName: updated.deviceName, status: updated.status, ipAddress: updated.ipAddress },
+    });
+
+    return res.json(sanitizeBiometricDevice(updated));
   } catch (err: any) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to update device." });
   }
@@ -1519,7 +1809,26 @@ biometricRouter.put("/devices/:id", requireAuth, async (req: AuthRequest, res: R
 biometricRouter.delete("/devices/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    await prisma.biometricDevice.delete({ where: { id } });
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
+    const existing = await prisma.biometricDevice.findFirst({ where: { id, tenantId } });
+    if (!existing) {
+      return res.status(404).json({ error: "Biometric device not found." });
+    }
+
+    await prisma.biometricDevice.delete({ where: { id: existing.id } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.device.deleted",
+      entityType: "BiometricDevice",
+      entityId: existing.id,
+      oldState: { deviceName: existing.deviceName, serialNumber: existing.serialNumber },
+    });
+
     return res.json({ success: true, message: "Biometric device removed." });
   } catch (err: any) {
     return res.status(err.status || 500).json({ error: err.message || "Failed to delete device." });
@@ -1528,13 +1837,16 @@ biometricRouter.delete("/devices/:id", requireAuth, async (req: AuthRequest, res
 
 /**
  * POST /api/biometric/devices/:id/ping
- * Real TCP Network Connection Test to Hardware Device IP & Port
+ * Real TCP Network Connection Test to Hardware Device IP & Port (SSRF-guarded)
  */
 biometricRouter.post("/devices/:id/ping", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
+    const tenantId = req.user?.tenantId;
     const device = await prisma.biometricDevice.findUnique({ where: { id } });
-    if (!device) return res.status(404).json({ error: "Device not found." });
+    if (!device || (tenantId && device.tenantId !== tenantId)) {
+      return res.status(404).json({ error: "Device not found." });
+    }
 
     if (!device.ipAddress) {
       // If cloud push mode without static IP, check lastSyncAt freshness
@@ -1546,7 +1858,18 @@ biometricRouter.post("/devices/:id/ping", requireAuth, async (req: AuthRequest, 
       });
     }
 
-    const host = device.ipAddress.trim();
+    let host: string;
+    try {
+      host = await assertSafeBiometricHost(device.ipAddress, {
+        allowPrivateLan: Boolean(req.body?.allowPrivateLan),
+      });
+    } catch (ssrfErr: any) {
+      return res.status(400).json({
+        error: ssrfErr?.message || "Biometric device IP address blocked by SSRF security policy.",
+        code: "SSRF_BLOCKED_TARGET",
+      });
+    }
+
     const port = device.port || 4370;
     const startTime = Date.now();
 
@@ -1677,11 +2000,19 @@ async function handleAdmsPush(req: Request, res: Response) {
       return res.status(401).send("ERROR: UNREGISTERED DEVICE\n");
     }
 
-    // If device handshake / heartbeat ping
+    // P3-CA08-002: Authenticate ADMS hardware requests via device apiKey (timingSafeEqual)
+    // or registered static device IP match. NEVER allow unauthenticated SN spoofing or IP overwrites.
+    if (!isAdmsRequestAuthorized(req, device)) {
+      console.warn(`[BIOMETRIC SECURITY] Rejected unauthenticated ADMS push for SN: "${sn}"`);
+      res.setHeader("Content-Type", "text/plain");
+      return res.status(401).send("ERROR: UNAUTHORIZED DEVICE\n");
+    }
+
+    // If device handshake / heartbeat ping (NEVER overwrite device.ipAddress from inbound request)
     if (req.method === "GET") {
       await rawPrisma.biometricDevice.update({
         where: { id: device.id },
-        data: { status: "online", lastSyncAt: new Date(), ipAddress: req.ip || device.ipAddress },
+        data: { status: "online", lastSyncAt: new Date() },
       });
 
       res.setHeader("Content-Type", "text/plain");
@@ -1783,16 +2114,25 @@ async function handleAdmsPush(req: Request, res: Response) {
 }
 
 iclockRouter.all("/cdata", handleAdmsPush);
-iclockRouter.all("/getrequest", (req, res) => {
+iclockRouter.all("/getrequest", async (req, res) => {
   res.setHeader("Content-Type", "text/plain");
   const sn = (req.query.SN || req.headers["x-serial-number"] || "").toString().trim();
-  if (sn && deviceCommandQueue.has(sn)) {
+  if (!sn) {
+    return res.status(400).send("ERROR: MISSING SERIAL NUMBER\n");
+  }
+  const device = await rawPrisma.biometricDevice.findFirst({
+    where: { serialNumber: sn },
+  });
+  if (!device || !isAdmsRequestAuthorized(req, device)) {
+    return res.status(401).send("ERROR: UNAUTHORIZED DEVICE\n");
+  }
+  if (deviceCommandQueue.has(sn)) {
     const cmd = deviceCommandQueue.get(sn);
     deviceCommandQueue.delete(sn);
     console.log(`[ADMS COMMAND DISPATCH] Sending command to ${sn}: ${cmd}`);
     return res.send(`${cmd}\n`);
   }
-  res.send("OK\n");
+  return res.send("OK\n");
 });
 publicBiometricRouter.all("/adms", handleAdmsPush);
 
@@ -2595,6 +2935,16 @@ biometricRouter.post("/devices/:id/mappings", requireAuth, async (req: AuthReque
       device.deviceName
     );
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: existing ? "biometric.mapping.updated" : "biometric.mapping.created",
+      entityType: "BiometricEmployeeMapping",
+      entityId: mapping.id,
+      newState: { deviceId: id, employeeId, devicePin: trimmedPin },
+    });
+
     return res.status(201).json({
       success: true,
       message: `PIN ${devicePin} mapped! Synced ${backfill.logsLinked} machine punches across ${backfill.daysSynced} attendance days.`,
@@ -2720,6 +3070,17 @@ biometricRouter.put("/devices/:id/mappings/:mappingId", requireAuth, async (req:
       include: { employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } } },
     });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.mapping.updated",
+      entityType: "BiometricEmployeeMapping",
+      entityId: mappingId,
+      oldState: { devicePin: mapping.devicePin, isActive: mapping.isActive },
+      newState: { devicePin: updated.devicePin, isActive: updated.isActive },
+    });
+
     return res.json({ success: true, message: "PIN mapping updated successfully.", mapping: updated });
   } catch (err: any) {
     if (err?.code === "P2002") {
@@ -2745,6 +3106,17 @@ biometricRouter.delete("/devices/:id/mappings/:mappingId", requireAuth, async (r
     }
 
     await prisma.biometricEmployeeMapping.delete({ where: { id: mappingId } });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "biometric.mapping.deleted",
+      entityType: "BiometricEmployeeMapping",
+      entityId: mappingId,
+      oldState: { deviceId: id, employeeId: mapping.employeeId, devicePin: mapping.devicePin },
+    });
+
     return res.json({ success: true, message: "PIN mapping removed." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to remove mapping." });

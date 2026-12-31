@@ -60,6 +60,8 @@ import {
   hasAnyPermission,
   hasMappedManagementAccess,
   resolveHrRouteRequiredPermissions,
+  canAccessTenantAdminRoute,
+  hasAnyDelegatedTenantAdminPermission,
 } from "@/lib/permissions";
 import {
   CUSTOMER_ALLOWED_PREFIXES,
@@ -340,10 +342,15 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const isWorkspaceAdmin = isWorkspaceAdminUser(profile);
   const isHrAdmin = isHrAdminUser(profile);
   const normalizedUserRoles = userRoles.map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
-  const isTenantAdmin = isWorkspaceAdmin || normalizedUserRoles.some((r) => ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r));
-  const hasManagementAccess = hasMappedManagementAccess(profile);
+  const isTenantAdmin =
+    isWorkspaceAdmin ||
+    normalizedUserRoles.some((r) =>
+      ["admin", "administrator", "tenantadmin", "workspaceadmin", "organizationadmin", "companyadmin", "owner"].includes(r)
+    );
+  const hasDelegatedTenantAccess = hasAnyDelegatedTenantAdminPermission(profile);
+  const hasManagementAccess = hasMappedManagementAccess(profile) || hasDelegatedTenantAccess;
   const isAdminOrSuper = isSuperAdmin || isWorkspaceAdmin || isHrAdmin || userRoles.some((r) =>
-    ["admin", "super_admin", "tenant_admin", "hr_admin", "hr_manager", "hr"].includes(r)
+    ["admin", "administrator", "super_admin", "tenant_admin", "company_admin", "companyadmin", "hr_admin", "hr_manager", "hr"].includes(r)
   );
   const isManager = userRoles.includes("manager");
   const isRecruiter = normalizedUserRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r));
@@ -531,6 +538,8 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/tenant/audit-logs",
     "/tenant/activity-logs",
     "/tenant/backups",
+    "/backup-restore",
+    "/ban-ip-address",
     "/tenant/security",
     "/tenant/sso",
     "/tenant/api-keys",
@@ -544,10 +553,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     "/tenant/biometric-sync",
     "/tenant/dashboard",
   ]);
-  const isTenantAdminAuthorized =
-    isTenantAdmin ||
-    isSuperAdmin ||
-    (path.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile));
+  const isTenantAdminAuthorized = canAccessTenantAdminRoute(path, profile);
 
   // P1-RBAC-008: Enforce route-level RBAC on /hr/* routes for non-ESS custom roles and explicit DENY overrides
   const hrRouteRequiredPerms = resolveHrRouteRequiredPermissions(path);
@@ -647,6 +653,13 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     !isSuperAdmin &&
     !isSuperImpersonating &&
     (maintenanceStatus?.active === true || maintenanceStatus?.status === "active");
+
+  // P3-CA01-001: Perform maintenance redirect inside useEffect instead of synchronous render-time navigate()
+  useEffect(() => {
+    if (isMaintenanceActive && path !== "/maintenance") {
+      navigate({ to: "/maintenance" });
+    }
+  }, [isMaintenanceActive, path, navigate]);
 
   const EMPLOYEE_ALLOWED_PREFIXES = [
     "/me",
@@ -1215,9 +1228,8 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // 0. Maintenance Mode Guard: Restrict tenant application access during active maintenance
+  // 0. Maintenance Mode Guard: Restrict tenant application access during active maintenance (redirect handled via useEffect)
   if (isMaintenanceActive) {
-    navigate({ to: "/maintenance" });
     return null;
   }
 

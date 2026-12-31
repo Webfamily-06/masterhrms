@@ -139,6 +139,8 @@ export function resolveEnvironment(): AppEnvironment {
   const explicit = (process.env.EXPO_PUBLIC_APP_ENV || '').toLowerCase().trim();
   if (explicit === 'development') return 'development';
   if (explicit === 'staging') return 'staging';
+  if (explicit === 'production') return 'production';
+  if (typeof __DEV__ !== 'undefined' && __DEV__) return 'development';
   return 'production';
 }
 

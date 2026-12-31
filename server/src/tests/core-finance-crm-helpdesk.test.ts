@@ -362,7 +362,7 @@ describe("Core Domain — Finance Expenses, Public Invoices, CRM Proposals, Help
         employeeId: "emp-other",
         status: "pending",
         amount: 25000, // > ₹10,000 requires secondary finance approval
-        employee: { id: "emp-other", userId: "u-other" },
+        employee: { id: "emp-other", userId: "u-other", managerId: "emp-mgr" },
       });
 
       // 1. Manager attempting finance_approve directly -> 403 FINANCE_ROLE_REQUIRED

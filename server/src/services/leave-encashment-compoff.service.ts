@@ -6,6 +6,8 @@ import { AuditService } from "./audit.service";
 import { NotificationService } from "./notification.service";
 import { OutboxService } from "./outbox.service";
 import { broadcastToTenant } from "../socket";
+import { isHolidayApplicableToEmployee } from "../lib/leave-policy-guards";
+import { isWorkingDay, resolveEmployeeWorkingDaysConfig } from "../lib/working-days";
 
 export interface ActorContext {
   userId: string;
@@ -128,6 +130,26 @@ function resolveApprovalStagesFromMode(mode?: string | null): string[] {
 }
 
 export class LeaveEncashmentCompOffService {
+  private static async lockEmployeeRow(
+    tx: any,
+    tenantId: string,
+    employeeId: string
+  ): Promise<void> {
+    if (tx && typeof tx.$queryRaw === "function") {
+      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    }
+  }
+
+  private static async lockEncashmentRequestRow(
+    tx: any,
+    tenantId: string,
+    requestId: string
+  ): Promise<void> {
+    if (tx && typeof tx.$queryRaw === "function") {
+      await tx.$queryRaw`SELECT id FROM leave_encashment_requests WHERE id = ${requestId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    }
+  }
+
   // =========================================================================
   // 1. AUTHORIZATION & ROLE RESOLUTION
   // =========================================================================
@@ -1947,7 +1969,12 @@ export class LeaveEncashmentCompOffService {
 
   private static async resolveDivisorDays(
     tenantId: string,
-    employee: { branchId?: string | null; departmentId?: string | null },
+    employee: {
+      branchId?: string | null;
+      departmentId?: string | null;
+      state?: string | null;
+      workStateCode?: string | null;
+    },
     config: { dailyRateDivisorMode: string; dailyRateDivisor: any },
     effectiveDate: Date,
     db: any = rawPrisma
@@ -1977,45 +2004,81 @@ export class LeaveEncashmentCompOffService {
       };
     }
 
-    // WORKING_DAYS or SALARY_STRUCTURE — dynamically derived from tenant AttendancePolicy + Holidays
-    const policies = await db.attendancePolicy.findMany({
-      where: { tenantId },
-      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
-    });
-    const matchedPolicy =
-      policies.find(
-        (p: any) =>
-          (!p.branchId || p.branchId === employee.branchId) &&
-          (!p.departmentId || p.departmentId === employee.departmentId)
-      ) || policies[0];
-
-    const workingDayTokens = matchedPolicy?.workingDays
-      ? String(matchedPolicy.workingDays)
-          .split(",")
-          .map((d: string) => d.trim().slice(0, 3).toLowerCase())
-      : ["mon", "tue", "wed", "thu", "fri"];
-    const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-
+    // WORKING_DAYS or SALARY_STRUCTURE — dynamically derived from tenant AttendancePolicy + branch/state mandatory Holidays
     const monthStart = new Date(Date.UTC(year, month - 1, 1));
     const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
-    const holidays = await db.holiday.findMany({
-      where: {
-        tenantId,
-        status: "active",
-        date: { gte: monthStart, lte: monthEnd },
-      },
-      select: { date: true },
+
+    const [policies, holidays, settingsRows] = await Promise.all([
+      db.attendancePolicy.findMany({
+        where: { tenantId },
+        orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      }),
+      db.holiday.findMany({
+        where: {
+          tenantId,
+          status: "active",
+          date: { gte: monthStart, lte: monthEnd },
+        },
+        select: { date: true, type: true, branchIds: true, stateCodes: true, status: true },
+      }),
+      db.setting?.findMany
+        ? db.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                key: { in: ["working_days", "working_days_canonical", "saturday_policy", "hr_policies"] },
+              },
+              select: { group: true, key: true, valueJson: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const settingsArr = Array.isArray(settingsRows) ? settingsRows : [];
+    const canonicalRow = settingsArr.find((s: any) => s.key === "working_days_canonical");
+    const workingDaysRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
+      settingsArr.find((s: any) => s.key === "working_days");
+    const satPolicyRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
+      settingsArr.find((s: any) => s.key === "saturday_policy");
+    const hrPoliciesVal = settingsArr.find((s: any) => s.key === "hr_policies")?.valueJson as any;
+
+    const resolvedWorkCfg = resolveEmployeeWorkingDaysConfig({
+      policies: (Array.isArray(policies) ? policies : []).map((p: any) => ({
+        ...p,
+        workingDays: p.workingDaysCanonicalJson ?? p.workingDays,
+      })),
+      tenantWorkingDaysSetting:
+        canonicalRow?.valueJson ??
+        workingDaysRow?.valueJson ??
+        (workingDaysRow as any)?.value ??
+        hrPoliciesVal?.working_days ??
+        hrPoliciesVal?.workingDays,
+      tenantSaturdayPolicySetting:
+        satPolicyRow?.valueJson ??
+        (satPolicyRow as any)?.value ??
+        hrPoliciesVal?.saturday_policy ??
+        hrPoliciesVal?.saturdayPolicy,
+      employee: { branchId: employee.branchId, departmentId: employee.departmentId },
     });
+
+    const applicableHolidays = (Array.isArray(holidays) ? holidays : []).filter((h: any) =>
+      isHolidayApplicableToEmployee(h, employee, { excludeOptionalRestricted: true })
+    );
     const holidayDates = new Set(
-      holidays.map((h: any) => new Date(h.date).toISOString().slice(0, 10))
+      applicableHolidays.map((h: any) => new Date(h.date).toISOString().slice(0, 10))
     );
 
     let workingDaysCount = 0;
     for (let d = 1; d <= daysInMonth; d++) {
       const dt = new Date(Date.UTC(year, month - 1, d));
-      const dow = dayNames[dt.getUTCDay()];
       const iso = dt.toISOString().slice(0, 10);
-      if (workingDayTokens.includes(dow) && !holidayDates.has(iso)) {
+      if (
+        isWorkingDay(dt, resolvedWorkCfg.workingDaysInput, resolvedWorkCfg.saturdayPolicy) &&
+        !holidayDates.has(iso)
+      ) {
         workingDaysCount++;
       }
     }
@@ -2080,6 +2143,7 @@ export class LeaveEncashmentCompOffService {
           status: {
             in: [
               "PENDING",
+              "CLARIFICATION_REQUESTED",
               "MANAGER_APPROVED",
               "HR_APPROVED",
               "APPROVED",
@@ -2365,6 +2429,7 @@ export class LeaveEncashmentCompOffService {
         status: {
           in: [
             "PENDING",
+            "CLARIFICATION_REQUESTED",
             "MANAGER_APPROVED",
             "HR_APPROVED",
             "APPROVED",
@@ -2645,7 +2710,7 @@ export class LeaveEncashmentCompOffService {
       : toUtcDateOnly(new Date());
 
     const created = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${targetEmployeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, targetEmployeeId);
 
       const preview = await this.calculateEncashmentPreview(tenantId, {
         employeeId: targetEmployeeId,
@@ -2881,7 +2946,7 @@ export class LeaveEncashmentCompOffService {
           : existing.supportingDocUrl;
 
     const updated = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${existing.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, existing.employeeId);
 
       const preview = await this.calculateEncashmentPreview(tenantId, {
         employeeId: existing.employeeId,
@@ -3012,6 +3077,16 @@ export class LeaveEncashmentCompOffService {
       );
     }
 
+    // P4-HR03-006: Under HR_ONLY approval mode, reporting managers cannot approve, reject, or request clarification
+    const stages = resolveApprovalStagesFromMode(request.encashmentConfig?.approvalMode);
+    if (!profile.isHrAdmin && !profile.isHrManager && isDirectManager && !stages.includes("MANAGER")) {
+      throw new LeaveHttpError(
+        "Forbidden: This encashment policy requires HR-only approval; reporting managers cannot review this request.",
+        403,
+        "HR_ONLY_APPROVAL_REQUIRED"
+      );
+    }
+
     if (!["PENDING", "MANAGER_APPROVED", "HR_APPROVED"].includes(request.status)) {
       throw new LeaveHttpError(
         `Cannot review encashment request in status "${request.status}".`,
@@ -3100,14 +3175,22 @@ export class LeaveEncashmentCompOffService {
       }
 
       const clarified = await rawPrisma.$transaction(async (tx) => {
-        const rec = await tx.leaveEncashmentRequest.update({
-          where: { id: requestId },
+        await this.lockEncashmentRequestRow(tx, tenantId, requestId);
+
+        const claimed = await tx.leaveEncashmentRequest.updateMany({
+          where: { id: requestId, tenantId, status: request.status },
           data: {
             status: "CLARIFICATION_REQUESTED",
             clarificationNote: comments,
           },
-          include: { employee: true, leaveType: true, payrollComponent: true },
         });
+        if (claimed.count === 0) {
+          throw new LeaveHttpError(
+            "Request was already processed by another reviewer.",
+            409,
+            "CONCURRENT_STATE_TRANSITION"
+          );
+        }
 
         await tx.leaveEncashmentCompOffEvent.create({
           data: {
@@ -3124,7 +3207,10 @@ export class LeaveEncashmentCompOffService {
             comments,
           },
         });
-        return rec;
+        return tx.leaveEncashmentRequest.findUnique({
+          where: { id: requestId },
+          include: { employee: true, leaveType: true, payrollComponent: true },
+        });
       });
 
       if (request.employee.userId) {
@@ -3149,11 +3235,10 @@ export class LeaveEncashmentCompOffService {
         newState: { status: "CLARIFICATION_REQUESTED", clarificationNote: comments },
       });
 
-      return this.formatRequestRecord(clarified, profile);
+      return this.formatRequestRecord(clarified!, profile);
     }
 
     // APPROVE ACTION — Evaluate multi-level approval matrix
-    const stages = resolveApprovalStagesFromMode(request.encashmentConfig?.approvalMode);
     const requiresHrStage = stages.length === 0 || stages.includes("HR");
     const requiresManagerStage = stages.includes("MANAGER") && Boolean(request.employee.managerId);
 
@@ -3236,8 +3321,19 @@ export class LeaveEncashmentCompOffService {
         ? assertValidRequestedDays(params.approvedDays, true)
         : Number(request.days);
 
+    // P4-HR03-006: Never allow approving more days than originally requested
+    const requestedDaysNum = Number(request.days || 0);
+    if (finalDays > requestedDaysNum) {
+      throw new LeaveHttpError(
+        `Approved days (${finalDays}) cannot exceed requested days (${requestedDaysNum}).`,
+        400,
+        "APPROVED_DAYS_EXCEEDS_REQUESTED"
+      );
+    }
+
     const approved = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, request.employeeId);
+      await this.lockEncashmentRequestRow(tx, tenantId, requestId);
 
       const verifiedCalc = await this.calculateEncashmentPreview(tenantId, {
         employeeId: request.employeeId,
@@ -3439,10 +3535,40 @@ export class LeaveEncashmentCompOffService {
     const cancelReason = String(reason || "Cancelled by user").trim();
 
     const cancelled = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, request.employeeId);
+      await this.lockEncashmentRequestRow(tx, tenantId, requestId);
+
+      // P4-HR03-006: Re-verify current status inside tx and atomically claim CANCELLED
+      const freshReq = await tx.leaveEncashmentRequest.findFirst({
+        where: { id: requestId, tenantId, type: "ENCASHMENT" },
+      });
+      if (!freshReq || !cancellableStatuses.includes(freshReq.status)) {
+        throw new LeaveHttpError(
+          `Cannot cancel encashment request: status changed concurrently to "${freshReq?.status || "unknown"}".`,
+          409,
+          "CONCURRENT_STATE_TRANSITION"
+        );
+      }
+
+      const claimed = await tx.leaveEncashmentRequest.updateMany({
+        where: { id: requestId, tenantId, status: freshReq.status },
+        data: {
+          status: "CANCELLED",
+          cancelledById: profile.userId,
+          cancelledAt: new Date(),
+          cancellationReason: cancelReason,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new LeaveHttpError(
+          "Encashment request status changed concurrently.",
+          409,
+          "CONCURRENT_STATE_TRANSITION"
+        );
+      }
 
       let reversalLedgerId: string | null = null;
-      if (request.status === "APPROVED") {
+      if (freshReq.status === "APPROVED") {
         const existingDebit = await tx.leaveLedgerEntry.findFirst({
           where: { tenantId, referenceId: requestId, entryType: "ENCASHMENT" },
         });
@@ -3451,11 +3577,11 @@ export class LeaveEncashmentCompOffService {
             where: { tenantId, referenceId: requestId, entryType: "CREDIT" },
           });
           if (!existingRev) {
-            const effYear = (request.effectiveDate || request.createdAt).getUTCFullYear();
+            const effYear = (freshReq.effectiveDate || freshReq.createdAt).getUTCFullYear();
             const balNow = await LeaveService.getEmployeeBalance(
               tenantId,
-              request.employeeId,
-              request.leaveTypeId,
+              freshReq.employeeId,
+              freshReq.leaveTypeId,
               effYear,
               { tx }
             );
@@ -3463,14 +3589,14 @@ export class LeaveEncashmentCompOffService {
             const revEntry = await tx.leaveLedgerEntry.create({
               data: {
                 tenantId,
-                employeeId: request.employeeId,
-                leaveTypeId: request.leaveTypeId,
+                employeeId: freshReq.employeeId,
+                leaveTypeId: freshReq.leaveTypeId,
                 entryType: "CREDIT",
                 days: restoredDays,
                 balance: Number((balNow + restoredDays).toFixed(2)),
                 referenceId: requestId,
                 notes: `Restored encashed leave upon cancellation (${cancelReason})`.slice(0, 250),
-                effectiveAt: request.effectiveDate || new Date(),
+                effectiveAt: freshReq.effectiveDate || new Date(),
               },
             });
             reversalLedgerId = revEntry.id;
@@ -3480,37 +3606,36 @@ export class LeaveEncashmentCompOffService {
         }
       }
 
-      const rec = await tx.leaveEncashmentRequest.update({
-        where: { id: requestId },
-        data: {
-          status: "CANCELLED",
-          cancelledById: profile.userId,
-          cancelledAt: new Date(),
-          cancellationReason: cancelReason,
-          ...(reversalLedgerId ? { reversalLedgerEntryId: reversalLedgerId } : {}),
-        },
-        include: { employee: true, leaveType: true, payrollComponent: true },
-      });
+      if (reversalLedgerId) {
+        await tx.leaveEncashmentRequest.update({
+          where: { id: requestId },
+          data: { reversalLedgerEntryId: reversalLedgerId },
+        });
+      }
 
       await tx.leaveEncashmentCompOffEvent.create({
         data: {
           tenantId,
           requestId,
-          employeeId: request.employeeId,
+          employeeId: freshReq.employeeId,
           transactionType: "ENCASHMENT",
           eventType: "CANCELLED",
           actorId: profile.userId,
           actorName: profile.email,
           actorRole: profile.roles[0] || "employee",
-          fromStatus: request.status,
+          fromStatus: freshReq.status,
           toStatus: "CANCELLED",
-          days: Number(request.approvedDays ?? request.days),
+          days: Number(freshReq.approvedDays ?? freshReq.days),
           ledgerEntryId: reversalLedgerId,
           comments: cancelReason,
         },
       });
 
-      return rec;
+      const rec = await tx.leaveEncashmentRequest.findUnique({
+        where: { id: requestId },
+        include: { employee: true, leaveType: true, payrollComponent: true },
+      });
+      return rec!;
     });
 
     await AuditService.logMutation({
@@ -3623,7 +3748,7 @@ export class LeaveEncashmentCompOffService {
     }
 
     const updated = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM leave_encashment_requests WHERE id = ${requestId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEncashmentRequestRow(tx, tenantId, requestId);
 
       const fresh = await tx.leaveEncashmentRequest.findUnique({ where: { id: requestId } });
       if (!fresh || !["APPROVED", "FAILED"].includes(fresh.status)) {
@@ -4211,7 +4336,28 @@ export class LeaveEncashmentCompOffService {
       }
 
       const reversed = await rawPrisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM employees WHERE id = ${req.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+        await this.lockEmployeeRow(tx, tenantId, req.employeeId);
+        await this.lockEncashmentRequestRow(tx, tenantId, requestId);
+
+        const reversalRef = `REV-${(req.requestCode || requestId).slice(-8).toUpperCase()}`;
+        const claimed = await tx.leaveEncashmentRequest.updateMany({
+          where: { id: requestId, tenantId, status: req.status },
+          data: {
+            status: "REVERSED",
+            payrollStatus: "REVERSED",
+            reversedById: profile.userId,
+            reversedAt: new Date(),
+            reversalReason: reason,
+            reversalRef,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new LeaveHttpError(
+            "This transaction has already been reversed or changed concurrently.",
+            409,
+            "ALREADY_REVERSED"
+          );
+        }
 
         const existingDebit = await tx.leaveLedgerEntry.findFirst({
           where: { tenantId, referenceId: requestId, entryType: "ENCASHMENT" },
@@ -4281,23 +4427,38 @@ export class LeaveEncashmentCompOffService {
                 },
               },
             });
+
+            // P4-HR03-006: Decrement parent draft PayrollRun totals alongside draft payslip
+            const targetRunId = (draftSlip as any).payrollRunId || req.payrollRunId;
+            if (targetRunId && tx.payrollRun?.findFirst && tx.payrollRun?.update) {
+              const draftRun = await tx.payrollRun.findFirst({
+                where: { id: targetRunId, tenantId, isPublished: false },
+              });
+              if (draftRun) {
+                await tx.payrollRun.update({
+                  where: { id: draftRun.id },
+                  data: {
+                    totalAmount: Decimal.max(
+                      0,
+                      new Decimal(draftRun.totalAmount || 0).minus(amt)
+                    ).toNumber(),
+                    totalNet: Decimal.max(
+                      0,
+                      new Decimal(draftRun.totalNet || 0).minus(amt)
+                    ).toNumber(),
+                  },
+                });
+              }
+            }
           }
         }
 
-        const reversalRef = `REV-${(req.requestCode || requestId).slice(-8).toUpperCase()}`;
-        const rec = await tx.leaveEncashmentRequest.update({
-          where: { id: requestId },
-          data: {
-            status: "REVERSED",
-            payrollStatus: "REVERSED",
-            reversedById: profile.userId,
-            reversedAt: new Date(),
-            reversalReason: reason,
-            reversalRef,
-            reversalLedgerEntryId: reversalLedgerId,
-          },
-          include: { employee: true, leaveType: true, payrollComponent: true },
-        });
+        if (reversalLedgerId) {
+          await tx.leaveEncashmentRequest.update({
+            where: { id: requestId },
+            data: { reversalLedgerEntryId: reversalLedgerId },
+          });
+        }
 
         await tx.leaveEncashmentCompOffEvent.create({
           data: {
@@ -4319,12 +4480,17 @@ export class LeaveEncashmentCompOffService {
             metadataJson: {
               wasPaid: req.status === "PAID",
               payrollRecoveryRequired: req.status === "PAID",
+              payrollRecoveryRef: verifiedRecoveryRef,
               reversalRef,
             },
           },
         });
 
-        return rec;
+        const rec = await tx.leaveEncashmentRequest.findUnique({
+          where: { id: requestId },
+          include: { employee: true, leaveType: true, payrollComponent: true },
+        });
+        return rec!;
       });
 
       await AuditService.logMutation({
@@ -4366,20 +4532,46 @@ export class LeaveEncashmentCompOffService {
     }
 
     const reversedCompOff = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${req.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, req.employeeId);
+      await this.lockEncashmentRequestRow(tx, tenantId, requestId);
+
+      // P4-HR03-006: Atomically claim status transition inside tx to block duplicate DEBIT entries
+      const reversalRef = `REV-${(req.requestCode || requestId).slice(-8).toUpperCase()}`;
+      const claimed = await tx.leaveEncashmentRequest.updateMany({
+        where: { id: requestId, tenantId, status: { in: ["CREDITED", "PARTIALLY_USED"] } },
+        data: {
+          status: "REVERSED",
+          remainingDays: 0,
+          reversedById: profile.userId,
+          reversedAt: new Date(),
+          reversalReason: reason,
+          reversalRef,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new LeaveHttpError(
+          "This Comp-Off transaction has already been reversed or changed concurrently.",
+          409,
+          "ALREADY_REVERSED"
+        );
+      }
 
       const remDays = Number(req.remainingDays ?? req.approvedDays ?? req.days);
       const curYear = new Date().getUTCFullYear();
-      const balBefore = await LeaveService.getEmployeeBalance(
-        tenantId,
-        req.employeeId,
-        req.leaveTypeId,
-        curYear,
-        { tx, skipCompOffSweep: true }
-      );
+      const existingRevDebit = await tx.leaveLedgerEntry.findFirst({
+        where: { tenantId, referenceId: requestId, entryType: "DEBIT" },
+        select: { id: true },
+      });
 
-      let revDebitId: string | null = null;
-      if (remDays > 0) {
+      let revDebitId: string | null = existingRevDebit?.id || null;
+      if (remDays > 0 && !existingRevDebit) {
+        const balBefore = await LeaveService.getEmployeeBalance(
+          tenantId,
+          req.employeeId,
+          req.leaveTypeId,
+          curYear,
+          { tx, skipCompOffSweep: true }
+        );
         const revDebit = await tx.leaveLedgerEntry.create({
           data: {
             tenantId,
@@ -4399,20 +4591,12 @@ export class LeaveEncashmentCompOffService {
         revDebitId = revDebit.id;
       }
 
-      const reversalRef = `REV-${(req.requestCode || requestId).slice(-8).toUpperCase()}`;
-      const rec = await tx.leaveEncashmentRequest.update({
-        where: { id: requestId },
-        data: {
-          status: "REVERSED",
-          remainingDays: 0,
-          reversedById: profile.userId,
-          reversedAt: new Date(),
-          reversalReason: reason,
-          reversalRef,
-          reversalLedgerEntryId: revDebitId,
-        },
-        include: { employee: true, leaveType: true },
-      });
+      if (revDebitId) {
+        await tx.leaveEncashmentRequest.update({
+          where: { id: requestId },
+          data: { reversalLedgerEntryId: revDebitId },
+        });
+      }
 
       await tx.leaveEncashmentCompOffEvent.create({
         data: {
@@ -4432,7 +4616,11 @@ export class LeaveEncashmentCompOffService {
         },
       });
 
-      return rec;
+      const rec = await tx.leaveEncashmentRequest.findUnique({
+        where: { id: requestId },
+        include: { employee: true, leaveType: true },
+      });
+      return rec!;
     });
 
     if (req.employee.userId) {
@@ -4518,6 +4706,7 @@ export class LeaveEncashmentCompOffService {
       excludeRequestId?: string;
       excludeCompOffId?: string;
       isSelfService?: boolean;
+      allowManualHoursOverride?: boolean;
       db?: any;
     }
   ) {
@@ -4590,45 +4779,77 @@ export class LeaveEncashmentCompOffService {
     }
 
     const workDateEnd = new Date(`${workDate.toISOString().slice(0, 10)}T23:59:59.999Z`);
-    const [holidays, policies, attendanceById, attendanceByDate, overtimeById, overtimesOnDate] =
-      await Promise.all([
-        db.holiday.findMany({
-          where: {
-            tenantId,
-            status: "active",
-            date: { gte: workDate, lte: workDateEnd },
-          },
-        }),
-        db.attendancePolicy.findMany({
-          where: { tenantId },
-          orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
-        }),
-        params.attendanceId
-          ? db.attendance.findFirst({
-              where: { id: params.attendanceId, tenantId },
+    const [
+      holidays,
+      policies,
+      attendanceById,
+      attendanceByDate,
+      overtimeById,
+      overtimesOnDate,
+      rosterOnDate,
+      workingDaySettings,
+    ] = await Promise.all([
+      db.holiday.findMany({
+        where: {
+          tenantId,
+          status: "active",
+          date: { gte: workDate, lte: workDateEnd },
+        },
+      }),
+      db.attendancePolicy.findMany({
+        where: { tenantId },
+        orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      }),
+      params.attendanceId
+        ? db.attendance.findFirst({
+            where: { id: params.attendanceId, tenantId },
+          })
+        : Promise.resolve(null),
+      db.attendance.findFirst({
+        where: {
+          tenantId,
+          employeeId: params.employeeId,
+          date: { gte: workDate, lte: workDateEnd },
+        },
+      }),
+      params.overtimeRequestId
+        ? db.overtimeRequest.findFirst({
+            where: { id: params.overtimeRequestId, tenantId },
+          })
+        : Promise.resolve(null),
+      db.overtimeRequest.findMany({
+        where: {
+          tenantId,
+          employeeId: params.employeeId,
+          overtimeDate: { gte: workDate, lte: workDateEnd },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+      db.shiftRoster?.findFirst
+        ? db.shiftRoster
+            .findFirst({
+              where: {
+                tenantId,
+                employeeId: params.employeeId,
+                rosterDate: { gte: workDate, lte: workDateEnd },
+              },
+              select: { status: true },
             })
-          : Promise.resolve(null),
-        db.attendance.findFirst({
-          where: {
-            tenantId,
-            employeeId: params.employeeId,
-            date: { gte: workDate, lte: workDateEnd },
-          },
-        }),
-        params.overtimeRequestId
-          ? db.overtimeRequest.findFirst({
-              where: { id: params.overtimeRequestId, tenantId },
+            .catch(() => null)
+        : Promise.resolve(null),
+      db.setting?.findMany
+        ? db.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                key: { in: ["working_days", "working_days_canonical", "saturday_policy", "hr_policies"] },
+              },
+              select: { group: true, key: true, valueJson: true },
             })
-          : Promise.resolve(null),
-        db.overtimeRequest.findMany({
-          where: {
-            tenantId,
-            employeeId: params.employeeId,
-            overtimeDate: { gte: workDate, lte: workDateEnd },
-          },
-          orderBy: { createdAt: "desc" },
-        }),
-      ]);
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
     if (params.attendanceId) {
       if (
@@ -4663,21 +4884,45 @@ export class LeaveEncashmentCompOffService {
     const matchedAttendance = attendanceById || attendanceByDate;
     const matchedOvertime = overtimeById || overtimesOnDate[0] || null;
 
-    const matchedPolicy =
-      policies.find(
-        (p: any) =>
-          (!p.branchId || p.branchId === employee.branchId) &&
-          (!p.departmentId || p.departmentId === employee.departmentId)
-      ) || policies[0];
-    const workingDayTokens = matchedPolicy?.workingDays
-      ? String(matchedPolicy.workingDays)
-          .split(",")
-          .map((d: string) => d.trim().slice(0, 3).toLowerCase())
-      : ["mon", "tue", "wed", "thu", "fri"];
-    const dowToken = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][workDate.getUTCDay()];
-    const isWeeklyOff = !workingDayTokens.includes(dowToken);
-    const isPublicHoliday = holidays.length > 0;
-    const holidayName = holidays[0]?.name || null;
+    const settingsArr = Array.isArray(workingDaySettings) ? workingDaySettings : [];
+    const canonicalRow = settingsArr.find((s: any) => s.key === "working_days_canonical");
+    const workingDaysRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
+      settingsArr.find((s: any) => s.key === "working_days");
+    const satPolicyRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
+      settingsArr.find((s: any) => s.key === "saturday_policy");
+    const hrPoliciesVal = settingsArr.find((s: any) => s.key === "hr_policies")?.valueJson as any;
+
+    const resolvedWorkCfg = resolveEmployeeWorkingDaysConfig({
+      policies: (Array.isArray(policies) ? policies : []).map((p: any) => ({
+        ...p,
+        workingDays: p.workingDaysCanonicalJson ?? p.workingDays,
+      })),
+      tenantWorkingDaysSetting:
+        canonicalRow?.valueJson ??
+        workingDaysRow?.valueJson ??
+        (workingDaysRow as any)?.value ??
+        hrPoliciesVal?.working_days ??
+        hrPoliciesVal?.workingDays,
+      tenantSaturdayPolicySetting:
+        satPolicyRow?.valueJson ??
+        (satPolicyRow as any)?.value ??
+        hrPoliciesVal?.saturday_policy ??
+        hrPoliciesVal?.saturdayPolicy,
+      employee: { branchId: employee.branchId, departmentId: employee.departmentId },
+    });
+
+    const isWeeklyOff = rosterOnDate?.status
+      ? rosterOnDate.status === "weekly_off"
+      : !isWorkingDay(workDate, resolvedWorkCfg.workingDaysInput, resolvedWorkCfg.saturdayPolicy);
+
+    // P4-HR03-004: Filter public holidays by branchIds, stateCodes, and exclude optional/restricted holidays
+    const applicableHolidays = (Array.isArray(holidays) ? holidays : []).filter((h: any) =>
+      isHolidayApplicableToEmployee(h, employee, { excludeOptionalRestricted: true })
+    );
+    const isPublicHoliday = applicableHolidays.length > 0;
+    const holidayName = applicableHolidays[0]?.name || null;
 
     let resolvedWorkType = params.workType ? String(params.workType).toUpperCase().trim() : "";
     if (!resolvedWorkType) {
@@ -4787,8 +5032,16 @@ export class LeaveEncashmentCompOffService {
       if (otHours > 0) evidencedHours = otHours;
     }
 
+    // P4-HR03-003: Derive actualHours strictly from verified server-side Attendance / Overtime evidence.
+    // Never allow client-supplied actualHoursWorked to spoof or inflate worked hours unless
+    // explicitly authorized via HR/Admin manual override on non-self-service workflows.
+    const canUseManualHoursOverride =
+      params.allowManualHoursOverride === true && !params.isSelfService;
     const actualHours =
-      params.actualHoursWorked !== undefined && params.actualHoursWorked > 0
+      canUseManualHoursOverride &&
+      params.actualHoursWorked !== undefined &&
+      Number.isFinite(Number(params.actualHoursWorked)) &&
+      Number(params.actualHoursWorked) > 0
         ? Number(params.actualHoursWorked)
         : evidencedHours;
 
@@ -5057,9 +5310,12 @@ export class LeaveEncashmentCompOffService {
     }
 
     const isSelfSubmission = isSelfOnly || targetEmployeeId === profile.employeeId;
+    const canManualHoursOverride = Boolean(
+      !isSelfSubmission && (profile.isHrAdmin || profile.isHrManager)
+    );
 
     const created = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${targetEmployeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, targetEmployeeId);
 
       const verified = await this.verifyAndPreviewCompOff(tenantId, {
         employeeId: targetEmployeeId,
@@ -5067,9 +5323,10 @@ export class LeaveEncashmentCompOffService {
         workType: input.workType,
         attendanceId: input.attendanceId,
         overtimeRequestId: input.overtimeRequestId,
-        actualHoursWorked: input.actualHoursWorked,
+        actualHoursWorked: canManualHoursOverride ? input.actualHoursWorked : undefined,
         requestedDays: input.requestedDays,
         isSelfService: isSelfSubmission && !profile.isHrAdmin,
+        allowManualHoursOverride: canManualHoursOverride,
         db: tx,
       });
 
@@ -5274,8 +5531,13 @@ export class LeaveEncashmentCompOffService {
           ? input.attachmentUrl
           : existing.supportingDocUrl;
 
+    const isSelfSubmission = Boolean(options?.selfOnly) || isOwner;
+    const canManualHoursOverride = Boolean(
+      !isSelfSubmission && (profile.isHrAdmin || profile.isHrManager)
+    );
+
     const updated = await rawPrisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${existing.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, existing.employeeId);
 
       const verified = await this.verifyAndPreviewCompOff(tenantId, {
         employeeId: existing.employeeId,
@@ -5287,16 +5549,18 @@ export class LeaveEncashmentCompOffService {
           input.overtimeRequestId !== undefined
             ? input.overtimeRequestId
             : existing.overtimeRequestId,
-        actualHoursWorked:
-          input.actualHoursWorked !== undefined
+        actualHoursWorked: canManualHoursOverride
+          ? input.actualHoursWorked !== undefined
             ? input.actualHoursWorked
             : existing.actualWorkedHours !== null
               ? Number(existing.actualWorkedHours)
-              : undefined,
+              : undefined
+          : undefined,
         requestedDays:
           input.requestedDays !== undefined ? input.requestedDays : Number(existing.days),
         excludeCompOffId: existing.id,
-        isSelfService: isOwner && !profile.isHrAdmin,
+        isSelfService: isSelfSubmission && !profile.isHrAdmin,
+        allowManualHoursOverride: canManualHoursOverride,
         db: tx,
       });
 
@@ -5377,7 +5641,7 @@ export class LeaveEncashmentCompOffService {
     }
   ) {
     const { tenantId, requestId, actorUserId, actorEmail, actorRole } = params;
-    await tx.$queryRaw`SELECT id FROM leave_encashment_requests WHERE id = ${requestId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    await this.lockEncashmentRequestRow(tx, tenantId, requestId);
 
     const req = await tx.leaveEncashmentRequest.findFirst({
       where: { id: requestId, tenantId, type: "COMP_OFF" },
@@ -5387,7 +5651,7 @@ export class LeaveEncashmentCompOffService {
       throw new LeaveHttpError("Comp-Off request not found.", 404);
     }
 
-    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${req.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    await this.lockEmployeeRow(tx, tenantId, req.employeeId);
 
     const existingCreditEntry = await tx.leaveLedgerEntry.findFirst({
       where: { tenantId, referenceId: requestId, entryType: "CREDIT" },
@@ -5534,6 +5798,15 @@ export class LeaveEncashmentCompOffService {
       );
     }
 
+    const stages = resolveApprovalStagesFromMode(request.compOffConfig?.approvalMode);
+    if (!profile.isHrAdmin && !profile.isHrManager && isDirectManager && !stages.includes("MANAGER")) {
+      throw new LeaveHttpError(
+        "Forbidden: This Comp-Off policy requires HR-only approval; reporting managers cannot review this request.",
+        403,
+        "HR_ONLY_APPROVAL_REQUIRED"
+      );
+    }
+
     if (!["PENDING", "MANAGER_APPROVED", "HR_APPROVED"].includes(request.status)) {
       throw new LeaveHttpError(
         `Cannot review Comp-Off request in status "${request.status}".`,
@@ -5613,7 +5886,6 @@ export class LeaveEncashmentCompOffService {
       return this.formatRequestRecord(rejected!, profile);
     }
 
-    const stages = resolveApprovalStagesFromMode(request.compOffConfig?.approvalMode);
     const requiresHrStage = stages.length === 0 || stages.includes("HR");
 
     if (!profile.isHrAdmin && !profile.isHrManager && isDirectManager && requiresHrStage) {
@@ -5855,16 +6127,30 @@ export class LeaveEncashmentCompOffService {
 
     const cancelReason = String(reason || "Cancelled by user").trim();
     const cancelled = await rawPrisma.$transaction(async (tx) => {
-      const rec = await tx.leaveEncashmentRequest.update({
-        where: { id: requestId },
+      await this.lockEmployeeRow(tx, tenantId, req.employeeId);
+      await this.lockEncashmentRequestRow(tx, tenantId, requestId);
+
+      // P4-HR03-006: Atomically guard status transition inside tx so CREDITED lots cannot be cancelled
+      const claimed = await tx.leaveEncashmentRequest.updateMany({
+        where: {
+          id: requestId,
+          tenantId,
+          status: { in: ["DRAFT", "PENDING", "MANAGER_APPROVED"] },
+        },
         data: {
           status: "CANCELLED",
           cancelledById: profile.userId,
           cancelledAt: new Date(),
           cancellationReason: cancelReason,
         },
-        include: { employee: true, leaveType: true },
       });
+      if (claimed.count === 0) {
+        throw new LeaveHttpError(
+          "Comp-Off request status changed concurrently and can no longer be cancelled.",
+          409,
+          "CONCURRENT_STATE_TRANSITION"
+        );
+      }
 
       await tx.leaveEncashmentCompOffEvent.create({
         data: {
@@ -5883,7 +6169,11 @@ export class LeaveEncashmentCompOffService {
         },
       });
 
-      return rec;
+      const rec = await tx.leaveEncashmentRequest.findUnique({
+        where: { id: requestId },
+        include: { employee: true, leaveType: true },
+      });
+      return rec!;
     });
 
     await AuditService.logMutation({

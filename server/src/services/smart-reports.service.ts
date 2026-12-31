@@ -167,7 +167,26 @@ export class SmartReportsService {
    */
   static async getAttendanceSummary(tenantId: string, filters: any = {}) {
     const where: any = { tenantId };
-    if (filters.employeeId) where.employeeId = filters.employeeId;
+    const empWhere: any = { tenantId };
+
+    // P4-HR08-005: Strictly enforce manager/store_manager direct-report & managed-department scoping
+    const hasScopedIds = Array.isArray(filters.allowedEmployeeIds);
+    const allowedIds: string[] = hasScopedIds ? filters.allowedEmployeeIds : [];
+
+    if (hasScopedIds) {
+      if (filters.employeeId) {
+        const reqEmpId = String(filters.employeeId);
+        where.employeeId = allowedIds.includes(reqEmpId) ? reqEmpId : { in: [] };
+        empWhere.id = allowedIds.includes(reqEmpId) ? reqEmpId : { in: [] };
+      } else {
+        where.employeeId = { in: allowedIds };
+        empWhere.id = { in: allowedIds };
+      }
+    } else if (filters.employeeId) {
+      where.employeeId = filters.employeeId;
+      empWhere.id = filters.employeeId;
+    }
+
     if (filters.status) where.status = filters.status;
     if (filters.startDate || filters.endDate) {
       where.date = {};
@@ -181,7 +200,11 @@ export class SmartReportsService {
       }
     }
 
-    const [totalRecords, statusGroups, hoursAgg, records, targetEmployees] = await Promise.all([
+    const isExport = Boolean(filters.isExport);
+    const recordLimit = isExport ? 5000 : Math.min(5000, Math.max(100, Number(filters.limit) || 2000));
+    const employeeCalendarLimit = Math.min(500, Math.max(50, Number(filters.employeeLimit) || 500));
+
+    const [totalRecords, statusGroups, hoursAgg, records, totalEmployeesCount, targetEmployees] = await Promise.all([
       prisma.attendance.count({ where }),
       prisma.attendance.groupBy({
         by: ["status"],
@@ -200,12 +223,13 @@ export class SmartReportsService {
           },
         },
         orderBy: { date: "asc" },
-        take: 500,
+        take: recordLimit,
       }),
+      prisma.employee.count({ where: empWhere }),
       prisma.employee.findMany({
-        where: { tenantId, ...(filters.employeeId ? { id: filters.employeeId } : {}) },
+        where: empWhere,
         select: { id: true, firstName: true, lastName: true, employeeCode: true, department: { select: { name: true } } },
-        take: 50,
+        take: employeeCalendarLimit,
       }),
     ]);
 
@@ -221,7 +245,7 @@ export class SmartReportsService {
       ? Number((((presentCount + lateCount) / totalRecords) * 100).toFixed(2))
       : 0;
 
-    // Build actual calendar rows per employee from queried database records
+    // Build actual calendar rows per employee from queried database records using UTC YYYY-MM-DD keys
     const attendanceByEmployee: Record<string, typeof records> = {};
     records.forEach((r) => {
       if (!attendanceByEmployee[r.employeeId]) {
@@ -232,11 +256,11 @@ export class SmartReportsService {
 
     const calendarRows = targetEmployees.map((emp) => {
       const empRecords = attendanceByEmployee[emp.id] || [];
-      const dayStatuses: Record<number, { status: string; hours?: number; overtime?: boolean }> = {};
+      const dayStatuses: Record<string, { status: string; hours?: number; overtime?: boolean }> = {};
 
       empRecords.forEach((r) => {
-        const day = new Date(r.date).getDate();
-        dayStatuses[day] = {
+        const ymd = new Date(r.date).toISOString().slice(0, 10);
+        dayStatuses[ymd] = {
           status: r.status,
           hours: r.hours ? Number(r.hours) : undefined,
           overtime: (r.overtimeMinutes || 0) > 0,
@@ -265,10 +289,16 @@ export class SmartReportsService {
 
     return {
       metrics: {
-        totalEmployees: targetEmployees.length,
+        totalEmployees: totalEmployeesCount,
+        totalRecords,
         attendanceRate,
         workingHours,
         overtimeHours,
+        presentCount,
+        lateCount,
+        halfDayCount,
+        absentCount,
+        onLeaveCount,
       },
       calendarRows,
       records: records.map((r) => ({
@@ -276,10 +306,10 @@ export class SmartReportsService {
         employeeName: `${r.employee?.firstName || ""} ${r.employee?.lastName || ""}`.trim() || "Employee",
         employeeCode: r.employee?.employeeCode || "N/A",
         department: r.employee?.department?.name || "General",
-        date: r.date.toISOString().slice(0, 10),
+        date: new Date(r.date).toISOString().slice(0, 10),
         status: r.status,
-        checkIn: r.checkIn ? new Date(r.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "-",
-        checkOut: r.checkOut ? new Date(r.checkOut).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "-",
+        checkIn: r.checkIn ? new Date(r.checkIn).toISOString().slice(11, 16) : "-",
+        checkOut: r.checkOut ? new Date(r.checkOut).toISOString().slice(11, 16) : "-",
         workHours: r.hours ? Number(r.hours) : 0,
       })),
     };
@@ -301,6 +331,9 @@ export class SmartReportsService {
       if (!isNaN(y) && y > 0) where.periodYear = y;
     }
 
+    const isExport = Boolean(filters.isExport);
+    const takeLimit = isExport ? 2000 : 200;
+
     const [agg, payslips] = await Promise.all([
       prisma.payslip.aggregate({
         where,
@@ -316,13 +349,14 @@ export class SmartReportsService {
               firstName: true,
               lastName: true,
               employeeCode: true,
-              designation: true,
+              position: true,
+              designation: { select: { id: true, name: true } },
               department: { select: { name: true } },
             },
           },
         },
         orderBy: { createdAt: "desc" },
-        take: 200,
+        take: takeLimit,
       }),
     ]);
 
@@ -337,6 +371,38 @@ export class SmartReportsService {
     const grossSeries = payslips.slice(0, 10).map((p) => Number(p.grossSalary || 0));
     const netSeries = payslips.slice(0, 10).map((p) => Number(p.netSalary || 0));
     const dedSeries = payslips.slice(0, 10).map((p) => Number(p.deductions || 0));
+
+    const extractBasicFromBreakdown = (rawBreakdown: unknown): number => {
+      if (!rawBreakdown) return 0;
+      let bd: any = rawBreakdown;
+      if (typeof rawBreakdown === "string") {
+        try {
+          bd = JSON.parse(rawBreakdown);
+        } catch {
+          return 0;
+        }
+      }
+      if (!bd || typeof bd !== "object") return 0;
+      const val =
+        bd?.earnings?.basic ??
+        bd?.earnings?.basicPay ??
+        bd?.basic ??
+        bd?.basicPay ??
+        bd?.basicSalary ??
+        0;
+      const num = Number(val);
+      return Number.isFinite(num) ? num : 0;
+    };
+
+    const resolveDesignationLabel = (emp: any): string => {
+      if (!emp) return "-";
+      if (typeof emp.designation === "string" && emp.designation.trim()) return emp.designation.trim();
+      if (emp.designation && typeof emp.designation === "object" && emp.designation.name) {
+        return String(emp.designation.name);
+      }
+      if (typeof emp.position === "string" && emp.position.trim()) return emp.position.trim();
+      return "-";
+    };
 
     return {
       metrics: {
@@ -358,9 +424,9 @@ export class SmartReportsService {
         id: p.id,
         employeeName: `${p.employee?.firstName || ""} ${p.employee?.lastName || ""}`.trim() || "Employee",
         employeeCode: p.employee?.employeeCode || "N/A",
-        designation: p.employee?.designation || "-",
+        designation: resolveDesignationLabel(p.employee),
         department: p.employee?.department?.name || "General",
-        basicSalary: Number(p.grossSalary || 0) - Number(p.deductions || 0),
+        basicSalary: extractBasicFromBreakdown((p as any).breakdown),
         grossSalary: Number(p.grossSalary || 0),
         grossPay: Number(p.grossSalary || 0),
         deductions: Number(p.deductions || 0),
@@ -377,7 +443,21 @@ export class SmartReportsService {
   static async getLeaveReport(tenantId: string, filters: any = {}) {
     const where: any = { tenantId };
     if (filters.status) where.status = filters.status;
-    if (filters.employeeId) where.employeeId = filters.employeeId;
+
+    // P4-HR08-005: Strictly enforce manager/store_manager direct-report & managed-department scoping
+    const hasScopedIds = Array.isArray(filters.allowedEmployeeIds);
+    const allowedIds: string[] = hasScopedIds ? filters.allowedEmployeeIds : [];
+    if (hasScopedIds) {
+      if (filters.employeeId) {
+        const reqEmpId = String(filters.employeeId);
+        where.employeeId = allowedIds.includes(reqEmpId) ? reqEmpId : { in: [] };
+      } else {
+        where.employeeId = { in: allowedIds };
+      }
+    } else if (filters.employeeId) {
+      where.employeeId = filters.employeeId;
+    }
+
     if (filters.leaveTypeId) where.leaveTypeId = filters.leaveTypeId;
     if (filters.startDate || filters.endDate) {
       where.startDate = {};
@@ -391,7 +471,14 @@ export class SmartReportsService {
       }
     }
 
-    const [statusGroups, daysAgg, leaves] = await Promise.all([
+    const isExport = Boolean(filters.isExport);
+    const takeLimit = isExport ? 2000 : 200;
+
+    const approvedWhere = where.status && where.status !== "approved"
+      ? { ...where, status: "__none__" }
+      : { ...where, status: "approved" };
+
+    const [statusGroups, daysAgg, approvedDaysAgg, leaves] = await Promise.all([
       prisma.leaveRequest.groupBy({
         by: ["status"],
         where,
@@ -402,6 +489,12 @@ export class SmartReportsService {
         _sum: { days: true },
         _count: true,
       }),
+      where.status && where.status !== "approved"
+        ? Promise.resolve({ _sum: { days: 0 } })
+        : prisma.leaveRequest.aggregate({
+            where: approvedWhere,
+            _sum: { days: true },
+          }),
       prisma.leaveRequest.findMany({
         where,
         include: {
@@ -411,7 +504,7 @@ export class SmartReportsService {
           leaveType: { select: { name: true } },
         },
         orderBy: { createdAt: "desc" },
-        take: 200,
+        take: takeLimit,
       }),
     ]);
 
@@ -420,7 +513,8 @@ export class SmartReportsService {
     const pendingCount = statusGroups.find((g) => g.status === "pending")?._count || 0;
     const approvedCount = statusGroups.find((g) => g.status === "approved")?._count || 0;
     const rejectedCount = statusGroups.find((g) => g.status === "rejected")?._count || 0;
-    const approvedDays = leaves.filter((l) => l.status === "approved").reduce((s, l) => s + Number(l.days || 0), 0);
+    const cancelledCount = statusGroups.find((g) => g.status === "cancelled")?._count || 0;
+    const approvedDays = Number(approvedDaysAgg?._sum?.days || 0);
 
     return {
       metrics: {
@@ -431,6 +525,7 @@ export class SmartReportsService {
         approved: approvedCount,
         approvedDays,
         rejected: rejectedCount,
+        cancelled: cancelledCount,
       },
       records: leaves.map((l) => ({
         id: l.id,
@@ -438,8 +533,8 @@ export class SmartReportsService {
         employeeCode: l.employee?.employeeCode || "N/A",
         department: l.employee?.department?.name || "General",
         leaveType: l.leaveType?.name || "Standard Leave",
-        startDate: l.startDate.toISOString().slice(0, 10),
-        endDate: l.endDate.toISOString().slice(0, 10),
+        startDate: new Date(l.startDate).toISOString().slice(0, 10),
+        endDate: new Date(l.endDate).toISOString().slice(0, 10),
         days: Number(l.days || 1),
         reason: l.reason || "-",
         status: l.status,
@@ -771,6 +866,23 @@ export class SmartReportsService {
     const where: any = { tenantId };
     if (filters.status) where.status = filters.status;
     if (filters.priority) where.priority = filters.priority;
+    if (Array.isArray(filters.allowedOwnerIds)) {
+      const ownerOrDept: any[] = [];
+      if (filters.allowedOwnerIds.length > 0) {
+        ownerOrDept.push({ ownerId: { in: filters.allowedOwnerIds } });
+      }
+      if (Array.isArray(filters.allowedDepartmentIds) && filters.allowedDepartmentIds.length > 0) {
+        ownerOrDept.push({ departmentId: { in: filters.allowedDepartmentIds } });
+      }
+      if (ownerOrDept.length === 0) {
+        return {
+          metrics: { totalProjects: 0, totalBudget: 0, avgProgress: 0, completedCount: 0 },
+          statusBreakdown: [],
+          records: [],
+        };
+      }
+      where.OR = ownerOrDept;
+    }
 
     const [agg, statusGroups, projects] = await Promise.all([
       prisma.project.aggregate({

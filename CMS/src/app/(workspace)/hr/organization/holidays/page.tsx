@@ -65,7 +65,70 @@ interface HolidayRecord {
   year: number;
   description?: string;
   branchIds?: string[];
+  branchName?: string;
+  branchNames?: string[];
+  branches?: Array<{ id: string; name: string }>;
   status: "active" | "inactive";
+}
+
+function resolveHolidayBranchDisplay(
+  holiday: HolidayRecord,
+  branchNameMap: Map<string, string>
+): { primaryLabel: string; extraCount: number; fullLabel: string } {
+  const serverNames = Array.isArray(holiday.branchNames)
+    ? holiday.branchNames.map((n) => String(n || "").trim()).filter(Boolean)
+    : Array.isArray(holiday.branches)
+      ? holiday.branches.map((b) => String(b?.name || "").trim()).filter(Boolean)
+      : [];
+
+  if (serverNames.length > 0) {
+    return {
+      primaryLabel: serverNames[0],
+      extraCount: Math.max(0, serverNames.length - 1),
+      fullLabel: serverNames.join(", "),
+    };
+  }
+
+  const bIds = Array.isArray(holiday.branchIds) ? holiday.branchIds.filter(Boolean) : [];
+  if (bIds.length === 0) {
+    const label =
+      holiday.branchName && holiday.branchName.trim() ? holiday.branchName.trim() : "All Branches";
+    return {
+      primaryLabel: label,
+      extraCount: 0,
+      fullLabel: label,
+    };
+  }
+
+  const mappedNames = bIds
+    .map((id) => branchNameMap.get(id))
+    .filter((name): name is string => Boolean(name && name.trim()));
+
+  if (mappedNames.length > 0) {
+    return {
+      primaryLabel: mappedNames[0],
+      extraCount: Math.max(0, mappedNames.length - 1),
+      fullLabel: mappedNames.join(", "),
+    };
+  }
+
+  if (holiday.branchName && holiday.branchName.trim()) {
+    const splitNames = holiday.branchName
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      primaryLabel: splitNames[0] || holiday.branchName.trim(),
+      extraCount: Math.max(0, splitNames.length - 1),
+      fullLabel: holiday.branchName.trim(),
+    };
+  }
+
+  return {
+    primaryLabel: "All Branches",
+    extraCount: 0,
+    fullLabel: "All Branches",
+  };
 }
 
 const currentYear = new Date().getFullYear();
@@ -218,8 +281,13 @@ export default function HolidaysPage() {
   const extraParams = useMemo(() => {
     const params: Record<string, any> = { year: selectedYear };
     if (categoryFilter !== "all") params.type = categoryFilter;
+    if (fromDate) params.fromDate = fromDate;
+    if (toDate) params.toDate = toDate;
+    if (isEmployeePortal && (fromDate || toDate)) {
+      params.limit = 200;
+    }
     return params;
-  }, [selectedYear, categoryFilter]);
+  }, [selectedYear, categoryFilter, fromDate, toDate, isEmployeePortal]);
 
   const {
     data: rawHolidays,
@@ -246,8 +314,10 @@ export default function HolidaysPage() {
     extraParams,
   });
 
-  // Client-side date range refinement (From / To date)
+  // Server-side date range filtering is authoritative on /hr/organization/holidays;
+  // retain a defensive filter when viewing /me portal or un-filtered payloads.
   const holidays = useMemo(() => {
+    if (!fromDate && !toDate) return rawHolidays;
     return rawHolidays.filter((h) => {
       const ymd = formatDateYmd(h.date);
       if (fromDate && ymd < fromDate) return false;
@@ -353,17 +423,13 @@ export default function HolidaysPage() {
 
   const getExportRows = () =>
     holidays.map((h, idx) => {
-      const bIds = Array.isArray(h.branchIds) ? h.branchIds : [];
-      const bNames =
-        bIds.length === 0
-          ? "All Branches"
-          : bIds.map((id) => branchNameMap.get(id) || id).join(", ");
+      const branchDisplay = resolveHolidayBranchDisplay(h, branchNameMap);
       return {
         index: idx + 1,
         name: h.name,
         date: formatDateYmd(h.date),
         category: h.type || "National",
-        branches: bNames,
+        branches: branchDisplay.fullLabel,
       };
     });
 
@@ -415,8 +481,10 @@ export default function HolidaysPage() {
   };
 
   const yearOptions = [currentYear - 1, currentYear, currentYear + 1, currentYear + 2];
+  const effectiveTotal =
+    isEmployeePortal && (fromDate || toDate) ? holidays.length : total || holidays.length;
   const startRow = holidays.length === 0 ? 0 : (page - 1) * limit + 1;
-  const endRow = Math.min(page * limit, total || holidays.length);
+  const endRow = Math.min((page - 1) * limit + holidays.length, effectiveTotal);
 
   return (
     <div className="w-full min-w-0 space-y-5 page-enter">
@@ -519,14 +587,20 @@ export default function HolidaysPage() {
 
             <DatePickerInput
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setPage(1);
+              }}
               aria-label="From date"
               className="w-[155px] h-9 text-xs bg-background"
             />
 
             <DatePickerInput
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setPage(1);
+              }}
               aria-label="To date"
               className="w-[155px] h-9 text-xs bg-background"
             />
@@ -565,6 +639,7 @@ export default function HolidaysPage() {
               onClick={() => {
                 setFromDate("");
                 setToDate("");
+                setPage(1);
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border/80 bg-muted/40 text-[11px] font-medium text-foreground hover:bg-muted cursor-pointer"
             >
@@ -629,17 +704,9 @@ export default function HolidaysPage() {
               ) : (
                 holidays.map((holiday, idx) => {
                   const rowNum = (page - 1) * limit + idx + 1;
-                  const bIds = Array.isArray(holiday.branchIds) ? holiday.branchIds : [];
-                  const firstBranchName =
-                    bIds.length > 0
-                      ? branchNameMap.get(bIds[0]) || "Branch"
-                      : branches[0]?.name || "All Branches";
-                  const extraBranchCount =
-                    bIds.length > 1
-                      ? bIds.length - 1
-                      : bIds.length === 0 && branches.length > 1
-                        ? branches.length - 1
-                        : 0;
+                  const branchDisplay = resolveHolidayBranchDisplay(holiday, branchNameMap);
+                  const firstBranchName = branchDisplay.primaryLabel;
+                  const extraBranchCount = branchDisplay.extraCount;
 
                   return (
                     <TableRow
@@ -728,7 +795,7 @@ export default function HolidaysPage() {
           <div>
             Showing <span className="font-semibold text-foreground">{startRow}</span> to{" "}
             <span className="font-semibold text-foreground">{endRow}</span> of{" "}
-            <span className="font-semibold text-foreground">{total || holidays.length}</span> results
+            <span className="font-semibold text-foreground">{effectiveTotal}</span> results
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">

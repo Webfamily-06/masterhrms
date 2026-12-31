@@ -52,7 +52,7 @@ export interface ApiKeyVerifyResult {
   rateLimitRemaining?: number;
   rateLimitResetSeconds?: number;
   rateLimitScope?: "distributed_redis" | "process_local_bounded";
-  error?: "INVALID_KEY" | "REVOKED_KEY" | "RATE_LIMIT_EXCEEDED" | "INSUFFICIENT_SCOPE";
+  error?: "INVALID_KEY" | "REVOKED_KEY" | "RATE_LIMIT_EXCEEDED" | "INSUFFICIENT_SCOPE" | "API_KEYS_DISABLED";
 }
 
 const PUBLIC_API_RL_PREFIX = "public_api:rl:";
@@ -125,6 +125,27 @@ export class PublicApiService {
   }
 
   /**
+   * Checks PayrollApprovalGuardrail.allowApiKeys for a tenant.
+   * Returns true ONLY when the tenant guardrail explicitly disables API keys (allowApiKeys === false).
+   */
+  static async isApiKeysDisabledForTenant(tenantId: string): Promise<boolean> {
+    if (!tenantId) return false;
+    try {
+      const model = (db as any)?.payrollApprovalGuardrail;
+      if (!model || typeof model.findUnique !== "function") {
+        return false;
+      }
+      const guardrail = await model.findUnique({
+        where: { tenantId },
+        select: { allowApiKeys: true },
+      });
+      return guardrail?.allowApiKeys === false;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Create a new tenant API key.
    * Generates a high-entropy key prefixed with mhr_live_.
    * Returns raw key ONCE and stores only SHA-256 hash in DB.
@@ -138,6 +159,14 @@ export class PublicApiService {
       rateLimit?: number;
     }
   ): Promise<CreateApiKeyResult> {
+    if (await this.isApiKeysDisabledForTenant(tenantId)) {
+      const err: any = new Error("API keys are disabled by this workspace's security guardrails.");
+      err.statusCode = 403;
+      err.status = 403;
+      err.code = "API_KEYS_DISABLED";
+      throw err;
+    }
+
     if (!input.name || input.name.trim().length === 0) {
       throw new Error("API key name is required");
     }
@@ -357,6 +386,10 @@ export class PublicApiService {
 
     if (!matchedRow || !matchedRecord) {
       return { valid: false, error: "INVALID_KEY" };
+    }
+
+    if (matchedRow.scopeId && (await this.isApiKeysDisabledForTenant(matchedRow.scopeId))) {
+      return { valid: false, error: "API_KEYS_DISABLED" };
     }
 
     if (matchedRecord.status !== "active") {

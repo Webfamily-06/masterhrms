@@ -82,6 +82,13 @@ export default function HrStatutoryReportPage() {
       toast.error("No published payroll periods to export");
       return;
     }
+    const escapeCsvCell = (val: unknown): string => {
+      let s = val === null || val === undefined ? "" : String(val);
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = `'${s}`;
+      }
+      return `"${s.replace(/"/g, '""')}"`;
+    };
     const headers = [
       "Period",
       "Status",
@@ -98,7 +105,7 @@ export default function HrStatutoryReportPage() {
       "Total Statutory Liability (INR)",
     ];
     const rows = periods.map((p) => [
-      `"${p.periodLabel}"`,
+      p.periodLabel,
       p.runStatus,
       p.employeeCount,
       p.grossPay.toFixed(2),
@@ -112,7 +119,10 @@ export default function HrStatutoryReportPage() {
       p.tdsTotal.toFixed(2),
       p.totalStatutoryLiability.toFixed(2),
     ]);
-    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csv = [
+      headers.map(escapeCsvCell).join(","),
+      ...rows.map((r) => r.map(escapeCsvCell).join(",")),
+    ].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

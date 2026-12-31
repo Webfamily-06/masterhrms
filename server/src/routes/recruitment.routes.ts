@@ -12,17 +12,26 @@ import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolv
 import { AuditService } from "../services/audit.service";
 import { OutboxService } from "../services/outbox.service";
 import { requireTurnstile } from "../middleware/turnstile.middleware";
-import { requireRecruiterOrHrGuard, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import {
+  isRecruiterOrHrActor,
+  requireRecruiterOrHrGuard,
+  requireHrAdminGuard,
+  resolveActorEmployee,
+} from "../middleware/domain-rbac.middleware";
 
 export const recruitmentRouter = Router();
 recruitmentRouter.use(
   requireAuth,
   resolveTenantContext,
   requireRecruiterOrHrGuard({
-    allowReads: true,
-    allowSelfService: [{ method: "POST", pattern: /^\/referrals\/?$/ }],
+    allowSelfService: [
+      { method: "GET", pattern: /^\/jobs\/?$/ },
+      { method: "GET", pattern: /^\/jobs\/[^/]+\/?$/ },
+      { method: "GET", pattern: /^\/referrals\/?$/ },
+      { method: "POST", pattern: /^\/referrals\/?$/ },
+    ],
     allowedPermissions: ["hrm.recruitment"],
-    deniedMessage: "Forbidden: HR, Recruiter, or Manager privileges are required to modify recruitment records.",
+    deniedMessage: "Forbidden: HR, Recruiter, or Manager privileges are required to access recruitment records.",
   })
 );
 export const publicJobsRouter = Router();
@@ -170,28 +179,33 @@ recruitmentRouter.post("/jobs", requireAuth, async (req: AuthRequest, res: Respo
   }
 });
 
-// GET /api/recruitment/jobs/:id (Single job details + candidates breakdown)
+// GET /api/recruitment/jobs/:id (Single job details + recruiter-only candidates breakdown)
 recruitmentRouter.get("/jobs/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    const canViewCandidates = isRecruiterOrHrActor(req, ["hrm.recruitment"]);
 
     const job = await prisma.jobPosting.findUnique({
       where: { id },
       include: {
         department: true,
-        candidates: {
-          include: {
-            interviews: {
-              include: {
-                interviewer: {
-                  select: { id: true, firstName: true, lastName: true, email: true },
+        ...(canViewCandidates
+          ? {
+              candidates: {
+                include: {
+                  interviews: {
+                    include: {
+                      interviewer: {
+                        select: { id: true, firstName: true, lastName: true, email: true },
+                      },
+                    },
+                  },
                 },
+                orderBy: { createdAt: "desc" },
               },
-            },
-          },
-          orderBy: { createdAt: "desc" },
-        },
+            }
+          : {}),
       },
     });
 
@@ -1482,6 +1496,14 @@ recruitmentRouter.get("/referrals", requireAuth, async (req: AuthRequest, res: R
     const { search, role, status } = req.query;
     const where: any = { tenantId };
 
+    if (!isRecruiterOrHrActor(req, ["hrm.recruitment"])) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.json([]);
+      }
+      where.referrerId = actorEmp.id;
+    }
+
     if (status && status !== "all") {
       where.status = String(status);
     }
@@ -1532,7 +1554,7 @@ recruitmentRouter.post("/referrals", requireAuth, async (req: AuthRequest, res: 
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const {
-      referrerId,
+      referrerId: requestedReferrerId,
       jobTitle,
       refereeName,
       refereeEmail,
@@ -1542,13 +1564,26 @@ recruitmentRouter.post("/referrals", requireAuth, async (req: AuthRequest, res: 
       notes,
     } = req.body;
 
-    if (!referrerId || !jobTitle || !refereeName || !refereeEmail) {
+    const isRecruiterOrAdmin = isRecruiterOrHrActor(req, ["hrm.recruitment"]);
+    let resolvedReferrerId = requestedReferrerId ? String(requestedReferrerId).trim() : "";
+
+    if (!isRecruiterOrAdmin) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.status(403).json({
+          error: "Forbidden: No linked employee profile found to submit a referral.",
+        });
+      }
+      resolvedReferrerId = actorEmp.id;
+    }
+
+    if (!resolvedReferrerId || !jobTitle || !refereeName || !refereeEmail) {
       return res.status(400).json({ error: "Referrer, Job Title, Referee Name, and Email are required." });
     }
 
     // Verify referrer employee belongs to tenant
     const referrer = await prisma.employee.findUnique({
-      where: { id: referrerId },
+      where: { id: resolvedReferrerId },
       select: { id: true, tenantId: true },
     });
     if (!referrer || referrer.tenantId !== tenantId) {
@@ -1558,17 +1593,19 @@ recruitmentRouter.post("/referrals", requireAuth, async (req: AuthRequest, res: 
     const totalCount = await prisma.employeeReferral.count({ where: { tenantId } });
     const referralCode = `Reff-${String(totalCount + 1).padStart(3, "0")}`;
 
+    const resolvedBonusAmount = isRecruiterOrAdmin && bonusAmount !== undefined ? Number(bonusAmount) : 100;
+
     const referral = await prisma.employeeReferral.create({
       data: {
         tenantId,
         referralCode,
-        referrerId,
+        referrerId: resolvedReferrerId,
         jobTitle: jobTitle.trim(),
         refereeName: refereeName.trim(),
         refereeEmail: refereeEmail.trim().toLowerCase(),
         refereePhone: refereePhone ? refereePhone.trim() : null,
         refereeAvatarUrl: refereeAvatarUrl || null,
-        bonusAmount: bonusAmount !== undefined ? Number(bonusAmount) : 100,
+        bonusAmount: resolvedBonusAmount,
         status: "pending",
         notes: notes ? notes.trim() : null,
       },

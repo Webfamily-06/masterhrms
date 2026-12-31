@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -58,25 +59,17 @@ export default function EmployeeWorkFromHomePage() {
   const { data: myEmployeeProfile } = useQuery<any>({
     queryKey: ["me-wfh-employee-self"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/me/profile");
-        return res?.data ?? res ?? null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/me/profile");
+      return res?.data ?? res ?? null;
     },
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: wfhData, isLoading } = useQuery({
+  const { data: wfhData, isLoading, isError: isWfhErr, refetch: refetchWfh } = useQuery({
     queryKey: ["my-wfh-requests"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/wfh");
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/wfh");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
   const allRecords: any[] = Array.isArray(wfhData) ? wfhData : [];
@@ -160,6 +153,7 @@ export default function EmployeeWorkFromHomePage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isWfhErr && <MeQueryErrorBanner message="Unable to load WFH requests." onRetry={() => void refetchWfh()} />}
       {/* ── Page Header ── */}
       <PageHeader
         title="My WFH Requests"

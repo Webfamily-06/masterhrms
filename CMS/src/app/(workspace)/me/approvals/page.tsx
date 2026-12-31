@@ -32,6 +32,8 @@ import {
   History,
   Send,
   Sparkles,
+  AlertTriangle,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -70,7 +72,7 @@ function MeApprovalsPage() {
   // Decision Modal State
   const [decisionModal, setDecisionModal] = useState<{
     isOpen: boolean;
-    type: "leave" | "regularization" | "profile_change" | "generic";
+    type: "leave" | "regularization" | "profile_change" | "shift_swap" | "wfh" | "overtime" | "expense" | "generic";
     action: "approve" | "reject";
     id: string;
     title: string;
@@ -85,45 +87,55 @@ function MeApprovalsPage() {
   const [decisionCompleted, setDecisionCompleted] = useState<ApprovalVisualState | null>(null);
   const [statusPreviewReq, setStatusPreviewReq] = useState<any | null>(null);
 
-  // 1. Fetch team approvals from manager-hub API
-  const { data: teamApprovalsRes, isLoading: isTeamLoading } = useQuery({
+  // 1. Fetch team approvals from manager-hub API (honest error propagation)
+  const {
+    data: teamApprovalsRes,
+    isLoading: isTeamLoading,
+    isError: isTeamError,
+    refetch: refetchTeam,
+  } = useQuery({
     queryKey: ["me-team-approvals"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/team/approvals");
-        return unwrapData(res) || { leaves: [], regularizations: [], changeRequests: [] };
-      } catch {
-        return { leaves: [], regularizations: [], changeRequests: [], history: [] };
-      }
+      const res: any = await api.get("/api/v1/me/team/approvals");
+      return unwrapData(res) || { leaves: [], regularizations: [], changeRequests: [], shiftSwaps: [], wfhRequests: [], overtimeRequests: [], expenseClaims: [], history: [] };
     },
   });
 
-  // 2. Fetch platform foundation approvals
-  const { data: platformApprovalsRes, isLoading: isPlatformLoading } = useQuery({
+  // 2. Fetch platform foundation approvals (honest error propagation)
+  const {
+    data: platformApprovalsRes,
+    isLoading: isPlatformLoading,
+    isError: isPlatformError,
+    refetch: refetchPlatform,
+  } = useQuery({
     queryKey: ["me-platform-approvals"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/approvals");
-        return {
-          toApprove: res?.pendingAction || res?.toApprove || [],
-          mySubmitted: res?.submitted || res?.mySubmitted || [],
-        };
-      } catch {
-        return { toApprove: [], mySubmitted: [] };
-      }
+      const res: any = await api.get("/api/v1/me/approvals");
+      return {
+        toApprove: res?.pendingAction || res?.toApprove || [],
+        mySubmitted: res?.submitted || res?.mySubmitted || [],
+      };
     },
   });
 
   const leaves: any[] = teamApprovalsRes?.leaves || [];
   const regularizations: any[] = teamApprovalsRes?.regularizations || [];
   const changeRequests: any[] = teamApprovalsRes?.changeRequests || [];
+  const shiftSwaps: any[] = teamApprovalsRes?.shiftSwaps || [];
+  const wfhRequests: any[] = teamApprovalsRes?.wfhRequests || [];
+  const overtimeRequests: any[] = teamApprovalsRes?.overtimeRequests || [];
+  const expenseClaims: any[] = teamApprovalsRes?.expenseClaims || [];
   const decisionHistory: any[] = teamApprovalsRes?.history || [];
   const pendingPlatformApprovals: any[] = platformApprovalsRes?.toApprove || [];
   const submittedRequests: any[] = platformApprovalsRes?.mySubmitted || [];
   const q = search.trim().toLowerCase();
   const filteredLeaves = leaves.filter((l) => !q || `${l.employee?.firstName} ${l.employee?.lastName} ${l.leaveType?.name} ${l.reason}`.toLowerCase().includes(q));
   const filteredRegs = regularizations.filter((r) => !q || `${r.employee?.firstName} ${r.employee?.lastName} ${r.reason}`.toLowerCase().includes(q));
-  const filteredChanges = changeRequests.filter((c) => !q || `${c.employee?.firstName} ${c.employee?.lastName} ${c.fieldCategory || c.category}`.toLowerCase().includes(q));
+  const filteredChanges = changeRequests.filter((c) => !q || `${c.employee?.firstName} ${c.employee?.lastName} ${c.fieldLabel || c.fieldCategory || c.category}`.toLowerCase().includes(q));
+  const filteredSwaps = shiftSwaps.filter((s) => !q || `${s.requesterEmployee?.firstName} ${s.targetEmployee?.firstName} ${s.reason || ""}`.toLowerCase().includes(q));
+  const filteredWfh = wfhRequests.filter((w) => !q || `${w.employee?.firstName} ${w.employee?.lastName} ${w.reason || ""}`.toLowerCase().includes(q));
+  const filteredOt = overtimeRequests.filter((o) => !q || `${o.employee?.firstName} ${o.employee?.lastName} ${o.reason || ""}`.toLowerCase().includes(q));
+  const filteredExpenses = expenseClaims.filter((ex) => !q || `${ex.employee?.firstName} ${ex.employee?.lastName} ${ex.title || ex.claimCode || ""}`.toLowerCase().includes(q));
   const filteredPlatform = pendingPlatformApprovals.filter((p) => !q || `${p.entityType} ${p.notes || ""}`.toLowerCase().includes(q));
   const historyAvailableYears = extractAvailableYears(decisionHistory.map((h: any) => h.decidedAt));
   const filteredHistory = decisionHistory.filter((h: any) => {
@@ -181,6 +193,61 @@ function MeApprovalsPage() {
     },
   });
 
+  const shiftSwapDecisionMutation = useMutation({
+    mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
+      api.put(`/api/shifts/swaps/${id}/manager-action`, { action, managerNotes: comments }),
+    onSuccess: (_, vars) => {
+      toast.success(vars.action === "approve" ? "Shift swap approved" : "Shift swap rejected");
+      queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to process shift swap"),
+  });
+
+  const wfhDecisionMutation = useMutation({
+    mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
+      api.post(`/api/v1/hr/attendance/wfh-requests/${id}/action`, {
+        action,
+        status: action === "approve" ? "approved" : "rejected",
+        reviewRemarks: comments,
+      }),
+    onSuccess: (_, vars) => {
+      toast.success(vars.action === "approve" ? "WFH request approved" : "WFH request rejected");
+      queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to process WFH request"),
+  });
+
+  const overtimeDecisionMutation = useMutation({
+    mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
+      api.post(`/api/v1/hr/attendance/overtime-requests/${id}/action`, {
+        action,
+        status: action === "approve" ? "approved" : "rejected",
+        reviewRemarks: comments,
+      }),
+    onSuccess: (_, vars) => {
+      toast.success(vars.action === "approve" ? "Overtime request approved" : "Overtime request rejected");
+      queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to process overtime request"),
+  });
+
+  const expenseDecisionMutation = useMutation({
+    mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
+      api.put(`/api/expenses/claims/${id}/status`, {
+        action: action === "approve" ? "manager_approve" : "reject",
+        approverNotes: comments,
+      }),
+    onSuccess: (_, vars) => {
+      toast.success(vars.action === "approve" ? "Expense claim approved" : "Expense claim rejected");
+      queryClient.invalidateQueries({ queryKey: ["me-team-approvals"] });
+      setDecisionCompleted(vars.action === "approve" ? "approved" : "rejected");
+    },
+    onError: (err: any) => toast.error(err.message || "Failed to process expense claim"),
+  });
+
   const genericDecisionMutation = useMutation({
     mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) => {
       return await api.post(`/api/v1/shared/approvals/${id}/${action}`, { comment: comments, comments });
@@ -215,6 +282,14 @@ function MeApprovalsPage() {
       regDecisionMutation.mutate({ id, action, comments: decisionComments });
     } else if (type === "profile_change") {
       profileChangeMutation.mutate({ id, action, reviewerNotes: decisionComments });
+    } else if (type === "shift_swap") {
+      shiftSwapDecisionMutation.mutate({ id, action, comments: decisionComments });
+    } else if (type === "wfh") {
+      wfhDecisionMutation.mutate({ id, action, comments: decisionComments });
+    } else if (type === "overtime") {
+      overtimeDecisionMutation.mutate({ id, action, comments: decisionComments });
+    } else if (type === "expense") {
+      expenseDecisionMutation.mutate({ id, action, comments: decisionComments });
     } else {
       genericDecisionMutation.mutate({ id, action, comments: decisionComments });
     }
@@ -224,9 +299,21 @@ function MeApprovalsPage() {
     leaveDecisionMutation.isPending ||
     regDecisionMutation.isPending ||
     profileChangeMutation.isPending ||
+    shiftSwapDecisionMutation.isPending ||
+    wfhDecisionMutation.isPending ||
+    overtimeDecisionMutation.isPending ||
+    expenseDecisionMutation.isPending ||
     genericDecisionMutation.isPending;
 
-  const totalPending = leaves.length + regularizations.length + changeRequests.length + pendingPlatformApprovals.length;
+  const totalPending =
+    leaves.length +
+    regularizations.length +
+    changeRequests.length +
+    shiftSwaps.length +
+    wfhRequests.length +
+    overtimeRequests.length +
+    expenseClaims.length +
+    pendingPlatformApprovals.length;
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
@@ -234,6 +321,38 @@ function MeApprovalsPage() {
         title="Approvals & Decisions"
         description="Review, authorize, and track workflow approval requests submitted by your team or assigned to you."
       />
+
+      {(isTeamError || isPlatformError) && (
+        <Card className="border-destructive/50 bg-destructive/5">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm text-destructive">
+              <AlertTriangle className="size-5 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Unable to load some approval queues</p>
+                <p className="text-xs opacity-90">
+                  {isTeamError && isPlatformError
+                    ? "Both team and workflow approval feeds failed to load."
+                    : isTeamError
+                    ? "Team approvals failed to load."
+                    : "Platform workflow approvals failed to load."}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 px-4 gap-1.5 shrink-0"
+              onClick={() => {
+                if (isTeamError) refetchTeam();
+                if (isPlatformError) refetchPlatform();
+              }}
+            >
+              <RefreshCw className="size-4" />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <StatsOverviewGrid>
         <StatCard
@@ -262,7 +381,7 @@ function MeApprovalsPage() {
         />
       </StatsOverviewGrid>
 
-      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)}>
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v)} sidebarMenu={false}>
         <TabsList className="grid w-full grid-cols-3 max-w-md">
           <TabsTrigger value="pending">
             Pending My Review ({totalPending})
@@ -271,27 +390,32 @@ function MeApprovalsPage() {
           <TabsTrigger value="history">Decision History</TabsTrigger>
         </TabsList>
 
-        <div className="flex items-center gap-3 mt-4">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+        <div className="flex flex-wrap items-center gap-3 mt-4">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <Search className="absolute left-3 top-3.5 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search by employee name or reason..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
+              className="pl-9 min-h-11 text-base"
             />
           </div>
           <div className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
             <select
+              aria-label="Filter request type"
               value={entityFilter}
               onChange={(e) => setEntityFilter(e.target.value)}
-              className="text-xs border rounded-md px-2.5 py-1.5 bg-background"
+              className="min-h-11 text-base border rounded-md px-3 py-2 bg-background"
             >
               <option value="all">All Request Types</option>
               <option value="leave">Leave Requests</option>
               <option value="regularization">Attendance Regularizations</option>
               <option value="profile">Profile Updates</option>
+              <option value="shift_swap">Shift Swaps</option>
+              <option value="wfh">WFH Requests</option>
+              <option value="overtime">Overtime Requests</option>
+              <option value="expense">Expense Claims</option>
             </select>
           </div>
         </div>
@@ -438,22 +562,24 @@ function MeApprovalsPage() {
                             {change.employee?.firstName} {change.employee?.lastName}
                           </span>
                         </div>
-                        <p className="text-sm text-foreground">
-                          Field:{" "}
-                          <span className="font-medium capitalize">
-                            {String(change.fieldCategory ?? change.field ?? change.category ?? "Profile").replace(/_/g, " ")}
+                        <p className="text-sm text-foreground flex flex-wrap items-center gap-2">
+                          <span>
+                            Field:{" "}
+                            <span className="font-medium capitalize">
+                              {String(change.fieldLabel ?? change.fieldCategory ?? change.category ?? "Profile").replace(/_/g, " ")}
+                            </span>
                           </span>
+                          {change.sensitiveMasked && (
+                            <Badge variant="outline" className="text-xs">Masked PII</Badge>
+                          )}
                         </p>
-                        {(change.newValue !== undefined ||
-                          change.oldValue !== undefined ||
-                          change.proposedData ||
-                          change.newValueJson) && (
-                          <p className="text-xs text-muted-foreground">
-                            {change.newValue !== undefined
-                              ? `Proposed: ${String(change.newValue)}${change.oldValue !== undefined ? ` (from ${String(change.oldValue)})` : ""}`
-                              : change.proposedData
-                                ? `Proposed: ${typeof change.proposedData === "string" ? change.proposedData : JSON.stringify(change.proposedData)}`
-                                : `Proposed: ${String(change.newValueJson)}`}
+                        {(change.newValueSummary || change.proposedChanges) && (
+                          <p className="text-sm text-foreground/80">
+                            Proposed:{" "}
+                            {change.newValueSummary ||
+                              (typeof change.proposedChanges === "string"
+                                ? change.proposedChanges
+                                : JSON.stringify(change.proposedChanges))}
                           </p>
                         )}
                       </div>
@@ -478,6 +604,104 @@ function MeApprovalsPage() {
                         >
                           <Check className="h-4 w-4 mr-1" />
                           Approve
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+
+              {/* Shift Swaps */}
+              {(entityFilter === "all" || entityFilter === "shift_swap") &&
+                filteredSwaps.map((sw) => (
+                  <Card key={`swap-${sw.id}`} className="hover:border-primary/40 transition-colors">
+                    <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-indigo-500/10 text-indigo-700 border-indigo-500/20">Shift Swap</Badge>
+                          <span className="font-semibold text-sm">{sw.requesterEmployee?.firstName} ↔ {sw.targetEmployee?.firstName}</span>
+                        </div>
+                        <p className="text-sm text-foreground">Shift Date: {safeFormatDate(sw.shiftDate)}</p>
+                        {sw.reason && <p className="text-xs text-muted-foreground">{sw.reason}</p>}
+                      </div>
+                      <div className="flex items-center gap-2 self-end md:self-center">
+                        <Button size="sm" variant="outline" className="min-h-11 px-4 text-rose-600 border-rose-200" onClick={() => openDecisionModal("shift_swap", "reject", sw.id, "Shift Swap")}>
+                          <X className="h-4 w-4 mr-1" /> Reject
+                        </Button>
+                        <Button size="sm" className="min-h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => openDecisionModal("shift_swap", "approve", sw.id, "Shift Swap")}>
+                          <Check className="h-4 w-4 mr-1" /> Approve
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+
+              {/* WFH Requests */}
+              {(entityFilter === "all" || entityFilter === "wfh") &&
+                filteredWfh.map((w) => (
+                  <Card key={`wfh-${w.id}`} className="hover:border-primary/40 transition-colors">
+                    <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-sky-500/10 text-sky-700 border-sky-500/20">WFH</Badge>
+                          <span className="font-semibold text-sm">{w.employee?.firstName} {w.employee?.lastName}</span>
+                        </div>
+                        <p className="text-sm text-foreground">{safeFormatDate(w.fromDate)} to {safeFormatDate(w.toDate)}</p>
+                        {w.reason && <p className="text-xs text-muted-foreground">{w.reason}</p>}
+                      </div>
+                      <div className="flex items-center gap-2 self-end md:self-center">
+                        <Button size="sm" variant="outline" className="min-h-11 px-4 text-rose-600 border-rose-200" onClick={() => openDecisionModal("wfh", "reject", w.id, "WFH Request")}>
+                          <X className="h-4 w-4 mr-1" /> Reject
+                        </Button>
+                        <Button size="sm" className="min-h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => openDecisionModal("wfh", "approve", w.id, "WFH Request")}>
+                          <Check className="h-4 w-4 mr-1" /> Approve
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+
+              {/* Overtime Requests */}
+              {(entityFilter === "all" || entityFilter === "overtime") &&
+                filteredOt.map((o) => (
+                  <Card key={`ot-${o.id}`} className="hover:border-primary/40 transition-colors">
+                    <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-amber-500/10 text-amber-700 border-amber-500/20">Overtime</Badge>
+                          <span className="font-semibold text-sm">{o.employee?.firstName} {o.employee?.lastName}</span>
+                        </div>
+                        <p className="text-sm text-foreground">{safeFormatDate(o.overtimeDate)} — {Number(o.hoursRequested || 0)}h</p>
+                      </div>
+                      <div className="flex items-center gap-2 self-end md:self-center">
+                        <Button size="sm" variant="outline" className="min-h-11 px-4 text-rose-600 border-rose-200" onClick={() => openDecisionModal("overtime", "reject", o.id, "Overtime Request")}>
+                          <X className="h-4 w-4 mr-1" /> Reject
+                        </Button>
+                        <Button size="sm" className="min-h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => openDecisionModal("overtime", "approve", o.id, "Overtime Request")}>
+                          <Check className="h-4 w-4 mr-1" /> Approve
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+
+              {/* Expense Claims */}
+              {(entityFilter === "all" || entityFilter === "expense") &&
+                filteredExpenses.map((ex) => (
+                  <Card key={`exp-${ex.id}`} className="hover:border-primary/40 transition-colors">
+                    <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 border-emerald-500/20">Expense</Badge>
+                          <span className="font-semibold text-sm">{ex.employee?.firstName} {ex.employee?.lastName}</span>
+                        </div>
+                        <p className="text-sm text-foreground">{ex.title || ex.claimCode} — {Number(ex.amount || 0).toLocaleString()}</p>
+                      </div>
+                      <div className="flex items-center gap-2 self-end md:self-center">
+                        <Button size="sm" variant="outline" className="min-h-11 px-4 text-rose-600 border-rose-200" onClick={() => openDecisionModal("expense", "reject", ex.id, "Expense Claim")}>
+                          <X className="h-4 w-4 mr-1" /> Reject
+                        </Button>
+                        <Button size="sm" className="min-h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => openDecisionModal("expense", "approve", ex.id, "Expense Claim")}>
+                          <Check className="h-4 w-4 mr-1" /> Approve
                         </Button>
                       </div>
                     </CardContent>

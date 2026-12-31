@@ -6,10 +6,11 @@ import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
-import { Bell, MessageSquare, Save } from "lucide-react";
+import { Bell, MessageSquare, Save, Loader2, RefreshCw } from "lucide-react";
 
 const HR_NOTIFICATION_GROUPS: Array<{
   title: string;
@@ -75,7 +76,13 @@ export default function CommsNotificationsTab() {
     else if (s === "alerts") setSub("alerts");
   }, [searchParams]);
 
-  const { data: settingsData } = useQuery({
+  const {
+    data: settingsData,
+    isLoading: isSettingsLoading,
+    isError: isSettingsError,
+    error: settingsError,
+    refetch: refetchSettings,
+  } = useQuery({
     queryKey: ["tenant-system-settings", "email-notifications"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/system-settings");
@@ -83,6 +90,8 @@ export default function CommsNotificationsTab() {
     },
     staleTime: 30_000,
   });
+
+  const isNotificationsBlocked = isSettingsLoading || isSettingsError || !settingsData;
 
   useEffect(() => {
     if (settingsData?.email_notifications) {
@@ -140,16 +149,42 @@ export default function CommsNotificationsTab() {
             <Button
               type="button"
               size="sm"
-              disabled={saveMutation.isPending}
+              disabled={saveMutation.isPending || isNotificationsBlocked}
               onClick={() => saveMutation.mutate()}
-              className="text-xs gap-1.5"
+              className="text-xs gap-1.5 min-h-11"
             >
               <Save className="h-3.5 w-3.5" />
               {saveMutation.isPending ? "Saving..." : "Save Notification Triggers"}
             </Button>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {HR_NOTIFICATION_GROUPS.map((group) => (
+            {isSettingsLoading ? (
+              <div className="md:col-span-2 py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <span>Loading workspace email notification triggers...</span>
+              </div>
+            ) : isSettingsError ? (
+              <div className="md:col-span-2">
+                <Alert variant="danger">
+                  <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                    <AlertDescription className="text-xs">
+                      {(settingsError as any)?.message ||
+                        "Unable to load existing notification triggers. Saving is disabled to prevent overwriting live configuration."}
+                    </AlertDescription>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refetchSettings()}
+                      className="gap-1.5 min-h-11"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Retry
+                    </Button>
+                  </div>
+                </Alert>
+              </div>
+            ) : (
+            HR_NOTIFICATION_GROUPS.map((group) => (
               <div
                 key={group.title}
                 className="rounded-xl border border-border/75 bg-muted/15 p-4 space-y-3"
@@ -163,6 +198,7 @@ export default function CommsNotificationsTab() {
                       <span className="text-xs text-foreground">{item.label}</span>
                       <Switch
                         checked={toggles[item.key] !== false}
+                        disabled={isNotificationsBlocked}
                         onCheckedChange={(checked) =>
                           setToggles((prev) => ({ ...prev, [item.key]: checked }))
                         }
@@ -171,7 +207,8 @@ export default function CommsNotificationsTab() {
                   ))}
                 </div>
               </div>
-            ))}
+            ))
+            )}
           </CardContent>
         </Card>
       ) : (

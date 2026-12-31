@@ -58,10 +58,16 @@ export function UserPermissionOverridesPanel({
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [moduleFilter, setModuleFilter] = useState<string>("all");
+  const [visibleLimit, setVisibleLimit] = useState<number>(100);
   const [draftOverrides, setDraftOverrides] = useState<Map<string, UserOverrideEntry>>(new Map());
   const [reasonNote, setReasonNote] = useState("");
 
-  const { data: usersData, isLoading: usersLoading } = useQuery<{ users: RbacDirectoryUser[] }>({
+  const {
+    data: usersData,
+    isLoading: usersLoading,
+    isError: usersError,
+    refetch: refetchUsers,
+  } = useQuery<{ users: RbacDirectoryUser[] }>({
     queryKey: ["workspace-rbac-users"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/rbac/users");
@@ -80,6 +86,7 @@ export function UserPermissionOverridesPanel({
   const {
     data: overrideData,
     isLoading: overrideLoading,
+    isError: overrideError,
     refetch: refetchUserOverrides,
   } = useQuery<{
     userId: string;
@@ -169,7 +176,7 @@ export function UserPermissionOverridesPanel({
     [overrideData?.rolePermissions],
   );
 
-  const filteredPermissions = useMemo(() => {
+  const allMatchingPermissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return permissions
       .filter((p) => (moduleFilter === "all" ? true : (p.module || "general") === moduleFilter))
@@ -180,9 +187,18 @@ export function UserPermissionOverridesPanel({
           p.name.toLowerCase().includes(q) ||
           p.resource.toLowerCase().includes(q)
         );
-      })
-      .slice(0, 120);
+      });
   }, [permissions, moduleFilter, searchQuery]);
+
+  const visiblePermissions = useMemo(
+    () =>
+      visibleLimit === Infinity
+        ? allMatchingPermissions
+        : allMatchingPermissions.slice(0, visibleLimit),
+    [allMatchingPermissions, visibleLimit]
+  );
+
+  const hasMorePermissions = visiblePermissions.length < allMatchingPermissions.length;
 
   const selectedUser = users.find((u) => u.id === selectedUserId);
 
@@ -234,14 +250,37 @@ export function UserPermissionOverridesPanel({
           <Button
             type="button"
             size="sm"
-            disabled={saveOverridesMutation.isPending || !selectedUserId}
+            disabled={saveOverridesMutation.isPending || !selectedUserId || overrideError}
             onClick={() => saveOverridesMutation.mutate()}
-            className="h-9 text-xs bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
+            className="min-h-11 text-xs bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
           >
             <i className={saveOverridesMutation.isPending ? "ph ph-spinner-gap animate-spin" : "ph ph-floppy-disk"} />
             Save User Overrides
           </Button>
         </div>
+
+        {(usersError || overrideError) && (
+          <div
+            role="alert"
+            className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-destructive"
+          >
+            <span className="font-medium">
+              Failed to load permission overrides. Refresh before saving changes.
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refetchUsers();
+                if (selectedUserId) refetchUserOverrides();
+              }}
+              className="min-h-11 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold"
+            >
+              Retry
+            </Button>
+          </div>
+        )}
 
         {/* User Selector + Effective Summary */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
@@ -321,18 +360,50 @@ export function UserPermissionOverridesPanel({
             Loading effective permissions...
           </div>
         ) : (
-          <div className="overflow-x-auto border border-border/80 rounded-lg max-h-[420px] overflow-y-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="sticky top-0 bg-muted/90 backdrop-blur-xs z-10 border-b border-border/70">
-                <tr>
-                  <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Permission</th>
-                  <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Inherited</th>
-                  <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Override Rule</th>
-                  <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Data Scope</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {filteredPermissions.map((perm) => {
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Showing <strong className="text-foreground">{visiblePermissions.length}</strong> of{" "}
+                <strong className="text-foreground">{allMatchingPermissions.length}</strong> matching permissions
+                {allMatchingPermissions.length !== permissions.length
+                  ? ` (${permissions.length} total in catalog)`
+                  : ""}
+              </span>
+              {hasMorePermissions && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11 text-xs"
+                    onClick={() => setVisibleLimit((prev) => prev + 100)}
+                  >
+                    Load 100 More
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="min-h-11 text-xs"
+                    onClick={() => setVisibleLimit(Infinity)}
+                  >
+                    Show All ({allMatchingPermissions.length})
+                  </Button>
+                </div>
+              )}
+            </div>
+            <div className="overflow-x-auto border border-border/80 rounded-lg max-h-[520px] overflow-y-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 bg-muted/90 backdrop-blur-xs z-10 border-b border-border/70">
+                  <tr>
+                    <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Permission</th>
+                    <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Inherited</th>
+                    <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Override Rule</th>
+                    <th className="p-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">Data Scope</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {visiblePermissions.map((perm) => {
                   const inherited = rolePermSet.has(perm.code);
                   const draft = draftOverrides.get(perm.code);
                   const effect: OverrideEffect = draft?.effect || "INHERIT";
@@ -401,8 +472,31 @@ export function UserPermissionOverridesPanel({
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+            </div>
+            {hasMorePermissions && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 text-xs"
+                  onClick={() => setVisibleLimit((prev) => prev + 100)}
+                >
+                  Load Next 100 Permissions ({allMatchingPermissions.length - visiblePermissions.length} remaining)
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="min-h-11 text-xs"
+                  onClick={() => setVisibleLimit(Infinity)}
+                >
+                  Show All {allMatchingPermissions.length}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

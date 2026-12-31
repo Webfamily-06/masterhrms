@@ -50,7 +50,11 @@ export default function ExpenseCategoryPage() {
     queryKey: ['expense-categories-list'],
     queryFn: async () => {
       const res = await api.get<any>('/api/expenses/categories');
-      return Array.isArray(res.data) ? res.data : res.data?.categories || res.data?.data || [];
+      return Array.isArray(res)
+        ? res
+        : Array.isArray(res?.data)
+          ? res.data
+          : res?.categories || res?.data?.categories || res?.data?.data || [];
     },
   });
 
@@ -96,7 +100,7 @@ export default function ExpenseCategoryPage() {
     <div className="w-full min-w-0 space-y-6 page-enter">
       <BreadcrumbNav className="mb-2" />
 
-      <PageHeader title="Expense Categories" description="Manage operational spend accounts (Travel, Utilities, Office, Payroll)." actions={<><Button size="sm" onClick={() => { setSelectedCat(null); setName(''); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
+      <PageHeader title="Expense Categories" description="Manage operational spend accounts (Travel, Utilities, Office, Payroll)." actions={<><Button size="sm" onClick={() => { setSelectedCat(null); setName(''); setCode(''); setIsDialogOpen(true); }} className="gap-1.5 bg-primary">
           <Plus className="w-4 h-4" /> Add Expense Category
         </Button></>} />
 

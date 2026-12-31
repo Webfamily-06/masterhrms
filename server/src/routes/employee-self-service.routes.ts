@@ -43,6 +43,7 @@ import {
   withdrawEmployeeBiometricConsent,
 } from "../services/privacy/biometric-consent.service";
 import { readEmployeePii } from "../lib/pii-encryption";
+import { getCurrentFinancialYear, normalizeFinancialYear } from "../utils/financial-year";
 import {
   validateHelpdeskTicketInput,
   validateProfileChangePayload,
@@ -101,8 +102,8 @@ employeeSelfServiceRouter.get("/profile", async (req: EmployeeAuthRequest, res: 
   const tenantId = req.user!.tenantId!;
 
   try {
-    const emp = await db.employee.findUnique({
-      where: { id: employeeId },
+    const emp = await db.employee.findFirst({
+      where: { id: employeeId, tenantId },
       include: {
         department: { select: { id: true, name: true } },
         designation: { select: { id: true, name: true } },
@@ -249,6 +250,7 @@ employeeSelfServiceRouter.post("/profile/reveal-sensitive", async (req: Employee
 employeeSelfServiceRouter.put("/profile", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
   const userId = req.user!.userId;
   const {
     phone,
@@ -262,18 +264,59 @@ employeeSelfServiceRouter.put("/profile", async (req: EmployeeAuthRequest, res: 
     avatarUrl,
   } = req.body;
 
+  // P6-ESS02-001: Validate avatarUrl protocol and field length bounds before persisting
+  if (avatarUrl !== undefined && avatarUrl !== null) {
+    if (typeof avatarUrl !== "string") {
+      return res.status(400).json({ error: "avatarUrl must be a string.", code: "INVALID_AVATAR_URL" });
+    }
+    const trimmedAvatar = avatarUrl.trim();
+    if (trimmedAvatar.length > 0) {
+      const hasControlOrSpace = /[\s\u0000-\u001F]/.test(trimmedAvatar);
+      const isSafeProto =
+        trimmedAvatar.startsWith("https://") ||
+        trimmedAvatar.startsWith("http://") ||
+        (trimmedAvatar.startsWith("/") && !trimmedAvatar.startsWith("//"));
+      if (trimmedAvatar.length > 2048 || hasControlOrSpace || !isSafeProto) {
+        return res.status(400).json({
+          error: "Invalid avatarUrl. Only http(s) URLs or relative paths are permitted.",
+          code: "INVALID_AVATAR_URL",
+        });
+      }
+    }
+  }
+  const boundChecks: Array<[string, unknown, number]> = [
+    ["phone", phone, 32],
+    ["gender", gender, 32],
+    ["emergencyContactName", emergencyContactName, 120],
+    ["emergencyContactPhone", emergencyContactPhone, 32],
+    ["emergencyContactRelation", emergencyContactRelation, 60],
+  ];
+  for (const [field, val, maxLen] of boundChecks) {
+    if (typeof val === "string" && val.length > maxLen) {
+      return res.status(400).json({
+        error: `${field} exceeds maximum length of ${maxLen} characters.`,
+        code: "INVALID_PROFILE_FIELD",
+      });
+    }
+  }
+
   try {
-    // FIX-038: Route identity-sensitive changes (legal name / residential address) through Change Request approval queue
-    const currentEmp = await db.employee.findUnique({
-      where: { id: employeeId },
-      select: { firstName: true, lastName: true, presentAddress: true },
+    // FIX-038 & P4-HR09-010: Route identity-sensitive changes (legal name / residential address) through Change Request approval queue.
+    // Compare against the effective address returned by GET /me/profile (`presentAddress || addressLine1`) so unchanged legacy addressLine1 never triggers a false 409.
+    const currentEmp = await db.employee.findFirst({
+      where: { id: employeeId, tenantId },
+      select: { firstName: true, lastName: true, presentAddress: true, addressLine1: true },
     });
+    if (!currentEmp) {
+      return res.status(404).json({ error: "Employee record not found" });
+    }
     if (currentEmp) {
       const nameChanged =
         (typeof firstName === "string" && firstName.trim() && firstName.trim() !== String(currentEmp.firstName || "").trim()) ||
         (typeof lastName === "string" && lastName.trim() !== String(currentEmp.lastName || "").trim());
+      const effectiveCurrentAddress = String(currentEmp.presentAddress || currentEmp.addressLine1 || "").trim();
       const addressChanged =
-        typeof address === "string" && address.trim() !== String(currentEmp.presentAddress || "").trim();
+        typeof address === "string" && address.trim() !== effectiveCurrentAddress;
       if (nameChanged || addressChanged) {
         return res.status(409).json({
           error: "Legal name and address updates require HR verification. Please submit a Profile Change Request instead.",
@@ -329,6 +372,25 @@ employeeSelfServiceRouter.put("/profile", async (req: EmployeeAuthRequest, res: 
       });
       updatedAvatarUrl = prof.avatarUrl || undefined;
     }
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId,
+      actorEmail: req.user?.email,
+      action: "ess.profile.updated",
+      entityType: "Employee",
+      entityId: employeeId,
+      newState: {
+        updatedFields: [
+          ...(typeof phone === "string" ? ["phone"] : []),
+          ...(typeof gender === "string" ? ["gender"] : []),
+          ...(typeof emergencyContactName === "string" ? ["emergencyContactName"] : []),
+          ...(typeof emergencyContactPhone === "string" ? ["emergencyContactPhone"] : []),
+          ...(typeof emergencyContactRelation === "string" ? ["emergencyContactRelation"] : []),
+          ...(typeof avatarUrl === "string" ? ["avatarUrl"] : []),
+        ],
+      },
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -1145,10 +1207,11 @@ employeeSelfServiceRouter.post("/attendance/check-out", async (req: EmployeeAuth
 employeeSelfServiceRouter.get("/regularizations", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
 
   try {
     const list = await db.attendanceRegularization.findMany({
-      where: { employeeId },
+      where: { tenantId, employeeId },
       orderBy: { createdAt: "desc" },
       take: 500,
     });
@@ -1174,21 +1237,57 @@ employeeSelfServiceRouter.post("/regularizations", async (req: EmployeeAuthReque
     return res.status(400).json({ error: "attendanceDate and reason are required" });
   }
 
+  const trimmedReason = String(reason).trim();
+  if (trimmedReason.length < 3 || trimmedReason.length > 1000) {
+    return res.status(400).json({
+      error: "Reason must be between 3 and 1000 characters.",
+      code: "INVALID_REASON",
+    });
+  }
+
+  const d = new Date(attendanceDate);
+  if (Number.isNaN(d.getTime())) {
+    return res.status(400).json({ error: "Invalid attendanceDate.", code: "INVALID_DATE" });
+  }
+
+  const parsedIn = proposedIn ? new Date(proposedIn) : null;
+  const parsedOut = proposedOut ? new Date(proposedOut) : null;
+  if ((parsedIn && Number.isNaN(parsedIn.getTime())) || (parsedOut && Number.isNaN(parsedOut.getTime()))) {
+    return res.status(400).json({ error: "Invalid proposedIn or proposedOut timestamp.", code: "INVALID_TIMESTAMP" });
+  }
+  if (parsedIn && parsedOut && parsedOut.getTime() <= parsedIn.getTime()) {
+    return res.status(400).json({
+      error: "proposedOut must be later than proposedIn.",
+      code: "INVALID_TIME_RANGE",
+    });
+  }
+
   try {
-    const d = new Date(attendanceDate);
     const targetDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
     // FIX-009: Enforce attendance month lock on ESS regularization submissions
     await AttendanceService.assertMonthUnlocked(tenantId, targetDate);
+
+    // P6-ESS03-001: Reject duplicate PENDING regularization for the same date
+    const existingPending = await db.attendanceRegularization.findFirst({
+      where: { tenantId, employeeId, attendanceDate: targetDate, status: "PENDING" },
+      select: { id: true },
+    });
+    if (existingPending) {
+      return res.status(409).json({
+        error: "A pending regularization request already exists for this date.",
+        code: "DUPLICATE_REGULARIZATION",
+      });
+    }
 
     const record = await db.attendanceRegularization.create({
       data: {
         tenantId,
         employeeId,
         attendanceDate: targetDate,
-        proposedIn: proposedIn ? new Date(proposedIn) : null,
-        proposedOut: proposedOut ? new Date(proposedOut) : null,
-        reason,
+        proposedIn: parsedIn,
+        proposedOut: parsedOut,
+        reason: trimmedReason,
         status: "PENDING",
       },
     });
@@ -1214,10 +1313,11 @@ employeeSelfServiceRouter.post("/regularizations", async (req: EmployeeAuthReque
 employeeSelfServiceRouter.post("/regularizations/:id/withdraw", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
   const { id } = req.params;
 
   try {
-    const reg = await db.attendanceRegularization.findUnique({ where: { id } });
+    const reg = await db.attendanceRegularization.findFirst({ where: { id, tenantId } });
     if (!reg || reg.employeeId !== employeeId) {
       return res.status(404).json({ error: "Regularization request not found" });
     }
@@ -1230,6 +1330,17 @@ employeeSelfServiceRouter.post("/regularizations/:id/withdraw", async (req: Empl
       where: { id },
       data: { status: "WITHDRAWN" },
     });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "ess.regularization.withdrawn",
+      entityType: "AttendanceRegularization",
+      entityId: id,
+      oldState: { status: reg.status },
+      newState: { status: "WITHDRAWN" },
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -1448,34 +1559,73 @@ employeeSelfServiceRouter.get("/payslips/:id/download/excel", async (req: Employ
 employeeSelfServiceRouter.get("/payslips/:id", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
   const { id } = req.params;
 
   try {
-    const payslip = await db.payslip.findUnique({
-      where: { id },
-      include: {
-        employee: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            employeeCode: true,
-            pan: true,
-            uan: true,
-            bankAccount: true,
-            bankIfsc: true,
-            department: { select: { name: true } },
-            designation: { select: { name: true } },
-          },
+    const payslipInclude = {
+      employee: {
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          employeeCode: true,
+          pan: true,
+          panEnc: true,
+          uan: true,
+          uanEnc: true,
+          bankAccount: true,
+          bankAccountEnc: true,
+          bankIfsc: true,
+          bankIfscEnc: true,
+          department: { select: { name: true } },
+          designation: { select: { name: true } },
         },
       },
-    });
+    };
+    const payslip =
+      typeof db.payslip?.findFirst === "function"
+        ? await db.payslip.findFirst({
+            where: { id, tenantId },
+            include: payslipInclude,
+          })
+        : await db.payslip.findUnique({
+            where: { id },
+            include: payslipInclude,
+          });
 
-    if (!payslip || payslip.employeeId !== employeeId || (!payslip.isPublished && !isPrivilegedEssPayrollRole(req))) {
+    if (!payslip || payslip.tenantId !== tenantId || payslip.employeeId !== employeeId || (!payslip.isPublished && !isPrivilegedEssPayrollRole(req))) {
       return res.status(404).json({ error: "Payslip not found" });
     }
 
-    return res.json({ success: true, data: payslip });
+    // P6-ESS06-001: Decrypt PII safely and return masked statutory/bank identifiers only (never raw values or *_enc ciphertext)
+    const maskTail = (val?: string | null, keepLast = 4) => {
+      if (!val) return null;
+      const clean = String(val).trim();
+      if (!clean) return null;
+      if (clean.length <= keepLast) return "••••" + clean;
+      return "•".repeat(clean.length - keepLast) + clean.slice(-keepLast);
+    };
+    const pii = payslip.employee ? readEmployeePii(payslip.employee as any) : ({} as Record<string, string | null>);
+    const sanitizedPayslip = {
+      ...payslip,
+      employee: payslip.employee
+        ? {
+            id: payslip.employee.id,
+            firstName: payslip.employee.firstName,
+            lastName: payslip.employee.lastName,
+            employeeCode: payslip.employee.employeeCode,
+            pan: maskTail(pii.pan, 4),
+            uan: maskTail(pii.uan, 4),
+            bankAccount: maskTail(pii.bankAccount, 4),
+            bankIfsc: pii.bankIfsc || payslip.employee.bankIfsc || null,
+            department: payslip.employee.department,
+            designation: payslip.employee.designation,
+          }
+        : null,
+    };
+
+    return res.json({ success: true, data: sanitizedPayslip });
   } catch (err: any) {
     console.error("[GET /me/payslips/:id] Error:", err);
     return res.status(500).json({ error: "Failed to fetch payslip details" });
@@ -1490,8 +1640,8 @@ employeeSelfServiceRouter.get("/tax-declaration", async (req: EmployeeAuthReques
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
   const tenantId = req.user!.tenantId!;
-  const currentYear = new Date().getFullYear();
-  const fy = `${currentYear}-${currentYear + 1}`;
+  const rawFy = req.query?.financialYear ? String(req.query.financialYear) : "";
+  const fy = rawFy ? normalizeFinancialYear(rawFy) : getCurrentFinancialYear();
 
   try {
     let declaration = await db.employeeTaxDeclaration.findUnique({
@@ -1549,8 +1699,8 @@ employeeSelfServiceRouter.put("/tax-declaration", async (req: EmployeeAuthReques
     otherIncome,
   } = req.body;
 
-  const currentYear = new Date().getFullYear();
-  const fy = `${currentYear}-${currentYear + 1}`;
+  const rawFy = req.body?.financialYear ? String(req.body.financialYear) : "";
+  const fy = rawFy ? normalizeFinancialYear(rawFy) : getCurrentFinancialYear();
 
   try {
     const existing = await db.employeeTaxDeclaration.findUnique({
@@ -1641,8 +1791,8 @@ employeeSelfServiceRouter.post("/tax-declaration/proofs", async (req: EmployeeAu
     return res.status(400).json({ error: "section, fileName, and fileUrl are required" });
   }
 
-  const currentYear = new Date().getFullYear();
-  const fy = `${currentYear}-${currentYear + 1}`;
+  const rawFy = (req.body?.financialYear || req.query?.financialYear) ? String(req.body?.financialYear || req.query?.financialYear) : "";
+  const fy = rawFy ? normalizeFinancialYear(rawFy) : getCurrentFinancialYear();
 
   try {
     let declaration = await db.employeeTaxDeclaration.findUnique({
@@ -2183,10 +2333,11 @@ employeeSelfServiceRouter.post("/assets/request", async (req: EmployeeAuthReques
 employeeSelfServiceRouter.get("/resignation", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
 
   try {
     const exitRecord = await db.employeeExit.findFirst({
-      where: { employeeId },
+      where: { tenantId, employeeId },
       orderBy: { createdAt: "desc" },
     });
 
@@ -2211,9 +2362,30 @@ employeeSelfServiceRouter.post("/resignation", async (req: EmployeeAuthRequest, 
     return res.status(400).json({ error: "reason and preferredLastWorkingDay are required" });
   }
 
+  const trimmedReason = String(reason).trim();
+  if (trimmedReason.length < 5 || trimmedReason.length > 2000) {
+    return res.status(400).json({
+      error: "Resignation reason must be between 5 and 2000 characters.",
+      code: "INVALID_RESIGNATION_REASON",
+    });
+  }
+
+  const lwdDate = new Date(preferredLastWorkingDay);
+  if (Number.isNaN(lwdDate.getTime())) {
+    return res.status(400).json({ error: "Invalid preferredLastWorkingDay.", code: "INVALID_LWD_DATE" });
+  }
+  const now = new Date();
+  const startOfTodayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (lwdDate.getTime() < startOfTodayUtc) {
+    return res.status(400).json({
+      error: "preferredLastWorkingDay cannot be in the past.",
+      code: "PAST_LWD_DATE",
+    });
+  }
+
   try {
     const existing = await db.employeeExit.findFirst({
-      where: { employeeId, status: { in: ["serving_notice", "clearance_pending"] } },
+      where: { tenantId, employeeId, status: { in: ["serving_notice", "clearance_pending"] } },
     });
 
     if (existing) {
@@ -2227,13 +2399,23 @@ employeeSelfServiceRouter.post("/resignation", async (req: EmployeeAuthRequest, 
         employeeId,
         exitCode: code,
         resignationDate: new Date(),
-        lastWorkingDay: new Date(preferredLastWorkingDay),
-        reason,
+        lastWorkingDay: lwdDate,
+        reason: trimmedReason,
         exitType: "resignation",
         status: "serving_notice",
         noticePeriodDays: 60,
       },
     });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "ess.resignation.submitted",
+      entityType: "EmployeeExit",
+      entityId: exitRecord.id,
+      newState: { exitCode: code, lastWorkingDay: lwdDate.toISOString(), status: "serving_notice" },
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -2253,10 +2435,11 @@ employeeSelfServiceRouter.post("/resignation", async (req: EmployeeAuthRequest, 
 employeeSelfServiceRouter.get("/tickets", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
 
   try {
     const tickets = await db.helpdeskTicket.findMany({
-      where: { employeeId },
+      where: { tenantId, employeeId },
       include: { comments: { orderBy: { createdAt: "asc" } } },
       orderBy: { createdAt: "desc" },
       take: 500,
@@ -2321,21 +2504,116 @@ employeeSelfServiceRouter.post("/tickets", async (req: EmployeeAuthRequest, res:
 // PHASE E6: MANAGER SELF-SERVICE (MSS)
 // ==========================================
 
+const SENSITIVE_CHANGE_KEY_RE = /(pan|aadhaar|aadhar|bank|account|ifsc|uan|esi|pf_?num|passport|tax_?id|ssn)/i;
+
+function maskSensitiveString(val: unknown): string {
+  const s = String(val ?? "").trim();
+  if (!s) return "—";
+  if (s.length <= 4) return "••••";
+  return `${"•".repeat(Math.min(8, Math.max(4, s.length - 4)))}${s.slice(-4)}`;
+}
+
+function sanitizeChangeRequestForManager(cr: any) {
+  const fieldKey = String(cr.fieldKey || "");
+  const category = String(cr.fieldCategory || "profile");
+  const isSensitive =
+    SENSITIVE_CHANGE_KEY_RE.test(fieldKey) ||
+    SENSITIVE_CHANGE_KEY_RE.test(category);
+
+  let parsedOld: unknown = null;
+  let parsedNew: unknown = null;
+  try {
+    parsedOld = cr.oldValueJson ? JSON.parse(cr.oldValueJson) : null;
+  } catch {
+    parsedOld = cr.oldValueJson || null;
+  }
+  try {
+    parsedNew = cr.newValueJson ? JSON.parse(cr.newValueJson) : null;
+  } catch {
+    parsedNew = cr.newValueJson || null;
+  }
+
+  const maskDeep = (input: unknown): unknown => {
+    if (input === null || input === undefined) return input;
+    if (typeof input === "object" && !Array.isArray(input)) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+        out[k] = SENSITIVE_CHANGE_KEY_RE.test(k) || isSensitive ? maskSensitiveString(v) : v;
+      }
+      return out;
+    }
+    return isSensitive ? maskSensitiveString(input) : input;
+  };
+
+  const maskedOld = maskDeep(parsedOld);
+  const maskedNew = maskDeep(parsedNew);
+
+  const label = `${category.replace(/_/g, " ")}${fieldKey ? ` · ${fieldKey.replace(/_/g, " ")}` : ""}`;
+
+  return {
+    id: cr.id,
+    tenantId: cr.tenantId,
+    employeeId: cr.employeeId,
+    employee: cr.employee,
+    fieldCategory: category,
+    fieldKey,
+    fieldLabel: label,
+    sensitiveMasked: isSensitive,
+    oldValueSummary: typeof maskedOld === "string" ? maskedOld : maskedOld ? JSON.stringify(maskedOld) : null,
+    newValueSummary: typeof maskedNew === "string" ? maskedNew : maskedNew ? JSON.stringify(maskedNew) : null,
+    currentValues: maskedOld,
+    proposedChanges: maskedNew,
+    proofMediaId: cr.proofMediaId || null,
+    status: cr.status,
+    reviewedBy: cr.reviewedBy || null,
+    reviewedAt: cr.reviewedAt || null,
+    reviewComments: cr.reviewComments || null,
+    createdAt: cr.createdAt,
+  };
+}
+
+function escapeTeamCsvCell(val: unknown): string {
+  let s = String(val ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  if (/[",\r\n]/.test(s)) {
+    s = `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function isHrOrAdminManagerCaller(req: EmployeeAuthRequest): boolean {
+  const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[\s-]/g, "_"));
+  const perms = req.user?.permissions || [];
+  return (
+    roles.some((r) =>
+      ["super_admin", "admin", "company_admin", "tenant_admin", "workspace_admin", "owner", "hr_admin", "hr_manager", "hr"].includes(r)
+    ) || perms.includes("hrm.employees.edit")
+  );
+}
+
 /**
  * GET /api/v1/me/team
- * Returns manager's direct reports
+ * Returns manager's direct reports enriched with position, branch, status filter & today's attendance
  */
 employeeSelfServiceRouter.get("/team", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
   const employeeId = req.employee!.id;
   const tenantId = req.user!.tenantId!;
+  const statusFilter = String(req.query.status || "all").toLowerCase();
 
   try {
+    const where: any = {
+      tenantId,
+      managerId: employeeId,
+    };
+    if (statusFilter === "active") {
+      where.status = "active";
+    }
+
     const directReports = await db.employee.findMany({
-      where: {
-        tenantId,
-        managerId: employeeId,
-      },
+      where,
       select: {
         id: true,
         firstName: true,
@@ -2343,20 +2621,75 @@ employeeSelfServiceRouter.get("/team", async (req: EmployeeAuthRequest, res: Res
         email: true,
         phone: true,
         employeeCode: true,
+        position: true,
         status: true,
         joinedAt: true,
         department: { select: { id: true, name: true } },
         designation: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
         user: { select: { profile: { select: { avatarUrl: true } } } },
       },
       orderBy: { firstName: "asc" },
       take: 500,
     });
 
-    const formattedTeam = directReports.map((r: any) => ({
-      ...r,
-      avatarUrl: r.user?.profile?.avatarUrl || null,
-    }));
+    const reportIds = directReports.map((r: any) => r.id);
+    const now = new Date();
+    const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+    let attMap = new Map<string, any>();
+    let leaveSet = new Set<string>();
+    if (reportIds.length > 0 && typeof db.attendance?.findMany === "function") {
+      const [todayPunches, todayLeaves] = await Promise.all([
+        db.attendance
+          .findMany({
+            where: { tenantId, employeeId: { in: reportIds }, date: todayUtc },
+            select: { employeeId: true, status: true, checkIn: true, checkOut: true, hours: true },
+            take: 500,
+          })
+          .catch(() => []),
+        typeof db.leaveRequest?.findMany === "function"
+          ? db.leaveRequest
+              .findMany({
+                where: {
+                  tenantId,
+                  employeeId: { in: reportIds },
+                  status: "approved",
+                  startDate: { lte: todayUtc },
+                  endDate: { gte: todayUtc },
+                },
+                select: { employeeId: true },
+                take: 500,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      for (const p of todayPunches || []) {
+        attMap.set(p.employeeId, p);
+      }
+      for (const l of todayLeaves || []) {
+        leaveSet.add(l.employeeId);
+      }
+    }
+
+    const formattedTeam = directReports.map((r: any) => {
+      const att = attMap.get(r.id);
+      const todayStatus = leaveSet.has(r.id)
+        ? "on_leave"
+        : att?.status
+        ? String(att.status).toLowerCase()
+        : "not_checked_in";
+      return {
+        ...r,
+        avatarUrl: r.user?.profile?.avatarUrl || null,
+        todayAttendance: {
+          status: todayStatus,
+          checkIn: att?.checkIn || null,
+          checkOut: att?.checkOut || null,
+          hours: att?.hours !== undefined && att?.hours !== null ? Number(att.hours) : null,
+        },
+      };
+    });
 
     return res.json({ success: true, data: formattedTeam });
   } catch (err: any) {
@@ -2366,8 +2699,175 @@ employeeSelfServiceRouter.get("/team", async (req: EmployeeAuthRequest, res: Res
 });
 
 /**
+ * GET /api/v1/me/team/dashboard
+ * Consolidated Manager KPI summary strictly scoped to direct reports
+ */
+employeeSelfServiceRouter.get("/team/dashboard", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+
+  try {
+    const directReports = await db.employee.findMany({
+      where: { tenantId, managerId: employeeId, status: { notIn: ["terminated", "inactive"] } },
+      select: { id: true, status: true },
+      take: 500,
+    });
+    const reportIds = directReports.map((r: any) => r.id);
+    const now = new Date();
+    const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+    if (reportIds.length === 0) {
+      return res.json({
+        success: true,
+        data: {
+          headcount: 0,
+          presentToday: 0,
+          onLeaveToday: 0,
+          notCheckedIn: 0,
+          activeProbation: 0,
+          pendingApprovalsTotal: 0,
+          pendingByType: {
+            leaves: 0,
+            regularizations: 0,
+            changeRequests: 0,
+            shiftSwaps: 0,
+            wfhRequests: 0,
+            overtimeRequests: 0,
+            expenseClaims: 0,
+            encashmentCompOff: 0,
+          },
+        },
+      });
+    }
+
+    const safeCount = (fn: () => Promise<number>) => fn().catch(() => 0);
+
+    const [
+      todayAtt,
+      onLeaveRows,
+      pendingLeaves,
+      pendingRegs,
+      pendingChanges,
+      pendingSwaps,
+      pendingWfh,
+      pendingOt,
+      pendingExpenses,
+      pendingEncash,
+      activeProbation,
+    ] = await Promise.all([
+      typeof db.attendance?.findMany === "function"
+        ? db.attendance
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                date: todayUtc,
+                status: { in: ["present", "late", "half_day"] },
+              },
+              select: { employeeId: true },
+              take: 500,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      typeof db.leaveRequest?.findMany === "function"
+        ? db.leaveRequest
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                status: "approved",
+                startDate: { lte: todayUtc },
+                endDate: { gte: todayUtc },
+              },
+              select: { employeeId: true },
+              take: 500,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      safeCount(() => db.leaveRequest.count({ where: { tenantId, employeeId: { in: reportIds }, status: "pending" } })),
+      safeCount(() => db.attendanceRegularization.count({ where: { tenantId, employeeId: { in: reportIds }, status: "PENDING" } })),
+      safeCount(() => db.employeeChangeRequest.count({ where: { tenantId, employeeId: { in: reportIds }, status: "PENDING" } })),
+      typeof db.shiftSwapRequest?.count === "function"
+        ? safeCount(() =>
+            db.shiftSwapRequest.count({
+              where: {
+                tenantId,
+                status: "pending_manager",
+                OR: [{ requesterEmployeeId: { in: reportIds } }, { targetEmployeeId: { in: reportIds } }],
+              },
+            })
+          )
+        : Promise.resolve(0),
+      typeof db.wfhRequest?.count === "function"
+        ? safeCount(() => db.wfhRequest.count({ where: { tenantId, employeeId: { in: reportIds }, status: "pending" } }))
+        : Promise.resolve(0),
+      typeof db.overtimeRequest?.count === "function"
+        ? safeCount(() => db.overtimeRequest.count({ where: { tenantId, employeeId: { in: reportIds }, status: "pending" } }))
+        : Promise.resolve(0),
+      typeof db.expenseClaim?.count === "function"
+        ? safeCount(() => db.expenseClaim.count({ where: { tenantId, employeeId: { in: reportIds }, status: "pending" } }))
+        : Promise.resolve(0),
+      typeof db.leaveEncashmentRequest?.count === "function"
+        ? safeCount(() =>
+            db.leaveEncashmentRequest.count({
+              where: { tenantId, employeeId: { in: reportIds }, status: { in: ["PENDING", "pending"] } },
+            })
+          )
+        : Promise.resolve(0),
+      typeof db.probationRecord?.count === "function"
+        ? safeCount(() =>
+            db.probationRecord.count({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                status: { in: ["active", "in_progress", "pending", "extended"] },
+              },
+            })
+          )
+        : Promise.resolve(0),
+    ]);
+
+    const presentSet = new Set((todayAtt || []).map((a: any) => a.employeeId));
+    const leaveSet = new Set((onLeaveRows || []).map((l: any) => l.employeeId));
+    const accountedSet = new Set([...presentSet, ...leaveSet]);
+
+    const pendingByType = {
+      leaves: pendingLeaves,
+      regularizations: pendingRegs,
+      changeRequests: pendingChanges,
+      shiftSwaps: pendingSwaps,
+      wfhRequests: pendingWfh,
+      overtimeRequests: pendingOt,
+      expenseClaims: pendingExpenses,
+      encashmentCompOff: pendingEncash,
+    };
+    const pendingApprovalsTotal = Object.values(pendingByType).reduce((a, b) => a + b, 0);
+
+    return res.json({
+      success: true,
+      data: {
+        headcount: reportIds.length,
+        presentToday: presentSet.size,
+        onLeaveToday: leaveSet.size,
+        notCheckedIn: Math.max(0, reportIds.length - accountedSet.size),
+        activeProbation,
+        pendingApprovalsTotal,
+        pendingByType,
+      },
+    });
+  } catch (err: any) {
+    console.error("[GET /me/team/dashboard] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch manager dashboard summary" });
+  }
+});
+
+
+/**
  * GET /api/v1/me/team/approvals
- * Returns pending approvals for manager's direct reports (leaves, regularizations, change requests)
+ * Returns pending approvals for manager's direct reports with masked PII on profile changes
+ * and unified coverage across leaves, regularizations, change requests, shift swaps, WFH,
+ * overtime, expenses, encashment/comp-off, and OOO-delegated leaves.
  */
 employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest, res: Response) => {
   const db = rawPrisma || prisma;
@@ -2381,99 +2881,232 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
       take: 500,
     });
 
-    const reportIds = directReports.map((r) => r.id);
+    const reportIds = directReports.map((r: any) => r.id);
 
-    if (reportIds.length === 0) {
+    // Optional OOO-delegated approver support (if approval delegation rows exist)
+    let delegatedManagerIds: string[] = [];
+    if (typeof (db as any).approvalDelegation?.findMany === "function") {
+      const now = new Date();
+      const dels = await (db as any).approvalDelegation
+        .findMany({
+          where: {
+            tenantId,
+            delegateEmployeeId: employeeId,
+            isActive: true,
+            startDate: { lte: now },
+            endDate: { gte: now },
+          },
+          select: { delegatorEmployeeId: true },
+          take: 25,
+        })
+        .catch(() => []);
+      delegatedManagerIds = (dels || []).map((d: any) => d.delegatorEmployeeId).filter(Boolean);
+    }
+
+    let delegatedReportIds: string[] = [];
+    if (delegatedManagerIds.length > 0) {
+      const delEmps = await db.employee
+        .findMany({
+          where: { tenantId, managerId: { in: delegatedManagerIds } },
+          select: { id: true },
+          take: 500,
+        })
+        .catch(() => []);
+      delegatedReportIds = (delEmps || [])
+        .map((e: any) => e.id)
+        .filter((id: string) => !reportIds.includes(id));
+    }
+
+    const effectiveLeaveReportIds = Array.from(new Set([...reportIds, ...delegatedReportIds]));
+
+    if (effectiveLeaveReportIds.length === 0) {
       return res.json({
         success: true,
         data: {
           leaves: [],
           regularizations: [],
           changeRequests: [],
+          shiftSwaps: [],
+          wfhRequests: [],
+          overtimeRequests: [],
+          expenseClaims: [],
+          encashmentCompOff: [],
           history: [],
         },
       });
     }
 
-    const [leaves, regularizations, changeRequests, decidedLeaves, decidedRegs, decidedChanges] = await Promise.all([
+    const empSelect = { select: { id: true, firstName: true, lastName: true, employeeCode: true } };
+
+    const [
+      leaves,
+      regularizations,
+      changeRequests,
+      shiftSwaps,
+      wfhRequests,
+      overtimeRequests,
+      expenseClaims,
+      encashmentCompOff,
+      decidedLeaves,
+      decidedRegs,
+      decidedChanges,
+    ] = await Promise.all([
       db.leaveRequest.findMany({
         where: {
           tenantId,
-          employeeId: { in: reportIds },
+          employeeId: { in: effectiveLeaveReportIds },
           status: "pending",
         },
         include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+          employee: empSelect,
           leaveType: { select: { id: true, name: true, color: true } },
         },
         orderBy: { createdAt: "desc" },
         take: 500,
       }),
-      db.attendanceRegularization.findMany({
-        where: {
-          tenantId,
-          employeeId: { in: reportIds },
-          status: "PENDING",
-        },
-        include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 500,
-      }),
-      db.employeeChangeRequest.findMany({
-        where: {
-          tenantId,
-          employeeId: { in: reportIds },
-          status: "PENDING",
-        },
-        include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 500,
-      }),
+      reportIds.length > 0
+        ? db.attendanceRegularization.findMany({
+            where: {
+              tenantId,
+              employeeId: { in: reportIds },
+              status: "PENDING",
+            },
+            include: { employee: empSelect },
+            orderBy: { createdAt: "desc" },
+            take: 500,
+          })
+        : Promise.resolve([]),
+      reportIds.length > 0
+        ? db.employeeChangeRequest.findMany({
+            where: {
+              tenantId,
+              employeeId: { in: reportIds },
+              status: "PENDING",
+            },
+            include: { employee: empSelect },
+            orderBy: { createdAt: "desc" },
+            take: 500,
+          })
+        : Promise.resolve([]),
+      reportIds.length > 0 && typeof db.shiftSwapRequest?.findMany === "function"
+        ? db.shiftSwapRequest
+            .findMany({
+              where: {
+                tenantId,
+                status: "pending_manager",
+                OR: [
+                  { requesterEmployeeId: { in: reportIds } },
+                  { targetEmployeeId: { in: reportIds } },
+                ],
+              },
+              include: {
+                requesterEmployee: empSelect,
+                targetEmployee: empSelect,
+              },
+              orderBy: { createdAt: "desc" },
+              take: 200,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      reportIds.length > 0 && typeof db.wfhRequest?.findMany === "function"
+        ? db.wfhRequest
+            .findMany({
+              where: { tenantId, employeeId: { in: reportIds }, status: "pending" },
+              include: { employee: empSelect },
+              orderBy: { createdAt: "desc" },
+              take: 200,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      reportIds.length > 0 && typeof db.overtimeRequest?.findMany === "function"
+        ? db.overtimeRequest
+            .findMany({
+              where: { tenantId, employeeId: { in: reportIds }, status: "pending" },
+              include: { employee: empSelect },
+              orderBy: { createdAt: "desc" },
+              take: 200,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      reportIds.length > 0 && typeof db.expenseClaim?.findMany === "function"
+        ? db.expenseClaim
+            .findMany({
+              where: { tenantId, employeeId: { in: reportIds }, status: "pending" },
+              include: {
+                employee: empSelect,
+                category: { select: { id: true, name: true, code: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 200,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      reportIds.length > 0 && typeof db.leaveEncashmentRequest?.findMany === "function"
+        ? db.leaveEncashmentRequest
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                status: { in: ["PENDING", "pending"] },
+              },
+              include: {
+                employee: empSelect,
+                leaveType: { select: { id: true, name: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 200,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
       db.leaveRequest.findMany({
         where: {
           tenantId,
-          employeeId: { in: reportIds },
+          employeeId: { in: effectiveLeaveReportIds },
           status: { in: ["approved", "rejected"] },
         },
         include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+          employee: empSelect,
           leaveType: { select: { id: true, name: true, color: true } },
         },
         orderBy: { updatedAt: "desc" },
         take: 50,
       }),
-      db.attendanceRegularization.findMany({
-        where: {
-          tenantId,
-          employeeId: { in: reportIds },
-          status: { in: ["APPROVED", "REJECTED"] },
-        },
-        include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
-        },
-        orderBy: { updatedAt: "desc" },
-        take: 50,
-      }),
-      db.employeeChangeRequest.findMany({
-        where: {
-          tenantId,
-          employeeId: { in: reportIds },
-          status: { in: ["APPROVED", "REJECTED", "CORRECTION_REQUESTED"] },
-        },
-        include: {
-          employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
-        },
-        orderBy: [{ reviewedAt: "desc" }, { createdAt: "desc" }],
-        take: 50,
-      }),
+      reportIds.length > 0
+        ? db.attendanceRegularization.findMany({
+            where: {
+              tenantId,
+              employeeId: { in: reportIds },
+              status: { in: ["APPROVED", "REJECTED"] },
+            },
+            include: { employee: empSelect },
+            orderBy: { updatedAt: "desc" },
+            take: 50,
+          })
+        : Promise.resolve([]),
+      reportIds.length > 0
+        ? db.employeeChangeRequest.findMany({
+            where: {
+              tenantId,
+              employeeId: { in: reportIds },
+              status: { in: ["APPROVED", "REJECTED", "CORRECTION_REQUESTED"] },
+            },
+            include: { employee: empSelect },
+            orderBy: [{ reviewedAt: "desc" }, { createdAt: "desc" }],
+            take: 50,
+          })
+        : Promise.resolve([]),
     ]);
 
+    const delegatedSet = new Set(delegatedReportIds);
+    const taggedLeaves = (leaves || []).map((l: any) => ({
+      ...l,
+      delegated: delegatedSet.has(l.employeeId),
+    }));
+
+    const maskedChangeRequests = (changeRequests || []).map(sanitizeChangeRequestForManager);
+
     const history = [
-      ...decidedLeaves.map((l: any) => ({
+      ...(decidedLeaves || []).map((l: any) => ({
         id: `leave-${l.id}`,
         entityId: l.id,
         type: "Leave Request",
@@ -2484,7 +3117,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
         comments: l.rejectionReason || l.reason || null,
         decidedAt: l.approvedAt || l.updatedAt || l.createdAt,
       })),
-      ...decidedRegs.map((r: any) => ({
+      ...(decidedRegs || []).map((r: any) => ({
         id: `reg-${r.id}`,
         entityId: r.id,
         type: "Attendance Regularization",
@@ -2495,7 +3128,7 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
         comments: r.reviewComments || null,
         decidedAt: r.reviewedAt || r.updatedAt || r.createdAt,
       })),
-      ...decidedChanges.map((c: any) => ({
+      ...(decidedChanges || []).map((c: any) => ({
         id: `pc-${c.id}`,
         entityId: c.id,
         type: "Profile Change",
@@ -2511,9 +3144,20 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
     return res.json({
       success: true,
       data: {
-        leaves,
+        leaves: taggedLeaves,
         regularizations,
-        changeRequests,
+        changeRequests: maskedChangeRequests,
+        shiftSwaps,
+        wfhRequests,
+        overtimeRequests,
+        expenseClaims: (expenseClaims || []).map((e: any) => ({
+          ...e,
+          amount: Number(e.amount || 0),
+        })),
+        encashmentCompOff: (encashmentCompOff || []).map((e: any) => ({
+          ...e,
+          days: Number(e.days || 0),
+        })),
         history,
       },
     });
@@ -2522,6 +3166,329 @@ employeeSelfServiceRouter.get("/team/approvals", async (req: EmployeeAuthRequest
     return res.status(500).json({ error: "Failed to fetch team approvals" });
   }
 });
+
+/**
+ * GET /api/v1/me/team/attendance
+ * Direct-report attendance log with date range filter
+ */
+employeeSelfServiceRouter.get("/team/attendance", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+
+  try {
+    const directReports = await db.employee.findMany({
+      where: { tenantId, managerId: employeeId },
+      select: { id: true },
+      take: 500,
+    });
+    const reportIds = directReports.map((r: any) => r.id);
+    if (reportIds.length === 0) return res.json({ success: true, data: [] });
+
+    const now = new Date();
+    const defaultFrom = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 14));
+    const defaultTo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59));
+    const from = req.query.startDate ? new Date(String(req.query.startDate)) : defaultFrom;
+    const to = req.query.endDate ? new Date(String(req.query.endDate)) : defaultTo;
+
+    const records = await db.attendance.findMany({
+      where: {
+        tenantId,
+        employeeId: { in: reportIds },
+        date: { gte: Number.isNaN(from.getTime()) ? defaultFrom : from, lte: Number.isNaN(to.getTime()) ? defaultTo : to },
+      },
+      include: {
+        employee: {
+          select: { id: true, firstName: true, lastName: true, employeeCode: true, department: { select: { name: true } } },
+        },
+      },
+      orderBy: [{ date: "desc" }],
+      take: 500,
+    });
+
+    return res.json({
+      success: true,
+      data: (records || []).map((r: any) => ({
+        ...r,
+        hours: r.hours !== undefined && r.hours !== null ? Number(r.hours) : 0,
+      })),
+    });
+  } catch (err: any) {
+    console.error("[GET /me/team/attendance] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch team attendance" });
+  }
+});
+
+/**
+ * GET /api/v1/me/team/leave-balances
+ * Direct-report leave balance summary for active year
+ */
+employeeSelfServiceRouter.get("/team/leave-balances", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+  const year = parseInt(String(req.query.year || new Date().getUTCFullYear()), 10);
+
+  try {
+    const directReports = await db.employee.findMany({
+      where: { tenantId, managerId: employeeId },
+      select: { id: true, firstName: true, lastName: true, employeeCode: true },
+      take: 500,
+    });
+    const reportIds = directReports.map((r: any) => r.id);
+    if (reportIds.length === 0) return res.json({ success: true, year, data: [] });
+
+    const yearStart = new Date(Date.UTC(year, 0, 1));
+    const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59));
+    const [ledgerRows, leaveTypes] = await Promise.all([
+      typeof db.leaveLedgerEntry?.findMany === "function"
+        ? db.leaveLedgerEntry
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                effectiveAt: { gte: yearStart, lte: yearEnd },
+              },
+              orderBy: [{ effectiveAt: "desc" }, { createdAt: "desc" }],
+              take: 2000,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      typeof db.leaveType?.findMany === "function"
+        ? db.leaveType
+            .findMany({
+              where: { tenantId },
+              select: { id: true, name: true, color: true },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const empMap = new Map(directReports.map((e: any) => [e.id, e]));
+    const typeMap = new Map((leaveTypes || []).map((t: any) => [t.id, t]));
+    const latestMap = new Map<string, any>();
+    for (const entry of ledgerRows || []) {
+      const key = `${entry.employeeId}:${entry.leaveTypeId}`;
+      if (!latestMap.has(key)) {
+        latestMap.set(key, entry);
+      }
+    }
+
+    const data = Array.from(latestMap.values()).map((entry: any) => ({
+      employeeId: entry.employeeId,
+      leaveTypeId: entry.leaveTypeId,
+      employee: empMap.get(entry.employeeId) || null,
+      leaveType: typeMap.get(entry.leaveTypeId) || null,
+      remaining: Number(entry.balance || 0),
+      lastEntryType: entry.entryType,
+      effectiveAt: entry.effectiveAt,
+    }));
+
+    return res.json({
+      success: true,
+      year,
+      data,
+    });
+  } catch (err: any) {
+    console.error("[GET /me/team/leave-balances] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch team leave balances" });
+  }
+});
+
+/**
+ * GET /api/v1/me/team/shifts
+ * Direct-report shift rosters and pending shift swaps
+ */
+employeeSelfServiceRouter.get("/team/shifts", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+
+  try {
+    const directReports = await db.employee.findMany({
+      where: { tenantId, managerId: employeeId },
+      select: { id: true },
+      take: 500,
+    });
+    const reportIds = directReports.map((r: any) => r.id);
+    if (reportIds.length === 0) return res.json({ success: true, data: { rosters: [], swaps: [] } });
+
+    const now = new Date();
+    const start = req.query.startDate
+      ? new Date(String(req.query.startDate))
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 3));
+    const end = req.query.endDate
+      ? new Date(String(req.query.endDate))
+      : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 14));
+
+    const [rosters, swaps] = await Promise.all([
+      typeof db.shiftRoster?.findMany === "function"
+        ? db.shiftRoster
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: { in: reportIds },
+                rosterDate: { gte: start, lte: end },
+              },
+              include: {
+                employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+                shift: { select: { id: true, name: true, code: true, startTime: true, endTime: true, color: true } },
+              },
+              orderBy: { rosterDate: "asc" },
+              take: 500,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      typeof db.shiftSwapRequest?.findMany === "function"
+        ? db.shiftSwapRequest
+            .findMany({
+              where: {
+                tenantId,
+                OR: [
+                  { requesterEmployeeId: { in: reportIds } },
+                  { targetEmployeeId: { in: reportIds } },
+                ],
+              },
+              include: {
+                requesterEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+                targetEmployee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
+              },
+              orderBy: { createdAt: "desc" },
+              take: 100,
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    return res.json({ success: true, data: { rosters, swaps } });
+  } catch (err: any) {
+    console.error("[GET /me/team/shifts] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch team shifts" });
+  }
+});
+
+/**
+ * GET /api/v1/me/team/reports/summary
+ * Direct-report summary export (JSON or ?format=csv with CSV formula neutralization)
+ */
+employeeSelfServiceRouter.get("/team/reports/summary", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const employeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+  const format = String(req.query.format || "json").toLowerCase();
+
+  try {
+    const directReports = await db.employee.findMany({
+      where: { tenantId, managerId: employeeId },
+      select: {
+        id: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        position: true,
+        status: true,
+        department: { select: { name: true } },
+        branch: { select: { name: true } },
+      },
+      orderBy: { firstName: "asc" },
+      take: 500,
+    });
+
+    const reportIds = directReports.map((r: any) => r.id);
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59));
+
+    const [attRows, pendingLeaveRows] = reportIds.length
+      ? await Promise.all([
+          db.attendance
+            .findMany({
+              where: { tenantId, employeeId: { in: reportIds }, date: { gte: monthStart, lte: monthEnd } },
+              select: { employeeId: true, status: true, hours: true },
+              take: 5000,
+            })
+            .catch(() => []),
+          db.leaveRequest
+            .findMany({
+              where: { tenantId, employeeId: { in: reportIds }, status: "pending" },
+              select: { employeeId: true },
+              take: 1000,
+            })
+            .catch(() => []),
+        ])
+      : [[], []];
+
+    const summaryRows = directReports.map((r: any) => {
+      const myAtt = (attRows || []).filter((a: any) => a.employeeId === r.id);
+      const presentDays = myAtt.filter((a: any) =>
+        ["present", "late", "half_day", "wfh"].includes(String(a.status || "").toLowerCase())
+      ).length;
+      const lateDays = myAtt.filter((a: any) => String(a.status || "").toLowerCase() === "late").length;
+      const totalHours = Number(myAtt.reduce((s: number, a: any) => s + Number(a.hours || 0), 0).toFixed(1));
+      const pendingLeaves = (pendingLeaveRows || []).filter((l: any) => l.employeeId === r.id).length;
+
+      return {
+        employeeCode: r.employeeCode || "",
+        name: `${r.firstName || ""} ${r.lastName || ""}`.trim(),
+        department: r.department?.name || "",
+        branch: r.branch?.name || "",
+        position: r.position || "",
+        status: r.status || "",
+        presentDaysThisMonth: presentDays,
+        lateDaysThisMonth: lateDays,
+        loggedHoursThisMonth: totalHours,
+        pendingLeaves,
+      };
+    });
+
+    if (format === "csv") {
+      const headers = [
+        "Employee Code",
+        "Name",
+        "Department",
+        "Branch",
+        "Position",
+        "Status",
+        "Present Days",
+        "Late Days",
+        "Logged Hours",
+        "Pending Leaves",
+      ];
+      const csvLines = [
+        headers.map(escapeTeamCsvCell).join(","),
+        ...summaryRows.map((row: any) =>
+          [
+            row.employeeCode,
+            row.name,
+            row.department,
+            row.branch,
+            row.position,
+            row.status,
+            row.presentDaysThisMonth,
+            row.lateDaysThisMonth,
+            row.loggedHoursThisMonth,
+            row.pendingLeaves,
+          ]
+            .map(escapeTeamCsvCell)
+            .join(",")
+        ),
+      ];
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="team-summary-${now.toISOString().slice(0, 10)}.csv"`);
+      return res.send(csvLines.join("\n"));
+    }
+
+    return res.json({ success: true, month: now.toISOString().slice(0, 7), data: summaryRows });
+  } catch (err: any) {
+    console.error("[GET /me/team/reports/summary] Error:", err);
+    return res.status(500).json({ error: "Failed to build team summary report" });
+  }
+});
+
+
+
+
 
 /**
  * POST /api/v1/me/team/regularizations/:id/action
@@ -2645,6 +3612,20 @@ employeeSelfServiceRouter.post("/team/profile-changes/:id/action", async (req: E
     return res.json(result);
   } catch (err: any) {
     console.error("[POST /me/team/profile-changes/:id/action] Error:", err?.message || err);
+    const msg = String(err?.message || "").toLowerCase();
+    const explicitStatus = err?.statusCode || err?.status;
+    if (explicitStatus && [400, 403, 404, 409].includes(explicitStatus)) {
+      return res.status(explicitStatus).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
+    }
+    if (msg.includes("not found")) {
+      return res.status(404).json({ error: err.message, code: "NOT_FOUND" });
+    }
+    if (msg.includes("forbidden") || msg.includes("not authorized") || msg.includes("own ") || msg.includes("self")) {
+      return res.status(403).json({ error: err.message, code: "FORBIDDEN" });
+    }
+    if (msg.includes("already") || msg.includes("locked") || msg.includes("processed")) {
+      return res.status(409).json({ error: err.message, code: "CONFLICT" });
+    }
     return res.status(400).json({ error: err?.message || "Failed to process change request decision" });
   }
 });
@@ -2874,11 +3855,30 @@ employeeSelfServiceRouter.post("/team/approvals/bulk-action", async (req: Employ
 
 employeeSelfServiceRouter.post("/organization/manager-change-request", async (req: EmployeeAuthRequest, res: Response) => {
   try {
+    const db = rawPrisma || prisma;
     const tenantId = req.user!.tenantId!;
     const actorUserId = req.user!.userId;
+    const callerEmployeeId = req.employee!.id;
     const { employeeId, newManagerId, effectiveDate, reason, attachmentId } = req.body;
 
-    const targetEmployeeId = employeeId || req.employee!.id;
+    const targetEmployeeId = employeeId ? String(employeeId) : callerEmployeeId;
+
+    // P5-MGR02-001: Block IDOR — non-HR callers may only request manager change for themselves or their direct reports
+    if (targetEmployeeId !== callerEmployeeId && !isHrOrAdminManagerCaller(req)) {
+      const targetEmp = await db.employee.findFirst({
+        where: { id: targetEmployeeId, tenantId },
+        select: { id: true, managerId: true },
+      });
+      if (!targetEmp) {
+        return res.status(404).json({ error: "Target employee not found in this workspace.", code: "EMPLOYEE_NOT_FOUND" });
+      }
+      if (targetEmp.managerId !== callerEmployeeId) {
+        return res.status(403).json({
+          error: "Forbidden: You can only submit manager change requests for yourself or your direct reports.",
+          code: "MANAGER_CHANGE_SCOPE_FORBIDDEN",
+        });
+      }
+    }
 
     const result = await ReportingManagerChangeService.createRequest({
       tenantId,
@@ -2896,6 +3896,8 @@ employeeSelfServiceRouter.post("/organization/manager-change-request", async (re
     return res.status(400).json({ error: err.message });
   }
 });
+
+
 
 employeeSelfServiceRouter.get("/organization/manager-changes", async (req: EmployeeAuthRequest, res: Response) => {
   try {
@@ -2942,6 +3944,87 @@ employeeSelfServiceRouter.post("/team/manager-changes/:id/action", async (req: E
     return res.json({ success: true, ...result });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/v1/me/team/:employeeId
+ * Safe non-PII direct-report detail view (explicitly excludes salary, PAN, Aadhaar, bank, UAN, ESI)
+ * Mounted AFTER static /team/* routes so it never shadows /team/dashboard, /team/approvals, etc.
+ */
+employeeSelfServiceRouter.get("/team/:employeeId", async (req: EmployeeAuthRequest, res: Response) => {
+  const db = rawPrisma || prisma;
+  const callerEmployeeId = req.employee!.id;
+  const tenantId = req.user!.tenantId!;
+  const targetId = String(req.params.employeeId || "").trim();
+
+  if (!targetId) {
+    return res.status(400).json({ error: "Employee ID is required." });
+  }
+
+  try {
+    const target = await db.employee.findFirst({
+      where: { id: targetId, tenantId },
+      select: {
+        id: true,
+        managerId: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        position: true,
+        status: true,
+        joinedAt: true,
+        probationRecords: {
+          take: 1,
+          orderBy: { createdAt: "desc" },
+          select: { id: true, status: true, endDate: true, extendedUntil: true },
+        },
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        user: { select: { profile: { select: { avatarUrl: true } } } },
+      },
+    });
+
+    if (!target) {
+      return res.status(404).json({ error: "Team member not found." });
+    }
+
+    if (
+      target.managerId !== callerEmployeeId &&
+      target.id !== callerEmployeeId &&
+      !isHrOrAdminManagerCaller(req)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: You can only view details for your direct reports.",
+        code: "TEAM_SCOPE_FORBIDDEN",
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        id: target.id,
+        employeeCode: target.employeeCode,
+        firstName: target.firstName,
+        lastName: target.lastName,
+        email: target.email,
+        phone: target.phone,
+        position: target.position,
+        status: target.status,
+        joinedAt: target.joinedAt,
+        probationRecord: target.probationRecords?.[0] || null,
+        department: target.department,
+        designation: target.designation,
+        branch: target.branch,
+        avatarUrl: target.user?.profile?.avatarUrl || null,
+      },
+    });
+  } catch (err: any) {
+    console.error("[GET /me/team/:employeeId] Error:", err);
+    return res.status(500).json({ error: "Failed to fetch team member details" });
   }
 });
 
@@ -3917,8 +5000,8 @@ async function loadDigitalIdEmployeeData(req: EmployeeAuthRequest): Promise<Digi
   const authUserId = req.user?.userId || null;
 
   const [emp, tenant, authUserProfile, branding] = await Promise.all([
-    db.employee.findUnique({
-      where: { id: employeeId },
+    db.employee.findFirst({
+      where: { id: employeeId, tenantId },
       include: {
         department: { select: { name: true } },
         designation: { select: { name: true } },

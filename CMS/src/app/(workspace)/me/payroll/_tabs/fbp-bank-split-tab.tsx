@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -95,15 +96,11 @@ export default function MeFbpAndBankSplitTab() {
   const [section, setSection] = useState<"fbp" | "bank-splits">("fbp");
 
   // ---- FBP Queries & State ----
-  const { data: fbpData, isLoading: fbpLoading } = useQuery<any>({
+  const { data: fbpData, isLoading: fbpLoading, isError: isFbpErr, refetch: refetchFbp } = useQuery<any>({
     queryKey: ["me-payroll-phase3-fbp"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/phase3/fbp");
-        return res?.data ?? res ?? null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/api/v1/me/payroll/phase3/fbp");
+      return res?.data ?? res ?? null;
     },
   });
 
@@ -170,12 +167,8 @@ export default function MeFbpAndBankSplitTab() {
   const { data: splitData, isLoading: splitLoading } = useQuery<any>({
     queryKey: ["me-payroll-phase3-bank-splits"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/phase3/bank-splits");
-        return res?.data ?? res ?? null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/api/v1/me/payroll/phase3/bank-splits");
+      return res?.data ?? res ?? null;
     },
   });
 
@@ -265,6 +258,7 @@ export default function MeFbpAndBankSplitTab() {
 
   return (
     <div className="space-y-5">
+      {isFbpErr && <MeQueryErrorBanner message="Unable to load flexible benefits & bank split settings." onRetry={() => void refetchFbp()} />}
       {/* Mode Switcher */}
       <div className="flex flex-wrap items-center gap-2">
         <Button

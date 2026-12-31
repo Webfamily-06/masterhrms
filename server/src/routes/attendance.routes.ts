@@ -43,11 +43,11 @@ attendanceRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =
       if (!selfEmp) {
         return res.json(pagination.isPaginated ? formatPaginatedResponse([], 0, pagination) : []);
       }
+      // @bounded-exception: internal-service-helper — Direct reports list must not be shifted by attendance pagination skip
       const directReports = await prisma.employee.findMany({
         where: { tenantId, managerId: selfEmp.id },
         select: { id: true },
-        take: resolveSafeTake(req),
-        skip: resolveSafeSkip(req, resolveSafeTake(req)),
+        take: 500,
       });
       const allowedEmployeeIds = [selfEmp.id, ...directReports.map((d) => d.id)];
       if (employeeId && employeeId !== "all") {
@@ -63,7 +63,7 @@ attendanceRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =
     }
 
     if (status && status !== "all") {
-      where.status = String(status);
+      where.status = String(status).trim().toLowerCase();
     }
 
     if (date) {
@@ -289,7 +289,7 @@ attendanceRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) 
       });
     }
 
-    const { employeeId, date, checkIn, checkOut, totalHours, hours, status, notes } = req.body;
+    const { employeeId, date, checkIn, checkOut, totalHours, hours, status, notes, allowLeaveOverride } = req.body;
     if (!employeeId || !date) {
       return res.status(400).json({ error: "employeeId and date are required." });
     }
@@ -303,14 +303,64 @@ attendanceRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) 
     }
 
     const attendanceDate = new Date(date);
+    if (Number.isNaN(attendanceDate.getTime())) {
+      return res.status(400).json({ error: "Invalid attendance date." });
+    }
     attendanceDate.setUTCHours(0, 0, 0, 0);
 
     await AttendanceService.assertMonthUnlocked(tenantId, attendanceDate);
 
-    const calculatedHours = Number(totalHours ?? hours ?? 0);
-    let attendanceStatus: any = status || "present";
-    if (calculatedHours > 0 && calculatedHours < 4 && attendanceStatus === "present") {
+    const parsedIn = checkIn ? new Date(checkIn) : null;
+    const parsedOut = checkOut ? new Date(checkOut) : null;
+    if (parsedIn && Number.isNaN(parsedIn.getTime())) {
+      return res.status(400).json({ error: "Invalid checkIn timestamp." });
+    }
+    if (parsedOut && Number.isNaN(parsedOut.getTime())) {
+      return res.status(400).json({ error: "Invalid checkOut timestamp." });
+    }
+    if (parsedIn && parsedOut && parsedOut.getTime() <= parsedIn.getTime()) {
+      return res.status(400).json({ error: "checkOut must be strictly after checkIn.", code: "INVALID_TIME_RANGE" });
+    }
+
+    let calculatedHours: number | null = null;
+    if (totalHours !== undefined || hours !== undefined) {
+      const numHours = Number(totalHours ?? hours);
+      if (!Number.isFinite(numHours) || numHours < 0 || numHours > 24) {
+        return res.status(400).json({ error: "hours must be a valid number between 0 and 24.", code: "INVALID_HOURS" });
+      }
+      calculatedHours = Math.round(numHours * 100) / 100;
+    } else if (parsedIn && parsedOut) {
+      calculatedHours = Math.round(((parsedOut.getTime() - parsedIn.getTime()) / (1000 * 60 * 60)) * 100) / 100;
+    }
+
+    let attendanceStatus: any = status ? String(status).trim().toLowerCase() : "present";
+    if (calculatedHours !== null && calculatedHours > 0 && calculatedHours < 4 && attendanceStatus === "present") {
       attendanceStatus = "half_day";
+    }
+
+    // P4-HR02-010: Block silently overwriting approved full-day leaves
+    if (!allowLeaveOverride && attendanceStatus !== "on_leave") {
+      const existingAtt = await prisma.attendance.findUnique({
+        where: { tenantId_employeeId_date: { tenantId, employeeId: String(employeeId), date: attendanceDate } },
+        select: { status: true },
+      });
+      const approvedFullLeave = await prisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: String(employeeId),
+          status: "approved",
+          halfDay: false,
+          startDate: { lte: attendanceDate },
+          endDate: { gte: attendanceDate },
+        },
+        select: { id: true },
+      });
+      if (existingAtt?.status === "on_leave" || approvedFullLeave) {
+        return res.status(409).json({
+          error: "Cannot overwrite an approved full-day leave without reversing the leave or setting allowLeaveOverride.",
+          code: "APPROVED_LEAVE_CONFLICT",
+        });
+      }
     }
 
     const attendance = await prisma.attendance.upsert({
@@ -325,16 +375,16 @@ attendanceRouter.post("/", requireAuth, async (req: AuthRequest, res: Response) 
         tenantId,
         employeeId,
         date: attendanceDate,
-        checkIn: checkIn ? new Date(checkIn) : null,
-        checkOut: checkOut ? new Date(checkOut) : null,
-        hours: calculatedHours || null,
+        checkIn: parsedIn,
+        checkOut: parsedOut,
+        hours: calculatedHours,
         status: attendanceStatus,
         notes: notes || null,
       },
       update: {
-        checkIn: checkIn ? new Date(checkIn) : undefined,
-        checkOut: checkOut ? new Date(checkOut) : undefined,
-        hours: calculatedHours || undefined,
+        checkIn: parsedIn ?? undefined,
+        checkOut: parsedOut ?? undefined,
+        hours: calculatedHours !== null ? calculatedHours : undefined,
         status: attendanceStatus,
         notes: notes || undefined,
       },
@@ -362,16 +412,25 @@ attendanceRouter.post("/punch", requireAuth, async (req: AuthRequest, res: Respo
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { employeeId, type = "check_in", latitude, longitude, notes, deviceId } = req.body;
+    const {
+      employeeId,
+      type = "check_in",
+      latitude,
+      longitude,
+      notes,
+      deviceId,
+      qrToken,
+      verificationToken,
+      selfiePhotoUrl,
+      timestamp,
+    } = req.body;
     let targetEmployeeId = employeeId;
 
-    const userRoles = req.user?.roles || [];
-    const isPrivileged = userRoles.some((r: string) =>
-      ["super_admin", "admin", "hr_admin", "Workspace Admin"].includes(r)
-    );
+    const isPrivileged = isElevatedAttendanceUser(req);
 
     const selfEmp = await prisma.employee.findFirst({
       where: { tenantId, userId: req.user!.userId },
+      select: { id: true, status: true },
     });
 
     if (!isPrivileged) {
@@ -389,13 +448,18 @@ attendanceRouter.post("/punch", requireAuth, async (req: AuthRequest, res: Respo
       targetEmployeeId = selfEmp.id;
     }
 
-    const ipAddress = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "";
-    const result = await AttendanceService.recordPunch(tenantId, targetEmployeeId, {
-      type: type as "check_in" | "check_out",
-      latitude: latitude !== undefined ? Number(latitude) : undefined,
-      longitude: longitude !== undefined ? Number(longitude) : undefined,
+    const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "";
+    const ipAddress = rawIp.split(",")[0].trim();
+    const result: any = await AttendanceService.recordPunch(tenantId, targetEmployeeId, {
+      type: type === "check_out" ? "check_out" : "check_in",
+      timestamp,
+      latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+      longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
       notes,
       deviceId,
+      qrToken: qrToken ?? null,
+      verificationToken: verificationToken ?? null,
+      selfiePhotoUrl: selfiePhotoUrl ?? null,
       source: "API",
       ipAddress,
     });
@@ -409,24 +473,33 @@ attendanceRouter.post("/punch", requireAuth, async (req: AuthRequest, res: Respo
       success: true,
       action: result.action,
       attendance: fullRecord,
-      geoFence: { valid: result.isGeoValid, distanceMeters: 0 },
+      geoFence: {
+        valid: result.isGeoValid,
+        distanceMeters: result.geoDistanceMeters ?? null,
+      },
     });
   } catch (err: any) {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
-    return res.status(500).json({ error: err.message || "Internal server error" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({
+      error: err.message || "Internal server error",
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.violations ? { violations: err.violations } : {}),
+    });
   }
 });
 
-// POST /api/attendance/check-in (with Shift Roster auto-grace and late-in calculation)
+// POST /api/attendance/check-in — P4-HR02-009: Delegates cleanly to AttendanceService.recordPunch()
 attendanceRouter.post("/check-in", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { employeeId, notes, latitude, longitude } = req.body;
+    const { employeeId, notes, latitude, longitude, qrToken, verificationToken, selfiePhotoUrl, deviceId, timestamp } = req.body || {};
     const isPrivileged = isElevatedAttendanceUser(req);
     const selfEmp = await prisma.employee.findFirst({
       where: { tenantId, userId: req.user!.userId },
+      select: { id: true, status: true },
     });
 
     let targetEmployeeId = employeeId;
@@ -445,116 +518,61 @@ attendanceRouter.post("/check-in", requireAuth, async (req: AuthRequest, res: Re
       targetEmployeeId = selfEmp.id;
     }
 
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    await AttendanceService.assertMonthUnlocked(tenantId, today);
+    const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "";
+    const ipAddress = rawIp.split(",")[0].trim();
 
-    const existing = await prisma.attendance.findUnique({
-      where: {
-        tenantId_employeeId_date: {
-          tenantId,
-          employeeId: targetEmployeeId,
-          date: today,
-        },
-      },
+    const result: any = await AttendanceService.recordPunch(tenantId, targetEmployeeId, {
+      type: "check_in",
+      timestamp,
+      latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+      longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
+      notes,
+      deviceId,
+      qrToken: qrToken ?? null,
+      verificationToken: verificationToken ?? null,
+      selfiePhotoUrl: selfiePhotoUrl ?? null,
+      source: "WEB",
+      ipAddress,
     });
 
-    if (existing && existing.checkIn) {
-      return res.status(400).json({ error: "Already checked in for today." });
-    }
-
-    // Check assigned shift roster for today to detect late arrival
-    let status: "present" | "late" = "present";
-    let lateNote = "";
-
-    const roster = await prisma.shiftRoster.findUnique({
-      where: {
-        tenantId_employeeId_rosterDate: {
-          tenantId,
-          employeeId: targetEmployeeId,
-          rosterDate: today,
-        },
-      },
-      include: { shift: true },
+    const attendance = await prisma.attendance.findUnique({
+      where: { id: result.record.id },
+      include: { employee: true },
     });
 
-    if (roster && roster.shift && roster.shift.startTime && roster.shift.startTime !== "00:00") {
-      const [shH, shM] = roster.shift.startTime.split(":").map(Number);
-      const shiftStartTime = new Date(today);
-      shiftStartTime.setHours(shH, shM, 0, 0);
-
-      const graceMinutes = 15;
-      const graceThreshold = new Date(shiftStartTime.getTime() + graceMinutes * 60 * 1000);
-
-      if (now > graceThreshold) {
-        status = "late";
-        const diffMinutes = Math.round((now.getTime() - shiftStartTime.getTime()) / (60 * 1000));
-        lateNote = `Late In by ${diffMinutes} min(s) [Shift: ${roster.shift.name} ${roster.shift.startTime}]`;
-      }
-    }
-
-    // Geo-fence check if coordinates passed
-    let geoNote = "";
-    if (latitude && longitude) {
-      const dist = calculateHaversineDistanceMeters(Number(latitude), Number(longitude), 19.0657, 72.8687);
-      geoNote = dist <= 500 ? `[Geo-Verified: ${Math.round(dist)}m]` : `[Geo-Warning: ${Math.round(dist)}m]`;
-    }
-
-    const combinedNotes = [lateNote, geoNote, notes].filter(Boolean).join(" | ");
-
-    const attendance = await prisma.attendance.upsert({
-      where: {
-        tenantId_employeeId_date: {
-          tenantId,
-          employeeId: targetEmployeeId,
-          date: today,
-        },
-      },
-      update: {
-        checkIn: now,
-        status,
-        notes: combinedNotes || undefined,
-      },
-      create: {
-        tenantId,
-        employeeId: targetEmployeeId,
-        date: today,
-        checkIn: now,
-        status,
-        notes: combinedNotes || null,
-      },
-      include: {
-        employee: true,
-      },
-    });
-
-    // Real-time WebSocket event
+    const now = attendance?.checkIn ? new Date(attendance.checkIn) : new Date();
     broadcastToTenant(tenantId, "attendance:updated", attendance);
     broadcastToTenant(tenantId, "punch:new", {
       type: "check_in",
-      employeeName: `${attendance.employee?.firstName || ""} ${attendance.employee?.lastName || ""}`.trim() || "Staff Member",
+      employeeName: `${attendance?.employee?.firstName || ""} ${attendance?.employee?.lastName || ""}`.trim() || "Staff Member",
       time: now.toLocaleTimeString(),
-      status,
+      status: attendance?.status,
       timestamp: now.toISOString(),
     });
 
-    return res.json(attendance);
+    return res.json(attendance || result.record);
   } catch (err: any) {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
-    return res.status(500).json({ error: err.message || "Internal server error" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({
+      error: err.message || "Internal server error",
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.violations ? { violations: err.violations } : {}),
+    });
   }
 });
 
-// POST /api/attendance/check-out (with hours and half-day threshold calculation)
+// POST /api/attendance/check-out — P4-HR02-009: Delegates cleanly to AttendanceService.recordPunch()
 attendanceRouter.post("/check-out", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { employeeId, notes } = req.body;
+    const { employeeId, notes, latitude, longitude, qrToken, verificationToken, selfiePhotoUrl, deviceId, timestamp } = req.body || {};
     const isPrivileged = isElevatedAttendanceUser(req);
     const selfEmp = await prisma.employee.findFirst({
       where: { tenantId, userId: req.user!.userId },
+      select: { id: true, status: true },
     });
 
     let targetEmployeeId = employeeId;
@@ -573,62 +591,48 @@ attendanceRouter.post("/check-out", requireAuth, async (req: AuthRequest, res: R
       targetEmployeeId = selfEmp.id;
     }
 
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    await AttendanceService.assertMonthUnlocked(tenantId, today);
+    const rawIp = (req.headers["x-forwarded-for"] as string) || req.socket.remoteAddress || "";
+    const ipAddress = rawIp.split(",")[0].trim();
 
-    const existing = await prisma.attendance.findUnique({
-      where: {
-        tenantId_employeeId_date: {
-          tenantId,
-          employeeId: targetEmployeeId,
-          date: today,
-        },
-      },
+    const result: any = await AttendanceService.recordPunch(tenantId, targetEmployeeId, {
+      type: "check_out",
+      timestamp,
+      latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
+      longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
+      notes,
+      deviceId,
+      qrToken: qrToken ?? null,
+      verificationToken: verificationToken ?? null,
+      selfiePhotoUrl: selfiePhotoUrl ?? null,
+      source: "WEB",
+      ipAddress,
     });
 
-    if (!existing || !existing.checkIn) {
-      return res.status(400).json({ error: "Must check in before checking out." });
-    }
-
-    // Calculate total hours
-    const diffMs = now.getTime() - new Date(existing.checkIn).getTime();
-    const totalHours = Math.max(0, Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100);
-
-    // Half-day check (< 4 hours worked)
-    let newStatus = existing.status;
-    if (totalHours < 4.0 && existing.status !== "late") {
-      newStatus = "half_day";
-    }
-
-    const attendance = await prisma.attendance.update({
-      where: { id: existing.id },
-      data: {
-        checkOut: now,
-        hours: totalHours,
-        status: newStatus,
-        notes: notes ? `${existing.notes ? existing.notes + " | " : ""}${notes}` : existing.notes,
-      },
-      include: {
-        employee: true,
-      },
+    const attendance = await prisma.attendance.findUnique({
+      where: { id: result.record.id },
+      include: { employee: true },
     });
 
-    // Real-time WebSocket event
+    const now = attendance?.checkOut ? new Date(attendance.checkOut) : new Date();
     broadcastToTenant(tenantId, "attendance:updated", attendance);
     broadcastToTenant(tenantId, "punch:new", {
       type: "check_out",
-      employeeName: `${attendance.employee?.firstName || ""} ${attendance.employee?.lastName || ""}`.trim() || "Staff Member",
+      employeeName: `${attendance?.employee?.firstName || ""} ${attendance?.employee?.lastName || ""}`.trim() || "Staff Member",
       time: now.toLocaleTimeString(),
-      hours: totalHours,
-      status: newStatus,
+      hours: attendance?.hours ? Number(attendance.hours) : 0,
+      status: attendance?.status,
       timestamp: now.toISOString(),
     });
 
-    return res.json(attendance);
+    return res.json(attendance || result.record);
   } catch (err: any) {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
-    return res.status(500).json({ error: err.message || "Internal server error" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({
+      error: err.message || "Internal server error",
+      ...(err?.code ? { code: err.code } : {}),
+      ...(err?.violations ? { violations: err.violations } : {}),
+    });
   }
 });
 
@@ -638,7 +642,7 @@ attendanceRouter.post("/regularize", requireAuth, async (req: AuthRequest, res: 
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { employeeId, date, checkIn, checkOut, reason } = req.body;
+    const { employeeId, date, checkIn, checkOut, reason, allowLeaveOverride } = req.body;
     let targetEmployeeId = employeeId;
     const isAttAdmin = req.user?.roles?.some((r: string) =>
       ["super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin", "Workspace Admin"].includes(r)
@@ -653,25 +657,45 @@ attendanceRouter.post("/regularize", requireAuth, async (req: AuthRequest, res: 
       const emp = await prisma.employee.findFirst({ where: { tenantId, userId: req.user!.userId } });
       if (!emp) return res.status(400).json({ error: "Employee record not found." });
       targetEmployeeId = emp.id;
+    } else {
+      const targetEmp = await prisma.employee.findFirst({ where: { id: String(targetEmployeeId), tenantId }, select: { id: true } });
+      if (!targetEmp) return res.status(404).json({ error: "Employee not found in this workspace." });
     }
 
     if (!date) return res.status(400).json({ error: "Date is required." });
 
-    const targetDate = new Date(date);
-    const d = new Date(Date.UTC(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate()));
-    await AttendanceService.assertMonthUnlocked(tenantId, d);
+    const dateStr = String(date).slice(0, 10);
+    const targetDate = new Date(`${dateStr}T00:00:00.000Z`);
+    if (Number.isNaN(targetDate.getTime())) return res.status(400).json({ error: "Invalid date format." });
+    await AttendanceService.assertMonthUnlocked(tenantId, targetDate);
 
-    const cIn = checkIn ? new Date(`${date}T${checkIn}`) : new Date(`${date}T09:00:00`);
-    const cOut = checkOut ? new Date(`${date}T${checkOut}`) : new Date(`${date}T18:00:00`);
+    const parseTime = (val: string | undefined, fallbackHm: string) => {
+      const raw = val ? String(val).trim() : fallbackHm;
+      if (raw.includes("T")) return new Date(raw);
+      return new Date(`${dateStr}T${raw.length === 5 ? raw + ":00" : raw}Z`);
+    };
+    const cIn = parseTime(checkIn, "09:00:00");
+    const cOut = parseTime(checkOut, "18:00:00");
+    if (Number.isNaN(cIn.getTime()) || Number.isNaN(cOut.getTime())) {
+      return res.status(400).json({ error: "Invalid checkIn or checkOut time." });
+    }
     const diffMs = cOut.getTime() - cIn.getTime();
-    const hours = Math.max(0, Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100);
+    if (diffMs <= 0) {
+      return res.status(400).json({ error: "checkOut must be strictly after checkIn.", code: "INVALID_TIME_RANGE" });
+    }
+    const hours = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100;
 
     if (!isAttAdmin) {
+      if (typeof AttendanceService.assertRegularizationPolicyLimits === "function") {
+        await AttendanceService.assertRegularizationPolicyLimits(tenantId, targetEmployeeId, targetDate, {
+          skipForHrAdmin: false,
+        });
+      }
       const regRequest = await prisma.attendanceRegularization.create({
         data: {
           tenantId,
           employeeId: targetEmployeeId,
-          attendanceDate: d,
+          attendanceDate: targetDate,
           proposedIn: cIn,
           proposedOut: cOut,
           reason: reason || "Attendance regularization request",
@@ -686,22 +710,49 @@ attendanceRouter.post("/regularize", requireAuth, async (req: AuthRequest, res: 
       });
     }
 
+    if (!allowLeaveOverride) {
+      const existingAtt = await prisma.attendance.findUnique({
+        where: { tenantId_employeeId_date: { tenantId, employeeId: targetEmployeeId, date: targetDate } },
+        select: { status: true },
+      });
+      const approvedFullLeave = await prisma.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: targetEmployeeId,
+          status: "approved",
+          halfDay: false,
+          startDate: { lte: targetDate },
+          endDate: { gte: targetDate },
+        },
+        select: { id: true },
+      });
+      if (existingAtt?.status === "on_leave" || approvedFullLeave) {
+        return res.status(409).json({
+          error: "Cannot overwrite an approved full-day leave without reversing the leave or passing allowLeaveOverride.",
+          code: "APPROVED_LEAVE_CONFLICT",
+        });
+      }
+    }
+
     const record = await prisma.attendance.upsert({
       where: {
         tenantId_employeeId_date: {
           tenantId,
           employeeId: targetEmployeeId,
-          date: d,
+          date: targetDate,
         },
       },
       create: {
         tenantId,
         employeeId: targetEmployeeId,
-        date: d,
+        date: targetDate,
         checkIn: cIn,
         checkOut: cOut,
         hours,
         status: "present",
+        lateMinutes: 0,
+        earlyOutMinutes: 0,
+        overtimeMinutes: 0,
         notes: `[Regularization Request]: ${reason || "Manual attendance adjustment"}`,
       },
       update: {
@@ -709,6 +760,9 @@ attendanceRouter.post("/regularize", requireAuth, async (req: AuthRequest, res: 
         checkOut: cOut,
         hours,
         status: "present",
+        lateMinutes: 0,
+        earlyOutMinutes: 0,
+        overtimeMinutes: 0,
         notes: `[Regularized]: ${reason || "Manual attendance adjustment"}`,
       },
       include: { employee: true },
@@ -718,14 +772,25 @@ attendanceRouter.post("/regularize", requireAuth, async (req: AuthRequest, res: 
     return res.json({ success: true, message: "Attendance regularized successfully.", record });
   } catch (err: any) {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
-    return res.status(500).json({ error: err.message || "Failed to regularize attendance." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to regularize attendance.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
 // POST /api/attendance/reconcile (Shift Roster vs Punch Auto-Reconciliation Engine)
 attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: Response) => {
   const isReconcileAdmin = req.user?.roles?.some((r: string) =>
-    ["super_admin", "tenant_admin", "hr_admin", "hr_manager", "admin", "Workspace Admin"].includes(r)
+    [
+      "super_admin",
+      "tenant_admin",
+      "workspace_admin",
+      "company_admin",
+      "owner",
+      "hr_admin",
+      "hr_manager",
+      "admin",
+      "Workspace Admin",
+    ].includes(r)
   );
   if (!isReconcileAdmin) {
     return res.status(403).json({ error: "Forbidden: Only HR Administrators can trigger shift reconciliation." });
@@ -739,8 +804,24 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
     const start = startDate ? new Date(startDate) : (date ? new Date(date) : new Date(Date.now() - 24 * 3600 * 1000));
     const end = endDate ? new Date(endDate) : (date ? new Date(date) : new Date());
 
-    const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-    const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+    // P4-HR02-012: Use UTC calendar boundaries (never server-local getFullYear/getMonth/getDate)
+    const startDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
+    const endDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()));
+
+    // CA-15: Enforce period lock check on every month spanned by [startDay, endDay] before any mutations
+    if (startDay <= endDay) {
+      const checkedMonths = new Set<string>();
+      const cursor = new Date(Date.UTC(startDay.getUTCFullYear(), startDay.getUTCMonth(), 1));
+      const endMonthStart = new Date(Date.UTC(endDay.getUTCFullYear(), endDay.getUTCMonth(), 1));
+      while (cursor <= endMonthStart) {
+        const key = `${cursor.getUTCFullYear()}-${cursor.getUTCMonth() + 1}`;
+        if (!checkedMonths.has(key)) {
+          checkedMonths.add(key);
+          await AttendanceService.assertMonthUnlocked(tenantId, new Date(cursor));
+        }
+        cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+      }
+    }
 
     const empWhere: any = { tenantId, status: "active" };
     if (departmentId && departmentId !== "all") {
@@ -750,24 +831,17 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
     // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (employee) totals
     const employees = await prisma.employee.findMany({
       where: empWhere,
-      select: { id: true },
+      select: { id: true, branchId: true, departmentId: true },
     });
 
     const employeeIds = employees.map((e) => e.id);
     const endDayEnd = new Date(
-      endDay.getFullYear(),
-      endDay.getMonth(),
-      endDay.getDate(),
-      23,
-      59,
-      59,
-      999
+      Date.UTC(endDay.getUTCFullYear(), endDay.getUTCMonth(), endDay.getUTCDate(), 23, 59, 59, 999)
     );
 
-    // Bulk prefetch attendance, approved leaves, and shift rosters in 3 queries instead of O(Days * Employees * 3)
-    const [attendanceRows, leaveRows, rosterRows] =
+    const [attendanceRows, leaveRows, rosterRows, holidays, policies, timeZone] =
       employeeIds.length === 0 || startDay > endDay
-        ? [[], [], []]
+        ? [[], [], [], [], [], "Asia/Kolkata"]
         : await Promise.all([
             // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate POST /reconcile (attendance) totals
             prisma.attendance.findMany({
@@ -798,6 +872,8 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
                 employeeId: true,
                 startDate: true,
                 endDate: true,
+                halfDay: true,
+                days: true,
                 leaveType: { select: { name: true } },
               },
             }),
@@ -811,6 +887,7 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
               select: {
                 employeeId: true,
                 rosterDate: true,
+                status: true,
                 shift: {
                   select: {
                     code: true,
@@ -820,7 +897,39 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
                 },
               },
             }),
+            (prisma as any).holiday?.findMany
+              ? prisma.holiday
+                  .findMany({
+                    where: { tenantId, status: "active", date: { gte: startDay, lte: endDayEnd } },
+                    select: { date: true, name: true, type: true, status: true, branchIds: true },
+                  })
+                  .catch(() => [])
+              : Promise.resolve([]),
+            (prisma as any).attendancePolicy?.findMany
+              ? prisma.attendancePolicy.findMany({ where: { tenantId } }).catch(() => [])
+              : Promise.resolve([]),
+            typeof AttendanceService.resolveTenantTimezone === "function"
+              ? AttendanceService.resolveTenantTimezone(tenantId).catch(() => "Asia/Kolkata")
+              : Promise.resolve("Asia/Kolkata"),
           ]);
+
+    const defaultPolicy =
+      (policies || []).find((p: any) => p.isDefault) || (policies || [])[0] || null;
+    const employeePolicies = new Map<string, any>();
+    for (const emp of employees) {
+      const matched =
+        (policies || []).find((p: any) => p.branchId && emp.branchId && p.branchId === emp.branchId && p.departmentId && emp.departmentId && p.departmentId === emp.departmentId) ||
+        (policies || []).find((p: any) => p.branchId && emp.branchId && p.branchId === emp.branchId && !p.departmentId) ||
+        (policies || []).find((p: any) => p.departmentId && emp.departmentId && p.departmentId === emp.departmentId && !p.branchId) ||
+        defaultPolicy;
+      if (matched) {
+        employeePolicies.set(emp.id, {
+          workingDays: matched.workingDays,
+          saturdayPolicy: (matched as any).saturdayPolicy,
+          graceMinutes: matched.graceMinutes,
+        });
+      }
+    }
 
     // O(1) Map-based planning replacing nested per-row queries
     const plan = planAttendanceReconciliation({
@@ -831,6 +940,16 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
       attendanceRows,
       leaveRows,
       rosterRows,
+      holidays,
+      policy: defaultPolicy
+        ? {
+            workingDays: defaultPolicy.workingDays,
+            saturdayPolicy: (defaultPolicy as any).saturdayPolicy,
+            graceMinutes: defaultPolicy.graceMinutes,
+          }
+        : null,
+      employeePolicies,
+      timeZone,
     });
 
     // Execute batched writes cleanly
@@ -885,6 +1004,9 @@ attendanceRouter.post("/reconcile", requireAuth, async (req: AuthRequest, res: R
       },
     });
   } catch (err: any) {
+    if (err?.code === "PERIOD_LOCKED") {
+      return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
+    }
     console.error("Attendance reconcile error:", err);
     return res.status(500).json({ error: err.message || "Failed to reconcile attendance." });
   }

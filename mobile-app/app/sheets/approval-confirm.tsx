@@ -13,6 +13,7 @@ import {
 } from '@/components/payroll-ui';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
 import { ApprovalStatusHero } from '@/components/ui/approval-status-hero';
+import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
@@ -22,11 +23,14 @@ import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { LiquidGlassContainer, LiquidGlassSurface } from '@/components/ui/liquid-glass';
 import { SpringPressable } from '@/components/ui/motion-primitives';
+import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessHrModule, hasAnyPermission } from '@/utils/permissions';
 
 const MONTH_NAMES = [
   'Jan',
@@ -48,10 +52,16 @@ export default function ApprovalConfirmSheet() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion();
+  const user = useAppStore((s) => s.user);
   const params = useLocalSearchParams<{ kind?: string; id?: string }>();
   const kind = Array.isArray(params.kind) ? params.kind[0] : params.kind;
   const payrollRunId = Array.isArray(params.id) ? params.id[0] : params.id;
-  const isPayrollMode = kind === 'payroll' && Boolean(payrollRunId);
+  const isPayrollKind = kind === 'payroll';
+  const isPayrollMode = isPayrollKind && Boolean(payrollRunId);
+  const canApprovePayroll =
+    Boolean(user?.authContextHydrated) &&
+    canAccessHrModule(user, 'payroll') &&
+    hasAnyPermission(user, ['hrm.payroll.approve', 'hrm.payroll.manage', 'hrm.manage']);
 
   const request = useSheetStore((s) => s.approvalConfirm);
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
@@ -66,7 +76,7 @@ export default function ApprovalConfirmSheet() {
   const preApprovalQuery = useQuery({
     queryKey: ['paydesk-pre-approval', payrollRunId],
     queryFn: () => paydeskApi.getPreApprovalSummary(payrollRunId || 'latest'),
-    enabled: isPayrollMode,
+    enabled: isPayrollMode && canApprovePayroll,
     staleTime: 10_000,
   });
 
@@ -137,9 +147,10 @@ export default function ApprovalConfirmSheet() {
   };
 
   const handleConfirm = async () => {
-    if (isPayrollMode) {
-      if (!payrollRunId) {
-        router.back();
+    if (isPayrollKind) {
+      if (!canApprovePayroll || !payrollRunId) {
+        void notifyError();
+        setErrorMsg('You do not have payroll approval permission.');
         return;
       }
       setBusy(true);
@@ -191,6 +202,26 @@ export default function ApprovalConfirmSheet() {
       setBusy(false);
     }
   };
+
+  if (isPayrollKind && !canApprovePayroll) {
+    return (
+      <BottomSheetFrame
+        title="Access Restricted"
+        variant="popup"
+        heightRatio={0.56}
+        onClose={handleClose}
+      >
+        <View style={styles.restrictedWrap}>
+          <EmptyState
+            illustration="permissions"
+            title="Access Restricted"
+            message="Approving payroll runs requires Payroll Approval or Workspace Administrator privileges."
+          />
+          <AppButton label="Close" variant="outline" onPress={handleClose} />
+        </View>
+      </BottomSheetFrame>
+    );
+  }
 
   return (
     <BottomSheetFrame
@@ -593,6 +624,7 @@ export default function ApprovalConfirmSheet() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   scroll: { padding: 14, paddingBottom: 28, gap: 14 },
+  restrictedWrap: { padding: 20, gap: 16, justifyContent: 'center' },
   copyCenter: { alignItems: 'center', gap: 6, paddingHorizontal: 10 },
   centerText: { textAlign: 'center', fontWeight: '700', letterSpacing: -0.35 },
   subtitleText: { textAlign: 'center', lineHeight: 20, maxWidth: 300 },

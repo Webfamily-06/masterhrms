@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
@@ -69,15 +70,11 @@ export default function MeAttendanceTimesheetPage() {
       } catch {
         // Fallback to /api/projects when workspace directory isn't accessible
       }
-      try {
-        const res: any = await api.get("/api/projects");
-        const list = Array.isArray(res)
-          ? res
-          : res?.projects || res?.data?.projects || (Array.isArray(res?.data) ? res.data : []);
-        return list.map((p: any) => ({ id: String(p.id), name: String(p.name || "Project") }));
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/projects");
+      const list = Array.isArray(res)
+        ? res
+        : res?.projects || res?.data?.projects || (Array.isArray(res?.data) ? res.data : []);
+      return list.map((p: any) => ({ id: String(p.id), name: String(p.name || "Project") }));
     },
   });
 
@@ -86,7 +83,7 @@ export default function MeAttendanceTimesheetPage() {
     [projectOptions]
   );
 
-  const { data: rawTimesheets = [], isLoading, refetch } = useQuery({
+  const { data: rawTimesheets = [], isLoading, isError: isTsErr, refetch } = useQuery({
     queryKey: ["me-timesheets"],
     queryFn: async () => {
       const res: any = await api.get("/api/v1/me/attendance/timesheets");
@@ -129,6 +126,7 @@ export default function MeAttendanceTimesheetPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isTsErr && <MeQueryErrorBanner message="Unable to load timesheet entries." onRetry={() => void refetch()} />}
       <PageHeader
         title="My Timesheet"
         description="Submit your daily worked hours, task descriptions, and project work for manager signoff."

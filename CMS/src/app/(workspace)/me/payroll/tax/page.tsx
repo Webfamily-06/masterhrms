@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -85,7 +86,7 @@ export default function MeTaxPage() {
   const [uploadingSection, setUploadingSection] = useState<string | null>(null);
   const [simAnnualGross, setSimAnnualGross] = useState<number>(1200000);
 
-  const { data: taxData, refetch } = useQuery({
+  const { data: taxData, isError: isTaxErr, refetch } = useQuery({
     queryKey: ["me-payroll-tax", selectedFy],
     queryFn: async () => {
       const res = await api.get("/api/v1/me/payroll/tax", {
@@ -98,12 +99,8 @@ export default function MeTaxPage() {
   const { data: salaryData } = useQuery({
     queryKey: ["me-payroll-salary-for-tax"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/salary");
-        return res?.data ?? res ?? {};
-      } catch {
-        return {};
-      }
+      const res: any = await api.get("/api/v1/me/payroll/salary");
+      return res?.data ?? res ?? {};
     },
     staleTime: 60_000,
   });
@@ -255,6 +252,7 @@ export default function MeTaxPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter overflow-x-hidden">
+      {isTaxErr && <MeQueryErrorBanner message="Unable to load tax declaration." onRetry={() => void refetch()} />}
       <PageHeader
         title="Tax Declarations & Investment Proofs"
         description="Compare Old vs New Tax Regime, declare Section 80C/80D/HRA exemptions, and upload Proof of Investment (POI) receipts."

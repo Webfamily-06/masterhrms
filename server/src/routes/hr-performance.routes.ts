@@ -18,13 +18,29 @@ import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 export const hrPerformanceRouter = Router();
 
 const PERFORMANCE_MANAGER_ROLES = ["manager"];
+const PERFORMANCE_HR_PERMS = ["hrm.performance.manage", "performance.manage"];
+
+function isStrictPerformanceHrAdmin(req: AuthRequest): boolean {
+  return isHrOrAdminUser(req, PERFORMANCE_HR_PERMS);
+}
+
+async function resolvePerfCallerScope(tenantId: string, req: AuthRequest) {
+  const db = getTenantDb();
+  const userId = req.user?.userId;
+  if (!userId) return { callerEmpId: null as string | null, isStrictHr: isStrictPerformanceHrAdmin(req) };
+  const emp = await db.employee.findFirst({
+    where: { tenantId, userId },
+    select: { id: true },
+  });
+  return { callerEmpId: emp?.id || null, isStrictHr: isStrictPerformanceHrAdmin(req) };
+}
 
 // DEFECT-041 / M-P0-02: Enforce HR/Admin/Manager RBAC on performance endpoints while permitting non-PII cycle/indicator lookups and employee self-service goal progress & gamification actions
 hrPerformanceRouter.use(
   requireAuth,
   resolveTenantContext,
   requireHrOrAdmin({
-    allowedPermissions: ["hrm.performance.manage", "performance.manage"],
+    allowedPermissions: PERFORMANCE_HR_PERMS,
     allowedRoles: PERFORMANCE_MANAGER_ROLES,
     allowSelfService: [
       { method: "GET", pattern: /^\/(cycles|indicators)\/?$/i },
@@ -36,14 +52,73 @@ hrPerformanceRouter.use(
   })
 );
 
+// P5-MGR07-002: Lock tenant-wide configuration mutations (cycles, indicators, goal-types, categories, gamification budget) strictly to HR/Admin
+hrPerformanceRouter.use((req: AuthRequest, res: Response, next) => {
+  const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method.toUpperCase());
+  if (!isMutation) return next();
+  const isTenantConfigPath =
+    /^\/(cycles|indicators|goal-types|indicator-categories)(\/|$)/i.test(req.path) ||
+    /^\/gamification\/budget(\/|$)/i.test(req.path);
+  if (isTenantConfigPath && !isStrictPerformanceHrAdmin(req)) {
+    return res.status(403).json({
+      error: "Forbidden: HR Administrator privileges are required to modify performance cycles, indicators, categories, or gamification budgets.",
+      code: "PERFORMANCE_HR_ADMIN_REQUIRED",
+    });
+  }
+  return next();
+});
+
 // =========================================================================
 // 0. PERFORMANCE OVERVIEW
 // =========================================================================
 hrPerformanceRouter.get("/overview", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const metrics = await PerformanceService.getOverviewMetrics(tenantId);
-    return res.json(metrics);
+    const { callerEmpId, isStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (isStrictHr) {
+      const metrics = await PerformanceService.getOverviewMetrics(tenantId);
+      return res.json(metrics);
+    }
+    if (!callerEmpId) {
+      return res.json({
+        activeCycles: 0,
+        totalGoals: 0,
+        completedGoals: 0,
+        goalCompletionRate: 0,
+        totalReviews: 0,
+        pendingReviews: 0,
+        activePips: 0,
+        scopedToManager: true,
+      });
+    }
+    const db = getTenantDb();
+    const [activeCycles, totalGoals, completedGoals, totalReviews, pendingReviews, activePips] =
+      await Promise.all([
+        db.okrCycle.count({ where: { tenantId, status: "active" } }),
+        db.okrObjective.count({ where: { tenantId, owner: { managerId: callerEmpId } } }),
+        db.okrObjective.count({ where: { tenantId, owner: { managerId: callerEmpId }, status: "completed" } }),
+        db.okrReview.count({ where: { cycle: { tenantId }, employee: { managerId: callerEmpId } } }),
+        db.okrReview.count({
+          where: {
+            cycle: { tenantId },
+            employee: { managerId: callerEmpId },
+            status: { in: ["scheduled", "pending", "in_progress", "draft"] },
+          },
+        }),
+        db.performanceImprovementPlan.count({
+          where: { tenantId, employee: { managerId: callerEmpId }, status: "active" },
+        }),
+      ]);
+    return res.json({
+      activeCycles,
+      totalGoals,
+      completedGoals,
+      goalCompletionRate: totalGoals > 0 ? Math.round((completedGoals / totalGoals) * 100) : 0,
+      totalReviews,
+      pendingReviews,
+      activePips,
+      scopedToManager: true,
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load performance overview." });
   }
@@ -245,15 +320,24 @@ hrPerformanceRouter.get("/goals", requireAuth, async (req: AuthRequest, res: Res
     const db = getTenantDb();
 
     const where: any = { tenantId };
-    if (!isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
+    if (isStrictPerformanceHrAdmin(req)) {
+      if (employeeId && employeeId !== "all") {
+        where.ownerId = String(employeeId);
+      }
+    } else {
       const callerEmp = await db.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
       });
       if (!callerEmp) return res.json([]);
-      where.ownerId = callerEmp.id;
-    } else if (employeeId && employeeId !== "all") {
-      where.ownerId = String(employeeId);
+      if (isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
+        where.OR = [{ ownerId: callerEmp.id }, { owner: { managerId: callerEmp.id } }];
+        if (employeeId && employeeId !== "all") {
+          where.AND = [{ ownerId: String(employeeId) }];
+        }
+      } else {
+        where.ownerId = callerEmp.id;
+      }
     }
     if (cycleId && cycleId !== "all") where.cycleId = String(cycleId);
     if (goalTypeId && goalTypeId !== "all") where.goalTypeId = String(goalTypeId);
@@ -313,6 +397,19 @@ hrPerformanceRouter.post("/goals", requireAuth, async (req: AuthRequest, res: Re
     if (!resolvedOwnerId || !title?.trim()) {
       return res.status(400).json({ error: "Employee and Goal Title are required." });
     }
+    const { callerEmpId: goalCallerEmpId, isStrictHr: goalStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (!goalStrictHr) {
+      const targetOwner = await db.employee.findFirst({
+        where: { id: String(resolvedOwnerId), tenantId },
+        select: { id: true, managerId: true },
+      });
+      if (!targetOwner || (!goalCallerEmpId || (targetOwner.id !== goalCallerEmpId && targetOwner.managerId !== goalCallerEmpId))) {
+        return res.status(403).json({
+          error: "Forbidden: Managers can only create goals for themselves or their direct reports.",
+          code: "PERFORMANCE_SCOPE_FORBIDDEN",
+        });
+      }
+    }
 
     let categoryName = "General";
     if (goalTypeId) {
@@ -369,8 +466,21 @@ hrPerformanceRouter.put("/goals/:id", requireAuth, async (req: AuthRequest, res:
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const existing = await db.okrObjective.findFirst({ where: { id: req.params.id, tenantId } });
+    const existing = await db.okrObjective.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: { owner: { select: { managerId: true } } },
+    });
     if (!existing) return res.status(404).json({ error: "Employee goal not found." });
+    const { callerEmpId: putGoalCallerId, isStrictHr: putGoalStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !putGoalStrictHr &&
+      (!putGoalCallerId || (existing.ownerId !== putGoalCallerId && (existing as any).owner?.managerId !== putGoalCallerId))
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only update goals for themselves or their direct reports.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
 
     const {
       employeeId,
@@ -488,8 +598,21 @@ hrPerformanceRouter.delete("/goals/:id", requireAuth, async (req: AuthRequest, r
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    const existing = await db.okrObjective.findFirst({ where: { id: req.params.id, tenantId } });
+    const existing = await db.okrObjective.findFirst({
+      where: { id: req.params.id, tenantId },
+      include: { owner: { select: { managerId: true } } },
+    });
     if (!existing) return res.status(404).json({ error: "Employee goal not found." });
+    const { callerEmpId: delGoalCallerId, isStrictHr: delGoalStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !delGoalStrictHr &&
+      (!delGoalCallerId || (existing.ownerId !== delGoalCallerId && (existing as any).owner?.managerId !== delGoalCallerId))
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only delete goals for themselves or their direct reports.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
     await db.okrObjective.delete({ where: { id: existing.id } });
     return res.json({ success: true });
   } catch (err: any) {
@@ -1092,18 +1215,28 @@ hrPerformanceRouter.get("/reviews", requireAuth, async (req: AuthRequest, res: R
     const tenantId = req.user?.tenantId!;
     const { cycleId, employeeId, status, dateFrom, dateTo } = req.query;
     const db = getTenantDb();
-    const isAdmin = isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES);
+    const isStrictHr = isStrictPerformanceHrAdmin(req);
+    const isAdmin = isStrictHr;
 
     const where: any = { cycle: { tenantId } };
-    if (!isAdmin) {
+    if (isStrictHr) {
+      if (employeeId && employeeId !== "all") {
+        where.employeeId = String(employeeId);
+      }
+    } else {
       const callerEmp = await db.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
         select: { id: true },
       });
       if (!callerEmp) return res.json([]);
-      where.employeeId = callerEmp.id;
-    } else if (employeeId && employeeId !== "all") {
-      where.employeeId = String(employeeId);
+      if (isHrOrAdminUser(req, ["hrm.performance", "performance.manage"], PERFORMANCE_MANAGER_ROLES)) {
+        where.OR = [{ employeeId: callerEmp.id }, { employee: { managerId: callerEmp.id } }];
+        if (employeeId && employeeId !== "all") {
+          where.AND = [{ employeeId: String(employeeId) }];
+        }
+      } else {
+        where.employeeId = callerEmp.id;
+      }
     }
     if (cycleId && cycleId !== "all") where.cycleId = String(cycleId);
 
@@ -1178,6 +1311,7 @@ hrPerformanceRouter.get("/reviews/:id", requireAuth, async (req: AuthRequest, re
         employee: {
           select: {
             id: true,
+            managerId: true,
             firstName: true,
             lastName: true,
             email: true,
@@ -1202,6 +1336,21 @@ hrPerformanceRouter.get("/reviews/:id", requireAuth, async (req: AuthRequest, re
 
     if (!review) {
       return res.status(404).json({ error: "Performance review not found." });
+    }
+    const { callerEmpId: getRevCallerId, isStrictHr: getRevStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    const isSelfReviewRead = Boolean(getRevCallerId && review.employeeId === getRevCallerId);
+    const isDirectMgrRead = Boolean(getRevCallerId && (review.employee as any)?.managerId === getRevCallerId);
+    if (!getRevStrictHr && !isSelfReviewRead && !isDirectMgrRead) {
+      return res.status(403).json({
+        error: "Forbidden: You can only view reviews for yourself or your direct reports.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
+    const rawRevStatus = String(review.status || "").toLowerCase();
+    if (!getRevStrictHr && isSelfReviewRead && !isDirectMgrRead && !["completed", "approved", "acknowledged"].includes(rawRevStatus)) {
+      (review as any).ratingScore = null;
+      (review as any).feedbackText = null;
+      (review as any).overallComments = null;
     }
 
     // Fetch live active categories & indicators configured by the tenant (no mock auto-seeding)
@@ -1296,6 +1445,25 @@ hrPerformanceRouter.post("/reviews", requireAuth, async (req: AuthRequest, res: 
     if (!employeeId || !cycleId) {
       return res.status(400).json({ error: "Employee and Review Cycle are required." });
     }
+    const { callerEmpId: revCallerId, isStrictHr: revStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (!revStrictHr) {
+      if (revCallerId && String(employeeId) === revCallerId && String(reviewType || "manager").toLowerCase() !== "self") {
+        return res.status(403).json({
+          error: "Forbidden: You cannot submit a manager review for yourself.",
+          code: "SELF_REVIEW_FORBIDDEN",
+        });
+      }
+      const targetRevEmp = await db.employee.findFirst({
+        where: { id: String(employeeId), tenantId },
+        select: { id: true, managerId: true },
+      });
+      if (!targetRevEmp || !revCallerId || (targetRevEmp.id !== revCallerId && targetRevEmp.managerId !== revCallerId)) {
+        return res.status(403).json({
+          error: "Forbidden: Managers can only create reviews for their direct reports.",
+          code: "PERFORMANCE_SCOPE_FORBIDDEN",
+        });
+      }
+    }
 
     let resolvedReviewerId = reviewerId;
     if (!resolvedReviewerId && req.user?.userId) {
@@ -1383,8 +1551,19 @@ hrPerformanceRouter.put("/reviews/:id", requireAuth, async (req: AuthRequest, re
     const db = getTenantDb();
     const existing = await db.okrReview.findFirst({
       where: { id: req.params.id, cycle: { tenantId } },
+      include: { employee: { select: { managerId: true } } },
     });
     if (!existing) return res.status(404).json({ error: "Performance review not found." });
+    const { callerEmpId: putRevCallerId, isStrictHr: putRevStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !putRevStrictHr &&
+      (!putRevCallerId || existing.employeeId === putRevCallerId || (existing as any).employee?.managerId !== putRevCallerId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only update reviews for their direct reports (self-mutation forbidden).",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
 
     const { employeeId, reviewerId, cycleId, reviewDate, status, overallComments, feedbackText } = req.body || {};
     const updated = await db.okrReview.update({
@@ -1439,8 +1618,19 @@ hrPerformanceRouter.patch("/reviews/:id/status", requireAuth, async (req: AuthRe
     const db = getTenantDb();
     const existing = await db.okrReview.findFirst({
       where: { id: req.params.id, cycle: { tenantId } },
+      include: { employee: { select: { managerId: true } } },
     });
     if (!existing) return res.status(404).json({ error: "Performance review not found." });
+    const { callerEmpId: patchRevCallerId, isStrictHr: patchRevStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !patchRevStrictHr &&
+      (!patchRevCallerId || existing.employeeId === patchRevCallerId || (existing as any).employee?.managerId !== patchRevCallerId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only change status on reviews for their direct reports.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
 
     const nextStatus = normalizeReviewStatus(req.body?.status);
     const updated = await db.okrReview.update({
@@ -1484,8 +1674,18 @@ hrPerformanceRouter.post("/reviews/:id/conduct", requireAuth, async (req: AuthRe
     const db = getTenantDb();
     const existing = await db.okrReview.findFirst({
       where: { id: req.params.id, cycle: { tenantId } },
+      include: { employee: { select: { managerId: true } } },
     });
     if (!existing) return res.status(404).json({ error: "Performance review not found." });
+    const { callerEmpId: condCallerId, isStrictHr: condStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (!condStrictHr) {
+      if (!condCallerId || existing.employeeId === condCallerId || (existing as any).employee?.managerId !== condCallerId) {
+        return res.status(403).json({
+          error: "Forbidden: Managers can only conduct reviews for their direct reports (self-review forbidden).",
+          code: "PERFORMANCE_SCOPE_FORBIDDEN",
+        });
+      }
+    }
 
     const { ratings, overallComments, status } = req.body || {};
     const ratingItems: Array<{ indicatorId: string; rating: number; comments?: string }> = Array.isArray(ratings)
@@ -1586,8 +1786,19 @@ hrPerformanceRouter.delete("/reviews/:id", requireAuth, async (req: AuthRequest,
     const db = getTenantDb();
     const existing = await db.okrReview.findFirst({
       where: { id: req.params.id, cycle: { tenantId } },
+      include: { employee: { select: { managerId: true } } },
     });
     if (!existing) return res.status(404).json({ error: "Performance review not found." });
+    const { callerEmpId: delRevCallerId, isStrictHr: delRevStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !delRevStrictHr &&
+      (!delRevCallerId || existing.employeeId === delRevCallerId || (existing as any).employee?.managerId !== delRevCallerId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only delete reviews for their direct reports (self-mutation forbidden).",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
 
     await db.reviewIndicatorRating.deleteMany({
       where: { tenantId, reviewId: existing.id },
@@ -1617,9 +1828,19 @@ hrPerformanceRouter.post("/reviews/:id/notify", requireAuth, async (req: AuthReq
     const db = getTenantDb();
     const review = await db.okrReview.findFirst({
       where: { id: req.params.id, cycle: { tenantId } },
-      include: { employee: { select: { email: true, firstName: true, lastName: true } } },
+      include: { employee: { select: { managerId: true, email: true, firstName: true, lastName: true } } },
     });
     if (!review) return res.status(404).json({ error: "Performance review not found." });
+    const { callerEmpId: notifyRevCallerId, isStrictHr: notifyRevStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !notifyRevStrictHr &&
+      (!notifyRevCallerId || review.employeeId === notifyRevCallerId || (review.employee as any)?.managerId !== notifyRevCallerId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only notify their direct reports about reviews.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
+    }
 
     const { email, to, subject, message, text, requestedSenderId, senderId } = req.body || {};
     const recipient = String(to || email || review.employee?.email || "").trim();
@@ -1661,8 +1882,14 @@ hrPerformanceRouter.get("/pip", requireAuth, async (req: AuthRequest, res: Respo
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
+    const { callerEmpId: pipCallerId, isStrictHr: pipStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    const pipWhere: any = { tenantId };
+    if (!pipStrictHr) {
+      if (!pipCallerId) return res.json([]);
+      pipWhere.employee = { managerId: pipCallerId };
+    }
     const pips = await db.performanceImprovementPlan.findMany({
-      where: { tenantId },
+      where: pipWhere,
       include: {
         employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true, position: true } },
       },
@@ -1690,6 +1917,21 @@ hrPerformanceRouter.post("/pip", requireAuth, async (req: AuthRequest, res: Resp
     const expectedOutcomes = typeof expectedOutcomesRaw === "string" ? expectedOutcomesRaw.trim() : "";
     const startDate = body.startDate ? new Date(body.startDate) : null;
     const endDate = body.endDate ? new Date(body.endDate) : null;
+
+    const { callerEmpId: pipCreateCallerId, isStrictHr: pipCreateStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (!pipCreateStrictHr && employeeId) {
+      const dbCheck = getTenantDb();
+      const targetEmpScope = await dbCheck.employee.findFirst({
+        where: { id: employeeId, tenantId },
+        select: { id: true, managerId: true },
+      });
+      if (!targetEmpScope || !pipCreateCallerId || targetEmpScope.managerId !== pipCreateCallerId) {
+        return res.status(403).json({
+          error: "Forbidden: Managers can only initiate PIPs for their direct reports.",
+          code: "PERFORMANCE_SCOPE_FORBIDDEN",
+        });
+      }
+    }
 
     // FIX-040: Resolve supervisorId automatically from employee.managerId or caller's employeeId when omitted
     if (!supervisorId && employeeId) {
@@ -1777,10 +2019,20 @@ hrPerformanceRouter.put("/pip/:id/conclude", requireAuth, async (req: AuthReques
     const db = getTenantDb();
     const existing = await db.performanceImprovementPlan.findFirst({
       where: { id: req.params.id, tenantId },
-      select: { id: true },
+      select: { id: true, employee: { select: { managerId: true } } },
     });
     if (!existing) {
       return res.status(404).json({ error: "Performance Improvement Plan not found." });
+    }
+    const { callerEmpId: concludePipCallerId, isStrictHr: concludePipStrictHr } = await resolvePerfCallerScope(tenantId, req);
+    if (
+      !concludePipStrictHr &&
+      (!concludePipCallerId || (existing as any).employee?.managerId !== concludePipCallerId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Managers can only conclude PIPs for their direct reports.",
+        code: "PERFORMANCE_SCOPE_FORBIDDEN",
+      });
     }
 
     const pip = await PerformanceService.concludePIP(

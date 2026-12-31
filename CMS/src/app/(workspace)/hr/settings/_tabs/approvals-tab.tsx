@@ -47,6 +47,7 @@ export default function HrSettingsApprovalsTab() {
   const tenantId = profile?.tenant_id || profile?.tenant?.id || "default";
 
   const [addOpen, setAddOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinitionRecord | null>(null);
   const [newName, setNewName] = useState("");
   const [newModule, setNewModule] = useState("LEAVE");
   const [newEntityType, setNewEntityType] = useState("LeaveRequest");
@@ -100,6 +101,7 @@ export default function HrSettingsApprovalsTab() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["hr-workflow-definitions", tenantId] });
       toast.success("Approval workflow deleted.");
+      setDeleteTarget(null);
     },
     onError: (err: any) => toast.error(err?.response?.data?.error || err?.message || "Failed to delete workflow"),
   });
@@ -211,7 +213,7 @@ export default function HrSettingsApprovalsTab() {
                       variant="ghost"
                       size="icon"
                       className="min-h-11 min-w-11 text-muted-foreground hover:text-destructive"
-                      onClick={() => deleteMut.mutate(wf.id)}
+                      onClick={() => setDeleteTarget(wf)}
                       disabled={deleteMut.isPending}
                       aria-label={`Delete ${wf.name}`}
                     >
@@ -272,6 +274,40 @@ export default function HrSettingsApprovalsTab() {
             <Button className="min-h-11" onClick={handleAdd} disabled={createMut.isPending}>
               {createMut.isPending ? <Loader2 className="size-4 mr-1.5 animate-spin" /> : null}
               Save Workflow
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* P4-HR07-005: Confirmation dialog before deleting a runtime approval workflow */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Approval Workflow</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground py-2">
+            Are you sure you want to permanently delete{" "}
+            <strong className="text-foreground">{deleteTarget?.name}</strong> (
+            {deleteTarget?.entityType})? Future requests for this module will fall back to the
+            default approval chain.
+          </p>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleteMut.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="min-h-11"
+              onClick={() => deleteTarget && deleteMut.mutate(deleteTarget.id)}
+              disabled={deleteMut.isPending}
+            >
+              {deleteMut.isPending ? <Loader2 className="size-4 mr-1.5 animate-spin" /> : null}
+              Confirm Delete
             </Button>
           </DialogFooter>
         </DialogContent>

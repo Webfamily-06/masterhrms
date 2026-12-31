@@ -94,17 +94,20 @@ export default function SuperDomainsPage() {
   const [sortBy, setSortBy] = useState("recent");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const pageSize = 15;
 
   // Dialogs & Confirmations
   const [detailDomain, setDetailDomain] = useState<CustomDomainRecord | null>(null);
   const [deleteDomain, setDeleteDomain] = useState<CustomDomainRecord | null>(null);
+  const [singleApproveTarget, setSingleApproveTarget] = useState<CustomDomainRecord | null>(null);
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [targetRejectDomains, setTargetRejectDomains] = useState<CustomDomainRecord[]>([]);
   const [bulkApproveOpen, setBulkApproveOpen] = useState(false);
 
   // 1. Fetch live domains from existing Flow 2 API
-  const { data: domains = [], isLoading, refetch } = useQuery<CustomDomainRecord[]>({
+  const { data: domains = [], isLoading, isError, error: domainsError, refetch } = useQuery<CustomDomainRecord[]>({
     queryKey: ["super-custom-domains"],
     enabled: !isDocumentationRoute,
     queryFn: async () => {
@@ -340,6 +343,12 @@ export default function SuperDomainsPage() {
   const pendingSelectedDomains = useMemo(
     () => selectedDomains.filter((d) => d.status === "pending"),
     [selectedDomains],
+  );
+  const totalPages = Math.max(1, Math.ceil(filteredDomains.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedDomains = useMemo(
+    () => filteredDomains.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredDomains, safePage, pageSize],
   );
 
   // Early route hand-off AFTER all React hooks have run
@@ -730,8 +739,20 @@ export default function SuperDomainsPage() {
           </div>
         )}
 
+        {/* Error State */}
+        {!isLoading && isError && (
+          <div className="p-8 text-center space-y-3 text-xs text-rose-600">
+            <p className="font-semibold">
+              Failed to load custom domains: {(domainsError as Error)?.message || "Unexpected error"}
+            </p>
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </div>
+        )}
+
         {/* Real Domains Table */}
-        {!isLoading && filteredDomains.length > 0 && (
+        {!isLoading && !isError && filteredDomains.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -756,7 +777,7 @@ export default function SuperDomainsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
-                {filteredDomains.map((d) => {
+                {paginatedDomains.map((d) => {
                   const isApproved = d.status === "approved";
                   const isPending = d.status === "pending";
                   const tenantInitials = (d.tenantName || "WS")
@@ -906,7 +927,7 @@ export default function SuperDomainsPage() {
                                 variant="ghost"
                                 size="icon"
                                 title="Approve Domain"
-                                onClick={() => approveMutation.mutate(d.id)}
+                                onClick={() => setSingleApproveTarget(d)}
                                 disabled={approveMutation.isPending}
                                 className="size-7 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-500/10"
                               >
@@ -946,6 +967,35 @@ export default function SuperDomainsPage() {
                 })}
               </tbody>
             </table>
+            {totalPages > 1 && (
+              <div className="p-3 border-t border-border/70 flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredDomains.length)} of{" "}
+                  <strong className="text-foreground">{filteredDomains.length}</strong> domains
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="px-2 tabular-nums text-foreground">
+                    {safePage} / {totalPages}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -1044,7 +1094,7 @@ export default function SuperDomainsPage() {
                         <span className="text-muted-foreground">Host: @ → Target: </span>
                         <span className="font-bold text-foreground">{detailDomain.targetCname}</span>
                       </div>
-                      <Button aria-label="Confirm"
+                      <Button aria-label="Copy CNAME target"
                         size="icon"
                         variant="ghost"
                         className="size-6 text-muted-foreground hover:text-foreground"
@@ -1061,7 +1111,7 @@ export default function SuperDomainsPage() {
                           <span className="text-muted-foreground">Challenge: </span>
                           <span className="font-bold text-purple-600 dark:text-purple-400">{detailDomain.verificationToken}</span>
                         </div>
-                        <Button aria-label="Confirm"
+                        <Button aria-label="Copy TXT challenge token"
                           size="icon"
                           variant="ghost"
                           className="size-6 text-muted-foreground hover:text-foreground shrink-0"
@@ -1245,6 +1295,24 @@ export default function SuperDomainsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* SINGLE APPROVE CONFIRMATION DIALOG */}
+      <ConfirmationDialog
+        open={Boolean(singleApproveTarget)}
+        onOpenChange={(open) => !open && setSingleApproveTarget(null)}
+        variant="default"
+        icon={<ShieldCheck className="size-5" />}
+        title={`Approve Custom Domain "${singleApproveTarget?.domain || ""}"?`}
+        description="Approving activates custom domain routing and initiates SSL certificate provisioning for this tenant workspace."
+        confirmLabel="Approve Domain"
+        isLoading={approveMutation.isPending}
+        onConfirm={() => {
+          if (!singleApproveTarget) return;
+          const targetId = singleApproveTarget.id;
+          setSingleApproveTarget(null);
+          approveMutation.mutate(targetId);
+        }}
+      />
 
       {/* BULK APPROVE CONFIRMATION DIALOG */}
       <ConfirmationDialog

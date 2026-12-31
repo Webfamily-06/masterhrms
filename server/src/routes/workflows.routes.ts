@@ -14,15 +14,16 @@ import {
 } from "../services/workflow-dag.service";
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 export const workflowsRouter = Router();
 workflowsRouter.use(
   requireAuth,
   resolveTenantContext,
   requireHrAdminGuard({
-    allowReads: true,
-    allowedPermissions: ["workflows.manage", "tenant.workflows"],
-    deniedMessage: "Forbidden: Administrator or HR privileges are required to modify or execute workflows.",
+    allowReads: false,
+    allowedPermissions: ["workflows.manage", "tenant.workflows", "tenant.workflows.manage"],
+    deniedMessage: "Forbidden: Administrator or HR privileges are required to view, modify, or execute workflows.",
   })
 );
 
@@ -131,6 +132,21 @@ workflowsRouter.post("/rules", requireAuth, resolveTenantContext, async (req: Au
 
     broadcastToTenant(tenantId, "workflow:rule:created", { id: created.id, name: created.name });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "workflow.rule.created",
+      entityType: "AutomationRule",
+      entityId: created.id,
+      newState: {
+        name: created.name,
+        triggerEvent: created.triggerEvent,
+        actionType: created.actionType,
+        isActive: created.isActive,
+      },
+    }).catch(() => {});
+
     return res.status(201).json({
       id: created.id,
       name: created.name,
@@ -173,6 +189,27 @@ workflowsRouter.put("/rules/:id", requireAuth, resolveTenantContext, async (req:
 
     broadcastToTenant(tenantId, "workflow:rule:updated", { id: updated.id });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "workflow.rule.updated",
+      entityType: "AutomationRule",
+      entityId: updated.id,
+      oldState: {
+        name: existing.name,
+        triggerEvent: existing.triggerEvent,
+        actionType: existing.actionType,
+        isActive: existing.isActive,
+      },
+      newState: {
+        name: updated.name,
+        triggerEvent: updated.triggerEvent,
+        actionType: updated.actionType,
+        isActive: updated.isActive,
+      },
+    }).catch(() => {});
+
     return res.json({
       id: updated.id,
       name: updated.name,
@@ -203,6 +240,16 @@ workflowsRouter.delete("/rules/:id", requireAuth, resolveTenantContext, async (r
     if (deleted.count === 0) return res.status(404).json({ error: "Rule not found." });
 
     broadcastToTenant(tenantId, "workflow:rule:deleted", { id });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "workflow.rule.deleted",
+      entityType: "AutomationRule",
+      entityId: id,
+    }).catch(() => {});
+
     return res.json({ success: true });
   } catch (err: any) {
     console.error("[DELETE /api/workflows/rules/:id] error:", err);
@@ -273,6 +320,16 @@ workflowsRouter.post("/rules/:id/trigger", requireAuth, resolveTenantContext, as
     ]);
 
     broadcastToTenant(tenantId, "workflow:rule:triggered", { ruleId: id, logId: log.id });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "workflow.rule.triggered",
+      entityType: "AutomationRule",
+      entityId: rule.id,
+      newState: { logId: log.id, triggerEvent: rule.triggerEvent, status: log.status },
+    }).catch(() => {});
 
     return res.json({
       success: true,

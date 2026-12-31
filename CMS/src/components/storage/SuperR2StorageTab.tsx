@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Alert } from '@/components/ui/alert';
 import { Switch } from '@/components/ui/switch';
+import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import {
   Dialog,
   DialogContent,
@@ -76,18 +77,13 @@ export function SuperR2StorageTab({
 
   // Master R2 Config Form State
   const [isActive, setIsActive] = useState(true);
-  const [accountId, setAccountId] = useState('6ee2405f8bca6108f0ce4f9d57058214');
+  const [accountId, setAccountId] = useState('');
   const [masterBucket, setMasterBucket] = useState('masterhrms');
   const [location, setLocation] = useState('APAC');
-  const [s3Endpoint, setS3Endpoint] = useState(
-    'https://6ee2405f8bca6108f0ce4f9d57058214.r2.cloudflarestorage.com'
-  );
-  const [catalogUrl, setCatalogUrl] = useState(
-    'https://catalog.cloudflarestorage.com/6ee2405f8bca6108f0ce4f9d57058214/masterhrms'
-  );
-  const [warehouseName, setWarehouseName] = useState(
-    '6ee2405f8bca6108f0ce4f9d57058214_masterhrms'
-  );
+  const [s3Endpoint, setS3Endpoint] = useState('');
+  const [catalogUrl, setCatalogUrl] = useState('');
+  const [warehouseName, setWarehouseName] = useState('');
+  const [confirmProvisionAllOpen, setConfirmProvisionAllOpen] = useState(false);
   const [bucketPrefix, setBucketPrefix] = useState('masterhrms');
   const [publicUrl, setPublicUrl] = useState('');
   const [defaultIsolationMode, setDefaultIsolationMode] = useState<
@@ -120,6 +116,8 @@ export function SuperR2StorageTab({
     data: r2Data,
     isLoading: isLoadingConfig,
     isFetching: isFetchingConfig,
+    isError: isConfigError,
+    error: configError,
     refetch: refetchConfig,
   } = useQuery({
     queryKey: ['super-storage-r2-config'],
@@ -143,17 +141,17 @@ export function SuperR2StorageTab({
   useEffect(() => {
     if (!config || !config.masterBucket) return;
     setIsActive(config.isActive !== false);
-    setAccountId(config.accountId || '6ee2405f8bca6108f0ce4f9d57058214');
+    setAccountId(config.accountId || '');
     setMasterBucket(config.masterBucket || 'masterhrms');
     setLocation(config.location || 'APAC');
     setS3Endpoint(
-      config.s3Endpoint || 'https://6ee2405f8bca6108f0ce4f9d57058214.r2.cloudflarestorage.com'
+      config.s3Endpoint || ''
     );
     setCatalogUrl(
       config.catalogUrl ||
-        'https://catalog.cloudflarestorage.com/6ee2405f8bca6108f0ce4f9d57058214/masterhrms'
+        ''
     );
-    setWarehouseName(config.warehouseName || '6ee2405f8bca6108f0ce4f9d57058214_masterhrms');
+    setWarehouseName(config.warehouseName || '');
     setBucketPrefix(config.bucketPrefix || config.masterBucket || 'masterhrms');
     setPublicUrl(config.publicUrl || '');
     setDefaultIsolationMode(
@@ -521,7 +519,7 @@ export function SuperR2StorageTab({
                   <Input
                     value={accountId}
                     onChange={(e) => setAccountId(e.target.value)}
-                    placeholder="6ee2405f8bca6108f0ce4f9d57058214"
+                    placeholder="your-cloudflare-account-id"
                     className="h-9 text-xs font-mono"
                   />
                 </div>
@@ -594,7 +592,7 @@ export function SuperR2StorageTab({
                   <Input
                     value={warehouseName}
                     onChange={(e) => setWarehouseName(e.target.value)}
-                    placeholder="6ee2405f8bca6108f0ce4f9d57058214_masterhrms"
+                    placeholder="<account-id>_masterhrms"
                     className="h-9 text-xs font-mono"
                   />
                 </div>
@@ -780,6 +778,34 @@ export function SuperR2StorageTab({
         </CardContent>
       </Card>
 
+      {isConfigError && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <span className="text-xs">
+            Failed to load Cloudflare R2 configuration: {(configError as any)?.message || 'Request failed.'}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => refetchConfig()} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </Alert>
+      )}
+
+      <ConfirmationDialog
+        open={confirmProvisionAllOpen}
+        onOpenChange={(open) => {
+          if (!open && !provisionAllMutation.isPending) setConfirmProvisionAllOpen(false);
+        }}
+        variant="destructive"
+        title={`Provision Dedicated R2 Buckets for All ${orgAssignments.length} Organizations?`}
+        description="This bulk operation will create or reconcile dedicated Cloudflare R2 bucket assignments across every organization on the platform."
+        confirmLabel={provisionAllMutation.isPending ? 'Provisioning...' : 'Provision All'}
+        isLoading={provisionAllMutation.isPending}
+        onConfirm={() => {
+          provisionAllMutation.mutate(undefined, {
+            onSettled: () => setConfirmProvisionAllOpen(false),
+          });
+        }}
+      />
+
       {/* SECTION 2: PER-ORGANIZATION DEDICATED R2 BUCKETS FLEET TABLE */}
       <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
         <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -805,7 +831,7 @@ export function SuperR2StorageTab({
             <Button
               size="xs"
               variant="primary"
-              onClick={() => provisionAllMutation.mutate()}
+              onClick={() => setConfirmProvisionAllOpen(true)}
               disabled={provisionAllMutation.isPending}
             >
               {provisionAllMutation.isPending ? (

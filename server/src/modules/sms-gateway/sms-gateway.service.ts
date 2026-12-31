@@ -10,6 +10,9 @@ export interface MaskedSmsConfig {
   enabled: boolean;
   sandboxMode: boolean;
   senderId?: string;
+  templateId?: string;
+  route?: string;
+  dltEntityId?: string;
   apiKeyMasked?: string;
   apiSecretMasked?: string;
 }
@@ -18,23 +21,31 @@ export class SmsGatewayService {
   private static SETTING_KEY = "messaging.gateway.config";
 
   /**
-   * Get current SMS gateway configuration with masked credentials
+   * Get current SMS gateway configuration with masked credentials and Indian DLT metadata
    */
   static async getConfig(tenantId: string): Promise<MaskedSmsConfig> {
-    const config = await SmsFactory.resolveConfig(tenantId);
+    const [config, rawSetting] = await Promise.all([
+      SmsFactory.resolveConfig(tenantId),
+      SettingsService.get("TENANT", tenantId, this.SETTING_KEY, {
+        decryptSecrets: false,
+      }).catch(() => null) as Promise<any>,
+    ]);
 
     return {
       provider: config.provider,
       enabled: config.enabled,
       sandboxMode: config.sandboxMode,
       senderId: config.senderId,
+      templateId: rawSetting?.templateId ? String(rawSetting.templateId) : undefined,
+      route: rawSetting?.route ? String(rawSetting.route) : undefined,
+      dltEntityId: rawSetting?.dltEntityId ? String(rawSetting.dltEntityId) : undefined,
       apiKeyMasked: config.apiKey ? `••••••••${config.apiKey.slice(-4)}` : undefined,
       apiSecretMasked: config.apiSecret ? "••••••••••••••••" : undefined,
     };
   }
 
   /**
-   * Update SMS gateway configuration, encrypt sensitive credentials, and invalidate factory cache
+   * Update SMS gateway configuration, encrypt sensitive credentials, persist DLT fields, and invalidate factory cache
    */
   static async updateConfig(
     tenantId: string,
@@ -44,6 +55,9 @@ export class SmsGatewayService {
       enabled?: boolean;
       sandboxMode?: boolean;
       senderId?: string;
+      templateId?: string;
+      route?: string;
+      dltEntityId?: string;
       apiKey?: string;
       apiSecret?: string;
     }
@@ -54,14 +68,47 @@ export class SmsGatewayService {
     })) as any;
 
     const providerChanged = current?.provider && current.provider !== input.provider;
+    const isMaskedPlaceholder = (v?: string) =>
+      typeof v === "string" && (v.includes("••••") || v.trim() === "" || v.trim() === "[REDACTED]");
+
+    const nextApiKey =
+      input.apiKey !== undefined && !isMaskedPlaceholder(input.apiKey)
+        ? input.apiKey
+        : providerChanged
+          ? undefined
+          : current?.apiKey;
+    const nextApiSecret =
+      input.apiSecret !== undefined && !isMaskedPlaceholder(input.apiSecret)
+        ? input.apiSecret
+        : providerChanged
+          ? undefined
+          : current?.apiSecret;
 
     const updated = {
       provider: input.provider,
       enabled: input.enabled ?? current?.enabled ?? true,
       sandboxMode: input.sandboxMode ?? (providerChanged ? true : current?.sandboxMode ?? true),
       senderId: input.senderId ?? (providerChanged ? undefined : current?.senderId),
-      apiKey: input.apiKey !== undefined ? input.apiKey : (providerChanged ? undefined : current?.apiKey),
-      apiSecret: input.apiSecret !== undefined ? input.apiSecret : (providerChanged ? undefined : current?.apiSecret),
+      templateId:
+        input.templateId !== undefined
+          ? String(input.templateId).trim() || undefined
+          : providerChanged
+            ? undefined
+            : current?.templateId,
+      route:
+        input.route !== undefined
+          ? String(input.route).trim() || undefined
+          : providerChanged
+            ? undefined
+            : current?.route,
+      dltEntityId:
+        input.dltEntityId !== undefined
+          ? String(input.dltEntityId).trim() || undefined
+          : providerChanged
+            ? undefined
+            : current?.dltEntityId,
+      apiKey: nextApiKey,
+      apiSecret: nextApiSecret,
     };
 
     // 2. Validate configuration rules
@@ -97,6 +144,9 @@ export class SmsGatewayService {
         enabled: updated.enabled,
         sandboxMode: updated.sandboxMode,
         senderId: updated.senderId,
+        templateId: updated.templateId,
+        route: updated.route,
+        dltEntityId: updated.dltEntityId,
       },
     }).catch(() => {});
 
@@ -118,6 +168,9 @@ export class SmsGatewayService {
       enabled: updated.enabled,
       sandboxMode: updated.sandboxMode,
       senderId: updated.senderId,
+      templateId: updated.templateId,
+      route: updated.route,
+      dltEntityId: updated.dltEntityId,
       apiKeyMasked: updated.apiKey ? `••••••••${updated.apiKey.slice(-4)}` : undefined,
       apiSecretMasked: updated.apiSecret ? "••••••••••••••••" : undefined,
     };

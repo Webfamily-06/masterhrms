@@ -1,8 +1,11 @@
 import { Router, Response } from "express";
+import { z } from "zod";
+import { rawPrisma } from "../prisma";
 import { requireAuth, requireRole, AuthRequest } from "../middleware/auth";
-import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { resolveTenantContextOrPlatformSuper } from "../middleware/tenant-context.middleware";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware";
 import { getTenantDb } from "../context/tenant-context";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import {
   REPORT_ENTITY_CATALOG,
   runCustomReportQuery,
@@ -27,7 +30,17 @@ import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
  *   - FIX-065: /role-templates (canonical module.resource.action catalog)
  */
 export const wave4ApprovedRouter = Router();
-wave4ApprovedRouter.use(requireAuth, resolveTenantContext);
+wave4ApprovedRouter.use(requireAuth, resolveTenantContextOrPlatformSuper, (req: AuthRequest, res: Response, next) => {
+  // Platform-wide canonical role templates (/role-templates*) must remain reachable
+  // by Platform Super Admins whose session has tenantId === null.
+  if (req.path.startsWith("/role-templates")) {
+    return next();
+  }
+  if (!req.user?.tenantId && !(req as any).tenantContext?.tenantId) {
+    return res.status(403).json({ error: "Forbidden: Missing tenant context." });
+  }
+  return next();
+});
 
 const requireAdmin = requireHrOrAdmin({
   allowedPermissions: ["hrm.organization.manage", "settings.manage", "hrm.dashboard.view"],
@@ -364,8 +377,36 @@ wave4ApprovedRouter.post("/report-definitions/:id/dispatch", requireAdmin, async
     const db = getTenantDb();
     const def = await db.reportDefinition.findFirst({ where: { id: req.params.id, tenantId } });
     if (!def) return res.status(404).json({ error: "Report definition not found." });
-    const summary = await dispatchScheduledCustomReports({ db, tenantId });
-    return res.json(summary);
+
+    // P4-HR08-001: Strictly scope dispatch to the single requested :id within tenantId
+    const scopedDb = new Proxy(db as any, {
+      get(target, prop, receiver) {
+        if (prop === "reportDefinition") {
+          return new Proxy(target.reportDefinition, {
+            get(rdTarget, rdProp, rdReceiver) {
+              if (rdProp === "findMany") {
+                return (args: any = {}) =>
+                  rdTarget.findMany({
+                    ...args,
+                    where: {
+                      ...(args?.where || {}),
+                      id: def.id,
+                      tenantId,
+                    },
+                  });
+              }
+              const v = Reflect.get(rdTarget, rdProp, rdReceiver);
+              return typeof v === "function" ? v.bind(rdTarget) : v;
+            },
+          });
+        }
+        const val = Reflect.get(target, prop, receiver);
+        return typeof val === "function" ? val.bind(target) : val;
+      },
+    });
+
+    const summary = await dispatchScheduledCustomReports({ db: scopedDb, tenantId });
+    return res.json({ ...summary, reportDefinitionId: def.id });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to dispatch report email." });
   }
@@ -387,20 +428,55 @@ wave4ApprovedRouter.delete("/report-definitions/:id", requireAdmin, async (req: 
 // --- FIX-065: Canonical RoleTemplate Catalog & Super-Admin CRUD ---
 const requireSuperAdminOnly = requireRole("super_admin");
 
-wave4ApprovedRouter.get("/role-templates", requireAdmin, async (_req: AuthRequest, res: Response) => {
+const roleTemplatePermissionCodeSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(120)
+  .regex(/^[a-z0-9_]+([.:][a-z0-9_*]+)*$/i, "Invalid permission code format");
+
+const createRoleTemplateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, "Role template code must be at least 2 characters")
+    .max(64, "Role template code must be at most 64 characters"),
+  name: z.string().trim().min(2, "Role template name must be at least 2 characters").max(120),
+  description: z.string().trim().max(500).optional().nullable(),
+  permissions: z.array(roleTemplatePermissionCodeSchema).max(200).optional().default([]),
+});
+
+const updateRoleTemplateSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  description: z.string().trim().max(500).optional().nullable(),
+  permissions: z.array(roleTemplatePermissionCodeSchema).max(200).optional(),
+});
+
+const requireRoleTemplatesRead = (req: AuthRequest, res: Response, next: any) => {
+  if (req.user?.roles?.includes("super_admin")) {
+    return next();
+  }
+  return requireAdmin(req, res, next);
+};
+
+function getRoleTemplateDb(req: AuthRequest) {
+  return (req as any).tenantContext?.db || rawPrisma;
+}
+
+wave4ApprovedRouter.get("/role-templates", requireRoleTemplatesRead, async (req: AuthRequest, res: Response) => {
   try {
-    const db = getTenantDb();
-    // @bounded-exception: internal-get-helper — Helper-scoped roleTemplate query in GET /role-templates without direct request pagination scope
+    const db = getRoleTemplateDb(req);
     let items = await db.roleTemplate.findMany({
       where: { isActive: true },
       orderBy: { code: "asc" },
+      take: 200,
     });
     if (items.length === 0) {
       await seedCanonicalRoleTemplates(db);
-      // @bounded-exception: internal-get-helper — Helper-scoped roleTemplate query in GET /role-templates without direct request pagination scope
       items = await db.roleTemplate.findMany({
         where: { isActive: true },
         orderBy: { code: "asc" },
+        take: 200,
       });
     }
     return res.json({ data: items });
@@ -411,8 +487,15 @@ wave4ApprovedRouter.get("/role-templates", requireAdmin, async (_req: AuthReques
 
 wave4ApprovedRouter.post("/role-templates/seed", requireSuperAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
-    const db = getTenantDb();
-    const summary = await seedCanonicalRoleTemplates(db, { force: Boolean(req.body?.force) });
+    const db = getRoleTemplateDb(req);
+    const force = Boolean(req.body?.force);
+    const summary = await seedCanonicalRoleTemplates(db, { force });
+    await writeSuperAuditLog(req, {
+      action: "role_templates.seed",
+      entityType: "RoleTemplate",
+      entityId: "canonical",
+      after: { force, ...summary },
+    });
     return res.json({ success: true, ...summary });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to seed role templates." });
@@ -421,31 +504,50 @@ wave4ApprovedRouter.post("/role-templates/seed", requireSuperAdminOnly, async (r
 
 wave4ApprovedRouter.post("/role-templates", requireSuperAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
-    const db = getTenantDb();
-    const rawCode = String(req.body?.code || "").trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_");
-    const name = String(req.body?.name || "").trim();
-    if (!rawCode || !name) {
-      return res.status(400).json({ error: "Role template code and name are required." });
+    const parsed = createRoleTemplateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid role template payload.",
+        details: parsed.error.issues,
+      });
     }
-    const permissions = Array.isArray(req.body?.permissions)
-      ? req.body.permissions.map((p: any) => String(p).trim()).filter(Boolean)
-      : [];
+    const db = getRoleTemplateDb(req);
+    const rawCode = parsed.data.code.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (!/^[a-z][a-z0-9_]{1,63}$/.test(rawCode)) {
+      return res.status(400).json({
+        error: "Role template code must start with a letter and contain only lowercase letters, numbers, or underscores.",
+      });
+    }
+    const existing = await db.roleTemplate.findUnique({ where: { code: rawCode } });
+    if (existing?.isSystem) {
+      return res.status(409).json({
+        error: "Core system role templates already exist. Use PUT /role-templates/:code to update permissions.",
+      });
+    }
+    const permissions = Array.from(new Set(parsed.data.permissions));
     const created = await db.roleTemplate.upsert({
       where: { code: rawCode },
       create: {
         code: rawCode,
-        name,
-        description: req.body?.description ? String(req.body.description).trim() : null,
+        name: parsed.data.name,
+        description: parsed.data.description || null,
         permissionsJson: permissions,
         isSystem: false,
         isActive: true,
       },
       update: {
-        name,
-        description: req.body?.description ? String(req.body.description).trim() : null,
+        name: parsed.data.name,
+        description: parsed.data.description || null,
         permissionsJson: permissions,
         isActive: true,
       },
+    });
+    await writeSuperAuditLog(req, {
+      action: existing ? "role_template.upsert" : "role_template.create",
+      entityType: "RoleTemplate",
+      entityId: created.code,
+      before: existing ? { name: existing.name, permissions: existing.permissionsJson } : null,
+      after: { code: created.code, name: created.name, permissionCount: permissions.length },
     });
     return res.status(201).json(created);
   } catch (err: any) {
@@ -455,16 +557,31 @@ wave4ApprovedRouter.post("/role-templates", requireSuperAdminOnly, async (req: A
 
 wave4ApprovedRouter.put("/role-templates/:code", requireSuperAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
-    const db = getTenantDb();
+    const parsed = updateRoleTemplateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid role template update payload.",
+        details: parsed.error.issues,
+      });
+    }
+    const db = getRoleTemplateDb(req);
     const existing = await db.roleTemplate.findUnique({ where: { code: req.params.code } });
     if (!existing) return res.status(404).json({ error: "Role template not found." });
+    const permissions = parsed.data.permissions !== undefined ? Array.from(new Set(parsed.data.permissions)) : undefined;
     const updated = await db.roleTemplate.update({
       where: { code: existing.code },
       data: {
-        ...(req.body?.name !== undefined ? { name: String(req.body.name).trim() } : {}),
-        ...(req.body?.description !== undefined ? { description: req.body.description ? String(req.body.description).trim() : null } : {}),
-        ...(Array.isArray(req.body?.permissions) ? { permissionsJson: req.body.permissions.map((p: any) => String(p).trim()).filter(Boolean) } : {}),
+        ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
+        ...(parsed.data.description !== undefined ? { description: parsed.data.description || null } : {}),
+        ...(permissions !== undefined ? { permissionsJson: permissions } : {}),
       },
+    });
+    await writeSuperAuditLog(req, {
+      action: "role_template.update",
+      entityType: "RoleTemplate",
+      entityId: updated.code,
+      before: { name: existing.name, permissions: existing.permissionsJson },
+      after: { name: updated.name, permissions: updated.permissionsJson },
     });
     return res.json(updated);
   } catch (err: any) {
@@ -474,13 +591,19 @@ wave4ApprovedRouter.put("/role-templates/:code", requireSuperAdminOnly, async (r
 
 wave4ApprovedRouter.delete("/role-templates/:code", requireSuperAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
-    const db = getTenantDb();
+    const db = getRoleTemplateDb(req);
     const existing = await db.roleTemplate.findUnique({ where: { code: req.params.code } });
     if (!existing) return res.status(404).json({ error: "Role template not found." });
     if (existing.isSystem) {
       return res.status(403).json({ error: "Core system role templates cannot be deleted." });
     }
     await db.roleTemplate.delete({ where: { code: existing.code } });
+    await writeSuperAuditLog(req, {
+      action: "role_template.delete",
+      entityType: "RoleTemplate",
+      entityId: existing.code,
+      before: { code: existing.code, name: existing.name, permissions: existing.permissionsJson },
+    });
     return res.json({ deleted: true, code: existing.code });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to delete role template." });

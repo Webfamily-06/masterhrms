@@ -7,6 +7,23 @@ import { isHrAdminActor, requireHrAdminGuard, resolveActorEmployee } from "../mi
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const trainingRouter = Router();
+
+const SAFE_TRAINING_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  position: true,
+  department: { select: { id: true, name: true } },
+};
+
+function isTrainingAdminOrTrainer(req: AuthRequest): boolean {
+  if (isHrAdminActor(req, ["hrm.training"])) return true;
+  const roles = (req.user?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+  const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+  return roles.includes("trainer") || roles.includes("instructor") || wsRole === "trainer" || wsRole === "instructor";
+}
 trainingRouter.use(
   requireAuth,
   resolveTenantContext,
@@ -121,20 +138,27 @@ trainingRouter.post("/courses", requireAuth, async (req: AuthRequest, res: Respo
   }
 });
 
-// GET /api/training/courses/:id (Course details + curriculum + enrollments)
+// GET /api/training/courses/:id (Course details + curriculum + scoped enrollments)
 trainingRouter.get("/courses/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    const canViewAllEnrollments = isTrainingAdminOrTrainer(req);
+    const actorEmp = !canViewAllEnrollments && tenantId
+      ? await resolveActorEmployee(tenantId, req.user?.userId)
+      : null;
 
     const course = await prisma.trainingCourse.findUnique({
       where: { id },
       include: {
         modules: { orderBy: { orderIndex: "asc" } },
         enrollments: {
+          ...(canViewAllEnrollments
+            ? {}
+            : { where: { employeeId: actorEmp?.id || "__none__" } }),
           include: {
             employee: {
-              include: { department: true },
+              select: SAFE_TRAINING_EMPLOYEE_SELECT,
             },
           },
           orderBy: { createdAt: "desc" },
@@ -213,11 +237,17 @@ trainingRouter.get("/enrollments", requireAuth, async (req: AuthRequest, res: Re
     const { courseId, employeeId, status, search } = req.query;
 
     const where: any = { tenantId };
+    if (!isTrainingAdminOrTrainer(req)) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) {
+        return res.json([]);
+      }
+      where.employeeId = actorEmp.id;
+    } else if (employeeId && employeeId !== "all") {
+      where.employeeId = String(employeeId);
+    }
     if (courseId && courseId !== "all") {
       where.courseId = String(courseId);
-    }
-    if (employeeId && employeeId !== "all") {
-      where.employeeId = String(employeeId);
     }
     if (status && status !== "all") {
       where.status = String(status);
@@ -236,7 +266,7 @@ trainingRouter.get("/enrollments", requireAuth, async (req: AuthRequest, res: Re
       include: {
         course: true,
         employee: {
-          include: { department: true },
+          select: SAFE_TRAINING_EMPLOYEE_SELECT,
         },
       },
       orderBy: { createdAt: "desc" },
@@ -370,7 +400,7 @@ trainingRouter.put("/enrollments/:id/progress", requireAuth, async (req: AuthReq
       },
       include: {
         course: true,
-        employee: { include: { department: true } },
+        employee: { select: SAFE_TRAINING_EMPLOYEE_SELECT },
       },
     });
 
@@ -424,11 +454,15 @@ trainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, res:
       certificateId: { not: null },
     };
 
+    if (!isTrainingAdminOrTrainer(req)) {
+      const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+      if (!actorEmp) return res.json([]);
+      where.employeeId = actorEmp.id;
+    } else if (employeeId && employeeId !== "all") {
+      where.employeeId = String(employeeId);
+    }
     if (courseId && courseId !== "all") {
       where.courseId = String(courseId);
-    }
-    if (employeeId && employeeId !== "all") {
-      where.employeeId = String(employeeId);
     }
     if (search) {
       where.OR = [
@@ -444,7 +478,7 @@ trainingRouter.get("/certifications", requireAuth, async (req: AuthRequest, res:
       include: {
         course: true,
         employee: {
-          include: { department: true },
+          select: SAFE_TRAINING_EMPLOYEE_SELECT,
         },
       },
       orderBy: { certifiedAt: "desc" },
@@ -464,8 +498,10 @@ trainingRouter.post("/certifications", requireAuth, async (req: AuthRequest, res
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const roles = req.user?.roles || [];
-    const isAuthorized = roles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r));
+    const roles = (req.user?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+    const isAuthorized =
+      isHrAdminActor(req, ["hrm.training"]) ||
+      roles.some((r) => ["admin", "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager"].includes(r));
     if (!isAuthorized) {
       return res.status(403).json({ error: "Forbidden: Insufficient privileges to issue certifications." });
     }
@@ -526,7 +562,7 @@ trainingRouter.post("/certifications", requireAuth, async (req: AuthRequest, res
       include: {
         course: true,
         employee: {
-          include: { department: true },
+          select: SAFE_TRAINING_EMPLOYEE_SELECT,
         },
       },
     });
@@ -547,8 +583,10 @@ trainingRouter.delete("/certifications/:id", requireAuth, async (req: AuthReques
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const roles = req.user?.roles || [];
-    const isAuthorized = roles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r));
+    const roles = (req.user?.roles || []).map((r) => String(r || "").toLowerCase().trim());
+    const isAuthorized =
+      isHrAdminActor(req, ["hrm.training"]) ||
+      roles.some((r) => ["admin", "super_admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager"].includes(r));
     if (!isAuthorized) {
       return res.status(403).json({ error: "Forbidden: Insufficient privileges to revoke certifications." });
     }

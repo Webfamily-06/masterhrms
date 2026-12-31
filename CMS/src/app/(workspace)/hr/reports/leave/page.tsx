@@ -32,6 +32,14 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { EmptyState } from "@/components/system-states/empty-state";
 
+function toSafeCsvCell(val: unknown): string {
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
 export default function HrLeaveReportPage() {
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
@@ -41,6 +49,8 @@ export default function HrLeaveReportPage() {
   const [search, setSearch] = useState("");
   const [selectedType, setSelectedType] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
+  const [tablePage, setTablePage] = useState(1);
+  const tablePageSize = 50;
 
   // Query Leave Types
   const { data: leaveTypes = [] } = useQuery({
@@ -55,24 +65,43 @@ export default function HrLeaveReportPage() {
     },
   });
 
-  // Query Leave Requests
-  const { data: leaveData, isLoading } = useQuery({
+  // Query Leave Requests via paginated traversal (prevents silent 100-row truncation)
+  const { data: leavePayload, isLoading } = useQuery({
     queryKey: ["hr-leave-report", tenantId, selectedStatus, selectedType],
     queryFn: async () => {
       try {
-        const params = new URLSearchParams();
-        if (selectedStatus !== "all") params.append("status", selectedStatus);
-        if (selectedType !== "all") params.append("leaveTypeId", selectedType);
-        params.append("limit", "100");
-        const res: any = await api.get(`/leave/requests?${params.toString()}`);
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const buildParams = (p: number) => {
+          const params = new URLSearchParams();
+          if (selectedStatus !== "all") params.append("status", selectedStatus);
+          if (selectedType !== "all") params.append("leaveTypeId", selectedType);
+          params.append("page", String(p));
+          params.append("limit", "100");
+          return params.toString();
+        };
+
+        const first: any = await api.get(`/leave/requests?${buildParams(1)}`);
+        if (Array.isArray(first)) {
+          return { items: first, total: first.length };
+        }
+        const collected: any[] = Array.isArray(first?.data) ? [...first.data] : [];
+        const total = typeof first?.total === "number" ? first.total : collected.length;
+        const totalPages = typeof first?.totalPages === "number" ? Math.min(first.totalPages, 20) : 1;
+
+        for (let p = 2; p <= totalPages; p++) {
+          const next: any = await api.get(`/leave/requests?${buildParams(p)}`).catch(() => null);
+          const batch = Array.isArray(next?.data) ? next.data : Array.isArray(next) ? next : [];
+          if (batch.length === 0) break;
+          collected.push(...batch);
+        }
+        return { items: collected, total };
       } catch {
-        return [];
+        return { items: [], total: 0 };
       }
     },
   });
 
-  const requests: any[] = Array.isArray(leaveData) ? leaveData : [];
+  const requests: any[] = Array.isArray(leavePayload?.items) ? leavePayload.items : [];
+  const totalServerLeaves = leavePayload?.total ?? requests.length;
 
   // Filter locally by search term
   const filtered = requests.filter((r) => {
@@ -88,11 +117,20 @@ export default function HrLeaveReportPage() {
     );
   });
 
-  // Calculate Metrics
-  const totalLeaves = requests.length;
-  const approvedLeaves = requests.filter((r) => r.status === "approved").length;
-  const pendingLeaves = requests.filter((r) => r.status === "pending").length;
-  const rejectedLeaves = requests.filter((r) => r.status === "rejected").length;
+  // Calculate Metrics (P4-HR08-007: include cancelled in Rejected / Cancelled KPI)
+  const totalLeaves = Math.max(totalServerLeaves, requests.length);
+  const approvedLeaves = requests.filter((r) => String(r.status || "").toLowerCase() === "approved").length;
+  const pendingLeaves = requests.filter((r) => String(r.status || "").toLowerCase() === "pending").length;
+  const rejectedOrCancelledLeaves = requests.filter((r) =>
+    ["rejected", "cancelled"].includes(String(r.status || "").toLowerCase())
+  ).length;
+
+  const totalTablePages = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const paginatedRequests = filtered.slice(
+    (safeTablePage - 1) * tablePageSize,
+    safeTablePage * tablePageSize
+  );
 
   function exportCSV() {
     if (filtered.length === 0) {
@@ -116,20 +154,20 @@ export default function HrLeaveReportPage() {
     const rows = filtered.map((r) => {
       const emp = r.employee || {};
       return [
-        `"${emp.employeeCode || ""}"`,
-        `"${emp.firstName || ""} ${emp.lastName || ""}"`,
-        `"${emp.department?.name || "General"}"`,
-        `"${r.leaveType?.name || "Casual Leave"}"`,
-        r.startDate ? new Date(r.startDate).toISOString().slice(0, 10) : "",
-        r.endDate ? new Date(r.endDate).toISOString().slice(0, 10) : "",
-        r.days || 1,
-        `"${(r.reason || "").replace(/"/g, '""')}"`,
-        r.status,
-        r.createdAt ? new Date(r.createdAt).toISOString().slice(0, 10) : "",
+        toSafeCsvCell(emp.employeeCode || ""),
+        toSafeCsvCell(`${emp.firstName || ""} ${emp.lastName || ""}`.trim()),
+        toSafeCsvCell(emp.department?.name || "General"),
+        toSafeCsvCell(r.leaveType?.name || "Casual Leave"),
+        toSafeCsvCell(r.startDate ? new Date(r.startDate).toISOString().slice(0, 10) : ""),
+        toSafeCsvCell(r.endDate ? new Date(r.endDate).toISOString().slice(0, 10) : ""),
+        toSafeCsvCell(r.days || 1),
+        toSafeCsvCell(r.reason || ""),
+        toSafeCsvCell(r.status || ""),
+        toSafeCsvCell(r.createdAt ? new Date(r.createdAt).toISOString().slice(0, 10) : ""),
       ];
     });
 
-    const csvContent = [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
+    const csvContent = [headers.map(toSafeCsvCell).join(","), ...rows.map((row) => row.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -138,6 +176,7 @@ export default function HrLeaveReportPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success("Leave report exported successfully!");
   }
 
@@ -236,8 +275,8 @@ export default function HrLeaveReportPage() {
               </div>
             </div>
             <div>
-              <h3 className="text-2xl font-bold tracking-tight text-rose-600">{rejectedLeaves} Rejected</h3>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Declined or withdrawn requests</p>
+              <h3 className="text-2xl font-bold tracking-tight text-rose-600">{rejectedOrCancelledLeaves} Declined</h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Rejected or cancelled requests</p>
             </div>
             <div className="text-[11px] text-rose-600 font-semibold flex items-center gap-1.5 pt-1 border-t border-border/40">
               <i className="ph ph-prohibit text-xs" />
@@ -273,7 +312,13 @@ export default function HrLeaveReportPage() {
             </SelectContent>
           </Select>
 
-          <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+          <Select
+            value={selectedStatus}
+            onValueChange={(v) => {
+              setSelectedStatus(v);
+              setTablePage(1);
+            }}
+          >
             <SelectTrigger className="h-9 text-xs w-36">
               <SelectValue placeholder="All Status" />
             </SelectTrigger>
@@ -282,6 +327,7 @@ export default function HrLeaveReportPage() {
               <SelectItem value="pending">Pending</SelectItem>
               <SelectItem value="approved">Approved</SelectItem>
               <SelectItem value="rejected">Rejected</SelectItem>
+              <SelectItem value="cancelled">Cancelled</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -315,7 +361,7 @@ export default function HrLeaveReportPage() {
                   <TableCell colSpan={8} className="text-center py-12 text-xs text-muted-foreground italic"><EmptyState compact title="No leave records found matching your filter criteria." description="" className="my-0 border-0 rounded-none bg-transparent" /></TableCell>
                 </TableRow>
               ) : (
-                filtered.map((r: any) => {
+                paginatedRequests.map((r: any) => {
                   const emp = r.employee || {};
                   const fullName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || "Staff Member";
 
@@ -376,7 +422,8 @@ export default function HrLeaveReportPage() {
                             "text-[10px] font-bold capitalize",
                             r.status === "approved" && "bg-emerald-500/10 text-emerald-600 border-emerald-500/30",
                             r.status === "pending" && "bg-amber-500/10 text-amber-600 border-amber-500/30",
-                            r.status === "rejected" && "bg-rose-500/10 text-rose-600 border-rose-500/30"
+                            (r.status === "rejected" || r.status === "cancelled") &&
+                              "bg-rose-500/10 text-rose-600 border-rose-500/30"
                           )}
                         >
                           {r.status}
@@ -389,6 +436,33 @@ export default function HrLeaveReportPage() {
             </TableBody>
           </Table>
         </div>
+        {totalTablePages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              Page {safeTablePage} of {totalTablePages} • {filtered.length} matching record(s) ({totalLeaves} total)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={safeTablePage <= 1}
+                onClick={() => setTablePage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={safeTablePage >= totalTablePages}
+                onClick={() => setTablePage((p) => Math.min(totalTablePages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   );

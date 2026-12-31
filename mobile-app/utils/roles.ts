@@ -25,8 +25,71 @@ const ADMIN_ROLES = new Set([
   'workspaceadmin',
   'tenantadmin',
   'organizationadmin',
+  'companyadmin',
+  'administrator',
   'owner',
 ]);
+
+const HR_PORTAL_VIEW_PERMISSIONS = new Set([
+  'hrm.*',
+  'hr.*',
+  'payroll.*',
+  'hrm.dashboard.view',
+  'hrm.employees.view',
+  'hrm.employees.create',
+  'hrm.employees.edit',
+  'hrm.employees.delete',
+  'hrm.payroll',
+  'hrm.payroll.view',
+  'hrm.approvals.view',
+  'hrm.organization.view',
+  'hrm.reports.view',
+  'hrm.analytics.view',
+  'hrm.recruitment.view',
+  'hrm.compliance.view',
+  'hrm.attendance.view_all',
+  'hrm.leave.view_all',
+]);
+
+const HR_PORTAL_ACTION_SUFFIXES = [
+  '.manage',
+  '.manage_all',
+  '.manage_status',
+  '.approve',
+  '.run',
+  '.pay',
+  '.write',
+  '.admin',
+  '.verify',
+  '.*',
+] as const;
+
+const SELF_SERVICE_PERMISSION_SUFFIXES = [
+  '_own',
+  '.clock_in',
+  '.clock_out',
+] as const;
+
+/**
+ * Returns true only for administrative / management / HR-portal permissions.
+ * Self-service permissions (e.g. hrm.leave.create, hrm.attendance.clock_in, hrm.payroll.view_own)
+ * NEVER escalate a custom non-HR role into full HR portal access.
+ */
+export function isHrPortalGrantPermission(rawPermission: string): boolean {
+  const low = String(rawPermission || '').toLowerCase().trim();
+  if (!low || low.startsWith('!')) return false;
+  if (low === '*' || low === 'admin') return true;
+  if (!low.startsWith('hrm.') && !low.startsWith('hr.') && !low.startsWith('payroll.')) {
+    return false;
+  }
+  if (SELF_SERVICE_PERMISSION_SUFFIXES.some((suffix) => low.endsWith(suffix))) {
+    return false;
+  }
+  if (HR_PORTAL_VIEW_PERMISSIONS.has(low)) {
+    return true;
+  }
+  return HR_PORTAL_ACTION_SUFFIXES.some((suffix) => low.endsWith(suffix));
+}
 
 /**
  * Super Admin is strictly prohibited from accessing the Master HRMS mobile app.
@@ -68,18 +131,12 @@ export function isHrUser(user?: UserSession | null): boolean {
   // Standard 'Employee', 'Client', and reporting 'Manager' workspace roles carry self-service or
   // team-approval hrm.* permissions (e.g. hrm.leave.create, hrm.leave.approve) and must NEVER
   // automatically escalate into full HR Admin portal access without explicit HR Admin/Payroll perms.
+  // Custom non-HR workspace roles with only self-service hrm.* permissions (e.g. hrm.leave.create,
+  // hrm.attendance.clock_in, hrm.payroll.view_own) must also NEVER escalate to isHrUser === true.
   if (wsName && wsName !== 'employee' && wsName !== 'client' && !MANAGER_ROLES.has(wsName)) {
     if (
       Array.isArray(user.permissions) &&
-      user.permissions.some((p) => {
-        const low = p.toLowerCase();
-        return (
-          low === '*' ||
-          low.startsWith('hrm.') ||
-          low.startsWith('hr.') ||
-          low.startsWith('payroll.')
-        );
-      })
+      user.permissions.some((p) => isHrPortalGrantPermission(p))
     ) {
       return true;
     }
@@ -102,6 +159,11 @@ const MANAGER_ROLES = new Set([
   'teamlead',
   'deptmanager',
   'departmentmanager',
+  'departmenthead',
+  'depthead',
+  'storemanager',
+  'operationsmanager',
+  'projectmanager',
   'reportingmanager',
   'supervisor',
 ]);

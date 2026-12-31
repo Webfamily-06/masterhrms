@@ -1,4 +1,5 @@
 import { Router, Response } from "express";
+import { z } from "zod";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
 import { superAuditMiddleware } from "../lib/super-audit";
 import { resolveWhatsAppGatewayConfig } from "../services/whatsapp-platform.service";
@@ -50,12 +51,34 @@ superWhatsappTemplatesRouter.get("/", async (_req: AuthRequest, res: Response) =
 /**
  * PUT /api/super/whatsapp-templates
  */
+const whatsappTemplateItemSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(200),
+  metaTemplateName: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(80),
+  eventKey: z.string().trim().max(120).optional().default(""),
+  body: z.string().min(1).max(4096),
+  variableKeys: z
+    .array(z.string().trim().max(80))
+    .max(30)
+    .refine((arr) => !arr.some((k) => k.toLowerCase() === "password"), "Plaintext 'password' variable is prohibited in Meta WhatsApp templates.")
+    .optional(),
+}).passthrough();
+
+const putWhatsappTemplatesSchema = z.object({
+  templates: z.array(whatsappTemplateItemSchema).min(1).max(100),
+});
+
 superWhatsappTemplatesRouter.put("/", async (req: AuthRequest, res: Response) => {
   try {
-    const templates = req.body?.templates as PlatformWhatsAppTemplate[];
-    if (!Array.isArray(templates) || templates.length === 0) {
-      return res.status(400).json({ error: "A valid templates array is required." });
+    const parsed = putWhatsappTemplatesSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid WhatsApp templates payload.",
+        details: parsed.error.issues,
+      });
     }
+    const templates = parsed.data.templates as unknown as PlatformWhatsAppTemplate[];
     const saved = await WhatsAppTemplateService.saveTemplates(templates);
     return res.json({
       success: true,

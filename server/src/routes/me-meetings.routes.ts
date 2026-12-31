@@ -1,9 +1,11 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { MeetingService } from "../services/meeting.service.js";
 
 export const meMeetingsRouter = Router();
+meMeetingsRouter.use(requireAuth, resolveTenantContext);
 
 async function resolveEmployee(req: AuthRequest) {
   const tenantId = req.user?.tenantId!;

@@ -5,6 +5,8 @@ import { getBaseDomain, getSuperAdminUrl, getWorkspaceUrl } from "../lib/workspa
 import { WhatsAppTemplateService } from "./whatsapp-template.service";
 import { revokeAllTenantSessions } from "./device-session.service";
 import { invalidateAuthCache } from "../middleware/auth";
+import * as subscriptionMiddleware from "../middleware/subscription";
+import * as workspacePolicySvc from "./workspace-policy.service";
 
 export interface SuspendTenantOptions {
   tenantId: string;
@@ -129,6 +131,8 @@ export async function handleTenantSuspension(options: SuspendTenantOptions): Pro
       excludeUserIds: Array.from(ownerAdminUserIds),
     });
     invalidateAuthCache(undefined, tenantId);
+    (subscriptionMiddleware as any).invalidateSubscriptionCache?.(tenantId);
+    (workspacePolicySvc as any).invalidateWorkspacePolicyCache?.(tenantId);
   } catch (err: any) {
     console.warn(`[handleTenantSuspension] session revocation warning: ${err?.message}`);
   }
@@ -383,6 +387,11 @@ export async function handleTenantReactivation(options: ReactivateTenantOptions)
     },
     include: { plan: true },
   });
+
+  // P2-SA02-002: Immediately flush auth, subscription & workspace policy caches on reactivation
+  invalidateAuthCache(undefined, tenantId);
+  (subscriptionMiddleware as any).invalidateSubscriptionCache?.(tenantId);
+  (workspacePolicySvc as any).invalidateWorkspacePolicyCache?.(tenantId);
 
   broadcastToTenant(tenantId, "subscription:reactivated", {
     status: "active",

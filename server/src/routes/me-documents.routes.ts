@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { documentService } from "../services/document.service.js";
 import { DocumentComplianceService } from "../services/document-compliance.service.js";
@@ -8,41 +9,70 @@ import { AuditService } from "../services/audit.service.js";
 import { OutboxService } from "../services/outbox.service.js";
 import { NotificationService } from "../services/notification.service.js";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { validateDocumentUploadPayload } from "../lib/document-upload-validation";
 
 export const meDocumentsRouter = Router();
+meDocumentsRouter.use(requireAuth, resolveTenantContext);
 
-async function resolveEmployee(req: AuthRequest) {
+function isSafeDocumentFileUrl(rawUrl: unknown): boolean {
+  if (rawUrl === null || rawUrl === undefined || rawUrl === "") return true;
+  if (typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return true;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.includes("..") && !trimmed.includes("\\");
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function resolveEmployee(
+  req: AuthRequest,
+  options: { allowTerminated?: boolean } = {}
+) {
   const tenantId = req.user?.tenantId!;
   const user = req.user!;
   const userId = user.userId || (user as any).id;
   if (!tenantId || !userId) return null;
   const db = getTenantDb();
+  const excludedStatuses = (options.allowTerminated ? ["inactive"] : ["terminated", "inactive"]) as any[];
   return await db.employee.findFirst({
     where: {
       tenantId,
       userId,
-      status: { notIn: ["terminated", "inactive"] },
+      status: { notIn: excludedStatuses },
     },
   });
 }
 
-// My Company Documents (M-P0-34: published documents only, excluding [Private] documents)
+// My Company Documents (P4-HR06-001: allow terminated employees read-only access to own historical docs
+// and expose employee-owned verified/signed/pending_verification docs alongside published company policies)
 meDocumentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.json([]);
 
     const db = getTenantDb();
     const docs = await db.companyDocument.findMany({
       where: {
         tenantId,
-        status: "published",
         AND: [
           {
             OR: [
-              { employeeId: employee.id },
-              { employeeId: null }, // Company-wide published policies
+              {
+                employeeId: employee.id,
+                status: { in: ["published", "verified", "signed", "pending_verification"] },
+              },
+              {
+                employeeId: null,
+                status: "published",
+              },
             ],
           },
           {
@@ -73,11 +103,11 @@ meDocumentsRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
   }
 });
 
-// My HR-Issued Letters (M-P0-34: expose GeneratedLetter records strictly scoped to caller employee)
+// My HR-Issued Letters (M-P0-34 + P4-HR06-001: allow terminated employees read-only access to issued letters)
 meDocumentsRouter.get("/letters", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.json([]);
 
     const letters = await documentService.listGeneratedLetters(tenantId, {
@@ -94,7 +124,7 @@ meDocumentsRouter.get("/letters", requireAuth, async (req: AuthRequest, res: Res
 meDocumentsRouter.get("/letters/:id", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.status(404).json({ error: "Letter not found." });
 
     const letter = await documentService.getGeneratedLetter(tenantId, req.params.id);
@@ -107,11 +137,11 @@ meDocumentsRouter.get("/letters/:id", requireAuth, async (req: AuthRequest, res:
   }
 });
 
-// My Contracts
+// My Contracts (read-only access preserved for terminated employees)
 meDocumentsRouter.get("/contracts", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.json([]);
 
     const contracts = await documentService.listContracts(tenantId, {
@@ -135,11 +165,11 @@ meDocumentsRouter.get("/contracts", requireAuth, async (req: AuthRequest, res: R
   }
 });
 
-// My Acknowledgements
+// My Acknowledgements (read-only access preserved for terminated employees)
 meDocumentsRouter.get("/acknowledgements", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.json([]);
 
     const acks = await documentService.listAcknowledgements(tenantId, {
@@ -172,11 +202,11 @@ meDocumentsRouter.post("/acknowledgements/:documentId", requireAuth, async (req:
   }
 });
 
-// My Document / Letter Requests
+// My Document / Letter Requests (read-only access preserved for terminated employees)
 meDocumentsRouter.get("/requests", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.json([]);
 
     const requests = await documentService.listRequests(tenantId, {
@@ -205,7 +235,7 @@ meDocumentsRouter.post("/requests", requireAuth, async (req: AuthRequest, res: R
 meDocumentsRouter.get("/compliance", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
-    const employee = await resolveEmployee(req);
+    const employee = await resolveEmployee(req, { allowTerminated: true });
     if (!employee) return res.status(403).json({ error: "Employee profile not found" });
 
     const compliance = await DocumentComplianceService.getEmployeeDocumentCompliance(tenantId, employee.id);
@@ -248,6 +278,26 @@ meDocumentsRouter.post("/:id/renew", requireAuth, async (req: AuthRequest, res: 
 
     if (!fileUrl && !fileName) {
       return res.status(400).json({ error: "Replacement file (fileUrl or fileName) is required for document renewal." });
+    }
+
+    const uploadValidation = validateDocumentUploadPayload({
+      category: predecessor.category || "General",
+      fileName: fileName || undefined,
+      fileType: fileType || (fileName ? undefined : "application/pdf"),
+      fileUrl: typeof fileUrl === "string" ? fileUrl : undefined,
+    });
+    if (!uploadValidation.valid) {
+      return res.status(uploadValidation.statusCode || 400).json({
+        error: uploadValidation.error,
+        code: uploadValidation.code || "INVALID_DOCUMENT_SIGNATURE",
+      });
+    }
+
+    if (fileUrl !== undefined && fileUrl !== null && String(fileUrl).trim() !== "" && !isSafeDocumentFileUrl(fileUrl)) {
+      return res.status(400).json({
+        error: "Invalid fileUrl scheme. Only https:, http:, or safe relative /api/... paths are permitted.",
+        code: "UNSAFE_DOCUMENT_URL",
+      });
     }
 
     const randomSuffix = Math.floor(1000 + Math.random() * 9000);

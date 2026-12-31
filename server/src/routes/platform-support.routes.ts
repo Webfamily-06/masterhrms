@@ -1,7 +1,10 @@
 import { Router, Response } from "express";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
-import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, invalidateAuthCache, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { broadcastToTenant } from "../socket";
+import * as cmsRoutesMod from "./cms.routes";
 import { parsePaginationParams, formatPaginatedResponse } from "../lib/pagination";
 import { isTenantAdminRole, isWorkspaceAdminUser, writeSuperAuditLog } from "../lib/super-audit";
 
@@ -13,6 +16,47 @@ const ALLOWED_PRIORITIES = new Set(["low", "medium", "high", "urgent"]);
 function isSuper(req: AuthRequest): boolean {
   return Boolean(req.user?.roles?.includes("super_admin"));
 }
+
+/**
+ * Validates ticket/message attachment URLs strictly:
+ * Permits ONLY https://, http://, or safe relative /uploads/ paths; rejects javascript:/data:/vbscript:.
+ */
+function validateSupportAttachmentUrl(
+  raw: unknown
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { ok: true, value: null };
+  }
+  const str = String(raw).trim();
+  if (str.length > 2048 || /[\x00-\x1f\x7f]/.test(str)) {
+    return { ok: false, error: "Invalid attachmentUrl format." };
+  }
+  if (str.startsWith("/uploads/")) {
+    if (str.includes("..") || str.includes("\\")) {
+      return { ok: false, error: "Invalid relative attachmentUrl path." };
+    }
+    return { ok: true, value: str };
+  }
+  try {
+    const parsed = new URL(str);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return { ok: true, value: parsed.toString() };
+    }
+  } catch {}
+  return {
+    ok: false,
+    error: "attachmentUrl must use https://, http://, or a /uploads/ path (javascript: and data: URIs are prohibited).",
+  };
+}
+
+// P3-CA10-001: Bind request-scoped TenantContext on platform support routes
+// (preserving platform-mode Super Admin operations when no tenantId is bound).
+platformSupportRouter.use(requireAuth, (req: AuthRequest, res: Response, next) => {
+  if (isSuper(req) && !req.user?.tenantId && !req.query?.tenantId) {
+    return next();
+  }
+  return resolveTenantContext(req as any, res, next);
+});
 
 /**
  * M-P0-03: Restrict tenant-level Platform Support ticket reads, updates, and replies
@@ -101,7 +145,8 @@ platformSupportRouter.get("/tickets", requireAuth, async (req: AuthRequest, res:
           },
         },
         orderBy: { createdAt: "desc" },
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+        skip: pagination.isPaginated ? pagination.skip : undefined,
+        take: pagination.isPaginated ? pagination.limit : 200,
       }),
     ]);
 
@@ -146,6 +191,10 @@ platformSupportRouter.post("/tickets", requireAuth, async (req: AuthRequest, res
     if (!subject || !String(subject).trim()) {
       return res.status(400).json({ error: "Subject is required." });
     }
+    const attachmentCheck = validateSupportAttachmentUrl(attachmentUrl);
+    if (attachmentCheck.ok === false) {
+      return res.status(400).json({ error: (attachmentCheck as { ok: false; error: string }).error, code: "INVALID_ATTACHMENT_URL" });
+    }
     const normalizedPriority = String(priority || "medium").toLowerCase();
 
     const ticket = await prisma.platformSupportTicket.create({
@@ -166,7 +215,7 @@ platformSupportRouter.post("/tickets", requireAuth, async (req: AuthRequest, res
         senderType: isSuper(req) ? "super_admin" : "tenant_admin",
         senderName: req.user?.email || "Support Agent",
         message: message || "Support ticket created for workspace review.",
-        attachmentUrl: attachmentUrl || null,
+        attachmentUrl: attachmentCheck.value,
       },
     });
 
@@ -177,6 +226,16 @@ platformSupportRouter.post("/tickets", requireAuth, async (req: AuthRequest, res
         messages: { orderBy: { createdAt: "asc" } },
       },
     });
+
+    if (isSuper(req)) {
+      void writeSuperAuditLog(req, {
+        action: "PLATFORM_TICKET_CREATED",
+        entityType: "PlatformSupportTicket",
+        entityId: ticket.id,
+        tenantId: targetTenantId,
+        after: { ticketCode: ticket.ticketCode, priority: ticket.priority, subject: ticket.subject },
+      });
+    }
 
     return res.status(201).json(refreshed);
   } catch (err: any) {
@@ -201,7 +260,7 @@ platformSupportRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, 
       return res.status(403).json({ error: "Only workspace administrators can update support tickets.", code: "WORKSPACE_ADMIN_REQUIRED" });
     }
 
-    const { status, priority, subject, requestType } = req.body;
+    const { status, priority, subject, requestType, adminNotes } = req.body;
 
     const data: any = {};
     if (status) {
@@ -221,6 +280,7 @@ platformSupportRouter.put("/tickets/:id", requireAuth, async (req: AuthRequest, 
     }
     if (subject) data.subject = String(subject).trim().slice(0, 255);
     if (requestType) data.requestType = String(requestType).slice(0, 100);
+    if (isSuper(req) && adminNotes !== undefined) data.adminNotes = adminNotes === null ? null : String(adminNotes).slice(0, 2000);
 
     const updated = await prisma.platformSupportTicket.update({
       where: { id },
@@ -287,6 +347,11 @@ platformSupportRouter.post("/tickets/:id/messages", requireAuth, async (req: Aut
       return res.status(400).json({ error: "Message text is required." });
     }
 
+    const attachmentCheck = validateSupportAttachmentUrl(attachmentUrl);
+    if (attachmentCheck.ok === false) {
+      return res.status(400).json({ error: (attachmentCheck as { ok: false; error: string }).error, code: "INVALID_ATTACHMENT_URL" });
+    }
+
     const target = await prisma.platformSupportTicket.findFirst({
       where: { id, ...(scope.tenantId ? { tenantId: scope.tenantId } : {}) },
     });
@@ -301,7 +366,7 @@ platformSupportRouter.post("/tickets/:id/messages", requireAuth, async (req: Aut
         senderType,
         senderName,
         message: String(message),
-        attachmentUrl: attachmentUrl || null,
+        attachmentUrl: attachmentCheck.value,
       },
     });
 
@@ -310,6 +375,16 @@ platformSupportRouter.post("/tickets/:id/messages", requireAuth, async (req: Aut
       await prisma.platformSupportTicket.update({
         where: { id },
         data: { status: "in_progress" },
+      });
+    }
+
+    if (isSuper(req)) {
+      void writeSuperAuditLog(req, {
+        action: "PLATFORM_TICKET_MESSAGE_POSTED",
+        entityType: "PlatformSupportTicket",
+        entityId: id,
+        tenantId: target.tenantId,
+        after: { messageId: newMsg.id },
       });
     }
 
@@ -364,6 +439,10 @@ platformSupportRouter.post("/tickets/:id/action", requireAuth, requireSuperAdmin
 
       finalAction = "addon_activated";
       finalStatus = "resolved";
+
+      invalidateAuthCache(undefined, ticket.tenantId);
+      (cmsRoutesMod as any).invalidateCmsAddonsCache?.(ticket.targetAddonSlug);
+      broadcastToTenant(ticket.tenantId, "addon:updated", { addonSlug: ticket.targetAddonSlug, status: "active" });
 
       await prisma.platformTicketMessage.create({
         data: {

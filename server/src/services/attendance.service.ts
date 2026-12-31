@@ -5,7 +5,7 @@ import { OutboxService } from "./outbox.service";
 import { NotificationService } from "./notification.service";
 import { broadcastToTenant } from "../socket";
 import { buildDataScopeFilter, DataScope, UserContext } from "../lib/data-scope";
-import { evaluateAttendancePolicyEnforcement } from "../lib/attendance-policy-enforcement";
+import { evaluateAttendancePolicyEnforcement, type ActiveQrCodeGroup } from "../lib/attendance-policy-enforcement";
 
 export class MonthLockedError extends Error {
   code = "PERIOD_LOCKED";
@@ -614,7 +614,17 @@ export class AttendanceService {
     }
 
     const activeShiftDef = roster?.shift || fallbackShift || { name: "General Shift", startTime: "09:30", endTime: "18:30" };
-    const graceMinutes = policy?.graceMinutes ?? 15;
+    const resolvedActivePolicy = await this.resolveActiveAttendancePolicy(
+      tenantId,
+      options?.branchId,
+      options?.departmentId
+    ).catch(() => policy);
+    const effectivePolicy = resolvedActivePolicy || policy;
+    const graceMinutes = await this.resolveShiftGraceMinutes(
+      tenantId,
+      (activeShiftDef as any)?.id,
+      effectivePolicy?.graceMinutes ?? 15
+    );
     const punctuality = attendance?.checkIn
       ? this.evaluateCheckInPunctuality({
           checkIn: new Date(attendance.checkIn),
@@ -672,6 +682,83 @@ export class AttendanceService {
   }
 
   /**
+   * P4-HR04-002: Resolve active attendance policy for an employee, skipping policies marked
+   * `status: "inactive"` in `policy_meta` settings.
+   */
+  static async resolveActiveAttendancePolicy(
+    tenantId: string,
+    branchId?: string | null,
+    departmentId?: string | null
+  ) {
+    const policyConditions: any[] = [{ isDefault: true }];
+    if (departmentId) policyConditions.push({ departmentId });
+    if (branchId) policyConditions.push({ branchId });
+
+    const [candidates, metaRows] = await Promise.all([
+      typeof (rawPrisma.attendancePolicy as any)?.findMany === "function"
+        ? rawPrisma.attendancePolicy.findMany({
+            where: { tenantId, OR: policyConditions },
+            orderBy: { isDefault: "asc" },
+          })
+        : typeof (rawPrisma.attendancePolicy as any)?.findFirst === "function"
+        ? rawPrisma.attendancePolicy
+            .findFirst({ where: { tenantId, isDefault: true } })
+            .then((p: any) => (p ? [p] : []))
+        : Promise.resolve([]),
+      rawPrisma.setting
+        ?.findMany?.({
+          where: { scope: "TENANT", scopeId: tenantId, group: "policy_meta" },
+          select: { key: true, valueJson: true },
+        })
+        .catch(() => []) ?? Promise.resolve([]),
+    ]);
+
+    const inactiveIds = new Set<string>();
+    for (const m of metaRows || []) {
+      const v = m.valueJson as any;
+      if (v && String(v.status || "").toLowerCase() === "inactive") {
+        inactiveIds.add(String(m.key || "").replace(/^policy_meta:/, ""));
+      }
+    }
+
+    const active = candidates.filter((p) => !inactiveIds.has(p.id));
+    if (active.length === 0) return null;
+
+    return (
+      active.find((p) => branchId && departmentId && p.branchId === branchId && p.departmentId === departmentId) ||
+      active.find((p) => branchId && p.branchId === branchId && !p.departmentId) ||
+      active.find((p) => departmentId && p.departmentId === departmentId && !p.branchId) ||
+      active.find((p) => p.isDefault) ||
+      active[0]
+    );
+  }
+
+  /**
+   * P4-HR04-002: Resolve shift-specific gracePeriodMinutes from `shift_meta`, falling back to policy grace.
+   */
+  static async resolveShiftGraceMinutes(
+    tenantId: string,
+    shiftId: string | null | undefined,
+    fallbackGraceMinutes: number
+  ): Promise<number> {
+    if (!shiftId) return fallbackGraceMinutes;
+    try {
+      const meta = await rawPrisma.setting?.findFirst?.({
+        where: { scope: "TENANT", scopeId: tenantId, group: "shift_meta", key: `shift_meta:${shiftId}` },
+        select: { valueJson: true },
+      });
+      const rawGrace = (meta?.valueJson as any)?.gracePeriodMinutes;
+      if (rawGrace !== undefined && rawGrace !== null && rawGrace !== "") {
+        const num = Number(rawGrace);
+        if (Number.isFinite(num) && num >= 0) return num;
+      }
+    } catch {
+      // Fallback to policy grace
+    }
+    return fallbackGraceMinutes;
+  }
+
+  /**
    * Authoritative server punch (check-in / check-out).
    */
   static async recordPunch(tenantId: string, employeeId: string, options: PunchOptions) {
@@ -681,21 +768,28 @@ export class AttendanceService {
     this.assertValidBiometricToken(options.notes);
 
     const now = options.timestamp ? new Date(options.timestamp) : new Date();
+    if (Number.isNaN(now.getTime())) {
+      const err: any = new Error("Invalid punch timestamp.");
+      err.statusCode = 400;
+      err.code = "INVALID_TIMESTAMP";
+      throw err;
+    }
 
     // 1. Resolve Tenant Timezone and local calendar date
     const timeZone = await this.resolveTenantTimezone(tenantId);
     const zoned = this.getZonedParts(now, timeZone);
     const today = this.toPrismaDate(zoned.year, zoned.month, zoned.day);
 
-    // 2. Assert month is not locked
+    // 2. Assert month is not locked for today
     await this.assertMonthUnlocked(tenantId, today);
 
-    // 3. Fetch Employee with Branch & Department for policy resolution
+    // 3. Fetch Employee with Status, Branch & Department for policy resolution
     const employee = await rawPrisma.employee.findUnique({
       where: { id: employeeId },
       select: {
         id: true,
         tenantId: true,
+        status: true,
         firstName: true,
         lastName: true,
         employeeCode: true,
@@ -706,21 +800,29 @@ export class AttendanceService {
     });
 
     if (!employee || employee.tenantId !== tenantId) {
-      throw new Error("Employee not found in tenant");
+      const err: any = new Error("Employee not found in tenant");
+      err.statusCode = 404;
+      err.code = "EMPLOYEE_NOT_FOUND";
+      throw err;
     }
 
-    // 4. Resolve applicable attendance policy
-    const policyConditions: any[] = [{ isDefault: true }];
-    if (employee.departmentId) policyConditions.push({ departmentId: employee.departmentId });
-    if (employee.branchId) policyConditions.push({ branchId: employee.branchId });
+    // P4-HR02-007: Block terminated / inactive / resigned employees from punching
+    const empStatus = String(employee.status || "active").toLowerCase().trim();
+    if (empStatus !== "active") {
+      const err: any = new Error(
+        `Forbidden: Employee status is '${empStatus}'. Inactive, resigned, or terminated employees cannot record attendance punches.`
+      );
+      err.statusCode = 403;
+      err.code = "EMPLOYEE_INACTIVE";
+      throw err;
+    }
 
-    const policy = await rawPrisma.attendancePolicy.findFirst({
-      where: {
-        tenantId,
-        OR: policyConditions,
-      },
-      orderBy: { isDefault: "asc" }, // prefer departmental/branch specific over default
-    });
+    // 4. Resolve applicable ACTIVE attendance policy (skips inactive policies)
+    const policy = await this.resolveActiveAttendancePolicy(
+      tenantId,
+      employee.branchId,
+      employee.departmentId
+    );
 
     const graceMinutes = policy?.graceMinutes ?? 15;
     const halfDayHours = Number(policy?.halfDayHours ?? 4.0);
@@ -763,29 +865,49 @@ export class AttendanceService {
       }
     }
 
-    // FIX-054: Policy-driven runtime Geofence / IP / QR enforcement (WARN records violation; BLOCK rejects 403)
+    // P4-HR02-002 / FIX-054: Policy-driven runtime Geofence / IP / QR enforcement using real Prisma models
     const policyFlags = policy as any;
     const needsPolicyEval = Boolean(
       policyFlags &&
         (policyFlags.geofenceRequired || policyFlags.ipRestrictionRequired || policyFlags.qrRequired)
     );
     if (needsPolicyEval) {
-      let allowedIps: string[] = [];
-      let expectedQrSecret: string | null = null;
+      const allowedIps: string[] = [];
+      let activeQrGroups: ActiveQrCodeGroup[] = [];
       if (policyFlags.ipRestrictionRequired) {
-        const ipRows = await (rawPrisma as any).ipGroup
-          ?.findMany?.({ where: { tenantId, status: "active" }, select: { ipAddresses: true } })
+        const ipRows = await rawPrisma.attendanceIpGroup
+          .findMany({
+            where: { tenantId, isActive: true },
+            select: { ipRangesJson: true },
+          })
           .catch(() => []);
         for (const r of ipRows || []) {
-          if (Array.isArray(r.ipAddresses)) allowedIps.push(...r.ipAddresses.map(String));
-          else if (typeof r.ipAddresses === "string") allowedIps.push(...r.ipAddresses.split(/[\s,;]+/));
+          const ranges = r.ipRangesJson as any;
+          if (Array.isArray(ranges)) {
+            allowedIps.push(...ranges.map((v) => String(v).trim()).filter(Boolean));
+          } else if (typeof ranges === "string") {
+            allowedIps.push(
+              ...ranges
+                .split(/[\s,;]+/)
+                .map((v) => v.trim())
+                .filter(Boolean)
+            );
+          }
         }
       }
       if (policyFlags.qrRequired) {
-        const qrRow = await (rawPrisma as any).qrCodeGroup
-          ?.findFirst?.({ where: { tenantId, status: "active" }, select: { secretKey: true, code: true } })
-          .catch(() => null);
-        expectedQrSecret = qrRow?.secretKey || qrRow?.code || null;
+        const qrRows = await rawPrisma.qrCodeGroup
+          .findMany({
+            where: { tenantId, isActive: true },
+            select: { code: true, mode: true, secretSeed: true, rotationIntervalSec: true },
+          })
+          .catch(() => []);
+        activeQrGroups = (qrRows || []).map((q) => ({
+          code: q.code,
+          mode: q.mode,
+          secretSeed: q.secretSeed,
+          rotationIntervalSec: q.rotationIntervalSec,
+        }));
       }
 
       const enforcement = evaluateAttendancePolicyEnforcement({
@@ -798,7 +920,9 @@ export class AttendanceService {
         clientIp: options.ipAddress || null,
         allowedIps,
         qrToken: options.qrToken || null,
-        expectedQrSecret,
+        qrGroups: activeQrGroups,
+        expectedQrSecret: activeQrGroups[0]?.secretSeed || null,
+        nowMs: now.getTime(),
       });
 
       if (enforcement.violations.length > 0) {
@@ -846,7 +970,8 @@ export class AttendanceService {
         throw err;
       }
 
-      // Midnight Rollover Support (TASK-P2-05): Only check yesterday for open check-in if today has no check-in yet
+      // P4-HR02-008: Midnight Rollover Support with strict 18h cap (matching getTodayStatus)
+      const MAX_OVERNIGHT_MS = 18 * 60 * 60 * 1000;
       if (!existing || !existing.checkIn) {
         const yesterday = new Date(today.getTime() - 86400000);
         const openYesterday = await rawPrisma.attendance.findUnique({
@@ -859,7 +984,10 @@ export class AttendanceService {
           },
         });
         if (openYesterday && openYesterday.checkIn && !openYesterday.checkOut) {
-          existing = openYesterday;
+          const overnightElapsedMs = now.getTime() - new Date(openYesterday.checkIn).getTime();
+          if (overnightElapsedMs > 0 && overnightElapsedMs <= MAX_OVERNIGHT_MS) {
+            existing = openYesterday;
+          }
         }
       }
 
@@ -876,8 +1004,11 @@ export class AttendanceService {
         throw err;
       }
 
-      // Resolve shift for the shift date
+      // Resolve shift for the shift date and enforce month lock on effective shiftDate (month-boundary rollover guard)
       const shiftDate = existing.date;
+      if (shiftDate.getTime() !== today.getTime()) {
+        await this.assertMonthUnlocked(tenantId, shiftDate);
+      }
       const sYear = shiftDate.getUTCFullYear();
       const sMonth = shiftDate.getUTCMonth() + 1;
       const sDay = shiftDate.getUTCDate();
@@ -899,6 +1030,16 @@ export class AttendanceService {
           where: { id: existing.shiftId },
         });
       }
+      if (!shiftDef && typeof (rawPrisma.shiftRoster as any)?.findFirst === "function") {
+        const recentRoster = await rawPrisma.shiftRoster.findFirst({
+          where: { tenantId, employeeId },
+          orderBy: { rosterDate: "desc" },
+          include: { shift: true },
+        });
+        if (recentRoster?.shift) {
+          shiftDef = recentRoster.shift;
+        }
+      }
       if (!shiftDef) {
         shiftDef = await rawPrisma.shiftDefinition.findFirst({
           where: { tenantId },
@@ -907,8 +1048,20 @@ export class AttendanceService {
       }
 
       const shiftInfo = this.parseShift(shiftDef);
+      const effectiveGraceMinutes = await this.resolveShiftGraceMinutes(
+        tenantId,
+        shiftDef?.id,
+        graceMinutes
+      );
 
+      // P4-HR02-008: Reject negative or zero work duration
       const diffMs = now.getTime() - existing.checkIn.getTime();
+      if (diffMs <= 0) {
+        const err: any = new Error("Check-out time must be strictly after check-in time.");
+        err.statusCode = 400;
+        err.code = "INVALID_CHECKOUT_TIME";
+        throw err;
+      }
       const totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 100) / 100;
 
       const approvedLeave = await rawPrisma.leaveRequest.findFirst({
@@ -928,15 +1081,33 @@ export class AttendanceService {
       const sessOut = String(approvedLeave?.halfDaySession || "").toLowerCase();
       const isSecondHalfOff = isHalfDayApproved && (sessOut.includes("second") || sessOut.includes("afternoon") || sessOut === "2");
 
-      let newStatus: AttendanceStatus = existing.status;
-      if (totalHours < halfDayHours && existing.status !== "late" && !isHalfDayApproved) {
-        newStatus = "half_day";
-      } else if (isHalfDayApproved && existing.status === "present" && totalHours >= halfDayHours / 2) {
-        newStatus = "present";
+      // P4-HR02-008: Align fullDay/halfDay/absent thresholds with processDailyAttendance
+      const wasLate =
+        existing.status === "late" ||
+        Boolean(existing.lateMinutes && existing.lateMinutes > effectiveGraceMinutes);
+      let newStatus: AttendanceStatus;
+      if (isHalfDayApproved) {
+        if (totalHours >= halfDayHours) {
+          newStatus = wasLate ? "late" : "present";
+        } else if (totalHours >= halfDayHours / 2) {
+          newStatus = "half_day";
+        } else {
+          newStatus = "absent";
+        }
+      } else {
+        if (totalHours >= fullDayHours) {
+          newStatus = wasLate ? "late" : "present";
+        } else if (totalHours >= halfDayHours) {
+          newStatus = "half_day";
+        } else {
+          newStatus = "absent";
+        }
       }
 
+      // P4-HR02-008: Respect both AttendancePolicy.isOvertimeAllowed AND ShiftDefinition.isOvertimeEligible
       let overtimeMinutes = 0;
-      if (isOvertimeAllowed && totalHours > fullDayHours) {
+      const shiftAllowsOvertime = shiftDef ? shiftDef.isOvertimeEligible !== false : true;
+      if (isOvertimeAllowed && shiftAllowsOvertime && totalHours > fullDayHours) {
         const extraHours = totalHours - fullDayHours;
         const extraMinutes = Math.round(extraHours * 60);
         if (extraMinutes >= minOvertimeMinutes) {
@@ -976,9 +1147,10 @@ export class AttendanceService {
 
       const combinedNotes = [existing.notes, locationLogNote, geoFenceNote, options.notes].filter(Boolean).join(" | ");
 
+      // P4-HR02-008: Atomic checkOut: null claim inside transaction prevents concurrent double check-out race
       const updated = await rawPrisma.$transaction(async (tx) => {
-        const record = await tx.attendance.update({
-          where: { id: existing.id },
+        const claimed = await tx.attendance.updateMany({
+          where: { id: existing!.id, tenantId, checkOut: null },
           data: {
             checkOut: now,
             hours: totalHours,
@@ -988,6 +1160,17 @@ export class AttendanceService {
             notes: combinedNotes || null,
             checkOutIp: options.ipAddress || null,
           },
+        });
+
+        if (claimed.count === 0) {
+          const err: any = new Error("Already checked out for today.");
+          err.statusCode = 400;
+          err.code = "ALREADY_CHECKED_OUT";
+          throw err;
+        }
+
+        const record = await tx.attendance.findUniqueOrThrow({
+          where: { id: existing!.id },
         });
 
         await OutboxService.createEvent(
@@ -1023,6 +1206,7 @@ export class AttendanceService {
         record: updated,
         action: "check_out",
         isGeoValid,
+        geoDistanceMeters: computedGeoDist,
         checkOutLocation: hasCoords
           ? {
               latitude: Number(options.latitude),
@@ -1098,6 +1282,11 @@ export class AttendanceService {
       }
     }
 
+    // P4-HR02-008: Enforce month-lock on effective targetDate when overnight rollover shifts date to yesterday
+    if (targetDate.getTime() !== today.getTime()) {
+      await this.assertMonthUnlocked(tenantId, targetDate);
+    }
+
     const existing = await rawPrisma.attendance.findUnique({
       where: {
         tenantId_employeeId_date: {
@@ -1109,7 +1298,10 @@ export class AttendanceService {
     });
 
     if (existing && existing.checkIn) {
-      throw new Error("Already checked in for today.");
+      const err: any = new Error("Already checked in for today.");
+      err.statusCode = 400;
+      err.code = "ALREADY_CHECKED_IN";
+      throw err;
     }
 
     // Resolve shift definition
@@ -1133,12 +1325,17 @@ export class AttendanceService {
     });
 
     const shiftInfo = this.parseShift(shiftDef);
+    const effectiveGraceMinutes = await this.resolveShiftGraceMinutes(
+      tenantId,
+      shiftDef?.id,
+      graceMinutes
+    );
 
     const punctuality = this.evaluateCheckInPunctuality({
       checkIn: now,
       shiftDate: targetDate,
       shiftInfo,
-      graceMinutes,
+      graceMinutes: effectiveGraceMinutes,
       timeZone,
       approvedLeave,
     });
@@ -1153,7 +1350,7 @@ export class AttendanceService {
     if (punctuality.punctualityStatus === "late") {
       punctualityNote = `Late by ${fmtHm(lateMinutes)}`;
     } else if (punctuality.punctualityStatus === "grace_period") {
-      punctualityNote = `Grace Period (${fmtHm(punctuality.graceUsedMinutes)} / ${fmtHm(graceMinutes)})`;
+      punctualityNote = `Grace Period (${fmtHm(punctuality.graceUsedMinutes)} / ${fmtHm(effectiveGraceMinutes)})`;
     }
     if (approvedLeave?.halfDay) {
       punctualityNote = [punctualityNote, "Approved Half-Day Leave"].filter(Boolean).join(" | ");
@@ -1169,8 +1366,9 @@ export class AttendanceService {
       .filter(Boolean)
       .join(" | ");
 
+    // P4-HR02-008: Atomic duplicate check-in guard inside transaction
     const created = await rawPrisma.$transaction(async (tx) => {
-      const record = await tx.attendance.upsert({
+      const current = await tx.attendance.findUnique({
         where: {
           tenantId_employeeId_date: {
             tenantId,
@@ -1178,30 +1376,53 @@ export class AttendanceService {
             date: targetDate,
           },
         },
-        create: {
-          tenantId,
-          employeeId,
-          date: targetDate,
-          checkIn: now,
-          status,
-          lateMinutes: lateMinutes || null,
-          shiftId: shiftInfo.id || null,
-          policyId: policy?.id || null,
-          source: options.source || "WEB",
-          notes: combinedNotes || null,
-          checkInIp: options.ipAddress || null,
-        },
-        update: {
-          checkIn: now,
-          status,
-          lateMinutes: lateMinutes || null,
-          shiftId: shiftInfo.id || undefined,
-          policyId: policy?.id || undefined,
-          source: options.source || undefined,
-          notes: combinedNotes || undefined,
-          checkInIp: options.ipAddress || undefined,
-        },
       });
+      if (current?.checkIn) {
+        const err: any = new Error("Already checked in for today.");
+        err.statusCode = 400;
+        err.code = "ALREADY_CHECKED_IN";
+        throw err;
+      }
+
+      let record: any;
+      if (!current) {
+        record = await tx.attendance.create({
+          data: {
+            tenantId,
+            employeeId,
+            date: targetDate,
+            checkIn: now,
+            status,
+            lateMinutes: lateMinutes || null,
+            shiftId: shiftInfo.id || null,
+            policyId: policy?.id || null,
+            source: options.source || "WEB",
+            notes: combinedNotes || null,
+            checkInIp: options.ipAddress || null,
+          },
+        });
+      } else {
+        const claimed = await tx.attendance.updateMany({
+          where: { id: current.id, tenantId, checkIn: null },
+          data: {
+            checkIn: now,
+            status,
+            lateMinutes: lateMinutes || null,
+            shiftId: shiftInfo.id || undefined,
+            policyId: policy?.id || undefined,
+            source: options.source || undefined,
+            notes: combinedNotes || undefined,
+            checkInIp: options.ipAddress || undefined,
+          },
+        });
+        if (claimed.count === 0) {
+          const err: any = new Error("Already checked in for today.");
+          err.statusCode = 400;
+          err.code = "ALREADY_CHECKED_IN";
+          throw err;
+        }
+        record = await tx.attendance.findUniqueOrThrow({ where: { id: current.id } });
+      }
 
       await OutboxService.createEvent(
         {
@@ -1235,6 +1456,7 @@ export class AttendanceService {
       record: created,
       action: "check_in",
       isGeoValid,
+      geoDistanceMeters: computedGeoDist,
       punctuality,
       checkInLocation: hasCoords
         ? {
@@ -1247,7 +1469,8 @@ export class AttendanceService {
   }
 
   /**
-   * Manual record creation / adjustment with required reason and MonthLock enforcement.
+   * Manual record creation / adjustment with required reason, leave-conflict guard,
+   * time/hours validation, and MonthLock enforcement.
    */
   static async adjustAttendance(
     tenantId: string,
@@ -1257,15 +1480,67 @@ export class AttendanceService {
       checkIn?: string | Date | null;
       checkOut?: string | Date | null;
       status?: AttendanceStatus;
-      hours?: number;
+      hours?: number | null;
       notes: string;
+      allowLeaveOverride?: boolean;
     },
     actorId: string
   ) {
     const targetDate = new Date(data.date);
+    if (Number.isNaN(targetDate.getTime())) {
+      const err: any = new Error("Invalid attendance date.");
+      err.statusCode = 400;
+      err.code = "INVALID_DATE";
+      throw err;
+    }
     targetDate.setUTCHours(0, 0, 0, 0);
 
     await this.assertMonthUnlocked(tenantId, targetDate);
+
+    // Validate employee belongs to tenant
+    const emp = await rawPrisma.employee.findFirst({
+      where: { id: data.employeeId, tenantId },
+      select: { id: true },
+    });
+    if (!emp) {
+      const err: any = new Error("Employee not found in this workspace.");
+      err.statusCode = 404;
+      err.code = "EMPLOYEE_NOT_FOUND";
+      throw err;
+    }
+
+    const parsedIn = data.checkIn ? new Date(data.checkIn) : null;
+    const parsedOut = data.checkOut ? new Date(data.checkOut) : null;
+    if (parsedIn && Number.isNaN(parsedIn.getTime())) {
+      const err: any = new Error("Invalid checkIn timestamp.");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (parsedOut && Number.isNaN(parsedOut.getTime())) {
+      const err: any = new Error("Invalid checkOut timestamp.");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (parsedIn && parsedOut && parsedOut.getTime() <= parsedIn.getTime()) {
+      const err: any = new Error("checkOut time must be strictly after checkIn time.");
+      err.statusCode = 400;
+      err.code = "INVALID_TIME_RANGE";
+      throw err;
+    }
+
+    let safeHours: number | null | undefined = undefined;
+    if (data.hours !== undefined && data.hours !== null) {
+      const h = Number(data.hours);
+      if (!Number.isFinite(h) || h < 0 || h > 24) {
+        const err: any = new Error("hours must be a valid number between 0 and 24.");
+        err.statusCode = 400;
+        err.code = "INVALID_HOURS";
+        throw err;
+      }
+      safeHours = Math.round(h * 100) / 100;
+    } else if (parsedIn && parsedOut) {
+      safeHours = Math.round(((parsedOut.getTime() - parsedIn.getTime()) / (1000 * 60 * 60)) * 100) / 100;
+    }
 
     const record = await rawPrisma.$transaction(async (tx) => {
       const existing = await tx.attendance.findUnique({
@@ -1277,6 +1552,31 @@ export class AttendanceService {
           },
         },
       });
+
+      const requestedStatus = data.status || existing?.status || "present";
+
+      // P4-HR02-010: Block silently overwriting approved full-day on_leave records
+      if (!data.allowLeaveOverride && requestedStatus !== "on_leave") {
+        const approvedFullLeave = await tx.leaveRequest.findFirst({
+          where: {
+            tenantId,
+            employeeId: data.employeeId,
+            status: "approved",
+            halfDay: false,
+            startDate: { lte: targetDate },
+            endDate: { gte: targetDate },
+          },
+          select: { id: true },
+        });
+        if (existing?.status === "on_leave" || approvedFullLeave) {
+          const err: any = new Error(
+            "Cannot overwrite an approved leave day. Cancel or reverse the approved leave request first, or pass explicit override."
+          );
+          err.statusCode = 409;
+          err.code = "APPROVED_LEAVE_CONFLICT";
+          throw err;
+        }
+      }
 
       const updated = await tx.attendance.upsert({
         where: {
@@ -1290,18 +1590,18 @@ export class AttendanceService {
           tenantId,
           employeeId: data.employeeId,
           date: targetDate,
-          checkIn: data.checkIn ? new Date(data.checkIn) : null,
-          checkOut: data.checkOut ? new Date(data.checkOut) : null,
-          status: data.status || "present",
-          hours: data.hours ?? null,
+          checkIn: parsedIn,
+          checkOut: parsedOut,
+          status: requestedStatus,
+          hours: safeHours ?? null,
           notes: data.notes,
           source: "MANUAL",
         },
         update: {
-          checkIn: data.checkIn ? new Date(data.checkIn) : undefined,
-          checkOut: data.checkOut ? new Date(data.checkOut) : undefined,
+          checkIn: parsedIn ?? undefined,
+          checkOut: parsedOut ?? undefined,
           status: data.status || undefined,
-          hours: data.hours ?? undefined,
+          hours: safeHours !== undefined ? safeHours : undefined,
           notes: data.notes,
           source: "MANUAL",
         },
@@ -1344,7 +1644,69 @@ export class AttendanceService {
   }
 
   /**
-   * Authoritative Attendance Regularization Decision with Month-Lock and Segregation of Duties.
+   * P4-HR02-010: Enforce AttendancePolicy.regularizationDays (max lookback days)
+   * and AttendancePolicy.regularizationLimit (max requests per calendar month).
+   */
+  static async assertRegularizationPolicyLimits(
+    tenantId: string,
+    employeeId: string,
+    attendanceDate: Date,
+    options?: { skipForHrAdmin?: boolean }
+  ): Promise<void> {
+    if (options?.skipForHrAdmin) return;
+    const emp = await rawPrisma.employee.findFirst({
+      where: { id: employeeId, tenantId },
+      select: { branchId: true, departmentId: true },
+    });
+    const policy = await this.resolveActiveAttendancePolicy(tenantId, emp?.branchId, emp?.departmentId).catch(() => null);
+    if (!policy) return;
+
+    const maxDays = Number((policy as any).regularizationDays ?? 0);
+    if (maxDays > 0) {
+      const now = new Date();
+      const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      const targetUtc = new Date(
+        Date.UTC(attendanceDate.getUTCFullYear(), attendanceDate.getUTCMonth(), attendanceDate.getUTCDate())
+      );
+      const diffDays = Math.floor((todayUtc.getTime() - targetUtc.getTime()) / 86_400_000);
+      if (diffDays > maxDays) {
+        const err: any = new Error(
+          `Regularization window expired: requests must be submitted within ${maxDays} day(s) of the attendance date.`
+        );
+        err.statusCode = 400;
+        err.code = "REGULARIZATION_WINDOW_EXCEEDED";
+        throw err;
+      }
+    }
+
+    const monthlyLimit = Number((policy as any).regularizationLimit ?? 0);
+    if (monthlyLimit > 0) {
+      const y = attendanceDate.getUTCFullYear();
+      const m = attendanceDate.getUTCMonth();
+      const monthStart = new Date(Date.UTC(y, m, 1));
+      const monthEnd = new Date(Date.UTC(y, m + 1, 0, 23, 59, 59, 999));
+      const usedCount = await rawPrisma.attendanceRegularization.count({
+        where: {
+          tenantId,
+          employeeId,
+          attendanceDate: { gte: monthStart, lte: monthEnd },
+          status: { in: ["PENDING", "APPROVED"] },
+        },
+      });
+      if (usedCount >= monthlyLimit) {
+        const err: any = new Error(
+          `Monthly regularization limit reached (${usedCount}/${monthlyLimit} requests for this month).`
+        );
+        err.statusCode = 400;
+        err.code = "REGULARIZATION_LIMIT_EXCEEDED";
+        throw err;
+      }
+    }
+  }
+
+  /**
+   * Authoritative Attendance Regularization Decision with Month-Lock, Leave-Conflict Guard,
+   * Real Hours Recalculation, Stale Metric Clearing, and Segregation of Duties.
    */
   static async decideRegularization(
     tenantId: string,
@@ -1354,7 +1716,7 @@ export class AttendanceService {
     reviewerUserId: string,
     reviewerRoles: string[] = [],
     comments?: string,
-    options?: { tx?: any; suppressNotifications?: boolean }
+    options?: { tx?: any; suppressNotifications?: boolean; allowLeaveOverride?: boolean }
   ) {
     const db = options?.tx || rawPrisma || prisma;
 
@@ -1364,16 +1726,28 @@ export class AttendanceService {
     });
 
     if (!reg || reg.tenantId !== tenantId) {
-      throw new Error("Regularization request not found.");
+      const err: any = new Error("Regularization request not found.");
+      err.statusCode = 404;
+      err.code = "NOT_FOUND";
+      throw err;
     }
 
     if (reg.status !== "PENDING") {
-      throw new Error(`Regularization request has already been ${reg.status.toLowerCase()}.`);
+      const err: any = new Error(`Regularization request has already been ${reg.status.toLowerCase()}.`);
+      err.statusCode = 409;
+      err.code = "ALREADY_DECIDED";
+      throw err;
     }
 
     // Segregation of duties: Employee cannot approve their own regularization
-    if (reg.employeeId === reviewerEmployeeId || (reg.employee?.userId && reg.employee.userId === reviewerUserId)) {
-      throw new Error("Segregation of duties violation: You cannot approve your own regularization request.");
+    if (
+      (reviewerEmployeeId && reg.employeeId === reviewerEmployeeId) ||
+      (reg.employee?.userId && reg.employee.userId === reviewerUserId)
+    ) {
+      const err: any = new Error("Segregation of duties violation: You cannot approve your own regularization request.");
+      err.statusCode = 403;
+      err.code = "SELF_APPROVAL_FORBIDDEN";
+      throw err;
     }
 
     const elevatedRoles = new Set([
@@ -1383,6 +1757,7 @@ export class AttendanceService {
       "super_admin",
       "tenant_admin",
       "workspace_admin",
+      "company_admin",
       "admin",
       "owner",
     ]);
@@ -1408,14 +1783,30 @@ export class AttendanceService {
     }
 
     if (!isReportingManager && !isHrAdmin && !isDelegate) {
-      throw new Error("Forbidden: You are not authorized to approve this regularization request.");
+      const err: any = new Error("Forbidden: You are not authorized to approve this regularization request.");
+      err.statusCode = 403;
+      err.code = "FORBIDDEN";
+      throw err;
     }
 
     if (action === "reject" && (!comments || !comments.trim())) {
-      throw new Error("A clear rejection reason is required when rejecting a regularization request.");
+      const err: any = new Error("A clear rejection reason is required when rejecting a regularization request.");
+      err.statusCode = 400;
+      err.code = "REJECTION_REASON_REQUIRED";
+      throw err;
     }
 
     const newStatus = action === "approve" ? "APPROVED" : "REJECTED";
+
+    // Validate proposed times when approving
+    if (newStatus === "APPROVED" && reg.proposedIn && reg.proposedOut) {
+      if (new Date(reg.proposedOut).getTime() <= new Date(reg.proposedIn).getTime()) {
+        const err: any = new Error("Regularization proposedOut must be strictly after proposedIn.");
+        err.statusCode = 400;
+        err.code = "INVALID_TIME_RANGE";
+        throw err;
+      }
+    }
 
     // Enforce Month Lock Verification on manager regularization approvals
     if (newStatus === "APPROVED") {
@@ -1423,23 +1814,74 @@ export class AttendanceService {
     }
 
     const executeDecision = async (tx: any) => {
+      // P4-HR02-010: Guard against overwriting approved full-day leaves before claiming regularization
+      const existingAtt = await tx.attendance.findUnique({
+        where: {
+          tenantId_employeeId_date: {
+            tenantId: reg.tenantId,
+            employeeId: reg.employeeId,
+            date: reg.attendanceDate,
+          },
+        },
+      });
+
+      if (newStatus === "APPROVED" && !options?.allowLeaveOverride) {
+        const approvedFullLeave = await tx.leaveRequest.findFirst({
+          where: {
+            tenantId: reg.tenantId,
+            employeeId: reg.employeeId,
+            status: "approved",
+            halfDay: false,
+            startDate: { lte: reg.attendanceDate },
+            endDate: { gte: reg.attendanceDate },
+          },
+          select: { id: true },
+        });
+        if (existingAtt?.status === "on_leave" || approvedFullLeave) {
+          const err: any = new Error(
+            "Cannot approve regularization on an approved full-day leave without reversing the leave first."
+          );
+          err.statusCode = 409;
+          err.code = "APPROVED_LEAVE_CONFLICT";
+          throw err;
+        }
+      }
+
       // Concurrency claim
       const claimed = await tx.attendanceRegularization.updateMany({
         where: { id: requestId, tenantId, status: "PENDING" },
         data: {
           status: newStatus,
-          approverId: reviewerEmployeeId,
+          approverId: reviewerEmployeeId || reviewerUserId,
           reviewedAt: new Date(),
           reviewComments: comments?.trim() || undefined,
         },
       });
 
       if (claimed.count === 0) {
-        throw new Error("Regularization request was already processed by another reviewer.");
+        const err: any = new Error("Regularization request was already processed by another reviewer.");
+        err.statusCode = 409;
+        err.code = "ALREADY_DECIDED";
+        throw err;
       }
 
-      // If approved, update or insert into attendance table
-      if (newStatus === "APPROVED" && (reg.proposedIn || reg.proposedOut)) {
+      // If approved, calculate real hours and clear stale late/earlyOut/overtime metrics
+      if (newStatus === "APPROVED") {
+        const effectiveIn = reg.proposedIn || existingAtt?.checkIn || null;
+        const effectiveOut = reg.proposedOut || existingAtt?.checkOut || null;
+        if (effectiveIn && effectiveOut && new Date(effectiveOut).getTime() <= new Date(effectiveIn).getTime()) {
+          const err: any = new Error("Effective checkOut must be strictly after checkIn.");
+          err.statusCode = 400;
+          err.code = "INVALID_TIME_RANGE";
+          throw err;
+        }
+        const computedHours =
+          effectiveIn && effectiveOut
+            ? Math.round(((new Date(effectiveOut).getTime() - new Date(effectiveIn).getTime()) / (1000 * 60 * 60)) * 100) / 100
+            : existingAtt?.hours != null
+            ? Number(existingAtt.hours)
+            : null;
+
         await tx.attendance.upsert({
           where: {
             tenantId_employeeId_date: {
@@ -1449,17 +1891,29 @@ export class AttendanceService {
             },
           },
           update: {
-            checkIn: reg.proposedIn || undefined,
-            checkOut: reg.proposedOut || undefined,
+            checkIn: effectiveIn,
+            checkOut: effectiveOut,
+            hours: computedHours,
             status: "present",
+            lateMinutes: 0,
+            earlyOutMinutes: 0,
+            overtimeMinutes: 0,
+            notes: `Regularized: ${reg.reason}`,
+            source: "REGULARIZATION",
           },
           create: {
             tenantId: reg.tenantId,
             employeeId: reg.employeeId,
             date: reg.attendanceDate,
-            checkIn: reg.proposedIn,
-            checkOut: reg.proposedOut,
+            checkIn: effectiveIn,
+            checkOut: effectiveOut,
+            hours: computedHours,
             status: "present",
+            lateMinutes: 0,
+            earlyOutMinutes: 0,
+            overtimeMinutes: 0,
+            notes: `Regularized: ${reg.reason}`,
+            source: "REGULARIZATION",
           },
         });
       }
@@ -1469,18 +1923,22 @@ export class AttendanceService {
         include: { employee: true },
       });
 
-      await AuditService.logMutation({
-        tenantId,
-        actorId: reviewerUserId,
-        action: newStatus === "APPROVED" ? "REGULARIZATION_APPROVED" : "REGULARIZATION_REJECTED",
-        entityType: "AttendanceRegularization",
-        entityId: requestId,
-        metadata: {
-          employeeId: reg.employeeId,
-          attendanceDate: reg.attendanceDate,
-          comments,
+      await AuditService.logAudit(
+        {
+          tenantId,
+          userId: reviewerUserId,
+          action: newStatus === "APPROVED" ? "REGULARIZATION_APPROVED" : "REGULARIZATION_REJECTED",
+          entityType: "AttendanceRegularization",
+          entityId: requestId,
+          afterState: {
+            employeeId: reg.employeeId,
+            attendanceDate: reg.attendanceDate,
+            status: newStatus,
+            comments: comments?.trim() || null,
+          },
         },
-      });
+        tx
+      );
 
       await OutboxService.createEvent(
         {

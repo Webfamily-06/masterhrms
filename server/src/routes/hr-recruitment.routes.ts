@@ -2535,6 +2535,52 @@ hrRecruitmentRouter.post("/interviews/:id/cancel", requireAuth, async (req: Auth
   }
 });
 
+async function isAssignedInterviewerOrRecruiter(
+  req: AuthRequest,
+  db: any,
+  tenantId: string,
+  interview: any,
+  interviewMeta?: any
+): Promise<boolean> {
+  if (
+    isHrOrAdminUser(
+      req,
+      ["hrm.recruitment.manage", "recruitment.manage", "ats.manage"],
+      ["recruiter", "talent_acquisition", "recruitment_manager", "hiring_manager"]
+    )
+  ) {
+    return true;
+  }
+  const actorUserId = req.user?.userId || (req.user as any)?.id;
+  if (!actorUserId) return false;
+  const callerEmp = await db.employee.findFirst({
+    where: {
+      tenantId,
+      OR: [
+        { userId: actorUserId },
+        ...(req.user?.email ? [{ email: req.user.email }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  const callerEmpId = callerEmp?.id || null;
+  if (interview.interviewerId && (interview.interviewerId === callerEmpId || interview.interviewerId === actorUserId)) {
+    return true;
+  }
+  const meta = interviewMeta || {};
+  const panelList: string[] = [
+    ...(Array.isArray(meta.interviewerIds) ? meta.interviewerIds : []),
+    ...(Array.isArray(meta.panelIds) ? meta.panelIds : []),
+    ...(Array.isArray(meta.interviewers)
+      ? meta.interviewers.map((x: any) => (typeof x === "string" ? x : x?.id || x?.employeeId || x?.userId))
+      : []),
+  ].filter(Boolean);
+  return Boolean(
+    (callerEmpId && panelList.includes(callerEmpId)) ||
+      panelList.includes(actorUserId)
+  );
+}
+
 hrRecruitmentRouter.post("/interviews/:id/feedback", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
@@ -2542,6 +2588,21 @@ hrRecruitmentRouter.post("/interviews/:id/feedback", requireAuth, async (req: Au
     const db = getTenantDb();
     const existing = await db.jobCandidateInterview.findFirst({ where: { id: req.params.id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Interview not found." });
+
+    const preMetaMap = await getTenantMetaMap(db, tenantId, "interview_meta", [existing.id]);
+    const canSubmitFeedback = await isAssignedInterviewerOrRecruiter(
+      req,
+      db,
+      tenantId,
+      existing,
+      preMetaMap.get(existing.id)
+    );
+    if (!canSubmitFeedback) {
+      return res.status(403).json({
+        error: "Forbidden: Only HR, Recruiters, or assigned interviewers can submit feedback for this interview.",
+        code: "INTERVIEWER_REQUIRED",
+      });
+    }
 
     const {
       interviewerName,
@@ -2628,6 +2689,21 @@ hrRecruitmentRouter.post("/interviews/:id/scorecard", requireAuth, async (req: A
       where: { id: req.params.id, tenantId },
     });
     if (!existing) return res.status(404).json({ error: "Interview not found." });
+
+    const scMetaMap = await getTenantMetaMap(db, tenantId, "interview_meta", [existing.id]);
+    const canSubmitScorecard = await isAssignedInterviewerOrRecruiter(
+      req,
+      db,
+      tenantId,
+      existing,
+      scMetaMap.get(existing.id)
+    );
+    if (!canSubmitScorecard) {
+      return res.status(403).json({
+        error: "Forbidden: Only HR, Recruiters, or assigned interviewers can submit a scorecard for this interview.",
+        code: "INTERVIEWER_REQUIRED",
+      });
+    }
 
     const validRecommendations = ["STRONG_YES", "YES", "NEUTRAL", "NO", "STRONG_NO"];
     if (recommendation && !validRecommendations.includes(recommendation)) {

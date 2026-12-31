@@ -1,4 +1,5 @@
-import { Router, Response, NextFunction } from "express";
+import { Router, Request, Response, NextFunction } from "express";
+import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
@@ -10,6 +11,7 @@ import {
   ConnectorType,
 } from "../services/integration-hub.service";
 
+const webhookDb = rawPrisma || proxiedPrisma;
 export const integrationRouter = Router();
 
 const requireIntegrationAdmin = requireWorkspaceAdminRoleGuard({
@@ -17,15 +19,113 @@ const requireIntegrationAdmin = requireWorkspaceAdminRoleGuard({
   deniedMessage: "Forbidden: Workspace Administrator privileges are required to manage tenant integrations.",
 });
 
-// Middleware: all endpoints require authenticated tenant context.
-// M-P0-03: Enforce Workspace Admin RBAC on all tenant connector management routes,
-// while preserving cryptographically-signed inbound webhooks (POST /:connector/webhook).
-integrationRouter.use(requireAuth, resolveTenantContext, (req: AuthRequest, res: Response, next: NextFunction) => {
-  if (req.method === "POST" && /^\/[^/]+\/webhook\/?$/i.test(req.path || "")) {
-    return next();
+/**
+ * POST /api/integrations/:connector/webhook
+ * Inbound webhook receiver mounted BEFORE requireAuth so third-party providers can deliver
+ * cryptographically signed callbacks without a user JWT.
+ * - Resolves tenant from verified host/header/token context
+ * - Fetches REAL decrypted secret via IntegrationHubService.getConnectorWebhookSecret (NEVER masked bullets)
+ * - Verifies HMAC-SHA256 over req.rawBody using timingSafeEqual
+ * - Fails closed with 401 when tenant/connector is unconfigured or signature mismatches
+ */
+integrationRouter.post("/:connector/webhook", async (req: Request, res: Response) => {
+  try {
+    const connector = req.params.connector as ConnectorType;
+    if (!SUPPORTED_CONNECTORS[connector]) {
+      return res.status(404).json({ error: `Unsupported connector: ${connector}` });
+    }
+
+    const hostTenantId = (req as any).resolvedTenant?.id;
+    const headerTenantId = typeof req.headers["x-tenant-id"] === "string" ? req.headers["x-tenant-id"].trim() : "";
+    const queryTenantId = typeof req.query?.tenantId === "string" ? req.query.tenantId.trim() : "";
+    const authUserTenantId = (req as any).user?.tenantId;
+
+    const candidateTenantId = hostTenantId || headerTenantId || queryTenantId || authUserTenantId || "";
+    if (!candidateTenantId) {
+      return res.status(401).json({
+        error: "Unauthorized: Missing tenant context for inbound webhook.",
+        code: "WEBHOOK_TENANT_REQUIRED",
+      });
+    }
+
+    if (hostTenantId && headerTenantId && hostTenantId !== headerTenantId) {
+      return res.status(401).json({
+        error: "Unauthorized: Tenant header mismatch.",
+        code: "WEBHOOK_TENANT_MISMATCH",
+      });
+    }
+
+    // Verify tenant exists when tenant lookup is available (fail closed if tenant does not exist)
+    if (typeof webhookDb?.tenant?.findUnique === "function") {
+      const tenantExists = await webhookDb.tenant
+        .findUnique({ where: { id: candidateTenantId }, select: { id: true } })
+        .catch(() => null);
+      if (tenantExists === null) {
+        return res.status(401).json({
+          error: "Unauthorized: Unknown workspace tenant.",
+          code: "WEBHOOK_UNKNOWN_TENANT",
+        });
+      }
+    }
+
+    const signature = String(
+      req.headers["x-webhook-signature"] ||
+        req.headers["x-hub-signature-256"] ||
+        req.headers["x-razorpay-signature"] ||
+        req.headers["x-shopify-hmac-sha256"] ||
+        ""
+    ).trim();
+    const timestamp = req.headers["x-webhook-timestamp"] as string | undefined;
+    const nonce = req.headers["x-webhook-nonce"] as string | undefined;
+
+    if (!signature) {
+      return res.status(401).json({
+        error: "Missing webhook cryptographic signature.",
+        code: "WEBHOOK_SIGNATURE_MISSING",
+      });
+    }
+
+    const { connected, secret } = await IntegrationHubService.getConnectorWebhookSecret(
+      candidateTenantId,
+      connector
+    );
+
+    if (!connected || !secret) {
+      return res.status(401).json({
+        error: "Unauthorized: Connector is not configured for inbound webhook verification.",
+        code: "WEBHOOK_UNCONFIGURED",
+      });
+    }
+
+    const rawPayload: string | Buffer = Buffer.isBuffer((req as any).rawBody)
+      ? (req as any).rawBody
+      : typeof (req as any).rawBody === "string"
+        ? (req as any).rawBody
+        : JSON.stringify(req.body ?? {});
+
+    const verification = IntegrationHubService.verifyWebhookSignature({
+      rawPayload,
+      signature,
+      secret,
+      timestamp,
+      nonce,
+    });
+
+    if (!verification.valid) {
+      return res.status(401).json({
+        error: verification.error || "Invalid webhook signature",
+        code: "WEBHOOK_SIGNATURE_INVALID",
+      });
+    }
+
+    return res.json({ success: true, message: "Webhook accepted and verified." });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to process webhook" });
   }
-  return requireIntegrationAdmin(req, res, next);
 });
+
+// Middleware: all management endpoints require authenticated tenant context & Workspace Admin RBAC.
+integrationRouter.use(requireAuth, resolveTenantContext, requireIntegrationAdmin);
 
 /**
  * GET /api/integrations/status
@@ -247,49 +347,5 @@ integrationRouter.get("/:connector/jobs", async (req: AuthRequest, res: Response
     return res.json({ success: true, jobs });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch sync jobs" });
-  }
-});
-
-/**
- * POST /api/integrations/:connector/webhook
- * Inbound webhook receiver with cryptographic signature & replay verification
- */
-integrationRouter.post("/:connector/webhook", async (req: AuthRequest, res: Response) => {
-  try {
-    const tenantId = resolveTenantId(req, res);
-    if (!tenantId) return;
-
-    const connector = req.params.connector as ConnectorType;
-    const signature = (req.headers["x-webhook-signature"] || req.headers["x-hub-signature-256"]) as string;
-    const timestamp = req.headers["x-webhook-timestamp"] as string;
-    const nonce = req.headers["x-webhook-nonce"] as string;
-
-    const config = await IntegrationHubService.getConnectorConfig(tenantId, connector);
-
-    if (config.status !== "connected") {
-      return res.status(400).json({ error: "Connector is not actively connected" });
-    }
-
-    const secret = (config.config as any)?.secretKey || (config.config as any)?.consumerSecret;
-    if (!secret) {
-      return res.status(400).json({ error: "Connector secret configuration missing" });
-    }
-    const rawPayload = JSON.stringify(req.body);
-
-    const verification = IntegrationHubService.verifyWebhookSignature({
-      rawPayload,
-      signature,
-      secret,
-      timestamp,
-      nonce,
-    });
-
-    if (!verification.valid) {
-      return res.status(401).json({ error: verification.error || "Invalid webhook signature" });
-    }
-
-    return res.json({ success: true, message: "Webhook accepted and verified." });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to process webhook" });
   }
 });

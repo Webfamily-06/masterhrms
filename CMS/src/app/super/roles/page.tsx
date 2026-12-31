@@ -48,16 +48,17 @@ import {
   Grid3x3,
   Check,
   Minus,
+  AlertTriangle,
 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
 
 export type PermissionCategory =
+  | "Platform Governance"
   | "HR Core"
-  | "Business Modules"
-  | "CMS & Web"
-  | "Marketplace"
-  | "Tenants"
-  | "Security & Admin"
-  | "Developer";
+  | "Payroll & Statutory"
+  | "Talent & Performance"
+  | "Operations & Admin"
+  | "Employee Self-Service";
 
 export type FeaturePermission = {
   id: string;
@@ -67,166 +68,302 @@ export type FeaturePermission = {
 };
 
 /**
- * Single canonical source of truth for all platform & workspace RBAC permissions.
- * Both AVAILABLE_FEATURES and SYSTEM_PERMISSIONS derive directly from this registry.
+ * Single canonical source of truth for platform & workspace RBAC permissions
+ * aligned with `CANONICAL_ROLE_TEMPLATES` (`module.resource.action` codes).
  */
 const PLATFORM_PERMISSIONS: readonly FeaturePermission[] = [
+  // Platform Governance
+  {
+    id: "platform.tenants.manage",
+    name: "Manage Workspaces & Tenants",
+    category: "Platform Governance",
+    description: "Provision, configure domains, suspend, and govern company tenants",
+  },
+  {
+    id: "platform.plans.manage",
+    name: "Manage Plans & Billing",
+    category: "Platform Governance",
+    description: "Manage subscription plans, coupons, billing rules, and monetization",
+  },
+  {
+    id: "platform.roles.manage",
+    name: "Manage Platform Roles & RBAC",
+    category: "Platform Governance",
+    description: "Govern canonical role templates and security permission matrices",
+  },
+  {
+    id: "platform.settings.manage",
+    name: "Manage Platform Settings",
+    category: "Platform Governance",
+    description: "Configure platform SMTP, integrations, branding, and global settings",
+  },
+
   // HR Core
   {
-    id: "hr:employees",
-    name: "Employees & Directory",
+    id: "hrm.dashboard.view",
+    name: "View HR Dashboard",
     category: "HR Core",
-    description: "Manage employee profiles, org charts, and master directory",
+    description: "Access workspace HR analytics and operational dashboards",
   },
   {
-    id: "hr:payroll",
-    name: "Payroll & Salaries",
+    id: "hrm.organization.manage",
+    name: "Manage Organization Structure",
     category: "HR Core",
-    description: "Run pay runs, statutory filings, and payslips",
+    description: "Configure departments, designations, branches, and legal entities",
   },
   {
-    id: "hr:attendance",
-    name: "Attendance & Shifts",
+    id: "hrm.employees.view",
+    name: "View Employee Directory",
     category: "HR Core",
-    description: "Manage attendance logs, shift rosters, and time tracking",
+    description: "Inspect employee records and org reporting hierarchy",
   },
   {
-    id: "hr:leave",
-    name: "Leave Requests",
+    id: "hrm.employees.create",
+    name: "Create Employees",
     category: "HR Core",
-    description: "Submit, review, and approve employee leave requests",
+    description: "Onboard and create new employee profiles",
+  },
+  {
+    id: "hrm.employees.edit",
+    name: "Edit Employees",
+    category: "HR Core",
+    description: "Update employee job, department, and profile details",
+  },
+  {
+    id: "hrm.employees.manage",
+    name: "Full Employee Management",
+    category: "HR Core",
+    description: "Full create, edit, lifecycle, and directory administration",
+  },
+  {
+    id: "hrm.attendance.view",
+    name: "View Attendance & Shifts",
+    category: "HR Core",
+    description: "View team attendance registers and shift schedules",
+  },
+  {
+    id: "hrm.attendance.approve",
+    name: "Approve Attendance Regularization",
+    category: "HR Core",
+    description: "Approve or reject regularization, overtime, and WFH requests",
+  },
+  {
+    id: "hrm.attendance.manage",
+    name: "Manage Attendance & Shifts",
+    category: "HR Core",
+    description: "Full attendance policy, shift roster, and biometric administration",
+  },
+  {
+    id: "hrm.leaves.view",
+    name: "View Leave Requests",
+    category: "HR Core",
+    description: "Inspect employee leave balances and leave requests",
+  },
+  {
+    id: "hrm.leaves.approve",
+    name: "Approve Leave Requests",
+    category: "HR Core",
+    description: "Approve or reject employee leave applications",
+  },
+  {
+    id: "hrm.leaves.manage",
+    name: "Manage Leave Policies",
+    category: "HR Core",
+    description: "Configure leave types, accruals, carry-forward, and approvals",
+  },
+  {
+    id: "hrm.lifecycle.manage",
+    name: "Manage Onboarding & Exit",
+    category: "HR Core",
+    description: "Orchestrate employee onboarding, transfers, and offboarding",
   },
 
-  // Business Modules
+  // Payroll & Statutory
   {
-    id: "pos:checkout",
-    name: "POS Checkout",
-    category: "Business Modules",
-    description: "Operate point-of-sale checkout terminals and transactions",
+    id: "hrm.employees.salary.view",
+    name: "View Employee Compensation",
+    category: "Payroll & Statutory",
+    description: "Inspect employee CTC, salary structures, and revisions",
   },
   {
-    id: "pos:reports",
-    name: "POS Financial Reports",
-    category: "Business Modules",
-    description: "View point-of-sale revenue summaries and ledger exports",
+    id: "hrm.payroll.view",
+    name: "View Payroll Runs",
+    category: "Payroll & Statutory",
+    description: "Inspect payroll previews, registers, and payslips",
   },
   {
-    id: "crm:leads",
-    name: "CRM Pipeline & Deals",
-    category: "Business Modules",
-    description: "Manage sales pipelines, leads, and deal stages",
+    id: "hrm.payroll.run",
+    name: "Execute Payroll Runs",
+    category: "Payroll & Statutory",
+    description: "Calculate monthly payroll, arrears, and F&F settlements",
   },
   {
-    id: "invoices:manage",
-    name: "Invoices & Billing",
-    category: "Business Modules",
-    description: "Generate, send, and reconcile customer invoices",
-  },
-
-  // CMS & Web
-  {
-    id: "cms:read",
-    name: "View CMS Pages",
-    category: "CMS & Web",
-    description: "View public marketing, blog, and legal pages",
+    id: "hrm.payroll.approve",
+    name: "Approve & Finalize Payroll",
+    category: "Payroll & Statutory",
+    description: "Approve locked pay runs and release employee payslips",
   },
   {
-    id: "cms:write",
-    name: "Edit CMS Pages & Hero",
-    category: "CMS & Web",
-    description: "Modify page content, hero sections, and SEO metadata",
+    id: "hrm.payroll.manage",
+    name: "Full Payroll Administration",
+    category: "Payroll & Statutory",
+    description: "Manage salary structures, pay runs, bonuses, and loans",
   },
   {
-    id: "cms:publish",
-    name: "Publish / Unpublish Pages",
-    category: "CMS & Web",
-    description: "Toggle live publishing status of website pages",
+    id: "hrm.statutory.manage",
+    name: "Manage Statutory Compliance",
+    category: "Payroll & Statutory",
+    description: "Manage EPF, ESI, PT, LWF, TDS, and Form 24Q filings",
   },
 
-  // Marketplace
+  // Talent & Performance
   {
-    id: "marketplace:read",
-    name: "Browse Addons Marketplace",
-    category: "Marketplace",
-    description: "View extensions and installed workspace addons",
+    id: "hrm.recruitment.view",
+    name: "View Recruitment Pipeline",
+    category: "Talent & Performance",
+    description: "View job postings, requisitions, and ATS stages",
   },
   {
-    id: "marketplace:manage",
-    name: "Manage Addon Extensions",
-    category: "Marketplace",
-    description: "Create, edit, price, and archive marketplace addons",
+    id: "hrm.recruitment.manage",
+    name: "Manage Recruitment & ATS",
+    category: "Talent & Performance",
+    description: "Full recruitment, job postings, and hiring workflow administration",
   },
   {
-    id: "marketplace:upload_png",
-    name: "Upload PNG Media Icons",
-    category: "Marketplace",
-    description: "Upload custom PNG icons and extension screenshots",
-  },
-
-  // Tenants
-  {
-    id: "tenants:read",
-    name: "View Workspaces & Tenants",
-    category: "Tenants",
-    description: "List company workspaces and seat utilization quotas",
+    id: "hrm.recruitment.requisition.approve",
+    name: "Approve Hiring Requisitions",
+    category: "Talent & Performance",
+    description: "Approve departmental headcount requisitions",
   },
   {
-    id: "tenants:manage",
-    name: "Provision & Manage Tenants",
-    category: "Tenants",
-    description: "Create, configure domain slugs, and govern tenant accounts",
+    id: "hrm.candidates.manage",
+    name: "Manage Candidates",
+    category: "Talent & Performance",
+    description: "Screen, shortlist, and progress candidate records",
   },
   {
-    id: "super:tenants",
-    name: "Multi-Tenant Workspaces",
-    category: "Tenants",
-    description: "Full platform-level tenant lifecycle orchestration",
-  },
-
-  // Security & Admin
-  {
-    id: "roles:read",
-    name: "View System User Roles",
-    category: "Security & Admin",
-    description: "Inspect role definitions and assigned permission matrices",
+    id: "hrm.interviews.manage",
+    name: "Manage Interviews",
+    category: "Talent & Performance",
+    description: "Schedule interviews and collect structured scorecards",
   },
   {
-    id: "roles:manage",
-    name: "Manage Roles & Permissions",
-    category: "Security & Admin",
-    description: "Create custom roles and modify blueprint permissions",
+    id: "hrm.offers.manage",
+    name: "Manage Offer Letters",
+    category: "Talent & Performance",
+    description: "Generate, send, and track candidate job offers",
   },
   {
-    id: "super:plans",
-    name: "Monetization & Plans",
-    category: "Security & Admin",
-    description: "Manage subscription tiers, coupons, and pricing",
+    id: "hrm.preboarding.manage",
+    name: "Manage Preboarding",
+    category: "Talent & Performance",
+    description: "Coordinate pre-joining documents and tasks",
   },
   {
-    id: "super:settings",
-    name: "System Config & SMTP",
-    category: "Security & Admin",
-    description: "Configure platform settings, mail transport, and branding",
+    id: "hrm.performance.view",
+    name: "View Performance & OKRs",
+    category: "Talent & Performance",
+    description: "Inspect team OKRs, KRAs, and review cycles",
   },
   {
-    id: "super:roles",
-    name: "Roles & RBAC Matrix",
-    category: "Security & Admin",
-    description: "Govern root security role definitions across the platform",
+    id: "hrm.performance.review",
+    name: "Conduct Performance Reviews",
+    category: "Talent & Performance",
+    description: "Submit manager ratings, 360 feedback, and appraisal reviews",
+  },
+  {
+    id: "hrm.performance.manage",
+    name: "Manage Performance Cycles",
+    category: "Talent & Performance",
+    description: "Configure appraisal cycles, calibration, and goal frameworks",
+  },
+  {
+    id: "hrm.training.manage",
+    name: "Manage Training & LMS",
+    category: "Talent & Performance",
+    description: "Manage courses, certifications, and learning assignments",
   },
 
-  // Developer
+  // Operations & Admin
   {
-    id: "dev:og_preview",
-    name: "Open Graph Data Tools",
-    category: "Developer",
-    description: "Use OG metadata fetcher and social preview studio",
+    id: "hrm.assets.manage",
+    name: "Manage Assets & Inventory",
+    category: "Operations & Admin",
+    description: "Allocate, track, and recover IT and office assets",
   },
   {
-    id: "dev:api_docs",
-    name: "API Documentation Access",
-    category: "Developer",
-    description: "Access developer REST API reference and webhook tools",
+    id: "hrm.helpdesk.manage",
+    name: "Manage HR Helpdesk",
+    category: "Operations & Admin",
+    description: "Resolve employee tickets, SLAs, and escalation queues",
+  },
+  {
+    id: "hrm.reports.view",
+    name: "View Analytics & Reports",
+    category: "Operations & Admin",
+    description: "Run standard HR, payroll, and compliance reports",
+  },
+  {
+    id: "hrm.reports.manage",
+    name: "Manage Custom Report Builder",
+    category: "Operations & Admin",
+    description: "Create, schedule, and export custom report definitions",
+  },
+  {
+    id: "hrm.sensitive.view",
+    name: "View Sensitive PII Fields",
+    category: "Operations & Admin",
+    description: "Access masked PAN, Aadhaar, bank, and statutory identifiers",
+  },
+  {
+    id: "hrm.sensitive.edit",
+    name: "Edit Sensitive PII Fields",
+    category: "Operations & Admin",
+    description: "Update protected identity and banking credentials",
+  },
+  {
+    id: "settings.manage",
+    name: "Manage Workspace Settings",
+    category: "Operations & Admin",
+    description: "Configure workspace policies, integrations, and access rules",
+  },
+
+  // Employee Self-Service
+  {
+    id: "ess.profile.view",
+    name: "ESS Personal Profile",
+    category: "Employee Self-Service",
+    description: "View personal employment record and profile",
+  },
+  {
+    id: "ess.attendance.punch",
+    name: "ESS Attendance Punch",
+    category: "Employee Self-Service",
+    description: "Clock in/out and submit attendance regularizations",
+  },
+  {
+    id: "ess.leaves.apply",
+    name: "ESS Leave Applications",
+    category: "Employee Self-Service",
+    description: "Apply for leave and track leave balances",
+  },
+  {
+    id: "ess.payslips.view",
+    name: "ESS Payslips & Tax",
+    category: "Employee Self-Service",
+    description: "Download payslips, Form 16, and investment declarations",
+  },
+  {
+    id: "ess.helpdesk.create",
+    name: "ESS Helpdesk Requests",
+    category: "Employee Self-Service",
+    description: "Submit and track employee support tickets",
+  },
+  {
+    id: "ess.privacy.export",
+    name: "ESS Data Privacy Export",
+    category: "Employee Self-Service",
+    description: "Request personal data export under DPDP compliance",
   },
 ] as const;
 
@@ -255,42 +392,16 @@ export type RoleDefinition = {
   permissions: string[];
 };
 
-const SYSTEM_ROLE_KEYS = ["super_admin", "hr_admin", "manager", "employee"] as const;
-
-const DEFAULT_ROLES: RoleDefinition[] = [
-  {
-    key: "super_admin",
-    label: "Super Admin",
-    description: "Ultimate platform administrator. Full access to all tenants, modules, and configurations.",
-    color: "bg-red-600 text-white",
-    isSystem: true,
-    permissions: SYSTEM_PERMISSIONS.map((p) => p.id),
-  },
-  {
-    key: "hr_admin",
-    label: "HR Admin",
-    description: "Manages company employees, payroll, attendance rosters, and leave approvals.",
-    color: "bg-blue-600 text-white",
-    isSystem: true,
-    permissions: ["hr:employees", "hr:payroll", "hr:attendance", "hr:leave"],
-  },
-  {
-    key: "manager",
-    label: "Workspace Manager",
-    description: "Manages team members, attendance approvals, and shift rosters.",
-    color: "bg-purple-600 text-white",
-    isSystem: true,
-    permissions: ["hr:employees", "hr:attendance", "hr:leave"],
-  },
-  {
-    key: "employee",
-    label: "Employee",
-    description: "Standard self-service employee portal access.",
-    color: "bg-secondary text-foreground",
-    isSystem: true,
-    permissions: ["hr:attendance", "hr:leave"],
-  },
-];
+const SYSTEM_ROLE_KEYS = [
+  "super_admin",
+  "tenant_admin",
+  "hr_admin",
+  "payroll_admin",
+  "recruiter",
+  "department_head",
+  "manager",
+  "employee",
+] as const;
 
 function RolesAdminStudio() {
   const qc = useQueryClient();
@@ -300,48 +411,45 @@ function RolesAdminStudio() {
 
   // Role Dialog & Delete Confirmation States
   const [editingRole, setEditingRole] = useState<RoleDefinition | null>(null);
+  const [isEditingExisting, setIsEditingExisting] = useState(false);
+  const [isRoleKeyManuallyEdited, setIsRoleKeyManuallyEdited] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [roleToDelete, setRoleToDelete] = useState<RoleDefinition | null>(null);
 
-  // FIX-065: Fetch canonical role templates from `role_templates` table (with fallback to defaults)
+  // FIX-065: Fetch canonical role templates directly from `role_templates` (never mask API errors with fake defaults)
   const {
     data: storedRoleDefs,
     isLoading,
+    isError,
+    error: rolesError,
     refetch,
   } = useQuery({
     queryKey: ["custom-role-definitions"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/hr/wave4/role-templates");
-        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-        if (rows.length > 0) {
-          const COLOR_BY_CODE: Record<string, string> = {
-            super_admin: "bg-red-600 text-white",
-            tenant_admin: "bg-indigo-600 text-white",
-            hr_admin: "bg-blue-600 text-white",
-            payroll_admin: "bg-emerald-600 text-white",
-            recruiter: "bg-amber-600 text-white",
-            department_head: "bg-cyan-600 text-white",
-            manager: "bg-purple-600 text-white",
-            employee: "bg-secondary text-foreground",
-          };
-          return rows.map((tpl: any) => ({
-            key: tpl.code,
-            label: tpl.name,
-            description: tpl.description || "",
-            color: COLOR_BY_CODE[tpl.code] || "bg-indigo-600 text-white",
-            isSystem: Boolean(tpl.isSystem),
-            permissions: Array.isArray(tpl.permissionsJson) ? tpl.permissionsJson : [],
-          })) as RoleDefinition[];
-        }
-        return DEFAULT_ROLES;
-      } catch {
-        return DEFAULT_ROLES;
-      }
+      const res: any = await api.get("/hr/wave4/role-templates");
+      const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      const COLOR_BY_CODE: Record<string, string> = {
+        super_admin: "bg-red-600 text-white",
+        tenant_admin: "bg-indigo-600 text-white",
+        hr_admin: "bg-blue-600 text-white",
+        payroll_admin: "bg-emerald-600 text-white",
+        recruiter: "bg-amber-600 text-white",
+        department_head: "bg-cyan-600 text-white",
+        manager: "bg-purple-600 text-white",
+        employee: "bg-secondary text-foreground",
+      };
+      return rows.map((tpl: any) => ({
+        key: tpl.code,
+        label: tpl.name,
+        description: tpl.description || "",
+        color: COLOR_BY_CODE[tpl.code] || "bg-indigo-600 text-white",
+        isSystem: Boolean(tpl.isSystem),
+        permissions: Array.isArray(tpl.permissionsJson) ? tpl.permissionsJson : [],
+      })) as RoleDefinition[];
     },
   });
 
-  const rolesList = storedRoleDefs ?? DEFAULT_ROLES;
+  const rolesList = storedRoleDefs ?? [];
 
   // FIX-065: Persist canonical role templates directly to `role_templates` (never CmsPage JSON)
   const upsertRoleTemplateMutation = useMutation({
@@ -414,18 +522,22 @@ function RolesAdminStudio() {
   const customRoleCount = rolesList.length - systemRoleCount;
 
   function openCreateRole() {
+    setIsEditingExisting(false);
+    setIsRoleKeyManuallyEdited(false);
     setEditingRole({
       key: "",
       label: "",
       description: "",
       color: "bg-indigo-600 text-white",
       isSystem: false,
-      permissions: ["cms:read", "marketplace:read"],
+      permissions: ["hrm.dashboard.view", "hrm.employees.view"],
     });
     setIsRoleModalOpen(true);
   }
 
   function openEditRole(role: RoleDefinition) {
+    setIsEditingExisting(true);
+    setIsRoleKeyManuallyEdited(true);
     setEditingRole({ ...role, permissions: [...role.permissions] });
     setIsRoleModalOpen(true);
   }
@@ -529,7 +641,7 @@ function RolesAdminStudio() {
             <div className="space-y-1 text-xs">
               <div className="font-bold text-foreground flex items-center gap-2 flex-wrap">
                 <span>Role Governance &amp; User Account Separation</span>
-                <Badge variant="purple"className="text-[10px] tabular-nums">
+                <Badge variant="purple" className="text-[10px] tabular-nums">
                   Global RBAC Standard
                 </Badge>
               </div>
@@ -548,6 +660,21 @@ function RolesAdminStudio() {
           </Link>
         </div>
       </Card>
+
+      {isError && (
+        <Alert variant="destructive" className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span>
+              Failed to load canonical role templates:{" "}
+              {(rolesError as any)?.message || "Unable to reach /hr/wave4/role-templates."}
+            </span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => refetch()} className="min-h-11 shrink-0">
+            <RefreshCw className="size-3.5 mr-1.5" /> Retry
+          </Button>
+        </Alert>
+      )}
 
       {/* Main Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as "roles_crud" | "permission_matrix")} className="w-full">
@@ -618,7 +745,7 @@ function RolesAdminStudio() {
                         <Badge className={`text-xs px-2.5 py-0.5 font-bold ${role.color}`}>
                           {role.label}
                         </Badge>
-                        <Badge variant="outline"className="text-[10px]">
+                        <Badge variant="outline" className="text-[10px]">
                           {role.key}
                         </Badge>
                       </div>
@@ -730,7 +857,7 @@ function RolesAdminStudio() {
                         <code className="text-[10px] font-mono text-muted-foreground/80">{perm.id}</code>
                       </td>
                       <td className="p-3 whitespace-nowrap">
-                        <Badge variant="outline"className="text-[10px] tabular-nums">
+                        <Badge variant="outline" className="text-[10px] tabular-nums">
                           {perm.category}
                         </Badge>
                       </td>
@@ -789,11 +916,17 @@ function RolesAdminStudio() {
                     value={editingRole.label}
                     onChange={(e) => {
                       const label = e.target.value;
-                      const autoKey = label.toLowerCase().replace(/[^a-z0-9_]+/g, "_");
+                      const autoKey = label
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_]+/g, "_")
+                        .replace(/^_+|_+$/g, "");
                       setEditingRole({
                         ...editingRole,
                         label,
-                        key: editingRole.isSystem ? editingRole.key : editingRole.key || autoKey,
+                        key:
+                          editingRole.isSystem || isEditingExisting || isRoleKeyManuallyEdited
+                            ? editingRole.key
+                            : autoKey,
                       });
                     }}
                     placeholder="e.g. Content Editor"
@@ -805,8 +938,11 @@ function RolesAdminStudio() {
                   <Label className="text-xs font-semibold">Role Key Identifier *</Label>
                   <Input
                     value={editingRole.key}
-                    onChange={(e) => setEditingRole({ ...editingRole, key: e.target.value })}
-                    disabled={editingRole.isSystem}
+                    onChange={(e) => {
+                      setIsRoleKeyManuallyEdited(true);
+                      setEditingRole({ ...editingRole, key: e.target.value });
+                    }}
+                    disabled={editingRole.isSystem || isEditingExisting}
                     placeholder="e.g. editor or developer"
                     className="text-xs h-9"
                   />
@@ -964,7 +1100,7 @@ function RolesAdminStudio() {
           ) : undefined
         }
         confirmLabel="Delete Role"
-        isLoading={saveRoleDefsMutation.isPending}
+        isLoading={deleteRoleTemplateMutation.isPending}
         onConfirm={() => {
           if (roleToDelete) confirmDeleteRole(roleToDelete);
         }}

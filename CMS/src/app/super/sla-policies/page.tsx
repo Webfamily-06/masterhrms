@@ -37,7 +37,8 @@ export default function SuperSlaPoliciesPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [sortBy, setSortBy] = useState("recent");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 15;
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -54,16 +55,11 @@ export default function SuperSlaPoliciesPage() {
     escalatesTo: "Support Lead",
   });
 
-  const { data: policies = [], isLoading } = useQuery<SlaPolicyRecord[]>({
+  const { data: policies = [], isLoading, isError, error, refetch } = useQuery<SlaPolicyRecord[]>({
     queryKey: ["super-sla-policies"],
     queryFn: async () => {
-      try {
-        const res = await api.get("/api/super/support/sla-policies");
-        return Array.isArray(res) ? res : res?.data || [];
-      } catch (err) {
-        console.error("Failed to load SLA policies", err);
-        return [];
-      }
+      const res = await api.get("/api/super/support/sla-policies");
+      return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
@@ -131,38 +127,39 @@ export default function SuperSlaPoliciesPage() {
     });
   }, [policies, searchTerm, priorityFilter]);
 
-  const toggleSelectAll = () => {
-    if (selectedIds.length === filteredPolicies.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(filteredPolicies.map((p) => p.id));
-    }
-  };
+  const totalPages = Math.max(1, Math.ceil(filteredPolicies.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedPolicies = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredPolicies.slice(start, start + pageSize);
+  }, [filteredPolicies, safePage]);
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((i) => i !== id) : [...prev, id]
-    );
+  const csvCell = (val: unknown) => {
+    const raw = String(val ?? "");
+    const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${safe.replace(/"/g, '""')}"`;
   };
 
   const exportCSV = () => {
     const headers = ["Priority", "Description", "First Response Time", "Resolution Time", "Escalation Time", "Escalates To"];
     const rows = filteredPolicies.map((p) => [
-      `"${p.priority}"`,
-      `"${p.description}"`,
-      `"${p.firstResponseTime}"`,
-      `"${p.resolutionTime}"`,
-      `"${p.escalationTime}"`,
-      `"${p.escalatesTo}"`,
+      csvCell(p.priority),
+      csvCell(p.description),
+      csvCell(p.firstResponseTime),
+      csvCell(p.resolutionTime),
+      csvCell(p.escalationTime),
+      csvCell(p.escalatesTo),
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvContent = [headers.join(","), ...rows.map((e) => e.join(","))].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `sla_policies_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.href = url;
+    link.download = `sla_policies_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success("SLA policies exported to CSV");
   };
 
@@ -249,6 +246,13 @@ export default function SuperSlaPoliciesPage() {
               <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
               <p className="text-xs">Loading SLA policies...</p>
             </div>
+          ) : isError ? (
+            <div className="text-center py-12 text-rose-600 space-y-2">
+              <AlertTriangle className="w-8 h-8 mx-auto" />
+              <p className="text-sm font-semibold">Failed to load SLA policies</p>
+              <p className="text-xs text-slate-500">{(error as any)?.message || "Request failed"}</p>
+              <button onClick={() => refetch()} className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50">Retry</button>
+            </div>
           ) : filteredPolicies.length === 0 ? (
             <div className="text-center py-12 text-slate-500">
               <ShieldCheck className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
@@ -259,14 +263,6 @@ export default function SuperSlaPoliciesPage() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50/75 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  <th className="py-3 px-4 w-10">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.length === filteredPolicies.length && filteredPolicies.length > 0}
-                      onChange={toggleSelectAll}
-                      className="rounded border-slate-300 text-primary focus:ring-primary/20 h-3.5 w-3.5 cursor-pointer"
-                    />
-                  </th>
                   <th className="py-3 px-4">Priority</th>
                   <th className="py-3 px-4">Description</th>
                   <th className="py-3 px-4">First Response Time</th>
@@ -277,19 +273,11 @@ export default function SuperSlaPoliciesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
-                {filteredPolicies.map((p) => (
+                {paginatedPolicies.map((p) => (
                   <tr
                     key={p.id}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                   >
-                    <td className="py-3 px-4">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(p.id)}
-                        onChange={() => toggleSelect(p.id)}
-                        className="rounded border-slate-300 text-primary focus:ring-primary/20 h-3.5 w-3.5 cursor-pointer"
-                      />
-                    </td>
 
                     {/* Priority badge */}
                     <td className="py-3 px-4">
@@ -362,6 +350,22 @@ export default function SuperSlaPoliciesPage() {
             </table>
           )}
         </div>
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 text-xs text-slate-500">
+            <div>
+              Showing {(safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, filteredPolicies.length)} of {filteredPolicies.length} policies
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1} className="px-2.5 py-1 border rounded-md disabled:opacity-40">
+                Previous
+              </button>
+              <span className="text-[11px] px-2 font-medium">Page {safePage} of {totalPages}</span>
+              <button type="button" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages} className="px-2.5 py-1 border rounded-md disabled:opacity-40">
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Add New Policy Modal */}

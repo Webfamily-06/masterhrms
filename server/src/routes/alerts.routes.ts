@@ -8,12 +8,15 @@ import { prisma } from "../prisma";
 import { resolveTenantId } from "../lib/tenant";
 import { broadcastToTenant } from "../socket";
 import {
-  getAlertConfig,
+  loadAlertConfig,
+  maskAlertConfig,
   updateAlertConfig,
   getAlertHistory,
   dispatchSlackNotification,
   dispatchTelegramNotification,
 } from "../services/alert-notification.service";
+import { AuditService } from "../services/audit.service";
+import { SettingsService } from "../services/settings/settings.service";
 import { NotificationService } from "../services/notification.service";
 import { requireEntitlement } from "../middleware/entitlements";
 import {
@@ -40,11 +43,12 @@ function timingSafeSecretEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ba, bb);
 }
 
-// GET /api/alerts/config - Retrieve notification settings (Tenant Admin only, tenant-scoped)
+// GET /api/alerts/config - Retrieve masked notification settings (Tenant Admin only, tenant-scoped)
 alertsRouter.get("/config", requireAuth, resolveTenantContext, requireTenantAdmin, async (req: AuthRequest, res: Response) => {
   const tenantId = resolveTenantId(req, res);
   if (!tenantId) return;
-  res.json({ success: true, config: getAlertConfig(tenantId) });
+  const config = await loadAlertConfig(tenantId);
+  res.json({ success: true, config: maskAlertConfig(config) });
 });
 
 // POST /api/alerts/config - Update Slack & Telegram settings (Tenant Admin only, tenant-scoped)
@@ -52,8 +56,22 @@ alertsRouter.post("/config", requireAuth, resolveTenantContext, requireTenantAdm
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
-    const updated = await updateAlertConfig(tenantId, req.body);
-    res.json({ success: true, message: "Notification settings updated.", config: updated });
+    const before = maskAlertConfig(await loadAlertConfig(tenantId));
+    const updated = await updateAlertConfig(tenantId, req.body, req.user?.userId || null);
+    const maskedUpdated = maskAlertConfig(updated);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "alerts.config_updated",
+      entityType: "AlertConfig",
+      entityId: tenantId,
+      oldState: before,
+      newState: maskedUpdated,
+    }).catch(() => {});
+
+    res.json({ success: true, message: "Notification settings updated.", config: maskedUpdated });
   } catch (err: any) {
     if (err instanceof SsrfGuardError) {
       return res.status(400).json({ error: err.message, code: err.code });
@@ -360,9 +378,15 @@ alertsRouter.post("/whatsapp/simulate", requireAuth, resolveTenantContext, requi
 
     const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-    // Save logs to persistent CMS store
-    const slug = `whatsapp-alerts-config-${tenantId}`;
-    const page = await prisma.cmsPage.findUnique({ where: { slug } });
+    // Save logs to persistent CMS store (aligned with UI slug system-whatsapp-alerts-<tenantId>)
+    const uiSlug = `system-whatsapp-alerts-${tenantId}`;
+    const legacySlug = `whatsapp-alerts-config-${tenantId}`;
+    const [uiPage, legacyPage] = await Promise.all([
+      prisma.cmsPage.findUnique({ where: { slug: uiSlug } }),
+      prisma.cmsPage.findUnique({ where: { slug: legacySlug } }),
+    ]);
+    const slug = uiPage || !legacyPage ? uiSlug : legacySlug;
+    const page = uiPage || legacyPage;
     const content = (page?.content as any) || { templates: [], botRules: [], logs: [], config: {} };
 
     const inboundLog = {
@@ -420,21 +444,40 @@ alertsRouter.get("/whatsapp/webhook/:tenantId", async (req, res) => {
   const mode = req.query["hub.mode"];
   const token = String(req.query["hub.verify_token"] || "").trim();
   const challenge = req.query["hub.challenge"];
+  const targetTenantId = String(req.params.tenantId || "").trim();
 
-  if (mode !== "subscribe" || !challenge || !token) {
+  if (mode !== "subscribe" || !challenge || !token || !targetTenantId) {
     return res.sendStatus(400);
   }
 
-  const gateway = await resolveWhatsAppGatewayConfig({ tenantId: req.params.tenantId }).catch(() => null);
-  const configuredVerifyToken = String(gateway?.verifyToken || "").trim();
-  const envVerifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
+  // Strictly validate tenant-specific verify token (no cross-tenant or global env token bypass)
+  const [tenantMsgGroup, uiPage, legacyPage] = await Promise.all([
+    SettingsService.getGroup("TENANT", targetTenantId, "messaging", {
+      decryptSecrets: true,
+      noFallback: true,
+    }).catch(() => null),
+    prisma.cmsPage.findUnique({ where: { slug: `system-whatsapp-alerts-${targetTenantId}` } }).catch(() => null),
+    prisma.cmsPage.findUnique({ where: { slug: `whatsapp-alerts-config-${targetTenantId}` } }).catch(() => null),
+  ]);
 
-  const accepted =
-    timingSafeSecretEqual(token, configuredVerifyToken) ||
-    timingSafeSecretEqual(token, envVerifyToken);
+  const tenantSettingToken = String(
+    tenantMsgGroup?.values?.["messaging.whatsapp_verify_token"] || ""
+  ).trim();
+  const cmsVerifyToken = String(
+    (uiPage?.content as any)?.config?.verifyToken ||
+      (legacyPage?.content as any)?.config?.verifyToken ||
+      ""
+  ).trim();
+
+  const tenantVerifyToken = tenantSettingToken || cmsVerifyToken;
+  if (!tenantVerifyToken) {
+    return res.sendStatus(403);
+  }
+
+  const accepted = timingSafeSecretEqual(token, tenantVerifyToken);
 
   if (accepted) {
-    console.log("✓ WhatsApp Webhook verified successfully for tenant", req.params.tenantId);
+    console.log("✓ WhatsApp Webhook verified successfully for tenant", targetTenantId);
     return res.status(200).send(String(challenge));
   }
   return res.sendStatus(403);
@@ -513,6 +556,15 @@ alertsRouter.post("/gateway/config", requireAuth, resolveTenantContext, requireT
     if (!tenantId) return;
 
     const result = await MessagingGatewayService.saveTenantConfig(tenantId, req.body, req.user?.userId);
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "alerts.gateway_config_updated",
+      entityType: "MessagingGatewayConfig",
+      entityId: tenantId,
+      newState: { provider: req.body?.provider || null, enabled: req.body?.enabled ?? null },
+    }).catch(() => {});
     return res.json({ success: true, ...result });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to save messaging config" });

@@ -11,6 +11,8 @@ import {
   invalidateWorkspaceCache,
 } from "../lib/workspace-host";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { matchesPermissionCode } from "../lib/permission-matcher";
+import { AuditService } from "../services/audit.service";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { WorkspaceHostRequest } from "../middleware/workspace-host.middleware";
 import { SettingsService } from "../services/settings/settings.service";
@@ -302,21 +304,47 @@ workspaceRoutingRouter.post(
         return res.status(403).json({ error: "Tenant context missing" });
       }
 
-      // Only tenant/workspace admins or super admins can rename (FIX-090: recognize tenant_admin/workspace_admin/owner roles)
+      // Only Workspace Administrators / Owners / Super Admins can rename workspace (excludes hr_admin) and honors deniedPermissions
+      const denied = Array.isArray(req.user?.deniedPermissions) ? req.user!.deniedPermissions : [];
+      if (
+        denied.length > 0 &&
+        (matchesPermissionCode("tenant.settings.manage", denied) ||
+          matchesPermissionCode("workspace.rename", denied))
+      ) {
+        return res.status(403).json({
+          error: "Forbidden: Workspace rename permission is explicitly denied for your account.",
+          code: "RBAC_EXPLICIT_DENY",
+        });
+      }
       const wsRoleNorm = String((req.user as any)?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
-      const isWsAdmin = ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(wsRoleNorm);
+      const isWsAdmin = [
+        "admin",
+        "administrator",
+        "tenantadmin",
+        "workspaceadmin",
+        "organizationadmin",
+        "companyadmin",
+        "owner",
+        "superadmin",
+      ].includes(wsRoleNorm);
       const isTenantAdmin =
         isWsAdmin ||
         Boolean(
           req.user?.roles?.some((r) =>
-            ["admin", "tenant_admin", "workspace_admin", "owner", "hr_admin", "super_admin"].includes(
-              String(r).toLowerCase()
-            )
+            [
+              "admin",
+              "tenant_admin",
+              "workspace_admin",
+              "organization_admin",
+              "company_admin",
+              "owner",
+              "super_admin",
+            ].includes(String(r).toLowerCase())
           )
         );
       if (!isTenantAdmin) {
         return res.status(403).json({
-          error: "Forbidden: Only workspace administrators can rename this workspace.",
+          error: "Forbidden: Only workspace administrators or owners can rename this workspace.",
           code: "FORBIDDEN_WORKSPACE_RENAME",
         });
       }
@@ -433,6 +461,17 @@ workspaceRoutingRouter.post(
       invalidateWorkspaceCache(oldSlug);
       invalidateWorkspaceCache(newSlug);
       invalidateTenantCaches(tenantId);
+
+      await AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        actorEmail: req.user?.email || null,
+        action: "workspace.renamed",
+        entityType: "Tenant",
+        entityId: tenantId,
+        oldState: { slug: oldSlug },
+        newState: { slug: newSlug, redirectUntil: redirectUntil.toISOString() },
+      }).catch(() => {});
 
       return res.json({
         success: true,

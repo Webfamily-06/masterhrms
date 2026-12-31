@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -55,15 +56,11 @@ export default function EmployeeShiftSwapsPage() {
   const [reason, setReason] = useState("");
 
   // Fetch all shift swap requests
-  const { data: swapRequests = [], isLoading: swapsLoading } = useQuery({
+  const { data: swapRequests = [], isLoading: swapsLoading, isError: isSwapsErr, refetch: refetchSwaps } = useQuery({
     queryKey: ["my-shift-swaps"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/shifts/swaps");
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/shifts/swaps");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
 
@@ -71,12 +68,8 @@ export default function EmployeeShiftSwapsPage() {
   const { data: colleaguesData } = useQuery({
     queryKey: ["team-colleagues-mini"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/me/employees?limit=100");
-        return res?.data || res?.items || (Array.isArray(res) ? res : []);
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/me/employees?limit=100");
+      return res?.data || res?.items || (Array.isArray(res) ? res : []);
     },
   });
   const colleagues: any[] = Array.isArray(colleaguesData) ? colleaguesData : [];
@@ -145,6 +138,7 @@ export default function EmployeeShiftSwapsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isSwapsErr && <MeQueryErrorBanner message="Unable to load shift swap requests." onRetry={() => void refetchSwaps()} />}
       {/* ── Page Header ── */}
       <PageHeader
         title="My Shift Swaps"

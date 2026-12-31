@@ -147,6 +147,11 @@ const PROTECTED_SYSTEM_SLUGS = new Set([
   "system-monetization-plans",
   "system-email-templates",
   "system-audit-logs",
+  "system-platform-integrations",
+  "system-platform-digital-wallet",
+  "system-support-agents",
+  "system-sla-policies",
+  "system-escalation-rules",
 ]);
 
 function CmsStudio() {
@@ -660,6 +665,7 @@ function CmsStudio() {
             </Card>
           ) : (
             /* Grid View */
+            <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {paginatedPages.map((page) => {
                 const category = getCategoryForSlug(page.slug);
@@ -725,16 +731,70 @@ function CmsStudio() {
                         >
                           <Edit className="size-3 text-primary" /> Edit
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-[11px]"
+                          disabled={togglePublishMutation.isPending}
+                          onClick={() => togglePublishMutation.mutate({ id: page.id, published: !page.published })}
+                          title={page.published ? "Unpublish Page" : "Publish Page"}
+                        >
+                          {page.published ? "Unpublish" : "Publish"}
+                        </Button>
                         <Button aria-label="View details" size="icon" variant="ghost" className="size-7" asChild>
                           <a href={publicUrl} target="_blank" rel="noreferrer">
                             <Eye className="size-3.5" />
                           </a>
                         </Button>
+                        {!isProtected && (
+                          <Button
+                            aria-label="Delete Page"
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20"
+                            onClick={() => setDeletingPage(page)}
+                            title="Delete Page"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </Card>
                 );
               })}
+            </div>
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between px-4 py-3 border border-border/60 rounded-xl bg-muted/20 text-xs text-muted-foreground">
+                <div>
+                  Showing {(currentPage - 1) * pageSize + 1} to{" "}
+                  {Math.min(currentPage * pageSize, filteredPages.length)} of {filteredPages.length} pages
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                  >
+                    Previous
+                  </Button>
+                  <span className="text-[11px] px-2 font-medium">
+                    Page {currentPage} of {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
             </div>
           )}
 
@@ -789,7 +849,7 @@ function FaqManagerStudio() {
     isActive: true,
   });
 
-  const { data: faqs = [], isLoading, refetch, isRefetching } = useQuery({
+  const { data: faqs = [], isLoading, isError: isFaqError, error: faqError, refetch, isRefetching } = useQuery({
     queryKey: ["super-cms-faqs"],
     queryFn: async () => {
       const res = await api.get("/cms/faqs");
@@ -847,7 +907,13 @@ function FaqManagerStudio() {
     },
   });
 
+  const isFaqFilterActive = search.trim().length > 0;
+
   function handleMove(index: number, direction: "up" | "down") {
+    if (isFaqFilterActive) {
+      toast.info("Clear the search filter before reordering FAQs.");
+      return;
+    }
     const targetIndex = direction === "up" ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= faqs.length) return;
     const items = [...faqs];
@@ -917,6 +983,13 @@ function FaqManagerStudio() {
         <div className="py-20 grid place-items-center">
           <Loader2 className="size-8 animate-spin text-primary" />
         </div>
+      ) : isFaqError ? (
+        <Card className="p-8 text-center border-destructive/30 bg-destructive/5 space-y-2">
+          <AlertTriangle className="size-6 text-destructive mx-auto" />
+          <p className="text-sm font-semibold text-destructive">Failed to load FAQs</p>
+          <p className="text-xs text-muted-foreground">{(faqError as any)?.message || "Request error"}</p>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+        </Card>
       ) : (
         <Card className="border border-border/60 shadow-xs overflow-hidden">
           <table className="w-full text-xs text-left">
@@ -972,9 +1045,9 @@ function FaqManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === 0 || reorderMutation.isPending}
+                          disabled={isFaqFilterActive || idx === 0 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, "up")}
-                          title="Move Up"
+                          title={isFaqFilterActive ? "Clear search filter to reorder" : "Move Up"}
                         >
                           <ArrowUp className="size-3" />
                         </Button>
@@ -982,9 +1055,9 @@ function FaqManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === filtered.length - 1 || reorderMutation.isPending}
+                          disabled={isFaqFilterActive || idx === filtered.length - 1 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, "down")}
-                          title="Move Down"
+                          title={isFaqFilterActive ? "Clear search filter to reorder" : "Move Down"}
                         >
                           <ArrowDown className="size-3" />
                         </Button>
@@ -1155,7 +1228,7 @@ function TestimonialsManagerStudio() {
     isActive: true,
   });
 
-  const { data: testimonials = [], isLoading, refetch, isRefetching } = useQuery({
+  const { data: testimonials = [], isLoading, isError: isTestimonialsError, error: testimonialsError, refetch, isRefetching } = useQuery({
     queryKey: ["super-cms-testimonials"],
     queryFn: async () => {
       const res = await api.get("/cms/testimonials");
@@ -1213,7 +1286,13 @@ function TestimonialsManagerStudio() {
     },
   });
 
+  const isTestimonialsFilterActive = search.trim().length > 0;
+
   function handleMove(index: number, direction: "up" | "down") {
+    if (isTestimonialsFilterActive) {
+      toast.info("Clear the search filter before reordering testimonials.");
+      return;
+    }
     const targetIndex = direction === "up" ? index - 1 : index + 1;
     if (targetIndex < 0 || targetIndex >= testimonials.length) return;
     const items = [...testimonials];
@@ -1284,6 +1363,13 @@ function TestimonialsManagerStudio() {
         <div className="py-20 grid place-items-center">
           <Loader2 className="size-8 animate-spin text-primary" />
         </div>
+      ) : isTestimonialsError ? (
+        <Card className="p-8 text-center border-destructive/30 bg-destructive/5 space-y-2">
+          <AlertTriangle className="size-6 text-destructive mx-auto" />
+          <p className="text-sm font-semibold text-destructive">Failed to load testimonials</p>
+          <p className="text-xs text-muted-foreground">{(testimonialsError as any)?.message || "Request error"}</p>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+        </Card>
       ) : (
         <Card className="border border-border/60 shadow-xs overflow-hidden">
           <table className="w-full text-xs text-left">
@@ -1354,9 +1440,9 @@ function TestimonialsManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === 0 || reorderMutation.isPending}
+                          disabled={isTestimonialsFilterActive || idx === 0 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, "up")}
-                          title="Move Up"
+                          title={isTestimonialsFilterActive ? "Clear search filter to reorder" : "Move Up"}
                         >
                           <ArrowUp className="size-3" />
                         </Button>
@@ -1364,9 +1450,9 @@ function TestimonialsManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === filtered.length - 1 || reorderMutation.isPending}
+                          disabled={isTestimonialsFilterActive || idx === filtered.length - 1 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, "down")}
-                          title="Move Down"
+                          title={isTestimonialsFilterActive ? "Clear search filter to reorder" : "Move Down"}
                         >
                           <ArrowDown className="size-3" />
                         </Button>

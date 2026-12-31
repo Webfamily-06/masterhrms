@@ -189,6 +189,62 @@ export class IntegrationHubService {
   }
 
   /**
+   * Internal server-only helper: retrieves the real decrypted webhook signing secret
+   * for inbound cryptographic verification (NEVER returns masked placeholder bullets).
+   */
+  static async getConnectorWebhookSecret(
+    tenantId: string,
+    connector: ConnectorType
+  ): Promise<{ connected: boolean; secret: string | null }> {
+    if (!SUPPORTED_CONNECTORS[connector]) {
+      return { connected: false, secret: null };
+    }
+
+    const key = this.getSettingKey(connector);
+    let raw = await SettingsService.get("TENANT", tenantId, key, {
+      decryptSecrets: true,
+      noFallback: true,
+    });
+
+    if (!raw && ["slack", "telegram", "twilio", "clickup", "asana", "wrike"].includes(connector)) {
+      const wsSetting = await (rawPrisma || prisma).setting.findFirst({
+        where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: connector },
+      });
+      if (wsSetting?.valueJson && typeof wsSetting.valueJson === "object") {
+        raw = wsSetting.valueJson as Record<string, any>;
+      }
+    }
+
+    if (!raw || typeof raw !== "object") {
+      return { connected: false, secret: null };
+    }
+
+    const status = (raw._status as ConnectionStatus) || (raw.enabled ? "connected" : "not_configured");
+    if (status !== "connected") {
+      return { connected: false, secret: null };
+    }
+
+    const candidateSecret =
+      raw.webhookSecret ||
+      raw.secretKey ||
+      raw.consumerSecret ||
+      raw.clientSecret ||
+      raw.keySecret ||
+      raw.signingSecret ||
+      null;
+
+    if (
+      typeof candidateSecret !== "string" ||
+      !candidateSecret.trim() ||
+      /^[•*]+$/.test(candidateSecret.trim())
+    ) {
+      return { connected: true, secret: null };
+    }
+
+    return { connected: true, secret: candidateSecret };
+  }
+
+  /**
    * Get tenant connection status and sanitized configuration
    */
   static async getConnectorConfig(tenantId: string, connector: ConnectorType) {
@@ -676,7 +732,7 @@ export class IntegrationHubService {
    * Verify webhook signature with replay protection
    */
   static verifyWebhookSignature(params: {
-    rawPayload: string;
+    rawPayload: string | Buffer;
     signature: string;
     secret: string;
     timestamp?: string | number;
@@ -685,7 +741,7 @@ export class IntegrationHubService {
   }): { valid: boolean; error?: string } {
     const { rawPayload, signature, secret, timestamp, nonce, toleranceSeconds = 300 } = params;
 
-    if (!signature || !secret) {
+    if (!signature || !secret || /^[•*]+$/.test(secret.trim())) {
       return { valid: false, error: "Missing signature or secret" };
     }
 
@@ -693,7 +749,7 @@ export class IntegrationHubService {
     if (timestamp) {
       const tsNum = typeof timestamp === "string" ? parseInt(timestamp, 10) : timestamp;
       const now = Math.floor(Date.now() / 1000);
-      if (Math.abs(now - tsNum) > toleranceSeconds) {
+      if (Number.isNaN(tsNum) || Math.abs(now - tsNum) > toleranceSeconds) {
         return { valid: false, error: "Webhook timestamp outside tolerance window (replay detected)" };
       }
     }
@@ -713,10 +769,15 @@ export class IntegrationHubService {
       }
     }
 
-    // 3. Timing-safe HMAC-SHA256 signature verification
+    // 3. Timing-safe HMAC-SHA256 signature verification (supports optional sha256= prefix)
+    const normalizedSig = signature.trim().replace(/^sha256=/i, "").toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(normalizedSig)) {
+      return { valid: false, error: "Invalid webhook cryptographic signature" };
+    }
+
     const expected = crypto.createHmac("sha256", secret).update(rawPayload).digest("hex");
-    const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expected);
+    const sigBuf = Buffer.from(normalizedSig, "hex");
+    const expBuf = Buffer.from(expected, "hex");
 
     if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       return { valid: false, error: "Invalid webhook cryptographic signature" };

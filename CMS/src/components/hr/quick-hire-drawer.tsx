@@ -137,8 +137,14 @@ export function QuickHireDrawer({
       if (numericSalary !== undefined && (Number.isNaN(numericSalary) || numericSalary < 0)) {
         throw new Error("Monthly CTC / Salary must be a valid non-negative number.");
       }
-      if (createLoginAccount && password.trim().length > 0 && password.trim().length < 6) {
-        throw new Error("Initial password must be at least 6 characters (or leave blank to auto-generate).");
+      if (
+        createLoginAccount &&
+        password.trim().length > 0 &&
+        !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(password.trim())
+      ) {
+        throw new Error(
+          "Initial password must be 8–128 characters with uppercase, lowercase, number, and special character (or leave blank to auto-generate)."
+        );
       }
 
       const { firstName, lastName } = splitFullName(trimmedName);

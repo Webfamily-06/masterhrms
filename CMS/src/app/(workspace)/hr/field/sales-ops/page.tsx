@@ -4,6 +4,7 @@ import { DatePickerInput } from "@/components/ui/date-picker-input";
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -14,11 +15,10 @@ import { EmptyState } from "@/components/system-states";
 
 type TabKey = "tasks" | "routes" | "collections" | "targets";
 
-const fmtCurrency = (v: number) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(v || 0);
-
 export default function FieldSalesOpsHubPage() {
   const queryClient = useQueryClient();
+  const { formatCurrency } = useWorkspaceSettings();
+  const fmtCurrency = (v: number) => formatCurrency(v || 0);
   const [tab, setTab] = useState<TabKey>("tasks");
   const [feedback, setFeedback] = useState<{ type: "success" | "danger"; text: string } | null>(null);
 
@@ -160,10 +160,21 @@ export default function FieldSalesOpsHubPage() {
   const verifyCollection = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "verified" | "rejected" }) =>
       api.patch(`/v1/field-ops/collections/${id}/verify`, { status }),
-    onSuccess: () => {
-      setFeedback({ type: "success", text: "Collection verified and synced to Accounting Posting History." });
+    onSuccess: (_res, vars) => {
+      setFeedback({
+        type: "success",
+        text:
+          vars.status === "verified"
+            ? "Collection verified and synced to Accounting Posting History."
+            : "Payment collection rejected.",
+      });
       queryClient.invalidateQueries({ queryKey: ["field-ops-collections"] });
     },
+    onError: (e: any) =>
+      setFeedback({
+        type: "danger",
+        text: e?.response?.data?.error || e?.message || "Failed to update payment collection status.",
+      }),
   });
 
   const createTarget = useMutation({
@@ -237,7 +248,7 @@ export default function FieldSalesOpsHubPage() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold">Assign New Field Task</CardTitle>
             </CardHeader>
-            <CardContent className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+            <CardContent className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
               <div className="md:col-span-2 space-y-1">
                 <label className="text-xs font-medium">Task Title *</label>
                 <Input value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} placeholder="On-site hardware audit" className="h-9 text-sm" />
@@ -257,6 +268,20 @@ export default function FieldSalesOpsHubPage() {
                 <label className="text-xs font-medium">Client / Site</label>
                 <Input value={taskClient} onChange={(e) => setTaskClient(e.target.value)} placeholder="Metro Retail" className="h-9 text-sm" />
               </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Priority</label>
+                <select
+                  aria-label="Task Priority"
+                  value={taskPriority}
+                  onChange={(e) => setTaskPriority(e.target.value)}
+                  className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-sm"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </div>
               <Button type="button" size="sm" variant="primary" onClick={() => createTask.mutate()} disabled={!taskTitle.trim() || createTask.isPending}>
                 <i className="ph ph-plus mr-1.5" />
                 Assign Task
@@ -266,7 +291,18 @@ export default function FieldSalesOpsHubPage() {
 
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
             <CardContent className="p-0">
-              {(tasksQuery.data?.tasks || []).length === 0 ? (
+              {tasksQuery.isLoading ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">Loading field tasks...</div>
+              ) : tasksQuery.isError ? (
+                <div className="p-4">
+                  <Alert variant="ghost-danger">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs">{(tasksQuery.error as any)?.message || "Failed to load field tasks."}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => tasksQuery.refetch()}>Retry</Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : (tasksQuery.data?.tasks || []).length === 0 ? (
                 <div className="p-6">
                   <EmptyState illustration="assignments" title="No field tasks assigned" description="Dispatch location-tagged tasks to field executives and track check-in to completion." />
                 </div>
@@ -360,7 +396,18 @@ export default function FieldSalesOpsHubPage() {
 
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
             <CardContent className="p-0">
-              {(routesQuery.data || []).length === 0 ? (
+              {routesQuery.isLoading ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">Loading journey plans...</div>
+              ) : routesQuery.isError ? (
+                <div className="p-4">
+                  <Alert variant="ghost-danger">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs">{(routesQuery.error as any)?.message || "Failed to load journey plans."}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => routesQuery.refetch()}>Retry</Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : (routesQuery.data || []).length === 0 ? (
                 <div className="p-6">
                   <EmptyState illustration="pipelines" title="No journey plans scheduled" description="Plan multi-stop daily sales beats and service routes for your mobile field force." />
                 </div>
@@ -457,7 +504,18 @@ export default function FieldSalesOpsHubPage() {
 
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
             <CardContent className="p-0">
-              {(collectionsQuery.data || []).length === 0 ? (
+              {collectionsQuery.isLoading ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">Loading payment collections...</div>
+              ) : collectionsQuery.isError ? (
+                <div className="p-4">
+                  <Alert variant="ghost-danger">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs">{(collectionsQuery.error as any)?.message || "Failed to load payment collections."}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => collectionsQuery.refetch()}>Retry</Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : (collectionsQuery.data || []).length === 0 ? (
                 <div className="p-6">
                   <EmptyState illustration="wallet" title="No field payment collections logged" description="Record field cash, UPI, or cheque collections and verify them to post automatically into Accounting." />
                 </div>
@@ -563,7 +621,18 @@ export default function FieldSalesOpsHubPage() {
 
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
             <CardContent className="p-0">
-              {(targetsQuery.data || []).length === 0 ? (
+              {targetsQuery.isLoading ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">Loading sales targets...</div>
+              ) : targetsQuery.isError ? (
+                <div className="p-4">
+                  <Alert variant="ghost-danger">
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="text-xs">{(targetsQuery.error as any)?.message || "Failed to load sales targets."}</span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => targetsQuery.refetch()}>Retry</Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : (targetsQuery.data || []).length === 0 ? (
                 <div className="p-6">
                   <EmptyState illustration="achievements" title="No sales targets configured" description="Assign monthly revenue, order, visit, or collection quotas and monitor live achievement percentages." />
                 </div>

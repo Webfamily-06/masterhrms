@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { WhatsAppEmbeddedSignupPlugin } from "@/components/whatsapp/WhatsAppEmbeddedSignupPlugin";
 import { PlatformDigitalWalletPanel } from "@/components/super/integrations/PlatformDigitalWalletPanel";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 
 export type PlatformIntegrationId =
   | "smtp"
@@ -128,7 +129,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "presentations, drive.file",
     apiRequirement: "Enable Google Slides API & Google Drive API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-google-sheets": {
     vendor: "google",
@@ -137,7 +138,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "spreadsheets, drive.file",
     apiRequirement: "Enable Google Sheets API & Google Drive API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-google-calendar": {
     vendor: "google",
@@ -146,7 +147,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "calendar, calendar.events",
     apiRequirement: "Enable Google Calendar API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-google-forms": {
     vendor: "google",
@@ -155,7 +156,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "forms.body, forms.responses.readonly",
     apiRequirement: "Enable Google Forms API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-google-docs": {
     vendor: "google",
@@ -164,7 +165,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "documents, drive.file",
     apiRequirement: "Enable Google Docs API & Google Drive API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-google-meet": {
     vendor: "google",
@@ -173,7 +174,7 @@ const PRODUCTIVITY_APP_META: Record<
     scopesLabel: "meetings.space.created, calendar.events",
     apiRequirement: "Enable Google Meet REST API & Google Calendar API in Google Cloud Console.",
     consoleLabel: "Google Cloud Credentials",
-    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials?project=device-streaming-0088b1c6",
+    defaultConsoleUrl: "https://console.cloud.google.com/apis/credentials",
   },
   "prod-onenote": {
     vendor: "onenote",
@@ -670,6 +671,7 @@ const SECRET_SETTING_KEYS: Record<string, { group: string; key: string }> = {
 
 interface SecretFieldContextValue {
   draft: Record<string, any>;
+  revealedSecrets: Record<string, string>;
   showSecrets: Record<string, boolean>;
   revealingSecrets: Record<string, boolean>;
   updateField: (fieldKey: string, value: string) => void;
@@ -695,7 +697,8 @@ function SecretInput({
   const visible = Boolean(ctx.showSecrets[fieldKey]);
   const isRevealing = Boolean(ctx.revealingSecrets[fieldKey]);
   const rawVal = String(ctx.draft[fieldKey] ?? "");
-  const isMaskedPlaceholder = rawVal === MASK;
+  const ephemeralRevealed = visible && rawVal === MASK ? (ctx.revealedSecrets[fieldKey] ?? "") : "";
+  const isMaskedPlaceholder = rawVal === MASK && !ephemeralRevealed;
 
   return (
     <div className="space-y-1.5">
@@ -708,7 +711,7 @@ function SecretInput({
       <div className="relative">
         <Input
           type={visible ? "text" : "password"}
-          value={isMaskedPlaceholder ? "" : rawVal}
+          value={ephemeralRevealed || (isMaskedPlaceholder ? "" : rawVal)}
           onChange={(e) => ctx.updateField(fieldKey, e.target.value)}
           placeholder={
             isMaskedPlaceholder
@@ -988,8 +991,10 @@ export function PlatformIntegrationsStudio() {
     []
   );
 
+  const [revealedSecrets, setRevealedSecrets] = useState<Record<string, string>>({});
+
   // Load all canonical PLATFORM settings groups in a single batched request (avoids DB pool contention)
-  const { data: groups, isLoading, isFetching, refetch } = useQuery({
+  const { data: groups, isLoading, isFetching, isError: isGroupsError, error: groupsError, refetch } = useQuery({
     queryKey: ["super-platform-integrations-all"],
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -1033,6 +1038,7 @@ export function PlatformIntegrationsStudio() {
   const {
     data: prodData,
     isFetching: isFetchingProd,
+    isError: isProdError,
     refetch: refetchProd,
   } = useQuery({
     queryKey: ["super-platform-productivity-oauth"],
@@ -1051,6 +1057,7 @@ export function PlatformIntegrationsStudio() {
   const {
     data: walletData,
     isFetching: isFetchingWallet,
+    isError: isWalletError,
     refetch: refetchWallet,
   } = useQuery({
     queryKey: ["super-platform-digital-wallet"],
@@ -1394,16 +1401,12 @@ export function PlatformIntegrationsStudio() {
     } else if (id === "r2") {
       setDraft({
         setActiveDriver: String(g.storage["storage.provider"] || "local") === "r2",
-        accountId: String(g.storage["storage.r2_account_id"] || "6ee2405f8bca6108f0ce4f9d57058214"),
+        accountId: String(g.storage["storage.r2_account_id"] || ""),
         bucket: String(g.storage["storage.s3_bucket"] || "masterhrms"),
         location: String(g.storage["storage.r2_location"] || "APAC"),
-        endpoint: String(
-          g.storage["storage.s3_endpoint"] || "https://6ee2405f8bca6108f0ce4f9d57058214.r2.cloudflarestorage.com"
-        ),
-        catalogUrl: String(
-          g.storage["storage.r2_catalog_url"] || "https://catalog.cloudflarestorage.com/6ee2405f8bca6108f0ce4f9d57058214/masterhrms"
-        ),
-        warehouseName: String(g.storage["storage.r2_warehouse_name"] || "6ee2405f8bca6108f0ce4f9d57058214_masterhrms"),
+        endpoint: String(g.storage["storage.s3_endpoint"] || ""),
+        catalogUrl: String(g.storage["storage.r2_catalog_url"] || ""),
+        warehouseName: String(g.storage["storage.r2_warehouse_name"] || ""),
         publicUrl: String(g.storage["storage.r2_public_url"] || ""),
         accessKey: String(g.storage["storage.s3_access_key"] || ""),
         secretKey: isSecretSet(g.storage["storage.s3_secret_key"]) ? MASK : "",
@@ -1806,9 +1809,11 @@ export function PlatformIntegrationsStudio() {
         const payload: Record<string, any> = {
           enabled: Boolean(draft.enabled),
           clientId: String(draft.clientId || "").trim(),
-          clientSecret: String(draft.clientSecret || "").trim(),
           callbackBaseUrl: String(draft.callbackBaseUrl || "").trim(),
         };
+        if (draft.clientSecret && !String(draft.clientSecret).includes("••••")) {
+          payload.clientSecret = String(draft.clientSecret).trim();
+        }
         if (meta.vendor === "onenote") {
           payload.azureTenantId = String(draft.azureTenantId || "common").trim() || "common";
         } else if (meta.vendor === "zoho") {
@@ -1934,7 +1939,7 @@ export function PlatformIntegrationsStudio() {
           host: draft.host,
           port: draft.port,
           user: draft.user,
-          pass: draft.pass,
+          pass: draft.pass && !String(draft.pass).includes("••••") ? draft.pass : undefined,
           encryption: draft.encryption,
           ignoreTls: draft.ignoreTls,
           fromName: draft.fromName,
@@ -1944,7 +1949,7 @@ export function PlatformIntegrationsStudio() {
       } else if (activeId === "resend") {
         res = await api.post("/v1/settings/PLATFORM/email/test", {
           provider: "resend",
-          apiKey: draft.apiKey,
+          apiKey: draft.apiKey && !String(draft.apiKey).includes("••••") ? draft.apiKey : undefined,
           fromName: draft.fromName,
           fromEmail: draft.fromEmail,
           testEmail: draft.testEmail,
@@ -2095,6 +2100,12 @@ export function PlatformIntegrationsStudio() {
   async function handlePublishToggleIcloud() {
     if (activeId !== "icloud-mail") return;
     const nextPublish = !Boolean(draft.published);
+    const confirmed = await confirmAction(
+      nextPublish
+        ? "Publish iCloud Mail live across all tenant marketplaces and Mail accounts?"
+        : "Unpublish iCloud Mail and return it to Coming Soon status?"
+    );
+    if (!confirmed) return;
     setIsPublishingIcloud(true);
     try {
       const res: any = await api.post("/super/integrations/icloud-mail/publish", {
@@ -2169,16 +2180,25 @@ export function PlatformIntegrationsStudio() {
   const totalProvidersCount = CATALOG.length + 2;
 
   const showWalletSection = useMemo(() => {
+    const walletActive = Boolean((walletData?.google?.enabled && walletData?.google?.configured) || (walletData?.apple?.enabled && walletData?.apple?.configured));
+    if (statusFilter === "active" && !walletActive) return false;
+    if (statusFilter === "inactive" && walletActive) return false;
     if (category === "wallets") return true;
     if (category !== "all") return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return "google wallet apple wallet passkit digital wallets".includes(q);
-  }, [category, search]);
+  }, [category, search, statusFilter, walletData]);
 
   const activeItem = activeId ? CATALOG.find((c) => c.id === activeId) || null : null;
 
   const updateSecretField = useCallback((fieldKey: string, value: string) => {
+    setRevealedSecrets((p) => {
+      if (!(fieldKey in p)) return p;
+      const next = { ...p };
+      delete next[fieldKey];
+      return next;
+    });
     setDraft((p) => ({ ...p, [fieldKey]: value }));
   }, []);
 
@@ -2187,6 +2207,12 @@ export function PlatformIntegrationsStudio() {
       const currentlyVisible = Boolean(showSecrets[fieldKey]);
       if (currentlyVisible) {
         setShowSecrets((p) => ({ ...p, [fieldKey]: false }));
+        setRevealedSecrets((p) => {
+          if (!(fieldKey in p)) return p;
+          const next = { ...p };
+          delete next[fieldKey];
+          return next;
+        });
         return;
       }
 
@@ -2195,6 +2221,10 @@ export function PlatformIntegrationsStudio() {
       const mapping = activeId ? SECRET_SETTING_KEYS[`${activeId}:${fieldKey}`] : undefined;
 
       if (needsServerReveal && mapping) {
+        const confirmed = await confirmAction(
+          "Reveal this stored production secret on screen? This reveal event is recorded in the Super Admin security audit trail and will auto-hide after 30 seconds."
+        );
+        if (!confirmed) return;
         setRevealingSecrets((p) => ({ ...p, [fieldKey]: true }));
         try {
           const res: any = await api.post(`/v1/settings/PLATFORM/${mapping.group}/reveal`, {
@@ -2202,9 +2232,18 @@ export function PlatformIntegrationsStudio() {
           });
           const revealed = String(res?.value ?? "");
           if (revealed) {
-            setDraft((p) => ({ ...p, [fieldKey]: revealed }));
+            // Store revealed plaintext strictly in ephemeral view-only state (NEVER write into draft)
+            setRevealedSecrets((p) => ({ ...p, [fieldKey]: revealed }));
           }
           setShowSecrets((p) => ({ ...p, [fieldKey]: true }));
+          setTimeout(() => {
+            setShowSecrets((p) => ({ ...p, [fieldKey]: false }));
+            setRevealedSecrets((p) => {
+              const next = { ...p };
+              delete next[fieldKey];
+              return next;
+            });
+          }, 30_000);
         } catch (err: any) {
           toast.error(err?.response?.data?.error || err?.message || "Could not reveal stored secret.");
         } finally {
@@ -2221,12 +2260,13 @@ export function PlatformIntegrationsStudio() {
   const secretContextValue = useMemo(
     () => ({
       draft,
+      revealedSecrets,
       showSecrets,
       revealingSecrets,
       updateField: updateSecretField,
       toggleSecretVisibility,
     }),
-    [draft, showSecrets, revealingSecrets, updateSecretField, toggleSecretVisibility]
+    [draft, revealedSecrets, showSecrets, revealingSecrets, updateSecretField, toggleSecretVisibility]
   );
 
   return (
@@ -2257,6 +2297,27 @@ export function PlatformIntegrationsStudio() {
           </div>
         }
       />
+
+      {(isGroupsError || isProdError || isWalletError) && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs text-destructive">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>
+              Failed to load one or more platform integration groups:{" "}
+              {(groupsError as any)?.message || "Check connectivity and retry."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => Promise.all([refetch(), refetchProd(), refetchWallet()])}
+            className="min-h-11 shrink-0"
+          >
+            Retry
+          </Button>
+        </Card>
+      )}
 
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -3002,7 +3063,7 @@ export function PlatformIntegrationsStudio() {
                               title="Generate verify token"
                               className="h-8 px-2 shrink-0"
                               onClick={() => {
-                                const rand = Math.random().toString(36).slice(2, 10);
+                                const randBytes = new Uint8Array(12); crypto.getRandomValues(randBytes); const rand = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
                                 setDraft((p) => ({ ...p, verifyToken: `masterhrms-wa-${rand}` }));
                               }}
                             >
@@ -3228,7 +3289,7 @@ export function PlatformIntegrationsStudio() {
                                 variant="outline"
                                 title="Generate new verify token"
                                 onClick={() => {
-                                  const rand = Math.random().toString(36).slice(2, 10);
+                                  const randBytes = new Uint8Array(12); crypto.getRandomValues(randBytes); const rand = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
                                   setDraft((p) => ({ ...p, verifyToken: `masterhrms-wa-${rand}` }));
                                 }}
                                 className="h-9 px-2.5 shrink-0"
@@ -3300,13 +3361,9 @@ export function PlatformIntegrationsStudio() {
                           <div className="flex items-center justify-between gap-2 flex-wrap">
                             <span className="font-semibold text-foreground">1. Inbound ESS Bot &amp; Manager Approvals</span>
                             <div className="flex items-center gap-1.5">
-                              <Link href="/hr/communications/whatsapp-bot" className="text-primary hover:underline font-mono text-[10px] inline-flex items-center gap-0.5">
-                                /hr/communications/whatsapp-bot <ExternalLink className="size-2.5" />
-                              </Link>
+                              <code className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">Tenant HR: /hr/communications/whatsapp-bot</code>
                               <span className="text-muted-foreground">&middot;</span>
-                              <Link href="/me/whatsapp-assistant" className="text-primary hover:underline font-mono text-[10px] inline-flex items-center gap-0.5">
-                                /me/whatsapp-assistant <ExternalLink className="size-2.5" />
-                              </Link>
+                              <code className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">Tenant ESS: /me/whatsapp-assistant</code>
                             </div>
                           </div>
                           <p className="text-muted-foreground leading-relaxed">
@@ -3961,7 +4018,7 @@ export function PlatformIntegrationsStudio() {
                         rows={3}
                         value={draft.serviceAccountJson || ""}
                         onChange={(e) => setDraft((p) => ({ ...p, serviceAccountJson: e.target.value }))}
-                        placeholder='{"type":"service_account","project_id":"masterhrms-ab50b",...}'
+                        placeholder='{"type":"service_account","project_id":"your-firebase-project-id",...}'
                         className="text-xs font-mono"
                       />
                     </div>

@@ -88,7 +88,7 @@ function SuperUsersPage() {
   const [passwordUser, setPasswordUser] = useState<any | null>(null);
   const [deletingUser, setDeletingUser] = useState<any | null>(null);
   const [reset2faUser, setReset2faUser] = useState<any | null>(null);
-  const [deletingHistoryRow, setDeletingHistoryRow] = useState<any | null>(null);
+  const [pendingSuperAdminCreate, setPendingSuperAdminCreate] = useState<typeof formData | null>(null);
 
   // Login History Drawer state
   const [isLoginHistoryOpen, setIsLoginHistoryOpen] = useState(false);
@@ -101,7 +101,7 @@ function SuperUsersPage() {
     lastName: "",
     email: "",
     password: "",
-    role: "admin",
+    role: "hr_admin",
     tenantId: "",
   });
   const [newPassword, setNewPassword] = useState("");
@@ -117,7 +117,7 @@ function SuperUsersPage() {
   });
 
   // Fetch users across all workspaces
-  const { data: users = [], isLoading } = useQuery({
+  const { data: users = [], isLoading, isError: isUsersError, error: usersError, refetch: refetchUsers } = useQuery({
     queryKey: ["super-users-list", selectedRole, selectedTenant],
     queryFn: async () => {
       const qs = new URLSearchParams();
@@ -164,7 +164,7 @@ function SuperUsersPage() {
         lastName: "",
         email: "",
         password: "",
-        role: "admin",
+        role: "hr_admin",
         tenantId: "",
       });
       qc.invalidateQueries({ queryKey: ["super-users-list"] });
@@ -224,7 +224,7 @@ function SuperUsersPage() {
   });
 
   // Login History Query
-  const { data: loginHistoryData, isLoading: loginHistoryLoading } = useQuery({
+  const { data: loginHistoryData, isLoading: loginHistoryLoading, isError: isLoginHistoryError, refetch: refetchLoginHistory } = useQuery({
     queryKey: ["super-login-history", loginHistoryUserFilter?.id, loginHistorySearch],
     queryFn: async () => {
       const qs = new URLSearchParams();
@@ -238,20 +238,7 @@ function SuperUsersPage() {
     enabled: isLoginHistoryOpen,
   });
 
-  // Delete Login History Mutation
-  const deleteLoginHistoryMutation = useMutation({
-    mutationFn: async (id: string) => {
-      return await api.delete(`/super/users/login-history/${id}`);
-    },
-    onSuccess: () => {
-      toast.success("Login history record removed.");
-      setDeletingHistoryRow(null);
-      qc.invalidateQueries({ queryKey: ["super-login-history"] });
-    },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to remove entry");
-    },
-  });
+  // Login history is strictly immutable (P2-SA05-002 / P1-AUDIT-005).
 
   // Delete User Mutation
   const deleteMutation = useMutation({
@@ -710,6 +697,14 @@ function SuperUsersPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (!formData.password || formData.password.length < 8) {
+                toast.error("Initial password must be at least 8 characters long.");
+                return;
+              }
+              if (formData.role === "super_admin") {
+                setPendingSuperAdminCreate({ ...formData });
+                return;
+              }
               createMutation.mutate(formData);
             }}
             className="space-y-4 pt-2 text-xs"
@@ -1119,16 +1114,9 @@ function SuperUsersPage() {
                           </TableCell>
 
                           <TableCell className="py-2.5 text-right pr-4">
-                            <Button aria-label="Delete Record"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10"
-                              title="Delete Record"
-                              disabled={deleteLoginHistoryMutation.isPending}
-                              onClick={() => setDeletingHistoryRow(row)}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
+                            <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                              Immutable Audit
+                            </Badge>
                           </TableCell>
                         </TableRow>
                       );
@@ -1141,7 +1129,7 @@ function SuperUsersPage() {
 
           <DialogFooter className="border-t pt-3 flex justify-between items-center">
             <span className="text-xs text-muted-foreground">
-              Total {loginHistoryData?.length || 0} login events recorded
+              Total {loginHistoryData?.length || 0} immutable login events recorded
             </span>
             <Button
               variant="outline"
@@ -1157,25 +1145,27 @@ function SuperUsersPage() {
         </DialogContent>
       </Dialog>
 
-      {/* ── Delete Login History Confirmation Dialog ─── */}
+      {/* ── Super Admin Privilege Elevation Confirmation Dialog ─── */}
       <ConfirmationDialog
-        open={!!deletingHistoryRow}
-        onOpenChange={(open) => !open && setDeletingHistoryRow(null)}
+        open={Boolean(pendingSuperAdminCreate)}
+        onOpenChange={(open) => !open && setPendingSuperAdminCreate(null)}
         variant="destructive"
-        title="Delete Login History Entry?"
+        title="Grant Platform-Wide Super Admin Privileges?"
         description={
-          deletingHistoryRow ? (
+          pendingSuperAdminCreate ? (
             <>
-              Remove this authentication event recorded for{" "}
-              <strong className="text-foreground">{deletingHistoryRow.user?.email || "this user"}</strong> (IP:{" "}
-              <code className="font-mono">{deletingHistoryRow.ip || "—"}</code>)? This cannot be undone.
+              You are creating a root <strong className="text-foreground">super_admin</strong> account for{" "}
+              <strong className="text-foreground">{pendingSuperAdminCreate.email}</strong> with unrestricted platform access across all tenants.
             </>
           ) : undefined
         }
-        confirmLabel="Delete Entry"
-        isLoading={deleteLoginHistoryMutation.isPending}
+        confirmLabel="Confirm & Create Super Admin"
+        isLoading={createMutation.isPending}
         onConfirm={() => {
-          if (deletingHistoryRow) deleteLoginHistoryMutation.mutate(deletingHistoryRow.id);
+          if (!pendingSuperAdminCreate) return;
+          const payload = pendingSuperAdminCreate;
+          setPendingSuperAdminCreate(null);
+          createMutation.mutate(payload);
         }}
       />
 

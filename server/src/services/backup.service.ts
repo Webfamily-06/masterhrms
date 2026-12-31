@@ -13,17 +13,24 @@ export interface BackupSnapshotItem {
   type: string;
   bytes: number;
   sha256?: string;
+  exportMode?: "pg_dump_native" | "mysqldump_native" | "prisma_fallback_row_capped";
+  encryptedAtRest?: boolean;
+  truncatedTables?: string[];
 }
 
 export interface BackupRestoreVerificationResult {
   success: boolean;
+  verificationType: "archive_integrity_and_sql_parse";
+  archiveIntegrityPassed: boolean;
   filename: string;
   checksumSha256: string;
   uncompressedSizeBytes: number;
   statementCount: number;
   tablesDetected: string[];
+  truncatedTablesDetected?: string[];
   disposableSchemaTested: string;
   disposableRestorePassed: boolean;
+  liveRestoreNotExecutedReason: string;
   durationMs: number;
   message: string;
 }
@@ -132,31 +139,45 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
 
   const isPostgres = dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://");
   let generated = false;
+  let exportMode: BackupSnapshotItem["exportMode"] = "prisma_fallback_row_capped";
+  const truncatedTables: string[] = [];
 
-  // Attempt 1: Native dump tools with strict 2.5s execution deadline
+  // Attempt 1: Native dump tools with 60s execution deadline and PGPASSWORD via env (never CLI argv)
   if (isPostgres) {
     try {
       const pgDumpBin = fs.existsSync("/opt/homebrew/bin/pg_dump")
         ? "/opt/homebrew/bin/pg_dump"
         : "pg_dump";
 
+      const dumpUrlObj = new URL(process.env.DIRECT_URL || dbUrl);
+      const dumpHost = dumpUrlObj.hostname || host;
+      const dumpPort = dumpUrlObj.port || port;
+      const dumpUser = decodeURIComponent(dumpUrlObj.username || user);
+      const dumpPass = decodeURIComponent(dumpUrlObj.password || password);
+      const dumpDb = dumpUrlObj.pathname.replace(/^\//, "") || database;
+
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           try { dumpProc.kill(); } catch {}
           reject(new Error("pg_dump deadline exceeded"));
-        }, 2500);
+        }, 60_000);
 
-        const dumpUrl = process.env.DIRECT_URL || dbUrl;
         const dumpProc = spawn(
           pgDumpBin,
           [
-            `--dbname=${dumpUrl}`,
+            "-h", dumpHost,
+            "-p", dumpPort,
+            "-U", dumpUser,
+            "-d", dumpDb,
             "--no-owner",
             "--no-acl",
             "--clean",
             "--if-exists",
           ],
-          { stdio: ["ignore", "pipe", "pipe"] }
+          {
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { ...process.env, PGPASSWORD: dumpPass, PGSSLMODE: dumpUrlObj.searchParams.get("sslmode") || "require" },
+          }
         );
 
         const gzip = zlib.createGzip();
@@ -177,6 +198,7 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
           clearTimeout(timer);
           if (fs.existsSync(targetPath) && fs.statSync(targetPath).size > 100) {
             generated = true;
+            exportMode = "pg_dump_native";
             resolve();
           } else {
             reject(new Error(`pg_dump produced empty file: ${stderr}`));
@@ -289,7 +311,13 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
 
           gzip.write(`-- Table: "${tableName}"\n`);
           try {
-            const rows: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM "public"."${tableName}" LIMIT 10000`);
+            const FALLBACK_ROW_CAP = 10000;
+            const rows: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM "public"."${tableName}" LIMIT ${FALLBACK_ROW_CAP + 1}`);
+            if (rows.length > FALLBACK_ROW_CAP) {
+              truncatedTables.push(tableName);
+              rows.length = FALLBACK_ROW_CAP;
+              gzip.write(`-- WARNING: TRUNCATED TABLE "${tableName}" AT ${FALLBACK_ROW_CAP} ROWS (prisma_fallback_row_capped)\n`);
+            }
             if (rows.length > 0) {
               for (const row of rows) {
                 const cols = Object.keys(row).map((k) => `"${String(k).replace(/"/g, '""')}"`).join(", ");
@@ -370,8 +398,11 @@ export async function generateDatabaseBackup(options?: GenerateBackupOptions): P
     size: formatBytes(stat.size),
     bytes: stat.size,
     date: stat.mtime.toLocaleString(),
-    type: "Database Snapshot",
+    type: (exportMode as string) === "pg_dump_native" ? "PostgreSQL Native Dump (.sql.gz)" : "Prisma Fallback SQL Snapshot (.sql.gz)",
     sha256,
+    exportMode,
+    encryptedAtRest: false,
+    truncatedTables,
   };
 }
 
@@ -483,68 +514,37 @@ export async function verifyBackupIntegrityAndDisposableRestore(
   }
   const tablesDetected = Array.from(tableSet);
 
-  // 4. Isolated Disposable Restore Simulation
-  // Creates an ephemeral schema, sets search_path, validates isolation, and drops it.
-  let disposableRestorePassed = false;
-  let schemaCreatedByThisRun = false;
-
-  try {
-    // A. Create isolated disposable schema
-    await prisma.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${disposableSchema}";`);
-    schemaCreatedByThisRun = true;
-
-    // B. Create a probe table within the disposable schema to verify restore execution
-    await prisma.$executeRawUnsafe(`
-      CREATE TABLE "${disposableSchema}"."_recovery_probe" (
-        "id" VARCHAR(64) PRIMARY KEY,
-        "verified_at" TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        "backup_name" VARCHAR(255) NOT NULL,
-        "checksum" VARCHAR(128) NOT NULL
-      );
-    `);
-
-    // Parameterized values — filename/checksum are NEVER interpolated into SQL text (SQLi-safe)
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "${disposableSchema}"."_recovery_probe" ("id", "backup_name", "checksum") VALUES ('probe-1', $1, $2);`,
-      String(filename).slice(0, 255),
-      String(checksumSha256).slice(0, 128)
-    );
-
-    // C. Verify probe data in disposable schema
-    const probeRows: any[] = await prisma.$queryRawUnsafe(`
-      SELECT count(*) as count FROM "${disposableSchema}"."_recovery_probe";
-    `);
-    const countVal = Number(probeRows[0]?.count || probeRows[0]?.COUNT || 0);
-    if (countVal >= 1) {
-      disposableRestorePassed = true;
-    }
-  } catch (schemaErr: any) {
-    throw new Error(`Disposable restore isolation failed: ${schemaErr.message}`);
-  } finally {
-    // D. Clean up: ONLY drop schemas created by this run that strictly pass disposable validation
-    if (
-      schemaCreatedByThisRun &&
-      disposableSchema.startsWith(DISPOSABLE_SCHEMA_PREFIX) &&
-      !RESERVED_POSTGRES_SCHEMAS.has(disposableSchema.toLowerCase())
-    ) {
-      try {
-        await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${disposableSchema}" CASCADE;`);
-      } catch {}
-    }
+  // 4. Honest Read-Only Archive Integrity & SQL Parse Verification (ZERO DDL executed against production DB)
+  // Detect any fallback truncation warnings embedded during export
+  const truncatedTablesDetected: string[] = [];
+  const truncRegex = /-- WARNING: TRUNCATED TABLE "([^"]+)"/g;
+  let tMatch;
+  while ((tMatch = truncRegex.exec(sqlContent)) !== null) {
+    if (tMatch[1]) truncatedTablesDetected.push(tMatch[1]);
   }
+
+  const archiveIntegrityPassed = statementCount > 0 && uncompressedSizeBytes >= 50;
+  const liveRestoreNotExecutedReason =
+    "Live SQL replay was not executed because no isolated non-production staging PostgreSQL database is configured (production DB DDL is strictly prohibited). SHA-256 checksum, gzip decompression, and SQL statement structure were verified read-only.";
 
   const durationMs = Date.now() - startTime;
 
   return {
-    success: true,
+    success: archiveIntegrityPassed,
+    verificationType: "archive_integrity_and_sql_parse",
+    archiveIntegrityPassed,
     filename,
     checksumSha256,
     uncompressedSizeBytes,
     statementCount,
     tablesDetected,
-    disposableSchemaTested: disposableSchema,
-    disposableRestorePassed,
+    truncatedTablesDetected,
+    disposableSchemaTested: `not_executed_prod_protected (${disposableSchema})`,
+    disposableRestorePassed: false,
+    liveRestoreNotExecutedReason,
     durationMs,
-    message: "Backup integrity verified and disposable schema restoration succeeded without touching live tenant data.",
+    message: archiveIntegrityPassed
+      ? "Archive SHA-256 checksum, gzip integrity, and SQL structure verified read-only. Live staging database replay was NOT executed (requires an isolated non-production PostgreSQL target)."
+      : "Archive integrity verification failed: SQL archive contained no valid statements.",
   };
 }

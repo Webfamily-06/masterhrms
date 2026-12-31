@@ -200,7 +200,8 @@ export function matchesPermissionCode(
 
 export function isSuperAdminUser(profile: ProfileWithRoles | null | undefined): boolean {
   if (!profile) return false;
-  return Boolean(profile.roles?.includes("super_admin")) || profile.workspaceRole?.name === "Super Administrator";
+  // P2-SA01-003: Strictly check authoritative platform super_admin role — never trust mutable workspaceRole display names.
+  return Boolean(profile.roles?.includes("super_admin"));
 }
 
 export function isWorkspaceAdminUser(profile: ProfileWithRoles | null | undefined): boolean {
@@ -208,7 +209,17 @@ export function isWorkspaceAdminUser(profile: ProfileWithRoles | null | undefine
   const roles = (profile.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
   const roleName = String(profile.workspaceRole?.name || "").toLowerCase().replace(/[-_ ]/g, "");
   if (
-    roles.some((r) => ["admin", "workspaceadmin", "tenantadmin", "organizationadmin", "owner"].includes(r))
+    roles.some((r) =>
+      [
+        "admin",
+        "administrator",
+        "workspaceadmin",
+        "tenantadmin",
+        "organizationadmin",
+        "companyadmin",
+        "owner",
+      ].includes(r)
+    )
   ) {
     return true;
   }
@@ -216,7 +227,9 @@ export function isWorkspaceAdminUser(profile: ProfileWithRoles | null | undefine
     roleName.includes("workspaceadmin") ||
     roleName.includes("tenantadmin") ||
     roleName.includes("organizationadmin") ||
+    roleName.includes("companyadmin") ||
     roleName === "admin" ||
+    roleName === "administrator" ||
     roleName.includes("owner")
   );
 }
@@ -339,6 +352,138 @@ export function hasAllPermissions(
   if (isSuperAdminUser(profile)) return true;
   // Delegate to hasPermission so explicit user-level DENY overrides are ALWAYS honored (even for Workspace Admins)
   return codes.every((code) => hasPermission(code, profile));
+}
+
+export const DELEGATED_TENANT_ADMIN_PERMISSIONS = [
+  "tenant.users.view",
+  "tenant.roles.view",
+  "tenant.dashboard.view",
+  "tenant.billing.manage",
+  "tenant.settings.manage",
+  "tenant.audit-logs.view",
+  "tenant.integrations.manage",
+  "tenant.support.manage",
+] as const;
+
+/**
+ * Resolves delegated RBAC permission(s) governing each `/tenant/*` administration hub
+ * and sensitive tenant operations (`/ban-ip-address`, `/backup-restore`).
+ */
+export function resolveTenantHubRequiredPermissions(pathname: string): string[] | null {
+  const clean = String(pathname || "").split("?")[0].replace(/\/+$/, "") || "/";
+  if (clean === "/tenant/users" || clean.startsWith("/tenant/users/")) {
+    return ["tenant.users.view"];
+  }
+  if (clean === "/tenant/roles" || clean.startsWith("/tenant/roles/")) {
+    return ["tenant.roles.view"];
+  }
+  if (clean === "/tenant/dashboard" || clean.startsWith("/tenant/dashboard/")) {
+    return ["tenant.dashboard.view"];
+  }
+  if (
+    clean === "/tenant/billing" ||
+    clean.startsWith("/tenant/billing/") ||
+    clean === "/tenant/subscription" ||
+    clean.startsWith("/tenant/subscription/") ||
+    clean === "/tenant/plan" ||
+    clean.startsWith("/tenant/plan/") ||
+    clean === "/tenant/modules" ||
+    clean.startsWith("/tenant/modules/") ||
+    clean === "/tenant/addon" ||
+    clean.startsWith("/tenant/addon/") ||
+    clean === "/tenant/addons" ||
+    clean.startsWith("/tenant/addons/")
+  ) {
+    return ["tenant.billing.manage"];
+  }
+  if (
+    clean === "/tenant/settings" ||
+    clean.startsWith("/tenant/settings/") ||
+    clean === "/tenant/domain" ||
+    clean.startsWith("/tenant/domain/") ||
+    clean === "/tenant/domains" ||
+    clean.startsWith("/tenant/domains/") ||
+    clean === "/tenant/communications" ||
+    clean.startsWith("/tenant/communications/") ||
+    clean === "/tenant/mail-templates" ||
+    clean.startsWith("/tenant/mail-templates/") ||
+    clean === "/tenant/mail-settings" ||
+    clean.startsWith("/tenant/mail-settings/") ||
+    clean === "/tenant/hrm-setup" ||
+    clean.startsWith("/tenant/hrm-setup/") ||
+    clean === "/tenant/data" ||
+    clean.startsWith("/tenant/data/") ||
+    clean === "/tenant/files" ||
+    clean.startsWith("/tenant/files/") ||
+    clean === "/tenant/security" ||
+    clean.startsWith("/tenant/security/") ||
+    clean === "/tenant/sso" ||
+    clean.startsWith("/tenant/sso/") ||
+    clean === "/tenant/api-keys" ||
+    clean.startsWith("/tenant/api-keys/") ||
+    clean === "/tenant/backups" ||
+    clean.startsWith("/tenant/backups/") ||
+    clean === "/backup-restore" ||
+    clean.startsWith("/backup-restore/") ||
+    clean === "/ban-ip-address" ||
+    clean.startsWith("/ban-ip-address/") ||
+    clean === "/tenant/onboarding" ||
+    clean.startsWith("/tenant/onboarding/") ||
+    clean === "/onboarding" ||
+    clean.startsWith("/onboarding/") ||
+    clean === "/tenant/calendar" ||
+    clean.startsWith("/tenant/calendar/")
+  ) {
+    return ["tenant.settings.manage"];
+  }
+  if (
+    clean === "/tenant/audit-logs" ||
+    clean.startsWith("/tenant/audit-logs/") ||
+    clean === "/tenant/activity-logs" ||
+    clean.startsWith("/tenant/activity-logs/")
+  ) {
+    return ["tenant.audit-logs.view"];
+  }
+  if (
+    clean === "/tenant/integrations" ||
+    clean.startsWith("/tenant/integrations/") ||
+    clean === "/tenant/whatsapp-onboarding" ||
+    clean.startsWith("/tenant/whatsapp-onboarding/") ||
+    clean === "/tenant/biometric-sync" ||
+    clean.startsWith("/tenant/biometric-sync/")
+  ) {
+    return ["tenant.integrations.manage"];
+  }
+  if (clean === "/tenant/support" || clean.startsWith("/tenant/support/")) {
+    return ["tenant.support.manage"];
+  }
+  return null;
+}
+
+export function hasAnyDelegatedTenantAdminPermission(
+  profile: ProfileWithRoles | null | undefined
+): boolean {
+  if (!profile) return false;
+  return DELEGATED_TENANT_ADMIN_PERMISSIONS.some((perm) => hasPermission(perm, profile));
+}
+
+/**
+ * Authorizes access to `/tenant/*` administration hubs (plus `/ban-ip-address`, `/backup-restore`)
+ * for Platform Super Admins, Workspace/Company Admins (respecting explicit DENY overrides),
+ * and delegated RBAC admins holding the specific hub's permission while blocking regular employees.
+ */
+export function canAccessTenantAdminRoute(
+  pathname: string,
+  profile: ProfileWithRoles | null | undefined
+): boolean {
+  if (!profile) return false;
+  if (isSuperAdminUser(profile)) return true;
+
+  const requiredPerms = resolveTenantHubRequiredPermissions(pathname);
+  if (requiredPerms && requiredPerms.length > 0) {
+    return hasAnyPermission(requiredPerms, profile);
+  }
+  return isWorkspaceAdminUser(profile);
 }
 
 /**

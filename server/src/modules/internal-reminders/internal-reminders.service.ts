@@ -367,22 +367,37 @@ export class InternalRemindersService {
   }
 
   /**
-   * Marks a reminder completed.
+   * Marks a reminder completed (with owner-or-admin RBAC enforcement).
    */
   public static async completeReminder(
     tenantId: string,
     reminderId: string,
     userId?: string,
-    actorContext?: { ipAddress?: string; userAgent?: string }
+    actorContext?: { ipAddress?: string; userAgent?: string; roles?: string[]; workspaceRole?: string }
   ): Promise<InternalReminderRecord> {
     const db = this.getDb();
     const existing = await db.workspaceTodo.findFirst({
       where: { id: reminderId, tenantId, tag: { startsWith: "reminder:" } },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
 
     if (!existing) {
       throw new Error("Reminder not found.");
+    }
+
+    if (actorContext?.roles && userId) {
+      const normalizedRoles = actorContext.roles.map((r) => String(r || "").toLowerCase().trim());
+      const wsRole = String(actorContext.workspaceRole || "").toLowerCase().trim().replace(/\s+/g, "_");
+      const isAdmin =
+        normalizedRoles.some((r) => REMINDER_ADMIN_ROLES.has(r)) ||
+        (wsRole ? REMINDER_ADMIN_ROLES.has(wsRole) : false);
+      if (!isAdmin && existing.userId !== userId) {
+        throw new ReminderAccessError(
+          "Forbidden: You can only complete your own reminders unless you have HR/Admin privileges.",
+          403,
+          "REMINDER_COMPLETE_FORBIDDEN"
+        );
+      }
     }
 
     const updated = await db.workspaceTodo.update({

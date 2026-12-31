@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { asStr, employeeDisplayName } from '@/components/ess/helpers';
 import { TalentoAvatar } from '@/components/talento/talento-primitives';
+import { AppButton } from '@/components/ui/app-button';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppBadge } from '@/components/ui/badge';
 import { GroupedRow, GroupedSection } from '@/components/ui/grouped-section';
@@ -15,15 +16,17 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { openPhoneDialer } from '@/utils/external-links';
-import { isHrUser } from '@/utils/roles';
+import { canAccessHrModule } from '@/utils/permissions';
 
 /**
- * Talento Screens 19–22: Attendance Status Drill-down (Not Clock in yet, Clock In, Leave, Break, Overtime)
+ * Talento Screens 19–22: Attendance Status Drill-down (Not Clock in yet, Clock In, Leave, Break, Clock Out, Overtime)
  */
 export default function TalentoAttendanceStatusScreen() {
   const theme = useAppTheme();
+  const router = useRouter();
   const user = useAppStore((s) => s.user);
-  const canAccessHr = isHrUser(user);
+  const canViewLiveAttendance =
+    Boolean(user?.authContextHydrated) && canAccessHrModule(user, 'attendance');
   const { status, title } = useLocalSearchParams<{ status?: string; title?: string }>();
   const statusKey = String(status || 'clock_in');
   const screenTitle = String(title || 'Attendance Status');
@@ -32,38 +35,65 @@ export default function TalentoAttendanceStatusScreen() {
   const hrLiveQuery = useQuery({
     queryKey: ['hr-att-live'],
     queryFn: () => hrmsApi.getHrLiveAttendance(),
-    enabled: canAccessHr,
-  });
-
-  const dirQuery = useQuery({
-    queryKey: ['ess-directory'],
-    queryFn: () => hrmsApi.getDirectory(),
+    enabled: canViewLiveAttendance,
   });
 
   const people = useMemo(() => {
-    const liveRecords = Array.isArray(hrLiveQuery.data?.records)
-      ? (hrLiveQuery.data?.records as Record<string, unknown>[])
-      : Array.isArray(hrLiveQuery.data?.employees)
-        ? (hrLiveQuery.data?.employees as Record<string, unknown>[])
-        : [];
-    const source = liveRecords.length > 0 ? liveRecords : (dirQuery.data || []);
+    const liveRecords = Array.isArray(hrLiveQuery.data?.todayPunches)
+      ? (hrLiveQuery.data?.todayPunches as Record<string, unknown>[])
+      : Array.isArray(hrLiveQuery.data?.records)
+        ? (hrLiveQuery.data?.records as Record<string, unknown>[])
+        : Array.isArray(hrLiveQuery.data?.employees)
+          ? (hrLiveQuery.data?.employees as Record<string, unknown>[])
+          : [];
     const q = search.trim().toLowerCase();
 
-    return source
-      .filter((item, idx) => {
-        if (liveRecords.length > 0) {
-          const s = asStr(item.status).toLowerCase();
-          if (statusKey === 'clock_in' && !(s.includes('present') || s.includes('in') || item.checkIn)) return false;
-          if (statusKey === 'leave' && !s.includes('leave')) return false;
-          if (statusKey === 'break' && !s.includes('break')) return false;
-          if (statusKey === 'overtime_in' && !s.includes('overtime')) return false;
-        } else if (idx >= 12) {
-          return false;
-        }
-        if (!q) return true;
-        return `${employeeDisplayName(item)} ${asStr(item.designation)} ${asStr(item.department)}`.toLowerCase().includes(q);
-      });
-  }, [dirQuery.data, hrLiveQuery.data, search, statusKey]);
+    return liveRecords.filter((item) => {
+      const s = asStr(item.status).toLowerCase();
+      const hasCheckIn = Boolean(item.checkIn || item.checkInTime);
+      const hasCheckOut = Boolean(item.checkOut || item.checkOutTime);
+
+      const isOvertime = s.includes('overtime');
+      const isBreak = s.includes('break');
+      const isLeave = s.includes('leave');
+      const isClockOut = !isOvertime && !isBreak && !isLeave && (s.includes('out') || hasCheckOut);
+      const isClockIn =
+        !isOvertime &&
+        !isBreak &&
+        !isLeave &&
+        !isClockOut &&
+        (s.includes('present') || s.includes('in') || hasCheckIn);
+      const isNotClockedIn = !isOvertime && !isBreak && !isLeave && !isClockOut && !isClockIn;
+
+      if (statusKey === 'clock_in' && !isClockIn) return false;
+      if (statusKey === 'not_clocked_in' && !isNotClockedIn) return false;
+      if (statusKey === 'clock_out' && !isClockOut) return false;
+      if (statusKey === 'leave' && !isLeave) return false;
+      if (statusKey === 'break' && !isBreak) return false;
+      if (statusKey === 'overtime_in' && !isOvertime) return false;
+
+      if (!q) return true;
+      return `${employeeDisplayName(item)} ${asStr(item.designation)} ${asStr(item.department)}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [hrLiveQuery.data, search, statusKey]);
+
+  if (!canViewLiveAttendance) {
+    return (
+      <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
+        <Stack.Screen options={{ title: screenTitle }} />
+        <View style={styles.restrictedWrap}>
+          <EmptyState
+            illustration="permissions"
+            title="Access Restricted"
+            message="Viewing live organization attendance rosters requires HR Attendance permissions."
+          />
+          <AppButton label="Back to Home" variant="outline" onPress={() => router.replace('/(tabs)/home')} />
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.safe, { backgroundColor: theme.bgCanvas }]}>
@@ -81,35 +111,41 @@ export default function TalentoAttendanceStatusScreen() {
           style={[styles.searchInput, { backgroundColor: theme.bgSurface, borderColor: theme.border, color: theme.textPrimary }]}
         />
 
-        {hrLiveQuery.isLoading && dirQuery.isLoading ? (
+        {hrLiveQuery.isLoading ? (
           <AttendanceLogSkeleton count={5} />
-        ) : hrLiveQuery.isError && dirQuery.isError ? (
+        ) : hrLiveQuery.isError ? (
           <ErrorState
             message={`Unable to load ${screenTitle.toLowerCase()}.`}
             onRetry={() => {
-              if (canAccessHr) void hrLiveQuery.refetch();
-              void dirQuery.refetch();
+              void hrLiveQuery.refetch();
             }}
           />
         ) : people.length === 0 ? (
-          <EmptyState title={`No Employees in ${screenTitle}`} message="Live status updates appear automatically as staff punch in or out." />
+          <EmptyState
+            title={`No Employees in ${screenTitle}`}
+            message="Live attendance records appear automatically as staff punch in or out."
+          />
         ) : (
           <GroupedSection header={`${screenTitle} (${people.length})`}>
             {people.map((person, idx) => {
               const name = employeeDisplayName(person);
               const role = asStr(person.designation || person.jobTitle || person.department, 'Employee');
               const checkIn = asStr(person.checkInTime || person.checkIn);
+              const checkOut = asStr(person.checkOutTime || person.checkOut);
+              const timeMeta = checkOut ? `Out ${checkOut}` : checkIn ? `In ${checkIn}` : '';
               const phone = asStr(person.phone || person.mobile);
               return (
                 <GroupedRow
-                  key={asStr(person.id) || String(idx)}
+                  key={asStr(person.id || person.employeeId) || String(idx)}
                   title={name}
-                  subtitle={checkIn ? `${role} · ${checkIn}` : role}
+                  subtitle={timeMeta ? `${role} · ${timeMeta}` : role}
                   leading={<TalentoAvatar name={name} index={idx} size={38} />}
                   trailing={
                     <View style={styles.trailing}>
                       {phone ? (
                         <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Call ${name}`}
                           onPress={() => void openPhoneDialer(phone)}
                           style={[styles.callBtn, { backgroundColor: theme.bgBrandSoft }]}
                         >
@@ -118,7 +154,15 @@ export default function TalentoAttendanceStatusScreen() {
                       ) : null}
                       <AppBadge
                         label={statusKey.replace(/_/g, ' ').toUpperCase()}
-                        tone={statusKey === 'not_clocked_in' ? 'danger' : statusKey === 'clock_in' ? 'info' : 'brand'}
+                        tone={
+                          statusKey === 'not_clocked_in'
+                            ? 'danger'
+                            : statusKey === 'clock_in'
+                              ? 'info'
+                              : statusKey === 'clock_out'
+                                ? 'success'
+                                : 'brand'
+                        }
                       />
                     </View>
                   }
@@ -136,6 +180,7 @@ export default function TalentoAttendanceStatusScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: { padding: 16, paddingBottom: 40, gap: 12 },
+  restrictedWrap: { flex: 1, padding: 20, justifyContent: 'center', gap: 16 },
   searchInput: {
     height: 44,
     borderRadius: Radius.md,

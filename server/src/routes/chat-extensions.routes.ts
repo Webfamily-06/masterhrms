@@ -180,12 +180,31 @@ chatExtensionsRouter.get("/messages/starred", async (req: AuthRequest, res: Resp
       orderBy: { createdAt: "desc" },
       take: 400,
     });
-    const starredRaw = all.filter((m) => {
+    const starredCandidates = all.filter((m) => {
       const list = Array.isArray(m.isStarredBy) ? (m.isStarredBy as string[]) : [];
       const deletedFor = Array.isArray(m.deletedForUserIds) ? (m.deletedForUserIds as string[]) : [];
       return list.includes(userId) && !deletedFor.includes(userId);
     });
-    const starred = await ChatService.sanitizeMessagesForViewer(starredRaw, userId, tenantId);
+
+    // P3-CA12-003: Re-verify current thread authorization for every starred message
+    // so users removed from a group chat cannot read previously starred group messages.
+    const threadAuthCache = new Map<string, boolean>();
+    const uniqueThreadIds = Array.from(new Set(starredCandidates.map((m) => m.threadId).filter(Boolean)));
+    await Promise.all(
+      uniqueThreadIds.map(async (tid) => {
+        const authCheck = await ChatService.authorizeThread({
+          threadId: tid,
+          tenantId,
+          userId,
+          roles: req.user?.roles,
+          allowAdminModeration: false,
+        }).catch(() => ({ authorized: false }));
+        threadAuthCache.set(tid, Boolean(authCheck?.authorized));
+      })
+    );
+
+    const authorizedStarred = starredCandidates.filter((m) => threadAuthCache.get(m.threadId) === true);
+    const starred = await ChatService.sanitizeMessagesForViewer(authorizedStarred, userId, tenantId);
     return res.json(starred);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });

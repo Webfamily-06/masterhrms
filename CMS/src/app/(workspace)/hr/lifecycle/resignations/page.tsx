@@ -163,6 +163,7 @@ export default function HrResignationsPage() {
 
   // Filter & Sort State
   const [search, setSearch] = useState("");
+  const [showFilters, setShowFilters] = useState(true);
   const [employeeFilter, setEmployeeFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -452,47 +453,51 @@ export default function HrResignationsPage() {
             />
           </div>
 
-          {!isEmployeePortal && (
-            <Select
-              value={employeeFilter}
-              onValueChange={(val) => {
-                setEmployeeFilter(val);
-                setPage(1);
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-[180px] h-9">
-                <SelectValue placeholder="All Employees" />
-              </SelectTrigger>
-              <SelectContent className="max-h-60">
-                <SelectItem value="all">All Employees</SelectItem>
-                {employees.map((emp: any) => (
-                  <SelectItem key={emp.id} value={emp.id}>
-                    {emp.firstName} {emp.lastName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          {showFilters && (
+            <>
+              {!isEmployeePortal && (
+                <Select
+                  value={employeeFilter}
+                  onValueChange={(val) => {
+                    setEmployeeFilter(val);
+                    setPage(1);
+                  }}
+                >
+                  <SelectTrigger className="w-full sm:w-[180px] h-9">
+                    <SelectValue placeholder="All Employees" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    <SelectItem value="all">All Employees</SelectItem>
+                    {employees.map((emp: any) => (
+                      <SelectItem key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+
+              <DatePickerInput
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date From"
+              />
+
+              <DatePickerInput
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date To"
+              />
+            </>
           )}
-
-          <DatePickerInput
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date From"
-          />
-
-          <DatePickerInput
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date To"
-          />
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center justify-end gap-2">
             {hasActiveFilters && (
@@ -501,9 +506,15 @@ export default function HrResignationsPage() {
                 Clear
               </Button>
             )}
-            <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={clearFilters}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+            >
               <Filter className="h-3.5 w-3.5" />
-              Filters
+              {showFilters ? "Hide Filters" : "Filters"}
             </Button>
           </div>
         </div>

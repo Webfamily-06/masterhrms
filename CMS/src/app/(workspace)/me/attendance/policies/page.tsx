@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapData } from "@/lib/api";
@@ -10,15 +11,11 @@ import { Button } from "@/components/ui/button";
 import { ShieldCheck, Clock, Timer, CalendarCheck, RefreshCw } from "lucide-react";
 
 export default function MeAttendancePoliciesPage() {
-  const { data: mePolicyRaw, isLoading: loadingPolicy, isFetching, refetch } = useQuery({
+  const { data: mePolicyRaw, isLoading: loadingPolicy, isFetching, isError: isPolicyErr, refetch } = useQuery({
     queryKey: ["me-attendance-policy"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/attendance/policies");
-        return unwrapData<any>(res) || null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/api/v1/me/attendance/policies");
+      return unwrapData<any>(res) || null;
     },
   });
 
@@ -26,12 +23,8 @@ export default function MeAttendancePoliciesPage() {
   const { data: dashboardData, isLoading: loadingDash } = useQuery({
     queryKey: ["me-attendance-policy-dashboard"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/dashboard");
-        return unwrapData<any>(res) || null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/api/v1/me/dashboard");
+      return unwrapData<any>(res) || null;
     },
     staleTime: 60_000,
   });
@@ -52,6 +45,7 @@ export default function MeAttendancePoliciesPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isPolicyErr && <MeQueryErrorBanner message="Unable to load attendance policies." onRetry={() => void refetch()} />}
       <PageHeader
         title="My Attendance Policy"
         description="Review the active attendance, grace-time, working-hours, and overtime rules applicable to your role."

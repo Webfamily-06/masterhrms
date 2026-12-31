@@ -56,7 +56,7 @@ export default function TenantCoreModulesPage() {
   const [purchaseTarget, setPurchaseTarget] = useState<ResolvedCoreModuleState | null>(null);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">("monthly");
 
-  const { data, isLoading, error } = useQuery<{ coreModules: ResolvedCoreModuleState[] }>({
+  const { data, isLoading, isError, error, refetch } = useQuery<{ coreModules: ResolvedCoreModuleState[] }>({
     queryKey: ["workspace-core-modules"],
     queryFn: async () => {
       const res: any = await api.get("/workspace/core-modules");
@@ -166,7 +166,7 @@ export default function TenantCoreModulesPage() {
                 Role Permissions
               </Button>
             </Link>
-            <Link to="/tenant/addon">
+            <Link to="/tenant/billing?tab=addons">
               <Button variant="primary" size="sm">
                 <Puzzle className="size-4 mr-1.5" />
                 Browse Enhancer Add-ons
@@ -213,11 +213,16 @@ export default function TenantCoreModulesPage() {
         </AlertDescription>
       </Alert>
 
-      {error && (
+      {(isError || error) && (
         <Alert variant="danger">
-          <AlertDescription className="text-xs">
-            {(error as any)?.message || "Failed to load workspace Core Modules."}
-          </AlertDescription>
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <AlertDescription className="text-xs">
+              {(error as any)?.message || "Failed to load workspace Core Modules."}
+            </AlertDescription>
+            <Button size="xs" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </div>
         </Alert>
       )}
 
@@ -337,7 +342,7 @@ export default function TenantCoreModulesPage() {
                   ) : (
                     <>
                       <Link
-                        to={`/tenant/addon?coreModule=${mod.key}`}
+                        to={`/tenant/billing?tab=addons&coreModule=${mod.key}`}
                         className="text-[11px] font-medium text-muted-foreground hover:text-primary inline-flex items-center gap-1"
                       >
                         <Puzzle className="size-3" />

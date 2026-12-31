@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 
 import { useState } from "react";
@@ -47,7 +48,7 @@ export default function MeAssetRequestsPage() {
     priority: "medium",
   });
 
-  const { data: requests = [], isLoading } = useQuery<any[]>({
+  const { data: requests = [], isLoading, isError: isReqErr, refetch: refetchReq } = useQuery<any[]>({
     queryKey: ["me-asset-requests"],
     queryFn: async () => {
       const res = await api.get("/me/assets/requests");
@@ -58,12 +59,8 @@ export default function MeAssetRequestsPage() {
   const { data: assetCategories = [] } = useQuery<any[]>({
     queryKey: ["me-asset-types-for-requests"],
     queryFn: async () => {
-      try {
-        const res = await api.get("/api/v1/me/assets/types");
-        return unwrapArray<any>(res);
-      } catch {
-        return [];
-      }
+      const res = await api.get("/api/v1/me/assets/types");
+      return unwrapArray<any>(res);
     },
     staleTime: 60_000,
   });
@@ -105,6 +102,7 @@ export default function MeAssetRequestsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isReqErr && <MeQueryErrorBanner message="Unable to load asset requests." onRetry={() => void refetchReq()} />}
       <PageHeader
         title="My Equipment Requests"
         description="Submit requisitions for replacement laptops, external monitors, mice, or developer peripherals."

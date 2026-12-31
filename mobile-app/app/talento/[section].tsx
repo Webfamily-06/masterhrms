@@ -25,7 +25,7 @@ import { hrmsApi } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
 import { notifyError, notifySuccess } from '@/utils/haptics';
-import { canAccessHrModule, hasAnyPermission } from '@/utils/permissions';
+import { canAccessHrModule, hasAnyPermission, hasPermission, isWorkspaceAdmin } from '@/utils/permissions';
 import { isHrAdminRoles, isHrUser } from '@/utils/roles';
 
 const TITLES: Record<string, string> = {
@@ -77,8 +77,13 @@ export default function TalentoSectionScreen() {
   const tenant = useAppStore((s) => s.tenant);
   const setTenant = useAppStore((s) => s.setTenant);
   const canAccessHr = isHrUser(user);
-  const canManageCompany = hasAnyPermission(user, ['company.manage', 'hrm.organization', 'hrm.settings']);
+  const canManageCompany =
+    isWorkspaceAdmin(user) ||
+    hasAnyPermission(user, ['company.manage', 'hrm.organization.manage', 'hrm.settings.manage']);
   const canAccessPayroll = canAccessHrModule(user, 'payroll');
+  const canViewWorkspaceRoles =
+    Boolean(user?.authContextHydrated) &&
+    (isWorkspaceAdmin(user) || hasPermission(user, 'tenant.roles.view'));
 
   const params = useLocalSearchParams<{
     section?: string;
@@ -93,6 +98,7 @@ export default function TalentoSectionScreen() {
 
   // Company profile editable form state (backed by GET/PUT /api/v1/company-profile)
   const [companyName, setCompanyName] = useState(tenant.name || '');
+  const [tradeName, setTradeName] = useState(tenant.name || '');
   const [companyEmail, setCompanyEmail] = useState('');
   const [companyPhone, setCompanyPhone] = useState('');
   const [companyAddress, setCompanyAddress] = useState('');
@@ -146,30 +152,32 @@ export default function TalentoSectionScreen() {
     enabled: (key === 'salary-rates' || key === 'tax-rates') && canAccessPayroll,
   });
 
-  const employeesQuery = useQuery({
-    queryKey: ['talento-admins'],
-    queryFn: () => hrmsApi.getHrEmployees({ limit: 100 }),
-    enabled: key === 'manage-admins' && canAccessHr,
+  const workspaceRolesQuery = useQuery({
+    queryKey: ['talento-workspace-roles'],
+    queryFn: () => hrmsApi.getWorkspaceRoles(),
+    enabled: key === 'manage-admins' && canViewWorkspaceRoles,
   });
 
   useEffect(() => {
     const profile = (companyProfileQuery.data?.profile as Record<string, unknown>) || companyProfileQuery.data;
     if (!profile || typeof profile !== 'object') return;
-    const legal = asStr(profile.legalName || profile.companyName || profile.displayName || tenant.name, '');
+    const legal = asStr(profile.legalName || profile.companyName || tenant.name, '');
     if (legal) setCompanyName(legal);
+    const trade = asStr(profile.tradeName || legal || tenant.name, '');
+    if (trade) setTradeName(trade);
     setCompanyEmail(asStr(profile.email || profile.contactEmail, ''));
     setCompanyPhone(asStr(profile.phone || profile.contactPhone, ''));
-    setCompanyAddress(asStr(profile.address || profile.registeredAddress, ''));
+    setCompanyAddress(asStr(profile.registeredAddress || profile.address, ''));
   }, [companyProfileQuery.data, tenant.name]);
 
   const updateCompanyMutation = useMutation({
     mutationFn: () =>
       hrmsApi.updateCompanyProfile({
         legalName: companyName.trim(),
-        displayName: companyName.trim(),
-        email: companyEmail.trim() || undefined,
+        tradeName: (tradeName.trim() || companyName.trim()),
+        email: companyEmail.trim(),
         phone: companyPhone.trim() || undefined,
-        address: companyAddress.trim() || undefined,
+        registeredAddress: companyAddress.trim() || undefined,
       }),
     onSuccess: async () => {
       void notifySuccess();
@@ -363,11 +371,26 @@ export default function TalentoSectionScreen() {
                   />
                 </GroupedRow>
                 <GroupedRow>
+                  <AppText variant="captionSemiBold">Trade / Brand Name</AppText>
+                  <TextInput
+                    value={tradeName}
+                    onChangeText={setTradeName}
+                    editable={canManageCompany}
+                    autoComplete="organization"
+                    textContentType="organizationName"
+                    autoCapitalize="words"
+                    returnKeyType="next"
+                    placeholder="Trade or brand name"
+                    placeholderTextColor={theme.textMuted}
+                    style={[styles.input, { backgroundColor: theme.bgCanvas, borderColor: theme.border, color: theme.textPrimary }]}
+                  />
+                </GroupedRow>
+                <GroupedRow>
                   <AppText variant="captionSemiBold">Workspace Domain</AppText>
                   <AppText variant="body" color={theme.textSecondary}>{tenant.slug || 'default'}.masterhrms.com</AppText>
                 </GroupedRow>
                 <GroupedRow>
-                  <AppText variant="captionSemiBold">Contact Email</AppText>
+                  <AppText variant="captionSemiBold">Contact Email *</AppText>
                   <TextInput
                     value={companyEmail}
                     onChangeText={setCompanyEmail}
@@ -418,9 +441,14 @@ export default function TalentoSectionScreen() {
                   variant="primary"
                   loading={updateCompanyMutation.isPending}
                   onPress={() => {
-                    if (!companyName.trim()) {
+                    if (companyName.trim().length < 2) {
                       void notifyError();
-                      setFeedback({ tone: 'danger', text: 'Company name is required.' });
+                      setFeedback({ tone: 'danger', text: 'Company legal name must be at least 2 characters.' });
+                      return;
+                    }
+                    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(companyEmail.trim())) {
+                      void notifyError();
+                      setFeedback({ tone: 'danger', text: 'Enter a valid company contact email address.' });
                       return;
                     }
                     setFeedback(null);
@@ -525,64 +553,104 @@ export default function TalentoSectionScreen() {
           })()
         ) : null}
 
-        {/* ── MANAGE ADMINS (Strictly Filtered by HR/Admin Role — Never Regular Employees) ── */}
+        {/* ── MANAGE ADMINS (Authoritative Live Workspace Roles from /api/workspace/roles) ── */}
         {key === 'manage-admins' ? (
-          employeesQuery.isLoading ? (
+          !canViewWorkspaceRoles ? (
+            <EmptyState
+              illustration="permissions"
+              title="Workspace Admin Access Required"
+              message="Viewing workspace administrator roles requires Workspace Admin or tenant.roles.view permissions."
+            />
+          ) : workspaceRolesQuery.isLoading ? (
             <EmployeeRowSkeleton count={5} />
-          ) : employeesQuery.isError ? (
-            <ErrorState message="Unable to load administrators." onRetry={() => void employeesQuery.refetch()} />
+          ) : workspaceRolesQuery.isError ? (
+            <ErrorState
+              message="Unable to load workspace roles from /api/workspace/roles."
+              onRetry={() => void workspaceRolesQuery.refetch()}
+            />
           ) : (() => {
-            const admins = (employeesQuery.data || []).filter((emp) => {
-              const roleVal = emp.roles;
-              const roleList = Array.isArray(roleVal)
-                ? roleVal.map(String)
-                : typeof emp.role === 'string'
-                  ? [emp.role]
-                  : typeof emp.workspaceRole === 'string'
-                    ? [emp.workspaceRole]
-                    : [];
-              const desig = asStr(emp.designation || (emp.designation as Record<string, unknown>)?.name || emp.position).toLowerCase();
-              return (
-                isHrAdminRoles(roleList) ||
-                desig.includes('admin') ||
-                desig.includes('hr ') ||
-                desig.includes('human resource') ||
-                desig.includes('people ops')
-              );
+            const adminRoles = (workspaceRolesQuery.data || []).filter((role) => {
+              if (!role.isActive) return false;
+              const hasAdminPerms = role.permissionCodes.some((c) => {
+                const low = c.toLowerCase();
+                return (
+                  low === '*' ||
+                  low === 'admin' ||
+                  low.startsWith('tenant.roles.') ||
+                  low.startsWith('hrm.settings.') ||
+                  low === 'hrm.manage' ||
+                  low === 'hrm.*'
+                );
+              });
+              return isHrAdminRoles([role.name]) || hasAdminPerms;
             });
-            if (admins.length === 0) {
+
+            const memberRows: Array<{ id: string; name: string; email: string; roleName: string }> = [];
+            const seenUserIds = new Set<string>();
+            for (const role of adminRoles) {
+              for (const member of role.users || []) {
+                const uid = member.id || member.email;
+                if (!uid || seenUserIds.has(uid)) continue;
+                seenUserIds.add(uid);
+                memberRows.push({
+                  id: uid,
+                  name: member.name || member.email || 'Administrator',
+                  email: member.email || role.name,
+                  roleName: role.name,
+                });
+              }
+            }
+
+            if (adminRoles.length === 0) {
               return (
                 <EmptyState
                   illustration="permissions"
-                  title="No Administrators Listed"
-                  message="Manage workspace roles and admin assignments in MasterHRMS Web → Settings → Roles."
+                  title="No Administrator Roles Configured"
+                  message="Manage workspace roles and admin assignments in Roles & Guardrails."
                 />
               );
             }
+
             return (
-              <GroupedSection header={`Workspace HR & Admins (${admins.length})`}>
-                {admins.map((emp, idx) => {
-                  const empName =
-                    asStr(emp.fullName) ||
-                    `${asStr(emp.firstName)} ${asStr(emp.lastName)}`.trim() ||
-                    'Administrator';
-                  return (
+              <>
+                <GroupedSection header={`Authoritative Admin Roles (${adminRoles.length})`}>
+                  {adminRoles.map((role, idx) => (
                     <GroupedRow
-                      key={asStr(emp.id) || String(idx)}
-                      title={empName}
-                      subtitle={asStr(emp.email, 'Workspace Admin')}
-                      leading={<TalentoAvatar name={empName} index={idx} size={36} />}
+                      key={role.id || String(idx)}
+                      title={role.name}
+                      subtitle={`${role.usersCount} assigned ${role.usersCount === 1 ? 'user' : 'users'} · ${role.permissionsCount} permissions`}
                       trailing={
                         <AppBadge
-                          label={asStr(emp.role || emp.workspaceRole || 'HR ADMIN').toUpperCase()}
+                          label={role.isSystem ? 'SYSTEM ROLE' : 'CUSTOM ROLE'}
                           tone="brand"
                         />
                       }
-                      isLast={idx === admins.length - 1}
+                      isLast={idx === adminRoles.length - 1}
                     />
-                  );
-                })}
-              </GroupedSection>
+                  ))}
+                </GroupedSection>
+
+                {memberRows.length > 0 ? (
+                  <GroupedSection header={`Assigned Administrators (${memberRows.length})`}>
+                    {memberRows.map((member, idx) => (
+                      <GroupedRow
+                        key={member.id}
+                        title={member.name}
+                        subtitle={member.email}
+                        leading={<TalentoAvatar name={member.name} index={idx} size={36} />}
+                        trailing={<AppBadge label={member.roleName.toUpperCase()} tone="brand" />}
+                        isLast={idx === memberRows.length - 1}
+                      />
+                    ))}
+                  </GroupedSection>
+                ) : null}
+
+                <AppButton
+                  label="Open Roles & Guardrails"
+                  variant="outline"
+                  onPress={() => router.push('/hr/settings/roles' as never)}
+                />
+              </>
             );
           })()
         ) : null}

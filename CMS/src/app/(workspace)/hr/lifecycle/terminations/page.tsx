@@ -143,6 +143,7 @@ export default function HrTerminationsPage() {
 
   // Filter & Sort State
   const [search, setSearch] = useState("");
+  const [showFilters, setShowFilters] = useState(true);
   const [typeFilter, setTypeFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -381,45 +382,49 @@ export default function HrTerminationsPage() {
             />
           </div>
 
-          <Select
-            value={typeFilter}
-            onValueChange={(val) => {
-              setTypeFilter(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-[175px] h-9">
-              <SelectValue placeholder="All Types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              {TERMINATION_TYPES.map((t) => (
-                <SelectItem key={t} value={t}>
-                  {t}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {showFilters && (
+            <>
+              <Select
+                value={typeFilter}
+                onValueChange={(val) => {
+                  setTypeFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-[175px] h-9">
+                  <SelectValue placeholder="All Types" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Types</SelectItem>
+                  {TERMINATION_TYPES.map((t) => (
+                    <SelectItem key={t} value={t}>
+                      {t}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-          <DatePickerInput
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date From"
-          />
+              <DatePickerInput
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date From"
+              />
 
-          <DatePickerInput
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date To"
-          />
+              <DatePickerInput
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date To"
+              />
+            </>
+          )}
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center justify-end gap-2">
             {hasActiveFilters && (
@@ -428,9 +433,15 @@ export default function HrTerminationsPage() {
                 Clear
               </Button>
             )}
-            <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={clearFilters}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+            >
               <Filter className="h-3.5 w-3.5" />
-              Filters
+              {showFilters ? "Hide Filters" : "Filters"}
             </Button>
           </div>
         </div>

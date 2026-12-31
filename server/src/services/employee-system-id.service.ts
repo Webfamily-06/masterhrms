@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = rawPrisma || proxiedPrisma;
 import { SettingsService } from "./settings/settings.service";
@@ -32,10 +33,16 @@ export class EmployeeSystemIdService {
       SettingsService.get<string>("TENANT", tenantId, "hr.employee_id.separator").catch(() => null),
     ]);
 
+    const normalizedLocationPrefix =
+      locationPrefix && String(locationPrefix).trim().length > 0
+        ? String(locationPrefix).trim().toUpperCase()
+        : "NONE";
+
     return {
       autoGenerate: autoGenerate !== false,
-      companyPrefix: companyPrefix || "AUTO",
-      locationPrefix: locationPrefix && locationPrefix !== "AUTO" && locationPrefix !== "NONE" ? locationPrefix : "",
+      companyPrefix: companyPrefix && String(companyPrefix).trim().length > 0 ? String(companyPrefix).trim().toUpperCase() : "AUTO",
+      // P4-HR09-001: Preserve "AUTO" and "NONE" verbatim so branch auto-prefixing works and GET->PUT round-trips cleanly
+      locationPrefix: normalizedLocationPrefix,
       sequenceStart: Number(sequenceStart) || 1,
       sequenceDigits: Number(sequenceDigits) || 3,
       separator: separator !== null && separator !== undefined ? separator : "",
@@ -79,11 +86,12 @@ export class EmployeeSystemIdService {
     branchId?: string | null,
     customLocationPrefix?: string
   ): Promise<string> {
-    if (!customLocationPrefix || customLocationPrefix === "NONE") {
+    const normalized = String(customLocationPrefix || "").trim().toUpperCase();
+    if (!normalized || normalized === "NONE") {
       return "";
     }
-    if (customLocationPrefix !== "AUTO") {
-      return this.cleanPrefix(customLocationPrefix, "BRN");
+    if (normalized !== "AUTO") {
+      return this.cleanPrefix(normalized, "BRN");
     }
     if (!branchId) return "";
 
@@ -155,8 +163,18 @@ export class EmployeeSystemIdService {
   static async allocateNextSequence(tenantId: string, initialStart: number, client: any = prisma): Promise<number> {
     const counterKey = "hr_employee_id_sequence";
 
+    // P4-HR09-001: Serialize first-time counter creation per tenant with a transaction-scoped advisory lock
+    try {
+      if (typeof client.$executeRaw === "function") {
+        await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${tenantId}:${counterKey}`}))`;
+      }
+    } catch {
+      // Safe no-op in non-PostgreSQL / mocked test environments
+    }
+
     let cf = await client.customField.findFirst({
       where: { tenantId, module: "HR_SETTINGS", label: counterKey },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
 
     if (!cf) {
@@ -292,11 +310,25 @@ export class EmployeeSystemIdService {
       }
     }
 
-    // Ultimate fallback if multiple retries collide
-    const emergencyNum = Date.now().toString().slice(-4);
+    // P4-HR09-001: Uniqueness-verified fallback if sequential retries collide
+    for (let fallbackAttempt = 0; fallbackAttempt < 20; fallbackAttempt++) {
+      const randomToken = crypto.randomBytes(3).toString("hex").toUpperCase();
+      const candidate = locPrefix
+        ? `${compPrefix}${config.separator}${locPrefix}${config.separator}${randomToken}`
+        : `${compPrefix}${config.separator}${randomToken}`;
+      const existingEmployee = await txClient.employee.findFirst({
+        where: { tenantId, employeeCode: candidate },
+        select: { id: true },
+      });
+      if (!existingEmployee) {
+        return candidate;
+      }
+    }
+
+    const finalToken = `${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
     return locPrefix
-      ? `${compPrefix}${config.separator}${locPrefix}${config.separator}${emergencyNum}`
-      : `${compPrefix}${config.separator}${emergencyNum}`;
+      ? `${compPrefix}${config.separator}${locPrefix}${config.separator}${finalToken}`
+      : `${compPrefix}${config.separator}${finalToken}`;
   }
 
   /**

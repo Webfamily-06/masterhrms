@@ -74,6 +74,17 @@ async function executeSmartPunch(params: {
 }) {
   const { db, tenantId, employee } = params;
 
+  // P4-HR02-007: Block terminated / inactive / resigned employees from smart attendance punches
+  const empStatus = String(employee?.status || "active").toLowerCase().trim();
+  if (empStatus !== "active") {
+    const err: any = new Error(
+      `Forbidden: Employee status is '${empStatus}'. Inactive or terminated employees cannot record attendance punches.`
+    );
+    err.statusCode = 403;
+    err.code = "EMPLOYEE_INACTIVE";
+    throw err;
+  }
+
   // Idempotency guard for offline batch sync
   if (params.offlineClientUuid) {
     const existing = await db.smartAttendancePunch.findFirst({
@@ -299,10 +310,26 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
 
     const existing = await db.smartAttendancePunch.findFirst({
       where: { id: req.params.id, tenantId },
+      include: { employee: { select: { id: true, userId: true } } },
     });
     if (!existing) return res.status(404).json({ error: "Smart punch not found." });
     if (["approved", "rejected"].includes(existing.verificationStatus)) {
-      return res.status(400).json({ error: `This punch has already been ${existing.verificationStatus}.` });
+      return res.status(409).json({
+        error: `This punch has already been ${existing.verificationStatus}.`,
+        code: "ALREADY_REVIEWED",
+      });
+    }
+
+    // P4-HR02-013: Block self-approval of flagged smart attendance punches
+    const reviewerEmp = await resolveCurrentEmployee(db, tenantId, req).catch(() => null);
+    if (
+      (reviewerEmp && reviewerEmp.id === existing.employeeId) ||
+      (existing.employee?.userId && req.user?.userId && existing.employee.userId === req.user.userId)
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Self-approval of flagged attendance punches is not permitted.",
+        code: "SELF_APPROVAL_FORBIDDEN",
+      });
     }
 
     let attendanceId = existing.attendanceId;
@@ -319,12 +346,35 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
         });
         attendanceId = attRes?.record?.id || attRes?.id || attRes?.attendance?.id || null;
       } catch (syncErr: any) {
-        syncWarning = syncErr?.message || "Core attendance could not be updated automatically.";
+        // P4-HR02-013: Never swallow MonthLockedError (423) or fatal punch errors — leave punch unapproved!
+        const errCode = syncErr?.code;
+        if (errCode === "PERIOD_LOCKED" || syncErr?.name === "MonthLockedError" || syncErr?.status === 423) {
+          return res.status(423).json({
+            error: syncErr?.message || "Attendance period is locked. Cannot approve punch into a locked month.",
+            code: "PERIOD_LOCKED",
+          });
+        }
+        if (errCode === "ALREADY_CHECKED_IN" || errCode === "ALREADY_CHECKED_OUT") {
+          syncWarning = syncErr?.message || "Core attendance already recorded for this period.";
+        } else {
+          const status =
+            syncErr?.statusCode && syncErr.statusCode >= 400 && syncErr.statusCode < 500
+              ? syncErr.statusCode
+              : 400;
+          return res.status(status).json({
+            error: syncErr?.message || "Failed to sync approved punch to core attendance; punch remains pending review.",
+            ...(errCode ? { code: errCode } : {}),
+          });
+        }
       }
     }
 
-    const updated = await db.smartAttendancePunch.update({
-      where: { id: existing.id },
+    const claimed = await db.smartAttendancePunch.updateMany({
+      where: {
+        id: existing.id,
+        tenantId,
+        verificationStatus: { notIn: ["approved", "rejected"] },
+      },
       data: {
         verificationStatus: decision,
         attendanceId,
@@ -333,6 +383,14 @@ hrSmartAttendanceRouter.post("/punches/:id/review", async (req: AuthRequest, res
         flagReason: remarks ? `${existing.flagReason || ""} | HR: ${remarks}`.trim() : existing.flagReason,
       },
     });
+    if (claimed.count === 0) {
+      return res.status(409).json({
+        error: "This punch was already reviewed by another approver.",
+        code: "ALREADY_REVIEWED",
+      });
+    }
+
+    const updated = await db.smartAttendancePunch.findUnique({ where: { id: existing.id } });
     return res.json({ ...updated, syncedToCoreAttendance: Boolean(attendanceId), syncWarning });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to review smart punch." });
@@ -454,6 +512,14 @@ hrSmartAttendanceRouter.post("/kiosks/:id/punch", async (req: AuthRequest, res: 
     });
     if (!employee) return res.status(404).json({ error: "Employee code not recognized in this organization." });
 
+    // P4-HR02-007: Block terminated / inactive employees on kiosk punches
+    if (String(employee.status || "active").toLowerCase().trim() !== "active") {
+      return res.status(403).json({
+        error: "Forbidden: Inactive or terminated employees cannot record kiosk punches.",
+        code: "EMPLOYEE_INACTIVE",
+      });
+    }
+
     const result = await executeSmartPunch({
       db,
       tenantId,
@@ -471,7 +537,8 @@ hrSmartAttendanceRouter.post("/kiosks/:id/punch", async (req: AuthRequest, res: 
 
     return res.status(201).json(result);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to record kiosk punch." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to record kiosk punch.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -498,6 +565,25 @@ hrSmartAttendanceRouter.post("/employees/:employeeId/enroll-face", async (req: A
     const emp = await db.employee.findFirst({ where: { id: req.params.employeeId, tenantId } });
     if (!emp) return res.status(404).json({ error: "Employee not found." });
 
+    // P4-HR02-003: Enforce explicit DPDP biometric consent before HR face enrollment
+    const consentGranted = await hasActiveBiometricConsent(db, tenantId, emp.id);
+    if (!consentGranted) {
+      return res.status(403).json({
+        error:
+          "Explicit DPDP biometric consent from the employee is required before enrolling a facial profile.",
+        code: "BIOMETRIC_CONSENT_REQUIRED",
+      });
+    }
+
+    // P4-HR02-003: Reject synthetic face-baseline:* and spoofed face-kiosk:* tokens on HR enrollment
+    AttendanceService.assertValidBiometricToken(selfiePhotoUrl);
+    if (/^\s*face-kiosk:/i.test(String(selfiePhotoUrl))) {
+      return res.status(400).json({
+        error: "Synthetic kiosk tokens cannot be enrolled as a biometric baseline. Please capture a live camera image.",
+        code: "SYNTHETIC_BIOMETRIC_TOKEN_REJECTED",
+      });
+    }
+
     const sig = computeDeterministicFaceSignature(selfiePhotoUrl);
     const profile = await db.employeeFaceProfile.upsert({
       where: { employeeId: emp.id },
@@ -506,7 +592,7 @@ hrSmartAttendanceRouter.post("/employees/:employeeId/enroll-face", async (req: A
         employeeId: emp.id,
         enrolledPhotoUrl: String(selfiePhotoUrl).slice(0, 150000),
         faceSignatureHash: sig,
-        provider: "sandbox_face_v1",
+        provider: process.env.FACE_MATCH_PROVIDER || "sandbox_face_v1",
         status: "active",
         enrolledBy: actor,
       },
@@ -520,7 +606,8 @@ hrSmartAttendanceRouter.post("/employees/:employeeId/enroll-face", async (req: A
     });
     return res.status(201).json(profile);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to enroll face profile." });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(status).json({ error: err.message || "Failed to enroll face profile.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 

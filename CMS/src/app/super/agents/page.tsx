@@ -63,8 +63,9 @@ const AGENT_ROLES = [
 ];
 
 function escapeCsvCell(value: string | number | undefined | null): string {
-  const str = String(value ?? "");
-  return `"${str.replace(/"/g, '""')}"`;
+  const raw = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 export default function SuperAgentsPage() {
@@ -74,6 +75,8 @@ export default function SuperAgentsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortBy, setSortBy] = useState("recent");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 15;
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -89,7 +92,7 @@ export default function SuperAgentsPage() {
     availability: "Available" as "Available" | "Not Available",
   });
 
-  const { data: agents = [], isLoading } = useQuery<AgentRecord[]>({
+  const { data: agents = [], isLoading, isError, error, refetch } = useQuery<AgentRecord[]>({
     queryKey: ["super-support-agents"],
     queryFn: async () => {
       const res = await api.get("/super/support/agents");
@@ -210,6 +213,13 @@ export default function SuperAgentsPage() {
     () => agents.reduce((sum, a) => sum + (Number(a.ticketsResolved) || 0), 0),
     [agents],
   );
+
+  const totalPages = Math.max(1, Math.ceil(filteredAgents.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedAgents = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredAgents.slice(start, start + pageSize);
+  }, [filteredAgents, safePage]);
 
   const allFilteredSelected =
     filteredAgents.length > 0 && filteredAgents.every((a) => selectedIds.includes(a.id));
@@ -413,6 +423,12 @@ export default function SuperAgentsPage() {
               <Loader2 className="size-7 animate-spin text-primary mb-2" />
               <p className="text-xs">Loading support agents directory...</p>
             </div>
+          ) : isError ? (
+            <div className="text-center py-12 text-destructive space-y-2">
+              <p className="text-sm font-semibold">Failed to load support agents</p>
+              <p className="text-xs text-muted-foreground">{(error as any)?.message || "Request failed"}</p>
+              <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+            </div>
           ) : filteredAgents.length === 0 ? (
             <div className="text-center py-14 text-muted-foreground">
               <Headphones className="size-9 text-muted-foreground/40 mx-auto mb-2" />
@@ -463,7 +479,7 @@ export default function SuperAgentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filteredAgents.map((a) => (
+                {paginatedAgents.map((a) => (
                   <tr key={a.id} className="hover:bg-muted/40 transition-colors">
                     <td className="p-3 pl-4">
                       <input
@@ -532,6 +548,22 @@ export default function SuperAgentsPage() {
             </table>
           )}
         </div>
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-border/60 bg-muted/20 text-xs text-muted-foreground">
+            <div>
+              Showing {(safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, filteredAgents.length)} of {filteredAgents.length} agents
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}>
+                Previous
+              </Button>
+              <span className="text-[11px] px-2 font-medium">Page {safePage} of {totalPages}</span>
+              <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages}>
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Add New Agent Dialog */}

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, unwrapArray } from "@/lib/api";
 import { startOfWeek, addDays, format } from "date-fns";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -70,10 +71,21 @@ export function HzShiftRosterPlanner({
 }) {
   const queryClient = useQueryClient();
   const [weekOffset, setWeekOffset] = useState(0);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [plannerPage, setPlannerPage] = useState(1);
+  const PLANNER_PAGE_SIZE = 15;
   const [assignments, setAssignments] = useState<Record<string, string>>({});
   const [openShifts, setOpenShifts] = useState<
     Array<{ id: string; dayIndex: number; shiftId: string; role: string; slots: number }>
-  >([]);
+  >(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = window.sessionStorage.getItem("hz_draft_open_shifts_v1");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const [assignModal, setAssignModal] = useState<{
     empId: string;
     empName: string;
@@ -83,17 +95,42 @@ export function HzShiftRosterPlanner({
   const [claimModal, setClaimModal] = useState<string | null>(null);
   const [claimEmpId, setClaimEmpId] = useState<string>("");
 
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem("hz_draft_open_shifts_v1", JSON.stringify(openShifts));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [openShifts]);
+
+  // P4-HR04-003: Fetch up to 200 active employees with search & pagination (no silent 15-employee truncation)
   const { data: employees = [], isLoading } = useQuery<any[]>({
     queryKey: ["hz-shift-planner-employees"],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/hr/employees", { params: { limit: 25, status: "active" } });
+        const res: any = await api.get("/hr/employees", { params: { limit: 200, status: "active" } });
         return unwrapArray<any>(res);
       } catch {
         return [];
       }
     },
   });
+
+  const filteredEmployees = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((emp: any) => {
+      const text = `${emp.firstName || ""} ${emp.lastName || ""} ${emp.employeeCode || ""} ${emp.department?.name || ""} ${emp.position || ""}`.toLowerCase();
+      return text.includes(q);
+    });
+  }, [employees, searchTerm]);
+
+  const totalPlannerPages = Math.max(1, Math.ceil(filteredEmployees.length / PLANNER_PAGE_SIZE));
+  const pagedEmployees = useMemo(() => {
+    const safePage = Math.min(plannerPage, totalPlannerPages);
+    const start = (safePage - 1) * PLANNER_PAGE_SIZE;
+    return filteredEmployees.slice(start, start + PLANNER_PAGE_SIZE);
+  }, [filteredEmployees, plannerPage, totalPlannerPages]);
 
   const activeShifts = useMemo(
     () => shifts.filter((s) => String(s.status || "active").toLowerCase() !== "inactive"),
@@ -134,14 +171,17 @@ export function HzShiftRosterPlanner({
   });
 
   const dbAssignmentMap = useMemo(() => {
-    const map = new Map<string, PlannerShift>();
+    const map = new Map<string, { shift: PlannerShift | null; isWeeklyOff: boolean }>();
     for (const emp of rosterRows) {
       for (const r of emp.shiftRosters || []) {
         const dateKey = String(r.rosterDate || "").slice(0, 10);
         if (!dateKey) continue;
-        const sh = r.shift || shiftById.get(r.shiftId);
-        if (sh) {
-          map.set(`${emp.id}:${dateKey}`, sh);
+        const sh = r.shift || shiftById.get(r.shiftId) || null;
+        const isOff =
+          String(r.status || "").toLowerCase() === "weekly_off" ||
+          String((sh as any)?.code || "").toUpperCase() === "OFF";
+        if (sh || isOff) {
+          map.set(`${emp.id}:${dateKey}`, { shift: isOff ? null : sh, isWeeklyOff: isOff });
         }
       }
     }
@@ -150,18 +190,28 @@ export function HzShiftRosterPlanner({
 
   const defaultDayShift = activeShifts.find((s) => !s.isNightShift) || activeShifts[0] || null;
 
-  const getCellShift = (empId: string, dayIdx: number): PlannerShift | null => {
+  // P4-HR04-003: Distinguish explicitly persisted DB rosters from unassigned weekdays
+  const getCellMeta = (
+    empId: string,
+    dayIdx: number
+  ): { shift: PlannerShift | null; persisted: boolean; isWeeklyOff: boolean } => {
     const key = `${weekOffset}:${empId}:${dayIdx}`;
     if (key in assignments) {
       const sid = assignments[key];
-      return sid === "off" ? null : shiftById.get(sid) || null;
+      return sid === "off"
+        ? { shift: null, persisted: true, isWeeklyOff: true }
+        : { shift: shiftById.get(sid) || null, persisted: true, isWeeklyOff: false };
     }
     const dayDate = format(weekDays[dayIdx], "yyyy-MM-dd");
-    if (dbAssignmentMap.has(`${empId}:${dayDate}`)) {
-      return dbAssignmentMap.get(`${empId}:${dayDate}`) || null;
+    const dbEntry = dbAssignmentMap.get(`${empId}:${dayDate}`);
+    if (dbEntry) {
+      return { shift: dbEntry.shift, persisted: true, isWeeklyOff: dbEntry.isWeeklyOff };
     }
-    if (dayIdx < 5 && defaultDayShift) return defaultDayShift;
-    return null;
+    return { shift: null, persisted: false, isWeeklyOff: false };
+  };
+
+  const getCellShift = (empId: string, dayIdx: number): PlannerShift | null => {
+    return getCellMeta(empId, dayIdx).shift;
   };
 
   const getWeeklyHours = (empId: string) => {
@@ -318,8 +368,8 @@ export function HzShiftRosterPlanner({
     return (
       <HzSectionCard
         title="Open Shifts Board"
-        description="Uncovered shift slots available for assignment or volunteer pickup"
-        badge={<HzStatusPill label={`${openShifts.length} Open Slots`} tone={openShifts.length > 0 ? "warning" : "success"} />}
+        description="Draft coverage slots stay in your current browser session until assigned to an employee, which saves directly to the live shift roster."
+        badge={<HzStatusPill label={`${openShifts.length} Draft Slots`} tone={openShifts.length > 0 ? "warning" : "success"} />}
         actions={
           <Button
             type="button"
@@ -483,71 +533,91 @@ export function HzShiftRosterPlanner({
           description="Add active employees to populate the visual weekly shift schedule grid."
         />
       ) : (
-        <div className="overflow-x-auto border border-border/80 rounded-xl">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-border/80 bg-muted/50">
-                <th className="p-3 text-left text-[11px] uppercase tracking-wider text-muted-foreground min-w-[180px]">
-                  Employee ({employees.length})
-                </th>
-                {weekDays.map((day, idx) => (
-                  <th key={idx} className="p-2.5 text-center text-[11px] uppercase tracking-wider text-muted-foreground min-w-[104px]">
-                    <div>{format(day, "EEE")}</div>
-                    <div className="text-foreground font-bold text-xs">{format(day, "dd")}</div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Input
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value);
+                setPlannerPage(1);
+              }}
+              placeholder="Search team member by name, code, or department..."
+              className="h-8 text-xs max-w-xs"
+            />
+            <span className="text-[11px] text-muted-foreground">
+              Showing {pagedEmployees.length} of {filteredEmployees.length} active employees (dashed cells are unassigned in DB)
+            </span>
+          </div>
+          <div className="overflow-x-auto border border-border/80 rounded-xl">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-border/80 bg-muted/50">
+                  <th className="p-3 text-left text-[11px] uppercase tracking-wider text-muted-foreground min-w-[180px]">
+                    Employee ({filteredEmployees.length})
                   </th>
-                ))}
-                <th className="p-3 text-right text-[11px] uppercase tracking-wider text-muted-foreground">Hours</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {employees.slice(0, 15).map((emp: any) => {
-                const empName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email;
-                const weeklyHrs = getWeeklyHours(emp.id);
-                const overLimit = weeklyHrs > 48;
-                return (
-                  <tr key={emp.id} className="hover:bg-muted/25 transition-colors">
-                    <td className="p-3">
-                      <div className="font-semibold text-foreground truncate max-w-[180px]">{empName}</div>
-                      <div className="text-[10px] text-muted-foreground truncate">
-                        {emp.department?.name || emp.position || emp.employeeCode}
-                      </div>
-                    </td>
-                    {weekDays.map((_, dayIdx) => {
-                      const sh = getCellShift(emp.id, dayIdx);
-                      return (
-                        <td key={dayIdx} className="p-1.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAssignModal({ empId: emp.id, empName, dayIndex: dayIdx });
-                              setSelectedShiftId(sh?.id || "off");
-                            }}
-                            className={`w-full rounded-lg border px-2 py-1.5 text-left transition-all cursor-pointer ${
-                              sh
-                                ? sh.isNightShift
-                                  ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:border-sky-500"
-                                  : "border-primary/25 bg-primary/10 text-primary dark:bg-primary/15 hover:border-primary"
-                                : "border-dashed border-border/80 bg-muted/20 text-muted-foreground hover:bg-muted/50"
-                            }`}
-                          >
-                            {sh ? (
-                              <>
-                                <div className="flex items-center gap-1 text-[10px] font-bold truncate">
-                                  {sh.isNightShift ? <Moon className="size-2.5 shrink-0" /> : <Sun className="size-2.5 shrink-0" />}
-                                  <span className="truncate">{sh.name}</span>
-                                </div>
-                                <div className="text-[9px] opacity-80 tabular-nums">
-                                  {sh.startTime}–{sh.endTime}
-                                </div>
-                              </>
-                            ) : (
-                              <div className="text-[10px] text-center py-1">Off</div>
-                            )}
-                          </button>
-                        </td>
-                      );
-                    })}
-                    <td className="p-3 text-right whitespace-nowrap">
+                  {weekDays.map((day, idx) => (
+                    <th key={idx} className="p-2.5 text-center text-[11px] uppercase tracking-wider text-muted-foreground min-w-[104px]">
+                      <div>{format(day, "EEE")}</div>
+                      <div className="text-foreground font-bold text-xs">{format(day, "dd")}</div>
+                    </th>
+                  ))}
+                  <th className="p-3 text-right text-[11px] uppercase tracking-wider text-muted-foreground">Hours</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {pagedEmployees.map((emp: any) => {
+                  const empName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email;
+                  const weeklyHrs = getWeeklyHours(emp.id);
+                  const overLimit = weeklyHrs > 48;
+                  return (
+                    <tr key={emp.id} className="hover:bg-muted/25 transition-colors">
+                      <td className="p-3">
+                        <div className="font-semibold text-foreground truncate max-w-[180px]">{empName}</div>
+                        <div className="text-[10px] text-muted-foreground truncate">
+                          {emp.department?.name || emp.position || emp.employeeCode}
+                        </div>
+                      </td>
+                      {weekDays.map((_, dayIdx) => {
+                        const meta = getCellMeta(emp.id, dayIdx);
+                        const sh = meta.shift;
+                        return (
+                          <td key={dayIdx} className="p-1.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAssignModal({ empId: emp.id, empName, dayIndex: dayIdx });
+                                setSelectedShiftId(sh?.id || "off");
+                              }}
+                              className={`w-full rounded-lg border px-2 py-1.5 text-left transition-all cursor-pointer ${
+                                sh
+                                  ? sh.isNightShift
+                                    ? "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:border-sky-500"
+                                    : "border-primary/25 bg-primary/10 text-primary dark:bg-primary/15 hover:border-primary"
+                                  : meta.isWeeklyOff
+                                  ? "border-border bg-muted/40 text-muted-foreground hover:bg-muted/60"
+                                  : "border-dashed border-border/80 bg-muted/15 text-muted-foreground hover:bg-muted/40"
+                              }`}
+                            >
+                              {sh ? (
+                                <>
+                                  <div className="flex items-center gap-1 text-[10px] font-bold truncate">
+                                    {sh.isNightShift ? <Moon className="size-2.5 shrink-0" /> : <Sun className="size-2.5 shrink-0" />}
+                                    <span className="truncate">{sh.name}</span>
+                                  </div>
+                                  <div className="text-[9px] opacity-80 tabular-nums">
+                                    {sh.startTime}–{sh.endTime}
+                                  </div>
+                                </>
+                              ) : meta.isWeeklyOff ? (
+                                <div className="text-[10px] font-medium text-center py-1">Weekly Off</div>
+                              ) : (
+                                <div className="text-[10px] text-center py-1 opacity-75">Unassigned</div>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+                      <td className="p-3 text-right whitespace-nowrap">
                       <HzStatusPill
                         label={`${weeklyHrs}h`}
                         tone={overLimit ? "danger" : weeklyHrs >= 40 ? "success" : "neutral"}
@@ -562,10 +632,10 @@ export function HzShiftRosterPlanner({
               <tr className="border-t border-border/80 bg-muted/30 text-[11px] font-semibold">
                 <td className="p-3 text-muted-foreground">Daily Coverage</td>
                 {weekDays.map((_, dayIdx) => {
-                  const covered = employees.slice(0, 15).filter((e: any) => Boolean(getCellShift(e.id, dayIdx))).length;
+                  const covered = filteredEmployees.filter((e: any) => Boolean(getCellShift(e.id, dayIdx))).length;
                   return (
                     <td key={dayIdx} className="p-2 text-center text-foreground tabular-nums">
-                      {covered} / {Math.min(15, employees.length)}
+                      {covered} / {filteredEmployees.length}
                     </td>
                   );
                 })}
@@ -573,6 +643,36 @@ export function HzShiftRosterPlanner({
               </tr>
             </tfoot>
           </table>
+          </div>
+          {totalPlannerPages > 1 && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-xs text-muted-foreground">
+                Page {Math.min(plannerPage, totalPlannerPages)} of {totalPlannerPages} ({filteredEmployees.length} employees)
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 px-3 text-xs"
+                  disabled={plannerPage <= 1}
+                  onClick={() => setPlannerPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 px-3 text-xs"
+                  disabled={plannerPage >= totalPlannerPages}
+                  onClick={() => setPlannerPage((p) => Math.min(totalPlannerPages, p + 1))}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

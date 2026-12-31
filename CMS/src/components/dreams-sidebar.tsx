@@ -3,7 +3,15 @@ import React, { useState, useEffect, useRef, Fragment, useMemo } from "react";
 import { useWorkspaceProfileMode, type WorkspaceRoleOption } from "@/lib/profile-mode";
 import { WorkspaceRoleSwitcher } from "@/components/navigation/WorkspaceRoleSwitcher";
 import type { ProfileWithRoles } from "@/lib/session";
-import { isModuleAllowed, hasMappedManagementAccess, hasPermission, isPlatformOnlyRoute } from "@/lib/permissions";
+import {
+  isModuleAllowed,
+  hasMappedManagementAccess,
+  hasPermission,
+  isPlatformOnlyRoute,
+  isWorkspaceAdminUser,
+  canAccessTenantAdminRoute,
+  hasAnyDelegatedTenantAdminPermission,
+} from "@/lib/permissions";
 import { useTenantBranding } from "@/lib/useTenantBranding";
 import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { useNavigationResolver, resolveRouteAddonRequirement } from "@/lib/navigation-resolver";
@@ -635,15 +643,14 @@ export function DreamsSidebar({
   const roleName = String(profile?.workspaceRole?.name || profile?.roles?.[0] || "").toLowerCase();
   const normalizedRoleName = roleName.replace(/[-_ ]/g, "");
   const isSuperAdmin = userRoles.includes("super_admin") || normalizedRoles.includes("superadmin") || roleName.includes("super admin");
-  const isTenantAdmin = normalizedRoles.some((r) =>
-    ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(r)
-  ) || normalizedRoleName.includes("workspaceadmin") || normalizedRoleName.includes("tenantadmin") || normalizedRoleName.includes("organizationadmin") || normalizedRoleName === "admin" || normalizedRoleName.includes("owner");
+  const isTenantAdmin = isWorkspaceAdminUser(profile);
+  const hasDelegatedTenantAccess = hasAnyDelegatedTenantAdminPermission(profile);
   const isHrAdmin = normalizedRoles.some((r) => ["hradmin", "hr", "hrmanager", "hradministrator"].includes(r)) || normalizedRoleName === "hr" || normalizedRoleName.includes("hrmanager") || normalizedRoleName.includes("hradmin");
   const isRecruiter = normalizedRoles.some((r) => ["recruiter", "talentacquisition", "recruitmentmanager"].includes(r)) || normalizedRoleName.includes("recruiter");
   const isPayrollRole = normalizedRoles.some((r) => ["payroll", "payrolladmin", "payrollmanager", "financepayroll"].includes(r)) || normalizedRoleName.includes("payroll");
   const isCashierRole = normalizedRoles.includes("cashier") || normalizedRoleName.includes("cashier");
   const isStoreManagerRole = normalizedRoles.includes("storemanager") || normalizedRoleName.includes("storemanager");
-  const hasManagementAccess = hasMappedManagementAccess(profile);
+  const hasManagementAccess = hasMappedManagementAccess(profile) || hasDelegatedTenantAccess;
   const isAdminOrSuper = isSuperAdmin || isTenantAdmin || isHrAdmin || hasManagementAccess;
   const isManager = normalizedRoles.includes("manager") || roleName.includes("manager");
   const isClientOnly =
@@ -1056,6 +1063,8 @@ export function DreamsSidebar({
       "/tenant/audit-logs",
       "/tenant/activity-logs",
       "/tenant/backups",
+      "/backup-restore",
+      "/ban-ip-address",
       "/tenant/security",
       "/tenant/sso",
       "/tenant/api-keys",
@@ -1088,13 +1097,9 @@ export function DreamsSidebar({
       }
       if (
         !isSuperAdmin &&
-        !isTenantAdmin &&
         TENANT_ADMIN_ONLY_PREFIXES.some((p) => basePath === p || basePath.startsWith(p + "/"))
       ) {
-        if (basePath.startsWith("/tenant/roles") && hasPermission("tenant.roles.view", profile)) {
-          return false;
-        }
-        return true;
+        return !canAccessTenantAdminRoute(basePath, profile);
       }
       if (
         !isSuperAdmin &&
@@ -1116,14 +1121,25 @@ export function DreamsSidebar({
       return false;
     };
 
-    const filterItems = (items: TenantNavItem[]): TenantNavItem[] =>
+    const filterItems = (items: TenantNavItem[], inAdminOnlySection = false): TenantNavItem[] =>
       sortByPriority(items)
         .map((item): TenantNavItem | null => {
           if (item.superAdminOnly && !isSuperAdmin) {
             return null;
           }
-          if (item.adminOnly && !isTenantAdmin && !isSuperAdmin) {
-            return null;
+          if ((item.adminOnly || inAdminOnlySection) && !isTenantAdmin && !isSuperAdmin) {
+            const delegatedAllowed = Boolean(
+              item.path &&
+                TENANT_ADMIN_ONLY_PREFIXES.some(
+                  (p) =>
+                    item.path!.split("?")[0] === p ||
+                    item.path!.split("?")[0].startsWith(p + "/")
+                ) &&
+                canAccessTenantAdminRoute(item.path, profile)
+            );
+            if (!delegatedAllowed) {
+              return null;
+            }
           }
           if (item.coreKey && !isCoreUnlockAllowed(item.coreKey)) {
             return null;
@@ -1150,7 +1166,7 @@ export function DreamsSidebar({
             return null;
           }
           if (item.children && item.children.length > 0) {
-            const nextChildren = filterItems(item.children);
+            const nextChildren = filterItems(item.children, inAdminOnlySection || Boolean(item.adminOnly));
             if (nextChildren.length === 0 && !item.path) return null;
             return { ...item, children: nextChildren };
           }
@@ -1162,13 +1178,13 @@ export function DreamsSidebar({
       if (section.superAdminOnly && !isSuperAdmin) {
         return null;
       }
-      if (section.adminOnly && !isTenantAdmin && !isSuperAdmin) {
+      if (section.adminOnly && !isTenantAdmin && !isSuperAdmin && !hasDelegatedTenantAccess) {
         return null;
       }
       if (section.key === "project_management" && !isProjectsUnlocked) {
         return null;
       }
-      const nextItems = filterItems(section.items);
+      const nextItems = filterItems(section.items, Boolean(section.adminOnly));
       if (nextItems.length === 0) return null;
       return { ...section, items: nextItems };
     }).filter((s): s is (typeof TENANT_SIDEBAR_SECTIONS)[number] => s !== null);
@@ -1181,6 +1197,7 @@ export function DreamsSidebar({
     isHrmsUnlocked,
     isSuperAdmin,
     isTenantAdmin,
+    hasDelegatedTenantAccess,
     profile,
     isEntitled,
   ]);
@@ -1217,7 +1234,11 @@ export function DreamsSidebar({
     }
 
     return visibleTenantSections
-      .filter((section) => allowedSectionKeys.has(section.key))
+      .filter(
+        (section) =>
+          allowedSectionKeys.has(section.key) ||
+          (hasDelegatedTenantAccess && section.key === "workspace_administration")
+      )
       .map((section) => {
         if (section.key === "sales_crm" && profileMode === "pos") {
           const commerceItems = section.items.filter((i) =>
@@ -1534,7 +1555,7 @@ export function DreamsSidebar({
                 <Link
                   to="/me/team"
                   onClick={onCloseMobile}
-                  className={cn((currentPath === "/me/team" || currentPath.startsWith("/me/team/")) && "active")}
+                  className={cn(currentPath === "/me/team" && "active")}
                 >
                   <i className="ph-duotone ph-users-four"></i>
                   <span>My Team & Reports</span>
@@ -1544,7 +1565,13 @@ export function DreamsSidebar({
                 <Link
                   to="/manager-hub"
                   onClick={onCloseMobile}
-                  className={cn((currentPath === "/manager-hub" || currentPath.startsWith("/manager-hub/")) && "active")}
+                  className={cn(
+                    (currentPath === "/manager-hub" ||
+                      currentPath.startsWith("/manager-hub/") ||
+                      currentPath === "/me/team/hub" ||
+                      currentPath.startsWith("/me/team/hub/")) &&
+                      "active"
+                  )}
                 >
                   <i className="ph-duotone ph-gauge"></i>
                   <span>Manager Command Hub</span>
@@ -1558,6 +1585,20 @@ export function DreamsSidebar({
                 >
                   <i className="ph-duotone ph-check-circle"></i>
                   <span>Team Approvals</span>
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/me/leave/team-calendar"
+                  onClick={onCloseMobile}
+                  className={cn(
+                    (currentPath === "/me/leave/team-calendar" ||
+                      currentPath.startsWith("/me/leave/team-calendar/")) &&
+                      "active"
+                  )}
+                >
+                  <i className="ph-duotone ph-calendar-blank"></i>
+                  <span>Team Absence Calendar</span>
                 </Link>
               </li>
               <CommonAppsNavigation

@@ -85,29 +85,63 @@ async function resolveCallerEmployee(userId: string, tenantId: string, email?: s
 export function isHRAwardAuthorized(req: AuthRequest): boolean {
   const user = req.user;
   if (!user) return false;
-  const roles = user.roles || [];
+  const roles = (user.roles || []).map((r: string) => String(r || "").toLowerCase().trim());
+  const wsRole = String((user as any).workspaceRole || "").toLowerCase().trim();
   const permissions = user.permissions || [];
+  const deniedPermissions = new Set(
+    ((user as any).deniedPermissions || []).map((p: string) => String(p || "").toLowerCase().trim())
+  );
 
   if (
-    permissions.includes("*") ||
-    permissions.includes("hrm.awards.manage") ||
-    permissions.includes("hrm.awards.view") ||
-    permissions.includes("hrm.employees.view") ||
-    permissions.includes("hr_admin")
+    deniedPermissions.has("hrm.awards.manage") ||
+    deniedPermissions.has("hrm.awards.*")
   ) {
+    return false;
+  }
+
+  const writePermissions = [
+    "*",
+    "hrm.awards.manage",
+    "hrm.awards.create",
+    "hrm.awards.edit",
+    "hrm.awards.delete",
+    "hrm.organization.manage",
+    "hr_admin",
+  ];
+  if (permissions.some((p: string) => writePermissions.includes(p))) {
     return true;
   }
 
   const authorizedRoles = [
     "super_admin",
     "tenant_admin",
+    "workspace_admin",
+    "company_admin",
+    "owner",
     "hr_admin",
     "hr_manager",
     "admin",
     "manager",
-    "Workspace Admin",
+    "workspace admin",
+    "tenant admin",
+    "company admin",
+    "hr admin",
+    "hr manager",
   ];
-  return roles.some((r: string) => authorizedRoles.includes(r));
+  return (
+    roles.some((r: string) => authorizedRoles.includes(r)) ||
+    authorizedRoles.includes(wsRole)
+  );
+}
+
+function canViewTenantAwards(req: AuthRequest): boolean {
+  if (isHRAwardAuthorized(req)) return true;
+  const permissions = req.user?.permissions || [];
+  const deniedPermissions = new Set(
+    ((req.user as any)?.deniedPermissions || []).map((p: string) => String(p || "").toLowerCase().trim())
+  );
+  if (deniedPermissions.has("hrm.awards.view")) return false;
+  return permissions.includes("hrm.awards.view");
 }
 
 const DEFAULT_AWARD_TYPES = [
@@ -358,7 +392,7 @@ awardsRouter.get("/", async (req: AuthRequest, res: Response) => {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    if (!isHRAwardAuthorized(req)) {
+    if (!canViewTenantAwards(req)) {
       return res.status(403).json({
         error: "Access denied. HR Administrator or Manager privileges required to view tenant-wide awards.",
         code: "HR_ROLE_REQUIRED",

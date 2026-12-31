@@ -253,8 +253,8 @@ function FormsPage() {
 
   // Submit Response Mutation
   const submitResponseMutation = useMutation({
-    mutationFn: async ({ formId, responses }: { formId: string; responses: any[] }) => {
-      return await api.post(`/forms/${formId}/submit`, { responses });
+    mutationFn: async ({ formId, responses }: { formId: string; responses: any }) => {
+      return await api.post(`/forms/${formId}/submit`, { answers: responses });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["custom-forms"] });
@@ -966,12 +966,40 @@ function FormsPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => {
-                                toast.success(`Record Verified! SHA-256 Hash matches exact DB cryptographic fingerprint.`);
+                              disabled={verifyingRecordId === rec.id}
+                              onClick={async () => {
+                                setVerifyingRecordId(rec.id);
+                                try {
+                                  const res: any = await api.get(
+                                    `/forms/statutory/immutable-records/${rec.id}/verify`
+                                  );
+                                  if (res?.verified === true) {
+                                    toast.success(
+                                      `Record Verified! SHA-256 fingerprint matched (${String(res.recomputedHash || res.computedHash || res.sha256Fingerprint || "").slice(0, 12)}...).`
+                                    );
+                                  } else {
+                                    toast.error(
+                                      res?.verificationStatus ||
+                                        res?.reason ||
+                                        "Integrity verification failed: SHA-256 hash mismatch detected!"
+                                    );
+                                  }
+                                } catch (err: any) {
+                                  toast.error(
+                                    err?.message || "Failed to verify immutable statutory archive."
+                                  );
+                                } finally {
+                                  setVerifyingRecordId(null);
+                                }
                               }}
-                              className="h-7 text-[11px] font-bold text-purple-600 gap-1"
+                              className="min-h-11 text-[11px] font-bold text-purple-600 gap-1"
                             >
-                              <ShieldCheck className="size-3" /> Verify
+                              {verifyingRecordId === rec.id ? (
+                                <RefreshCw className="size-3 animate-spin" />
+                              ) : (
+                                <ShieldCheck className="size-3" />
+                              )}
+                              {verifyingRecordId === rec.id ? "Verifying..." : "Verify"}
                             </Button>
                           </TableCell>
                         </TableRow>

@@ -166,6 +166,9 @@ export default function SuperDeveloperPortalPage() {
     type: "rotate" | "revoke" | "delete";
     key: PlatformApiKey;
   } | null>(null);
+  const [confirmExecuteMutatingOpen, setConfirmExecuteMutatingOpen] = useState(false);
+  const [endpointPage, setEndpointPage] = useState(1);
+  const endpointsPerPage = 50;
 
   // 1. Live API metadata query
   const {
@@ -179,7 +182,7 @@ export default function SuperDeveloperPortalPage() {
       const token = getAuthToken();
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
-      const res = await fetch(`${API_BASE}/docs/metadata`, { headers });
+      const res = await fetch(`${API_BASE}/docs/metadata`, { headers, credentials: "include" });
       if (!res.ok) throw new Error(`Metadata endpoint returned HTTP ${res.status}`);
       return res.json();
     },
@@ -361,6 +364,13 @@ export default function SuperDeveloperPortalPage() {
       toast.error("Rate limit must be between 10 and 10,000 requests/min.");
       return;
     }
+    if (newKeyExpiresAt) {
+      const expMs = new Date(`${newKeyExpiresAt}T23:59:59.000Z`).getTime();
+      if (Number.isNaN(expMs) || expMs <= Date.now()) {
+        toast.error("Expiration date must be in the future.");
+        return;
+      }
+    }
 
     createKeyMutation.mutate({
       name: newKeyName.trim(),
@@ -430,6 +440,7 @@ export default function SuperDeveloperPortalPage() {
       const res = await fetch(url, {
         method: testerMethod,
         headers,
+        credentials: "include",
         body: parsedBody,
       });
 
@@ -703,7 +714,9 @@ export default function SuperDeveloperPortalPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/60">
-                      {filteredEndpoints.slice(0, 100).map((ep, idx) => {
+                      {filteredEndpoints
+                        .slice((endpointPage - 1) * endpointsPerPage, endpointPage * endpointsPerPage)
+                        .map((ep, idx) => {
                         const rowKey = `${ep.method}-${ep.fullPath}-${idx}`;
                         return (
                           <tr
@@ -762,9 +775,34 @@ export default function SuperDeveloperPortalPage() {
                       })}
                     </tbody>
                   </table>
-                  {filteredEndpoints.length > 100 && (
-                    <div className="p-3 text-center text-[11px] text-muted-foreground bg-muted/20 border-t border-border/60">
-                      Showing first 100 of {filteredEndpoints.length} matching endpoints. Refine your search to view more.
+                  {filteredEndpoints.length > endpointsPerPage && (
+                    <div className="p-3 flex items-center justify-between gap-3 text-[11px] text-muted-foreground bg-muted/20 border-t border-border/60">
+                      <span>
+                        Showing {(endpointPage - 1) * endpointsPerPage + 1}–
+                        {Math.min(endpointPage * endpointsPerPage, filteredEndpoints.length)} of{" "}
+                        {filteredEndpoints.length} endpoints
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={endpointPage <= 1}
+                          onClick={() => setEndpointPage((p) => Math.max(1, p - 1))}
+                        >
+                          Previous
+                        </Button>
+                        <span className="tabular-nums font-semibold text-foreground">
+                          Page {endpointPage} / {Math.max(1, Math.ceil(filteredEndpoints.length / endpointsPerPage))}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={endpointPage * endpointsPerPage >= filteredEndpoints.length}
+                          onClick={() => setEndpointPage((p) => p + 1)}
+                        >
+                          Next
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -861,9 +899,15 @@ export default function SuperDeveloperPortalPage() {
                 </div>
 
                 <Button
-                  onClick={executeLiveRequest}
+                  onClick={() => {
+                    if (testerMethod !== "GET") {
+                      setConfirmExecuteMutatingOpen(true);
+                    } else {
+                      void executeLiveRequest();
+                    }
+                  }}
                   disabled={isExecuting}
-                  className="w-full gap-2 text-xs"
+                  className="w-full gap-2 text-xs min-h-11"
                 >
                   {isExecuting ? (
                     <Loader2 className="size-3.5 animate-spin" />
@@ -895,7 +939,7 @@ export default function SuperDeveloperPortalPage() {
                     >
                       HTTP {testerResult.status} {testerResult.statusText}
                     </Badge>
-                    <Badge variant="secondary"className="text-[11px] gap-1">
+                    <Badge variant="secondary" className="text-[11px] gap-1">
                       <Clock className="size-3" />
                       {testerResult.durationMs} ms
                     </Badge>
@@ -1427,6 +1471,28 @@ export default function SuperDeveloperPortalPage() {
           deleteKeyMutation.isPending
         }
         onConfirm={handleConfirmKeyAction}
+      />
+
+      {/* ─── Confirm Mutating Live API Request Dialog ─── */}
+      <ConfirmationDialog
+        open={confirmExecuteMutatingOpen}
+        onOpenChange={(open) => {
+          if (!open && !isExecuting) setConfirmExecuteMutatingOpen(false);
+        }}
+        variant="destructive"
+        title={`Execute Live ${testerMethod} Request?`}
+        description={
+          <>
+            You are about to send a live <strong className="text-foreground">{testerMethod}</strong> request to{" "}
+            <code className="font-mono">{testerPath}</code> using your Super Admin credentials. Mutating calls alter live backend state.
+          </>
+        }
+        confirmLabel={isExecuting ? "Executing..." : `Confirm ${testerMethod}`}
+        isLoading={isExecuting}
+        onConfirm={() => {
+          setConfirmExecuteMutatingOpen(false);
+          void executeLiveRequest();
+        }}
       />
     </div>
   );

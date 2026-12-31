@@ -1,6 +1,8 @@
 import { Router, Response } from "express";
+import { z } from "zod";
 import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import { StatutoryRuleRegistryService, CreateStatutoryRuleInput } from "../services/statutory-rule-registry.service";
 import {
   calculateStatutoryEPF,
@@ -19,6 +21,61 @@ export const complianceControlRouter = Router();
 complianceControlRouter.use(requireAuth, requireSuperAdmin);
 
 const registryService = new StatutoryRuleRegistryService(prisma as any);
+
+const optionalSafeUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((val) => !val || /^https?:\/\//i.test(val), "sourceUrl must start with http:// or https://")
+  .optional()
+  .nullable();
+
+const createDraftSchema = z.object({
+  ruleIdentifier: z.string().trim().min(3, "ruleIdentifier must be at least 3 characters").max(120),
+  ruleType: z.string().trim().min(2).max(40),
+  category: z.string().trim().min(2).max(60).optional().default("CENTRAL_STATUTORY"),
+  jurisdictionLevel: z.enum(["CENTRAL", "STATE"]).optional().default("CENTRAL"),
+  stateCode: z.string().trim().min(2).max(16).optional().default("ALL"),
+  applicableCategory: z.string().trim().max(60).optional().default("ALL"),
+  financialYear: z.string().trim().regex(/^\d{4}-\d{4}$/, "financialYear must match YYYY-YYYY").optional().default("2026-2027"),
+  configJson: z.record(z.any()),
+  version: z.coerce.number().int().positive().max(10000).optional(),
+  effectiveFrom: z.string().trim().min(4),
+  effectiveTo: z.string().trim().optional().nullable(),
+  sourceAuthority: z.string().trim().max(240).optional().nullable(),
+  notificationRef: z.string().trim().max(240).optional().nullable(),
+  sourceUrl: optionalSafeUrlSchema,
+  changeLog: z.string().trim().max(2000).optional().nullable(),
+  isGlobal: z.boolean().optional().default(true),
+  tenantId: z.string().trim().optional().nullable(),
+});
+
+const updateDraftSchema = z.object({
+  configJson: z.record(z.any()).optional(),
+  effectiveFrom: z.string().trim().min(4).optional(),
+  effectiveTo: z.string().trim().optional().nullable(),
+  sourceAuthority: z.string().trim().max(240).optional().nullable(),
+  notificationRef: z.string().trim().max(240).optional().nullable(),
+  sourceUrl: optionalSafeUrlSchema,
+  changeLog: z.string().trim().max(2000).optional().nullable(),
+});
+
+const simulationScenarioSchema = z.object({
+  label: z.string().trim().min(1).max(120),
+  monthlyGross: z.coerce.number().finite().positive().max(100_000_000),
+  basic: z.coerce.number().finite().positive().max(100_000_000).optional(),
+});
+
+const simulateBodySchema = z.object({
+  candidateRule: z.object({
+    ruleType: z.string().trim().min(2).max(40),
+    stateCode: z.string().trim().max(16).optional(),
+    configJson: z.record(z.any()),
+  }),
+  state: z.string().trim().min(2).max(16).optional().default("TN"),
+  regime: z.enum(["new", "old"]).optional().default("new"),
+  scenarios: z.array(simulationScenarioSchema).min(1).max(100, "At most 100 simulation scenarios are allowed per request").optional(),
+});
 
 /**
  * GET /api/super/compliance/rules
@@ -99,6 +156,7 @@ complianceControlRouter.get("/rules/:id", async (req: AuthRequest, res: Response
       include: {
         auditLogs: {
           orderBy: { createdAt: "desc" },
+          take: 100,
         },
       },
     });
@@ -132,14 +190,21 @@ complianceControlRouter.get("/rules/:id", async (req: AuthRequest, res: Response
  */
 complianceControlRouter.post("/rules/draft", async (req: AuthRequest, res: Response) => {
   try {
+    const parsed = createDraftSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid statutory rule draft payload.",
+        details: parsed.error.issues,
+      });
+    }
     const {
       ruleIdentifier,
       ruleType,
-      category = "CENTRAL_STATUTORY",
-      jurisdictionLevel = "CENTRAL",
-      stateCode = "ALL",
-      applicableCategory = "ALL",
-      financialYear = "2026-2027",
+      category,
+      jurisdictionLevel,
+      stateCode,
+      applicableCategory,
+      financialYear,
       configJson,
       version,
       effectiveFrom,
@@ -148,14 +213,18 @@ complianceControlRouter.post("/rules/draft", async (req: AuthRequest, res: Respo
       notificationRef,
       sourceUrl,
       changeLog,
-      isGlobal = true,
+      isGlobal,
       tenantId,
-    } = req.body;
-
-    if (!ruleIdentifier || !ruleType || !configJson || !effectiveFrom) {
-      return res.status(400).json({
-        error: "Missing required fields: ruleIdentifier, ruleType, configJson, and effectiveFrom are mandatory.",
-      });
+    } = parsed.data;
+    const fromDate = new Date(effectiveFrom);
+    if (Number.isNaN(fromDate.getTime())) {
+      return res.status(400).json({ error: "Invalid effectiveFrom date." });
+    }
+    if (effectiveTo) {
+      const toDate = new Date(effectiveTo);
+      if (Number.isNaN(toDate.getTime()) || toDate <= fromDate) {
+        return res.status(400).json({ error: "effectiveTo must be a valid date strictly after effectiveFrom." });
+      }
     }
 
     const actorEmail = req.user?.email || (req.user as any)?.id || "system";
@@ -173,13 +242,20 @@ complianceControlRouter.post("/rules/draft", async (req: AuthRequest, res: Respo
       effectiveFrom,
       effectiveTo: effectiveTo || null,
       financialYear,
-      sourceAuthority,
-      notificationRef,
-      sourceUrl,
-      changeLog,
+      sourceAuthority: sourceAuthority || undefined,
+      notificationRef: notificationRef || undefined,
+      sourceUrl: sourceUrl || undefined,
+      changeLog: changeLog || undefined,
       isGlobal: Boolean(isGlobal),
       actorEmail,
       actorRole: "SUPER_ADMIN",
+    });
+
+    await writeSuperAuditLog(req, {
+      action: "compliance_rule.draft_create",
+      entityType: "StatutoryRule",
+      entityId: draft.id,
+      after: { ruleIdentifier: draft.ruleIdentifier, ruleType: draft.ruleType, version: draft.version },
     });
 
     return res.status(201).json({
@@ -212,6 +288,13 @@ complianceControlRouter.put("/rules/:id", async (req: AuthRequest, res: Response
       });
     }
 
+    const parsed = updateDraftSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid draft update payload.",
+        details: parsed.error.issues,
+      });
+    }
     const {
       configJson,
       effectiveFrom,
@@ -220,7 +303,7 @@ complianceControlRouter.put("/rules/:id", async (req: AuthRequest, res: Response
       notificationRef,
       sourceUrl,
       changeLog,
-    } = req.body;
+    } = parsed.data;
 
     const fromDate = effectiveFrom ? new Date(effectiveFrom) : existing.effectiveFrom;
     const toDate = effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : existing.effectiveTo;
@@ -256,6 +339,13 @@ complianceControlRouter.put("/rules/:id", async (req: AuthRequest, res: Response
       },
     });
 
+    await writeSuperAuditLog(req, {
+      action: "compliance_rule.draft_update",
+      entityType: "StatutoryRule",
+      entityId: id,
+      after: { ruleIdentifier: updated.ruleIdentifier, version: updated.version },
+    });
+
     return res.json({
       success: true,
       message: "Statutory rule draft updated successfully.",
@@ -277,6 +367,7 @@ complianceControlRouter.post("/rules/:id/submit", async (req: AuthRequest, res: 
     const actorEmail = req.user?.email || (req.user as any)?.id || "system";
 
     const updated = await registryService.submitForReview(id, actorEmail, "SUPER_ADMIN");
+    await writeSuperAuditLog(req, { action: "compliance_rule.submit", entityType: "StatutoryRule", entityId: id, after: { status: updated.publicationStatus } });
 
     return res.json({
       success: true,
@@ -306,6 +397,7 @@ complianceControlRouter.post("/rules/:id/approve", async (req: AuthRequest, res:
       "COMPLIANCE_OFFICER",
       Boolean(enforceMakerChecker)
     );
+    await writeSuperAuditLog(req, { action: "compliance_rule.approve", entityType: "StatutoryRule", entityId: id, after: { status: updated.publicationStatus } });
 
     return res.json({
       success: true,
@@ -329,6 +421,7 @@ complianceControlRouter.post("/rules/:id/publish", async (req: AuthRequest, res:
     const actorEmail = req.user?.email || (req.user as any)?.id || "system";
 
     const published = await registryService.publishRule(id, actorEmail, "SUPER_ADMIN");
+    await writeSuperAuditLog(req, { action: "compliance_rule.publish", entityType: "StatutoryRule", entityId: id, after: { ruleIdentifier: published.ruleIdentifier, version: published.version } });
 
     return res.json({
       success: true,
@@ -356,6 +449,7 @@ complianceControlRouter.post("/rules/:id/rollback", async (req: AuthRequest, res
 
     const actorEmail = req.user?.email || (req.user as any)?.id || "system";
     const restored = await registryService.rollbackRule(id, targetVersionId, actorEmail, "SUPER_ADMIN");
+    await writeSuperAuditLog(req, { action: "compliance_rule.rollback", entityType: "StatutoryRule", entityId: id, after: { targetVersionId, restoredVersion: restored.version } });
 
     return res.json({
       success: true,
@@ -375,10 +469,17 @@ complianceControlRouter.post("/rules/:id/rollback", async (req: AuthRequest, res
  */
 complianceControlRouter.post("/simulate", async (req: AuthRequest, res: Response) => {
   try {
+    const parsed = simulateBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid simulation request payload.",
+        details: parsed.error.issues,
+      });
+    }
     const {
       candidateRule,
-      state = "TN",
-      regime = "new",
+      state,
+      regime,
       scenarios = [
         { label: "Junior Staff (₹15,000)", monthlyGross: 15000, basic: 7500 },
         { label: "Mid-level Associate (₹25,000)", monthlyGross: 25000, basic: 12500 },
@@ -386,11 +487,7 @@ complianceControlRouter.post("/simulate", async (req: AuthRequest, res: Response
         { label: "Lead Manager (₹1,25,000)", monthlyGross: 125000, basic: 62500 },
         { label: "Executive (₹2,50,000)", monthlyGross: 250000, basic: 125000 },
       ],
-    } = req.body;
-
-    if (!candidateRule || !candidateRule.configJson) {
-      return res.status(400).json({ error: "candidateRule with configJson is required for simulation." });
-    }
+    } = parsed.data;
 
     // Resolve currently active rules
     // @bounded-exception: mutation-batch-or-cascade — Internal POST /simulate (statutoryRule) requires complete scoped set for transactional/business integrity

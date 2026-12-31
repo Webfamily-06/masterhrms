@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
-import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import { requireHrAdminGuard, isHrAdminActor } from "../middleware/domain-rbac.middleware";
 import {
   EnvelopeStatus,
   EsignatureEnvelopeError,
@@ -120,20 +120,36 @@ esignatureRouter.post("/public/:token/decline", async (req: Request, res: Respon
 // =========================================================================
 // 2. AUTHENTICATED TENANT-SCOPED ENVELOPE MANAGEMENT ENDPOINTS
 // =========================================================================
+const ESIGN_ADMIN_PERMS = ["hrm.documents", "esignature.manage"];
+
+function isEnvelopeRecipient(envelope: any, userEmail?: string | null): boolean {
+  const normalizedEmail = String(userEmail || "").trim().toLowerCase();
+  if (!normalizedEmail || !Array.isArray(envelope?.signers)) {
+    return false;
+  }
+  return envelope.signers.some(
+    (s: any) => String(s?.email || "").trim().toLowerCase() === normalizedEmail
+  );
+}
+
 esignatureRouter.use(
   requireAuth,
   resolveTenantContext,
   requireAddon("signature"),
   requireHrAdminGuard({
-    allowReads: true,
-    allowedPermissions: ["hrm.documents", "esignature.manage"],
-    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to create, send, or void e-signature envelopes.",
+    allowReads: false,
+    allowSelfService: [
+      { method: "GET", pattern: /^\/envelopes\/?$/ },
+      { method: "GET", pattern: /^\/envelopes\/[^/]+\/?$/ },
+    ],
+    allowedPermissions: ESIGN_ADMIN_PERMS,
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to create, send, void, or inspect organization e-signature envelopes.",
   })
 );
 
 /**
  * GET /api/esignature/envelopes
- * List envelopes for the authenticated tenant (never returns plaintext signing tokens).
+ * List envelopes for the authenticated tenant (HR/Admin see all; non-admin signers see ONLY envelopes where they are a listed recipient).
  */
 esignatureRouter.get("/envelopes", async (req: AuthRequest, res: Response) => {
   try {
@@ -154,11 +170,16 @@ esignatureRouter.get("/envelopes", async (req: AuthRequest, res: Response) => {
         ? req.query.entityId.trim()
         : undefined;
 
-    const envelopes = await EsignatureEnvelopeService.listEnvelopes(tenantId, {
+    const allEnvelopes = await EsignatureEnvelopeService.listEnvelopes(tenantId, {
       status,
       entityType,
       entityId,
     });
+    const isAdmin = isHrAdminActor(req, ESIGN_ADMIN_PERMS);
+    const envelopes = isAdmin
+      ? allEnvelopes
+      : allEnvelopes.filter((env) => isEnvelopeRecipient(env, req.user?.email));
+
     return res.json({ envelopes, total: envelopes.length });
   } catch (err) {
     return handleEsignatureError(res, err, "Failed to list e-signature envelopes.");
@@ -212,7 +233,7 @@ esignatureRouter.post("/envelopes", async (req: AuthRequest, res: Response) => {
 
 /**
  * GET /api/esignature/envelopes/:id
- * Fetch a single tenant-scoped envelope (never returns plaintext signing tokens).
+ * Fetch a single tenant-scoped envelope (restricted to HR/Admin or matching signed-in recipient).
  */
 esignatureRouter.get("/envelopes/:id", async (req: AuthRequest, res: Response) => {
   try {
@@ -222,6 +243,12 @@ esignatureRouter.get("/envelopes/:id", async (req: AuthRequest, res: Response) =
     }
 
     const envelope = await EsignatureEnvelopeService.getEnvelope(tenantId, req.params.id);
+    if (!isHrAdminActor(req, ESIGN_ADMIN_PERMS) && !isEnvelopeRecipient(envelope, req.user?.email)) {
+      return res.status(403).json({
+        error: "Forbidden: You are not authorized to view this e-signature envelope.",
+        code: "ESIGNATURE_ENVELOPE_FORBIDDEN",
+      });
+    }
     return res.json({ envelope });
   } catch (err) {
     return handleEsignatureError(res, err, "Failed to fetch e-signature envelope.");

@@ -35,6 +35,9 @@ import { getIO, broadcastToTenant } from "../socket";
 import { getWorkspacePolicy, getWorkspacePoliciesBatch, resolveWorkspacePolicy, syncSubscriptionPlans, invalidateWorkspacePolicyCache } from "../services/workspace-policy.service";
 import { generateDatabaseBackup, listBackupSnapshots, getBackupFilePath, deleteBackupSnapshot, verifyBackupIntegrityAndDisposableRestore } from "../services/backup.service";
 import { ConfigAuditService } from "../services/config-audit.service";
+import { redactPlatformSettingsContent, stripSecretsFromPlatformCmsContent } from "../lib/platform-settings-sanitizer";
+import { upsertPlatformSettingJson } from "../lib/platform-setting-store";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import { getLanguagesList, getLanguagePhrases, saveLanguagePhrases, createLanguagePack, deleteLanguagePack, toggleLanguagePackStatus } from "../services/language.service";
 import { handleTenantSuspension, handleTenantReactivation } from "../services/subscription-lifecycle.service";
 import { R2TenantStorageService } from "../services/storage/r2-tenant-storage.service";
@@ -272,8 +275,14 @@ superRouter.put("/tenants/:id/quota", requireAuth, requireSuperAdmin, async (req
     const activeSub = tenant.subscription;
     if (activeSub && (maxUsers !== undefined || maxEmployees !== undefined || storageQuotaGb !== undefined)) {
       const subUpdateData: any = {};
-      if (maxUsers !== undefined) subUpdateData.maxUsers = maxUsers === null ? null : Number(maxUsers);
-      if (maxEmployees !== undefined) subUpdateData.maxEmployees = maxEmployees === null ? null : Number(maxEmployees);
+      if (maxUsers !== undefined) {
+        if (maxUsers === null || maxUsers === "") { subUpdateData.maxUsers = null; }
+        else { const mu = Number(maxUsers); if (!Number.isInteger(mu) || mu < 0 || mu > 1000000) return res.status(400).json({ error: "maxUsers must be an integer between 0 and 1,000,000.", code: "INVALID_QUOTA_LIMIT" }); subUpdateData.maxUsers = mu; }
+      }
+      if (maxEmployees !== undefined) {
+        if (maxEmployees === null || maxEmployees === "") { subUpdateData.maxEmployees = null; }
+        else { const me = Number(maxEmployees); if (!Number.isInteger(me) || me < 0 || me > 1000000) return res.status(400).json({ error: "maxEmployees must be an integer between 0 and 1,000,000.", code: "INVALID_QUOTA_LIMIT" }); subUpdateData.maxEmployees = me; }
+      }
       if (storageQuotaGb !== undefined) subUpdateData.storageLimitGb = Number(storageQuotaGb);
 
       updatedSubscription = await prisma.tenantSubscription.update({
@@ -330,16 +339,21 @@ superRouter.get("/tenants/:id/quota", requireAuth, requireSuperAdmin, async (req
 });
 
 // POST /api/super/smtp/test-otp-email
+const testOtpEmailSchema = z.object({
+  toEmail: z.string().trim().email("Please provide a valid recipient email address.").max(254),
+});
+
 superRouter.post("/smtp/test-otp-email", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { toEmail } = req.body;
-    if (!toEmail || !toEmail.includes("@")) {
-      return res.status(400).json({ error: "Please provide a valid recipient email address." });
+    const parsed = testOtpEmailSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || "Please provide a valid recipient email address." });
     }
+    const { toEmail } = parsed.data;
 
-    const testOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    const testOtp = crypto.randomInt(100000, 1000000).toString();
     const result = await sendTwoFactorOtpEmail({
-      toEmail: toEmail.trim(),
+      toEmail,
       otp: testOtp,
       fullName: "Super Admin Tester",
       isSetup: false,
@@ -349,14 +363,12 @@ superRouter.post("/smtp/test-otp-email", requireAuth, requireSuperAdmin, async (
       return res.status(400).json({
         success: false,
         error: result.error || "SMTP delivery failed. Please check your SMTP host, port, credentials, and encryption.",
-        otp: testOtp,
       });
     }
 
     return res.json({
       success: true,
       message: `Test 2FA verification email delivered successfully to ${toEmail} (Message ID: ${result.messageId || "sent"}).`,
-      otp: testOtp,
       messageId: result.messageId,
     });
   } catch (err: any) {
@@ -502,11 +514,7 @@ superRouter.post("/leave-impersonation", requireAuth, async (req: AuthRequest, r
       return res.status(403).json({ error: "Access denied: Original impersonator lacks Super Admin privileges." });
     }
 
-    // Reset profile tenantId to null (Super Admin global mode) and clear any cached impersonated context
-    await prisma.profile.updateMany({
-      where: { userId: superAdminUser.id },
-      data: { tenantId: null },
-    });
+    // P2-SA01-008: Impersonation is strictly session-scoped; do not mutate Profile.tenantId.
     invalidateAuthCache(superAdminUser.id);
 
     const roles = superAdminUser.roles.map((r: any) => r.role);
@@ -655,12 +663,23 @@ superRouter.post("/tenants/:id/reactivate", requireAuth, requireSuperAdmin, asyn
 });
 
 // POST /api/super/email-templates/test (Send preview test email)
+const testEmailTemplateSchema = z.object({
+  templateId: z.string().trim().max(120).optional(),
+  toEmail: z.string().trim().email("Valid recipient email is required.").max(254).optional(),
+  subject: z.string().trim().max(300).optional(),
+  htmlBody: z.string().max(250_000).optional(),
+});
+
 superRouter.post("/email-templates/test", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { templateId, toEmail, subject, htmlBody } = req.body;
+    const parsed = testEmailTemplateSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid test email request payload." });
+    }
+    const { templateId, toEmail, subject, htmlBody } = parsed.data;
     const recipient = toEmail || req.user?.email;
-    if (!recipient) {
-      return res.status(400).json({ error: "Recipient email is required." });
+    if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+      return res.status(400).json({ error: "Valid recipient email is required." });
     }
 
     const testVars = {
@@ -1054,7 +1073,7 @@ superRouter.get("/tenants", requireAuth, requireSuperAdmin, async (req: AuthRequ
         },
       },
       orderBy: { createdAt: "desc" },
-      ...(isPaginatedRequest ? { skip: (pageNum - 1) * limitNum, take: limitNum } : {}),
+      ...(isPaginatedRequest ? { skip: (pageNum - 1) * limitNum, take: limitNum } : { take: resolveSafeTake(req, 200, 500) }),
     });
 
     const policyMap = await getWorkspacePoliciesBatch(tenants.map((t) => t.id));
@@ -1408,7 +1427,7 @@ superRouter.post("/tenants", requireAuth, requireSuperAdmin, async (req: AuthReq
         error: "Owner password must be 8–128 characters with uppercase, lowercase, number, and special character.",
       });
     }
-    const generatedPassword = explicitPassword || `Admin#${crypto.randomBytes(4).toString("hex")}!`;
+    const generatedPassword = explicitPassword || `Adm#${crypto.randomBytes(12).toString("base64url")}9aA!`;
     const resolvedOwnerName = String(ownerName || "").trim() || `${name.trim()} Administrator`;
 
     // @bounded-exception: mutation-batch-or-cascade — Internal POST /tenants (permission) requires complete scoped set for transactional/business integrity
@@ -1878,6 +1897,9 @@ superRouter.put("/tenants/:id", requireAuth, requireSuperAdmin, async (req: Auth
       return res.status(404).json({ error: "Company not found" });
     }
 
+    if (email !== undefined && String(email).trim() && !z.string().email().safeParse(String(email).trim().toLowerCase()).success) { return res.status(400).json({ error: "Invalid administrator email address.", code: "INVALID_EMAIL" }); }
+    if (timezone !== undefined && String(timezone).trim()) { try { Intl.DateTimeFormat(undefined, { timeZone: String(timezone).trim() }); } catch { return res.status(400).json({ error: "Invalid IANA timezone identifier.", code: "INVALID_TIMEZONE" }); } }
+
     let finalSlug = undefined;
     if (slug && slug.trim() !== existing.slug) {
       finalSlug = slug.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -2079,7 +2101,8 @@ superRouter.delete("/tenants/:id", requireAuth, requireSuperAdmin, async (req: A
 
     // Typed confirmation guard: client must echo the tenant slug (or name) to permanently delete
     const confirmation = String(req.body?.confirm || req.query?.confirm || "").trim().toLowerCase();
-    if (confirmation && confirmation !== String(existing.slug).toLowerCase() && confirmation !== String(existing.name).toLowerCase()) {
+    if (!confirmation) { return res.status(400).json({ error: "Confirmation text (company slug or name) is required to permanently delete a tenant.", code: "DELETE_CONFIRMATION_REQUIRED" }); }
+    if (confirmation !== String(existing.slug).toLowerCase() && confirmation !== String(existing.name).toLowerCase()) {
       return res.status(400).json({ error: "Confirmation text does not match the company slug.", code: "DELETE_CONFIRMATION_MISMATCH" });
     }
 
@@ -2386,6 +2409,9 @@ superRouter.put("/users/:id", requireAuth, requireSuperAdmin, async (req: AuthRe
       }
     });
 
+    if (role !== undefined || tenantId !== undefined) {
+      await revokeAllSessions(targetUser.id, nextTenantId || undefined).catch(() => {});
+    }
     invalidateAuthCache(targetUser.id, nextTenantId || undefined);
     return res.json({ success: true, message: "User updated successfully.", id: targetUser.profile?.id || targetUser.id, user_id: targetUser.id });
   } catch (err: any) {
@@ -2407,6 +2433,12 @@ superRouter.delete("/users/:id", requireAuth, requireSuperAdmin, async (req: Aut
     if (targetUser.id === req.user?.userId) {
       return res.status(400).json({ error: "You cannot delete your own active Super Admin account." });
     }
+    if (targetUser.roles?.some((r: any) => r.role === "super_admin")) {
+      const superCount = await prisma.userRole.count({ where: { role: "super_admin" } });
+      if (superCount <= 1) return res.status(400).json({ error: "At least one Super Admin must remain on the platform.", code: "LAST_SUPER_ADMIN" });
+    }
+    await revokeAllSessions(targetUser.id).catch(() => {});
+    invalidateAuthCache(targetUser.id);
     await prisma.user.delete({ where: { id: targetUser.id } });
     return res.json({ success: true, message: "User deleted successfully." });
   } catch (err: any) {
@@ -2439,6 +2471,9 @@ superRouter.post("/users/:id/reset-2fa", requireAuth, requireSuperAdmin, async (
         twoFactorConfirmedAt: null,
       },
     });
+
+    await revokeAllSessions(user.id).catch(() => {});
+    invalidateAuthCache(user.id);
 
     return res.json({
       success: true,
@@ -2498,6 +2533,8 @@ superRouter.put("/users/:id/roles", requireAuth, requireSuperAdmin, async (req: 
       }
     }
 
+    await revokeAllSessions(userId, profile.tenantId || undefined).catch(() => {});
+    invalidateAuthCache(userId, profile.tenantId || undefined);
     return res.json({ success: true, message: "User roles updated" });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
@@ -2514,11 +2551,13 @@ superRouter.get("/plans", requireAuth, requireSuperAdmin, async (_req: AuthReque
     const [plans, defaultPlanId] = await Promise.all([
       // @bounded-exception: internal-get-helper — Helper-scoped subscriptionPlan query in GET /plans without direct request pagination scope
       prisma.subscriptionPlan.findMany({
+        take: 200,
         include: {
           _count: {
             select: { subscriptions: true },
           },
           subscriptions: {
+            take: 25,
             select: {
               id: true,
               tenantId: true,
@@ -2930,34 +2969,12 @@ superRouter.post("/plans/:id/make-default", requireAuth, requireSuperAdmin, asyn
       return res.status(404).json({ error: "Subscription plan not found." });
     }
 
-    const existingSetting = await prisma.setting.findFirst({
-      where: {
-        scope: "PLATFORM",
-        group: "billing",
-        key: "default_signup_plan_id",
-      },
+    await upsertPlatformSettingJson({
+      group: "billing",
+      key: "default_signup_plan_id",
+      value: { planId: id, planName: targetPlan.name },
+      updatedBy: req.user?.userId || req.user?.id || null,
     });
-
-    if (existingSetting) {
-      await prisma.setting.update({
-        where: { id: existingSetting.id },
-        data: {
-          valueJson: { planId: id, planName: targetPlan.name },
-          updatedBy: req.user?.id || null,
-        },
-      });
-    } else {
-      await prisma.setting.create({
-        data: {
-          scope: "PLATFORM",
-          group: "billing",
-          key: "default_signup_plan_id",
-          valueType: "json",
-          valueJson: { planId: id, planName: targetPlan.name },
-          updatedBy: req.user?.id || null,
-        },
-      });
-    }
 
     return res.json({ success: true, message: `Plan "${targetPlan.name}" is now the default signup plan.` });
   } catch (err: any) {
@@ -2974,6 +2991,7 @@ superRouter.get("/coupons", requireAuth, requireSuperAdmin, async (_req: AuthReq
   try {
     // @bounded-exception: internal-get-helper — Helper-scoped coupon query in GET /coupons without direct request pagination scope
     const coupons = await prisma.coupon.findMany({
+      take: 200,
       include: {
         _count: {
           select: { redemptions: true },
@@ -3514,9 +3532,14 @@ superRouter.post("/addons", requireAuth, requireAdminOrSuper, async (req: AuthRe
     }
 
     const resolvedLongDesc = (longDescription ?? long_description) ? String(longDescription ?? long_description).trim() : null;
-    const resolvedPrice = Number(priceMonthly ?? price_monthly) || 0;
+    const resolvedPrice = Number(priceMonthly ?? price_monthly ?? 0);
+    if (!Number.isFinite(resolvedPrice) || resolvedPrice < 0) return res.status(400).json({ error: "priceMonthly must be a non-negative number.", code: "INVALID_ADDON_INPUT" });
+    const ALLOWED_ADDON_STATUSES = new Set(["active", "inactive", "deprecated", "coming_soon", "draft"]);
+    if (!ALLOWED_ADDON_STATUSES.has(String(status || "active").toLowerCase())) return res.status(400).json({ error: "Invalid addon status.", code: "INVALID_ADDON_INPUT" });
     const resolvedDocsUrl = (docsUrl ?? docs_url) ? String(docsUrl ?? docs_url).trim() : null;
     const resolvedInstallUrl = (installUrl ?? install_url) ? String(installUrl ?? install_url).trim() : null;
+    const unsafeScheme = /^(javascript|data|vbscript):/i;
+    for (const candidateUrl of [resolvedDocsUrl, resolvedInstallUrl, galleryVideo ? String(galleryVideo).trim() : null]) { if (candidateUrl && unsafeScheme.test(candidateUrl)) return res.status(400).json({ error: "Unsafe URL scheme rejected.", code: "INVALID_ADDON_URL" }); }
 
     const addon = await prisma.addon.create({
       data: {
@@ -4365,12 +4388,13 @@ superRouter.get("/tenants/:id/addons/integrations-status", requireAuth, requireS
     const activeSlugs = new Set(entitlements.map((e) => e.addonSlug));
 
     // Inspect real configurations for the 6 target integrations safely (ZERO credential leakage)
-    const [wooPage, shopifyPage, razorpayPage, waPage, gSuitePage] = await Promise.all([
+    const [wooPage, shopifyPage, razorpayPage, waPage, gSuitePage, tallyPage] = await Promise.all([
       prisma.cmsPage.findUnique({ where: { slug: `tenant-${tenantId}-woocommerce-settings` } }),
       prisma.cmsPage.findUnique({ where: { slug: `tenant-${tenantId}-shopify-stores` } }),
       prisma.cmsPage.findUnique({ where: { slug: `system-razorpay-${tenantId}` } }),
       prisma.cmsPage.findUnique({ where: { slug: `whatsapp-alerts-config-${tenantId}` } }),
       prisma.cmsPage.findUnique({ where: { slug: `system-google-workspace-${tenantId}` } }),
+      prisma.cmsPage.findUnique({ where: { slug: `tenant-${tenantId}-tally-settings` } }),
     ]);
 
     // 1. WooCommerce
@@ -4391,7 +4415,8 @@ superRouter.get("/tenants/:id/addons/integrations-status", requireAuth, requireS
     const waConfigured = Boolean(waContent.phoneNumberId && waContent.apiKey);
 
     // 5. Tally Importer
-    const tallyConfigured = true; // Fully operational file-based XML & CSV ledger importer
+    const tallyContent: any = tallyPage?.content && typeof tallyPage.content === "object" ? tallyPage.content : {};
+    const tallyConfigured = Boolean(tallyContent.enabled || tallyContent.companyName || tallyContent.serverUrl);
 
     // 6. Google Workspace
     const gSuiteContent: any = gSuitePage?.content && typeof gSuitePage.content === "object" ? gSuitePage.content : {};
@@ -4573,6 +4598,10 @@ superRouter.post("/tenants/:id/addons/:addonSlug/toggle", requireAuth, requireSu
       }),
     ]);
 
+    invalidateAuthCache(undefined, id);
+    invalidateCmsAddonsCache(addonSlug);
+    broadcastToTenant(id, "addon:updated", { addonSlug, status: newStatus });
+
     return res.json({
       success: true,
       message: `Addon ${addonSlug} ${newStatus === "active" ? "enabled" : "disabled"} for workspace ${tenant.name}.`,
@@ -4612,7 +4641,7 @@ superRouter.get("/settings", requireAuth, requireSuperAdmin, async (_req: AuthRe
 
     const merged = {
       ...defaultSettings,
-      ...((page?.content as any) || {}),
+      ...redactPlatformSettingsContent((page?.content as any) || {}),
       ...(brandingValues["branding.app_name"] ? { appName: brandingValues["branding.app_name"] } : {}),
       ...(brandingValues["branding.support_email"] ? { supportEmail: brandingValues["branding.support_email"] } : {}),
       ...(brandingValues["branding.primary_color"] ? { primaryThemeColor: brandingValues["branding.primary_color"] } : {}),
@@ -4635,17 +4664,28 @@ superRouter.get("/settings", requireAuth, requireSuperAdmin, async (_req: AuthRe
 superRouter.put("/settings", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const content = req.body;
+    if (!content || typeof content !== "object" || Array.isArray(content)) {
+      return res.status(400).json({ error: "Settings payload must be a JSON object." });
+    }
+    const existingPage = await prisma.cmsPage.findUnique({
+      where: { slug: "system-platform-settings" },
+      select: { content: true },
+    });
+    const sanitizedContent = stripSecretsFromPlatformCmsContent(
+      content as Record<string, any>,
+      (existingPage?.content as Record<string, any>) || null
+    );
 
     const page = await prisma.cmsPage.upsert({
       where: { slug: "system-platform-settings" },
       create: {
         slug: "system-platform-settings",
         title: "Global Platform Settings",
-        content,
+        content: sanitizedContent,
         updatedBy: req.user!.userId,
       },
       update: {
-        content,
+        content: sanitizedContent,
         updatedBy: req.user!.userId,
       },
     });
@@ -4672,8 +4712,14 @@ superRouter.put("/settings", requireAuth, requireSuperAdmin, async (req: AuthReq
     }
 
     invalidateMaintenanceCache();
+    await writeSuperAuditLog(req, {
+      action: "platform_settings.update",
+      entityType: "CmsPage",
+      entityId: "system-platform-settings",
+      after: { keysUpdated: Object.keys(sanitizedContent) },
+    });
 
-    return res.json({ success: true, message: "Platform settings saved successfully", settings: page.content });
+    return res.json({ success: true, message: "Platform settings saved successfully", settings: redactPlatformSettingsContent(page.content as any) });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to save platform settings" });
   }
@@ -4700,7 +4746,7 @@ superRouter.get("/transactions", requireAuth, requireSuperAdmin, async (req: Aut
     } = req.query;
 
     const pageNum = Math.max(1, parseInt(String(page), 10) || 1);
-    const limitNum = Math.max(1, parseInt(String(limit || pageSize), 10) || 10);
+    const limitNum = Math.min(100, Math.max(1, parseInt(String(limit || pageSize), 10) || 10));
 
     // 1. Fetch real BillingInvoice, PaymentGatewayTransaction, and CMS Bank Transfers from DB
     const [invoices, rawTxns, monetizationPage] = await Promise.all([
@@ -4725,7 +4771,7 @@ superRouter.get("/transactions", requireAuth, requireSuperAdmin, async (req: Aut
           },
         },
         orderBy: { createdAt: "desc" },
-        take: resolveSafeTake(req),
+        take: 500,
       }),
       prisma.paymentGatewayTransaction.findMany({
         include: {
@@ -4743,7 +4789,7 @@ superRouter.get("/transactions", requireAuth, requireSuperAdmin, async (req: Aut
           },
         },
         orderBy: { createdAt: "desc" },
-        take: resolveSafeTake(req),
+        take: 500,
       }),
       prisma.cmsPage.findUnique({
         where: { slug: "system-monetization-plans" },
@@ -5523,7 +5569,7 @@ superRouter.post("/transactions/:id/approve", requireAuth, requireSuperAdmin, as
       status: "active",
       planId: invoice.planId,
     });
-    getIO()?.emit("super:transaction_updated", {
+    getIO()?.to("platform:super_admin").emit("super:transaction_updated", {
       id: invoice.id,
       invoiceNo: invoice.invoiceNo,
       status: "Paid",
@@ -5727,7 +5773,7 @@ superRouter.post("/transactions/:id/reject", requireAuth, requireSuperAdmin, asy
       status: "rejected",
       reason,
     });
-    getIO()?.emit("super:transaction_updated", {
+    getIO()?.to("platform:super_admin").emit("super:transaction_updated", {
       id: invoice.id,
       invoiceNo: invoice.invoiceNo,
       status: "Failed",
@@ -5770,6 +5816,8 @@ superRouter.patch("/transactions/:id/status", requireAuth, requireSuperAdmin, as
     });
 
     if (invoice) {
+      if (getVerificationMode(invoice.paymentMethod) === "AUTOMATIC") { return res.status(400).json({ error: "Automatic payment gateway invoices cannot be manually overridden.", code: "AUTOMATIC_GATEWAY_LOCKED" }); }
+      if (String(invoice.status).toLowerCase() === "paid" && norm !== "paid") { return res.status(400).json({ error: "Settled paid invoices cannot be reverted via manual status patch.", code: "IMMUTABLE_PAID_INVOICE" }); }
       const updated = await prisma.billingInvoice.update({
         where: { id: invoice.id },
         data: {
@@ -5809,10 +5857,12 @@ superRouter.patch("/transactions/:id/status", requireAuth, requireSuperAdmin, as
 // ==========================================
 // 5. CUSTOM DOMAINS (RELATIONAL DB BACKED - FLOW 2)
 // ==========================================
-superRouter.get("/domains", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
+superRouter.get("/domains", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
     // @bounded-exception: internal-get-helper — Helper-scoped tenantDomain query in GET /domains without direct request pagination scope
+    const domainTake = resolveSafeTake(req, 200, 500);
     const domains = await prisma.tenantDomain.findMany({
+      take: domainTake,
       include: {
         tenant: {
           include: {
@@ -5835,7 +5885,7 @@ superRouter.get("/domains", requireAuth, requireSuperAdmin, async (_req: AuthReq
       isPrimary: d.isPrimary,
       planName: d.tenant?.subscription?.plan?.name || "Standard Plan",
       planType: d.tenant?.subscription?.billingCycle || "Monthly",
-      price: String(d.tenant?.subscription?.plan?.priceMonthly || "199"),
+      price: d.tenant?.subscription?.plan?.priceMonthly != null ? String(d.tenant.subscription.plan.priceMonthly) : "0",
       status: d.status,
       sslStatus: d.sslStatus,
       dnsStatus: d.dnsStatus,
@@ -5925,7 +5975,7 @@ superRouter.post("/domains", requireAuth, requireSuperAdmin, async (req: AuthReq
       isPrimary: created.isPrimary,
       planName: created.tenant.subscription?.plan?.name || "Standard Plan",
       planType: created.tenant.subscription?.billingCycle || "Monthly",
-      price: String(created.tenant.subscription?.plan?.priceMonthly || "199"),
+      price: created.tenant.subscription?.plan?.priceMonthly != null ? String(created.tenant.subscription.plan.priceMonthly) : "0",
       status: created.status,
       sslStatus: created.sslStatus,
       dnsStatus: created.dnsStatus,
@@ -6050,9 +6100,9 @@ superRouter.post("/domains/:id/verify", requireAuth, requireSuperAdmin, async (r
 
     // Attempt real or mock DNS check
     // Mock DNS verification is NEVER honored in production (prevents forced domain/SSL approval)
-    const isProductionEnv = (process.env.NODE_ENV || "").toLowerCase() === "production";
+    const isTestEnv = (process.env.NODE_ENV || "").toLowerCase() === "test";
     const mockSuccess =
-      !isProductionEnv &&
+      isTestEnv &&
       (req.headers["x-test-mock-dns"] === "true" || process.env.MOCK_DNS_VERIFY === "true");
     const dnsResult = await verifyDomainDns(
       existing.domain,
@@ -6213,14 +6263,32 @@ superRouter.get("/analytics/telemetry", requireAuth, requireSuperAdmin, async (_
 // ==========================================
 superRouter.get("/tenant-usage-metrics", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { search, plan, status, sortBy, period } = req.query as any;
+    const { search, plan, status, sortBy, period, page, limit } = req.query as any;
+    const pageNum = page ? Math.max(1, parseInt(String(page), 10) || 1) : null;
+    const limitNum = limit ? Math.min(200, Math.max(1, parseInt(String(limit), 10) || 25)) : null;
     const metrics = await TenantUsageMetricsService.getTenantUsageMetricsList({
       search,
       plan,
       status,
       sortBy,
       period,
+      page: pageNum || undefined,
+      limit: limitNum || undefined,
     });
+    if (pageNum && limitNum && Array.isArray((metrics as any)?.tenants)) {
+      const allTenants = (metrics as any).tenants;
+      const start = (pageNum - 1) * limitNum;
+      return res.json({
+        ...metrics,
+        tenants: allTenants.slice(start, start + limitNum),
+        pagination: {
+          page: pageNum,
+          limit: limitNum,
+          total: allTenants.length,
+          totalPages: Math.max(1, Math.ceil(allTenants.length / limitNum)),
+        },
+      });
+    }
     return res.json(metrics);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch tenant usage metrics" });
@@ -6305,15 +6373,8 @@ const DEFAULT_AGENTS = [
 superRouter.get("/support/agents", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
   try {
     const page = await prisma.cmsPage.findUnique({ where: { slug: "system-support-agents" } });
-    if (page?.content && Array.isArray((page.content as any).agents)) {
-      return res.json((page.content as any).agents);
-    }
-    await prisma.cmsPage.upsert({
-      where: { slug: "system-support-agents" },
-      create: { slug: "system-support-agents", title: "Support Agents", content: { agents: DEFAULT_AGENTS } },
-      update: { content: { agents: DEFAULT_AGENTS } },
-    });
-    return res.json(DEFAULT_AGENTS);
+    const agents = page?.content && Array.isArray((page.content as any).agents) ? (page.content as any).agents : [];
+    return res.json(agents);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to fetch support agents" });
   }
@@ -6325,7 +6386,7 @@ superRouter.post("/support/agents", requireAuth, requireSuperAdmin, async (req: 
     if (!name || !email) return res.status(400).json({ error: "Name and email are required" });
 
     const page = await prisma.cmsPage.findUnique({ where: { slug: "system-support-agents" } });
-    const agents = (page?.content as any)?.agents || DEFAULT_AGENTS;
+    const agents = Array.isArray((page?.content as any)?.agents) ? (page!.content as any).agents : [];
 
     const newAgent = {
       id: `agt-${Date.now()}`,
@@ -6361,7 +6422,7 @@ superRouter.put("/support/agents/:id", requireAuth, requireSuperAdmin, async (re
     const idx = agents.findIndex((a: any) => a.id === id);
     if (idx === -1) return res.status(404).json({ error: "Agent not found" });
 
-    const { name, email, role, department, status, phone, avatar, specialties } = req.body || {};
+    const { name, email, role, department, status, availability, ticketsAssigned, ticketsResolved, phone, avatar, specialties } = req.body || {};
     agents[idx] = {
       ...agents[idx],
       ...(name !== undefined ? { name: String(name).trim() } : {}),
@@ -6369,6 +6430,9 @@ superRouter.put("/support/agents/:id", requireAuth, requireSuperAdmin, async (re
       ...(role !== undefined ? { role: String(role).trim() } : {}),
       ...(department !== undefined ? { department: String(department).trim() } : {}),
       ...(status !== undefined ? { status: String(status).trim() } : {}),
+      ...(availability !== undefined ? { availability: String(availability).trim() } : {}),
+      ...(ticketsAssigned !== undefined && Number.isFinite(Number(ticketsAssigned)) ? { ticketsAssigned: Math.max(0, Math.trunc(Number(ticketsAssigned))) } : {}),
+      ...(ticketsResolved !== undefined && Number.isFinite(Number(ticketsResolved)) ? { ticketsResolved: Math.max(0, Math.trunc(Number(ticketsResolved))) } : {}),
       ...(phone !== undefined ? { phone: String(phone).trim() } : {}),
       ...(avatar !== undefined ? { avatar: String(avatar).trim() } : {}),
       ...(Array.isArray(specialties) ? { specialties } : {}),
@@ -6502,11 +6566,15 @@ superRouter.put("/support/sla-policies/:id", requireAuth, requireSuperAdmin, asy
     const idx = policies.findIndex((p: any) => p.id === id);
     if (idx === -1) return res.status(404).json({ error: "SLA Policy not found" });
 
-    const { name, priority, firstResponseHours, resolutionHours, businessHoursOnly, status, description } = req.body || {};
+    const { name, priority, firstResponseTime, resolutionTime, escalationTime, escalatesTo, firstResponseHours, resolutionHours, businessHoursOnly, status, description } = req.body || {};
     policies[idx] = {
       ...policies[idx],
       ...(name !== undefined ? { name: String(name).trim() } : {}),
       ...(priority !== undefined ? { priority: String(priority).trim() } : {}),
+      ...(firstResponseTime !== undefined ? { firstResponseTime: String(firstResponseTime).trim() } : {}),
+      ...(resolutionTime !== undefined ? { resolutionTime: String(resolutionTime).trim() } : {}),
+      ...(escalationTime !== undefined ? { escalationTime: String(escalationTime).trim() } : {}),
+      ...(escalatesTo !== undefined ? { escalatesTo: String(escalatesTo).trim() } : {}),
       ...(firstResponseHours !== undefined ? { firstResponseHours: Number(firstResponseHours) } : {}),
       ...(resolutionHours !== undefined ? { resolutionHours: Number(resolutionHours) } : {}),
       ...(businessHoursOnly !== undefined ? { businessHoursOnly: Boolean(businessHoursOnly) } : {}),
@@ -6668,10 +6736,16 @@ superRouter.put("/support/escalation-rules/:id", requireAuth, requireSuperAdmin,
     const idx = rules.findIndex((r: any) => r.id === id);
     if (idx === -1) return res.status(404).json({ error: "Escalation rule not found" });
 
-    const { name, triggerCondition, thresholdMinutes, escalateTo, notifyChannels, priority, status, description } = req.body || {};
+    const { name, triggerType, condition, escalationLevel, escalatesTo, timeThreshold, actionType, triggerCondition, thresholdMinutes, escalateTo, notifyChannels, priority, status, description } = req.body || {};
     rules[idx] = {
       ...rules[idx],
       ...(name !== undefined ? { name: String(name).trim() } : {}),
+      ...(triggerType !== undefined ? { triggerType: String(triggerType).trim() } : {}),
+      ...(condition !== undefined ? { condition: String(condition).trim() } : {}),
+      ...(escalationLevel !== undefined ? { escalationLevel: String(escalationLevel).trim() } : {}),
+      ...(escalatesTo !== undefined ? { escalatesTo: String(escalatesTo).trim() } : {}),
+      ...(timeThreshold !== undefined ? { timeThreshold: String(timeThreshold).trim() } : {}),
+      ...(actionType !== undefined ? { actionType: String(actionType).trim() } : {}),
       ...(triggerCondition !== undefined ? { triggerCondition: String(triggerCondition) } : {}),
       ...(thresholdMinutes !== undefined ? { thresholdMinutes: Number(thresholdMinutes) } : {}),
       ...(escalateTo !== undefined ? { escalateTo: String(escalateTo) } : {}),
@@ -6907,14 +6981,11 @@ superRouter.get("/users/:id/login-history", requireAuth, requireSuperAdmin, asyn
   }
 });
 
-superRouter.delete(["/users/login-history/:id", "/login-history/:id"], requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
-  try {
-    const { id } = req.params;
-    await prisma.loginHistory.delete({ where: { id } });
-    return res.json({ success: true, message: "Login history record deleted successfully." });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to delete login history record." });
-  }
+superRouter.delete(["/users/login-history/:id", "/login-history/:id"], requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
+  return res.status(403).json({
+    error: "Security login history records are immutable audit artifacts and cannot be deleted.",
+    code: "AUDIT_LOG_IMMUTABLE",
+  });
 });
 
 // ==========================================
@@ -7184,21 +7255,27 @@ superRouter.patch("/languages/:code/toggle", requireAuth, requireSuperAdmin, asy
 // ==========================================
 superRouter.get("/core-modules", requireAuth, requireSuperAdmin, async (_req: AuthRequest, res: Response) => {
   try {
-    const [globalSettings, tenantMods, tenantCount] = await Promise.all([
+    const [globalSettings, groupedMods, tenantCount] = await Promise.all([
       getGlobalCoreModuleSettings(),
-      // @bounded-exception: rbac-config-or-hierarchy — Complete tenant-scoped tenantModule set required for GET /core-modules integrity
-      prisma.tenantModule.findMany({
-        select: { tenantId: true, moduleKey: true, isEnabled: true, superAdminOverride: true, source: true },
+      prisma.tenantModule.groupBy({
+        by: ["moduleKey", "superAdminOverride", "source"],
+        _count: { _all: true },
       }),
       prisma.tenant.count(),
     ]);
 
     const modules = CORE_MODULES.map((mod) => {
       const cfg = globalSettings[mod.key];
-      const matchingRows = tenantMods.filter((r) => resolveCoreModuleKey(r.moduleKey) === mod.key);
-      const forceDisabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_disabled").length;
-      const forceEnabledCount = matchingRows.filter((r) => r.superAdminOverride === "force_enabled").length;
-      const purchasedCount = matchingRows.filter((r) => r.source === "purchased").length;
+      const matchingGroups = groupedMods.filter((r) => resolveCoreModuleKey(r.moduleKey) === mod.key);
+      const forceDisabledCount = matchingGroups
+        .filter((r) => r.superAdminOverride === "force_disabled")
+        .reduce((acc, r) => acc + r._count._all, 0);
+      const forceEnabledCount = matchingGroups
+        .filter((r) => r.superAdminOverride === "force_enabled")
+        .reduce((acc, r) => acc + r._count._all, 0);
+      const purchasedCount = matchingGroups
+        .filter((r) => r.source === "purchased")
+        .reduce((acc, r) => acc + r._count._all, 0);
       const erpResourcesCount = ERP_MODULES.filter((e) => mod.erpModuleKeys.includes(e.key)).reduce(
         (acc, e) => acc + e.resources.length,
         0
@@ -7227,16 +7304,48 @@ superRouter.get("/core-modules", requireAuth, requireSuperAdmin, async (_req: Au
   }
 });
 
+const globalCoreModuleEntrySchema = z.object({
+  globallyAvailable: z.boolean().optional(),
+  defaultMode: z.enum(["default_enabled", "plan_or_purchase"]).optional(),
+  monthlyPrice: z.coerce.number().finite().min(0).max(10_000_000).optional(),
+  annualPrice: z.coerce.number().finite().min(0).max(100_000_000).optional(),
+  currency: z.string().trim().min(3).max(8).optional(),
+});
+
+const putCoreModulesBodySchema = z.object({
+  modules: z.record(z.string(), globalCoreModuleEntrySchema).refine((m) => Object.keys(m).length > 0, {
+    message: "At least one Core Module configuration entry is required",
+  }),
+});
+
 superRouter.put("/core-modules", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const { modules: updates } = req.body || {};
-    if (!updates || typeof updates !== "object") {
-      return res.status(400).json({ error: "modules configuration map is required" });
+    const parsed = putCoreModulesBodySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || "Invalid Core Modules policy payload",
+        details: parsed.error.issues,
+      });
     }
 
+    const updates = parsed.data.modules;
+    const unknownKeys = Object.keys(updates).filter((k) => !resolveCoreModuleKey(k));
+    if (unknownKeys.length > 0) {
+      return res.status(400).json({ error: `Unknown Core Module key(s): ${unknownKeys.join(", ")}` });
+    }
+
+    const before = await getGlobalCoreModuleSettings();
     const updated = await saveGlobalCoreModuleSettings(updates, req.user?.userId);
     invalidateAuthCache();
     invalidateWorkspacePolicyCache();
+
+    await writeSuperAuditLog(req, {
+      action: "core_modules.policy_update",
+      entityType: "CoreModulesPolicy",
+      entityId: "platform",
+      before,
+      after: updated,
+    });
 
     try {
       const { RealtimeFactory } = await import("../services/factories/realtime.factory");

@@ -93,7 +93,7 @@ export function TenantHubTabBar<T extends string>({
             type="button"
             aria-selected={active}
             onClick={() => onChange(t.id)}
-            className={`inline-flex min-h-[40px] sm:min-h-[34px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex min-h-11 items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
               active
                 ? "bg-background text-primary shadow-xs border border-border/80"
                 : "text-muted-foreground hover:text-foreground hover:bg-background/50"

@@ -32,12 +32,47 @@ const prisma = proxiedPrisma;
 import { SystemFolderService } from "../services/files/system-folder.service";
 import { CertificateFolderService } from "../services/files/certificate-folder.service";
 import { FileLinkService } from "../services/files/file-link.service";
-import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
+import { requireWorkspaceAdminRoleGuard, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 
 const requireFileSecOpsAdmin = requireWorkspaceAdminRoleGuard({
   allowedPermissions: ["files.security.manage", "tenant.security.manage", "tenant.settings.manage"],
   deniedMessage: "Forbidden: Workspace Administrator or Security Operations privileges are required.",
 });
+
+const requireStorageStatsAdmin = requireHrAdminGuard({
+  allowReads: false,
+  allowedPermissions: ["files.security.manage", "tenant.settings.manage", "tenant.storage.view", "hrm.files.manage"],
+  deniedMessage: "Forbidden: Administrator privileges are required to view organization storage usage and statistics.",
+  code: "STORAGE_STATS_ADMIN_REQUIRED",
+});
+
+const ACTIVE_MARKUP_EXTENSIONS = new Set([".html", ".htm", ".svg", ".xml", ".xhtml", ".mhtml"]);
+const ACTIVE_MARKUP_MIME_RE = /(?:text\/html|image\/svg\+xml|application\/xhtml\+xml|application\/xml|text\/xml)/i;
+
+function applySafeStreamSecurityHeaders(
+  res: Response,
+  opts: { mimeType: string; filename: string; ext?: string; isInline: boolean }
+) {
+  const ext = (opts.ext ?? path.extname(opts.filename)).toLowerCase();
+  const isActiveMarkup =
+    ACTIVE_MARKUP_EXTENSIONS.has(ext) || ACTIVE_MARKUP_MIME_RE.test(opts.mimeType || "");
+  const disposition = isActiveMarkup ? "attachment" : opts.isInline ? "inline" : "attachment";
+  const encodedFilename = encodeURIComponent(opts.filename);
+
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+  res.setHeader(
+    "Content-Disposition",
+    `${disposition}; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`
+  );
+}
+
+function isPathContainedInRoot(rootDir: string, candidatePath: string): boolean {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
+  return resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(rootPrefix);
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -148,9 +183,9 @@ filesRouter.get("/usage/me", requireAuth, async (req: any, res: Response) => {
 
 /**
  * GET /api/v1/files/usage/tenant
- * Returns storage usage and plan limit for the tenant storage pool.
+ * Returns storage usage and plan limit for the tenant storage pool (Admins only).
  */
-filesRouter.get("/usage/tenant", requireAuth, async (req: any, res: Response) => {
+filesRouter.get("/usage/tenant", requireAuth, requireStorageStatsAdmin as any, async (req: any, res: Response) => {
   try {
     const { tenantId } = getAuthContext(req);
     if (!tenantId) {
@@ -187,9 +222,9 @@ filesRouter.get("/usage/tenant", requireAuth, async (req: any, res: Response) =>
 
 /**
  * GET /api/v1/files/stats
- * Storage usage statistics, totals, quota percentage, and category breakdown.
+ * Storage usage statistics, totals, quota percentage, and category breakdown (Admins only).
  */
-filesRouter.get("/stats", requireAuth, async (req: any, res: Response) => {
+filesRouter.get("/stats", requireAuth, requireStorageStatsAdmin as any, async (req: any, res: Response) => {
   try {
     const { isSuper, tenantId } = getAuthContext(req);
     const stats = await FilesService.getStats(tenantId, isSuper);
@@ -1123,8 +1158,8 @@ filesRouter.get("/stream", async (req: Request, res: Response) => {
       }
 
       const filePath = storageProvider.getPhysicalPath(key);
-      const filename = encodeURIComponent(downloadName || path.basename(key));
-      const ext = path.extname(downloadName || key).toLowerCase();
+      const rawDisplayName = downloadName || path.basename(key);
+      const ext = path.extname(rawDisplayName).toLowerCase();
       const mimeMap: Record<string, string> = {
         ".pdf": "application/pdf",
         ".png": "image/png",
@@ -1133,6 +1168,10 @@ filesRouter.get("/stream", async (req: Request, res: Response) => {
         ".webp": "image/webp",
         ".svg": "image/svg+xml",
         ".gif": "image/gif",
+        ".html": "text/html",
+        ".htm": "text/html",
+        ".xml": "application/xml",
+        ".xhtml": "application/xhtml+xml",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ".txt": "text/plain",
@@ -1169,23 +1208,29 @@ filesRouter.get("/stream", async (req: Request, res: Response) => {
           return res.status(404).json({ error: "Physical file asset not found." });
         }
 
-        res.setHeader("Content-Type", blob.mimeType || mimeMap[ext] || "application/octet-stream");
+        const resolvedMime = blob.mimeType || mimeMap[ext] || "application/octet-stream";
+        res.setHeader("Content-Type", resolvedMime);
         res.setHeader("Content-Length", blob.buffer.length);
-        res.setHeader(
-          "Content-Disposition",
-          `${isInline ? "inline" : "attachment"}; filename="${filename}"; filename*=UTF-8''${filename}`
-        );
+        applySafeStreamSecurityHeaders(res, {
+          mimeType: resolvedMime,
+          filename: rawDisplayName,
+          ext,
+          isInline,
+        });
         res.setHeader("Cache-Control", "private, max-age=3600");
         return res.status(200).send(blob.buffer);
       }
 
       const stat = fs.statSync(filePath);
-      res.setHeader("Content-Type", mimeMap[ext] || "application/octet-stream");
+      const resolvedMime = mimeMap[ext] || "application/octet-stream";
+      res.setHeader("Content-Type", resolvedMime);
       res.setHeader("Content-Length", stat.size);
-      res.setHeader(
-        "Content-Disposition",
-        `${isInline ? "inline" : "attachment"}; filename="${filename}"; filename*=UTF-8''${filename}`
-      );
+      applySafeStreamSecurityHeaders(res, {
+        mimeType: resolvedMime,
+        filename: rawDisplayName,
+        ext,
+        isInline,
+      });
       res.setHeader("Cache-Control", "private, max-age=3600");
 
       const readStream = fs.createReadStream(filePath);
@@ -1251,17 +1296,33 @@ filesRouter.get("/:id/stream", requireAuth, async (req: any, res: Response) => {
       }
     }
 
-    // Resolve physical file on disk (or fallback to durable cloud/PostgreSQL blob storage)
-    const root = getUploadsRoot();
-    const cleanRel = String(item.filePath || "").replace(/^[/\\]+/, "");
+    // Resolve physical file on disk with strict root-directory prefix containment (P3-CA12-001)
+    const root = path.resolve(getUploadsRoot());
+    const rawRel = String(item.filePath || "");
+    if (!rawRel || rawRel.includes("\0") || /(^|[\\/])\.\.([\\/]|$)/.test(rawRel)) {
+      return res.status(403).json({
+        error: "Forbidden: Invalid file storage path.",
+        code: "PATH_TRAVERSAL_BLOCKED",
+      });
+    }
+
+    const cleanRel = rawRel.replace(/^[/\\]+/, "");
     const candidatePaths = [
       path.resolve(root, cleanRel),
       path.resolve(root, "files", cleanRel),
-    ];
+    ].filter((candidate) => isPathContainedInRoot(root, candidate));
+
+    if (candidatePaths.length === 0) {
+      return res.status(403).json({
+        error: "Forbidden: Resolved file path escapes storage root.",
+        code: "PATH_TRAVERSAL_BLOCKED",
+      });
+    }
+
     const absolutePath = candidatePaths.find((p) => fs.existsSync(p));
 
     const mimeType = item.mimeType || "application/octet-stream";
-    const filename = encodeURIComponent(item.fileName);
+    const displayFilename = String(item.fileName || "file");
 
     if (!absolutePath) {
       const cloudBuffer =
@@ -1273,10 +1334,11 @@ filesRouter.get("/:id/stream", requireAuth, async (req: any, res: Response) => {
 
       res.setHeader("Content-Type", mimeType);
       res.setHeader("Content-Length", cloudBuffer.length);
-      res.setHeader(
-        "Content-Disposition",
-        `${isInline ? "inline" : "attachment"}; filename="${filename}"; filename*=UTF-8''${filename}`
-      );
+      applySafeStreamSecurityHeaders(res, {
+        mimeType,
+        filename: displayFilename,
+        isInline,
+      });
       res.setHeader("Cache-Control", "private, max-age=3600");
       return res.status(200).send(cloudBuffer);
     }
@@ -1285,10 +1347,11 @@ filesRouter.get("/:id/stream", requireAuth, async (req: any, res: Response) => {
 
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", stat.size);
-    res.setHeader(
-      "Content-Disposition",
-      `${isInline ? "inline" : "attachment"}; filename="${filename}"; filename*=UTF-8''${filename}`
-    );
+    applySafeStreamSecurityHeaders(res, {
+      mimeType,
+      filename: displayFilename,
+      isInline,
+    });
     res.setHeader("Cache-Control", "private, max-age=3600");
 
     const readStream = fs.createReadStream(absolutePath);
@@ -2583,10 +2646,10 @@ filesRouter.get("/connectors/:id/remote-files", requireAuth, requireFileSecOpsAd
     const { tenantId } = getAuthContext(req);
     const { id } = req.params;
     const folderId = req.query.folderId ? String(req.query.folderId) : undefined;
-    const files = await ExternalConnectorsService.listRemoteFiles(tenantId!, id, folderId);
-    return res.json({ files });
+    const result = await ExternalConnectorsService.listRemoteFiles(tenantId!, id, folderId);
+    return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to list remote files." });
+    return res.status(err?.status || 500).json({ error: err.message || "Failed to list remote files.", code: err?.code });
   }
 });
 
@@ -2603,7 +2666,7 @@ filesRouter.post("/connectors/:id/import", requireAuth, requireFileSecOpsAdmin a
     const imported = await ExternalConnectorsService.importRemoteFile(tenantId!, userId!, id, remoteItem);
     return res.status(201).json({ file: imported });
   } catch (err: any) {
-    return res.status(400).json({ error: err.message || "Failed to import remote file." });
+    return res.status(err?.status || 400).json({ error: err.message || "Failed to import remote file.", code: err?.code });
   }
 });
 
@@ -2618,7 +2681,11 @@ filesRouter.post("/connectors/:id/sync", requireAuth, requireFileSecOpsAdmin as 
     const result = await ExternalConnectorsService.syncConnection(tenantId!, id, userId!);
     return res.json(result);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Sync execution failed." });
+    return res.status(err?.status || 500).json({
+      error: err.message || "Sync execution failed.",
+      code: err?.code,
+      ...(err?.details ? err.details : {}),
+    });
   }
 });
 

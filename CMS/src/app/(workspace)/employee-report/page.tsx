@@ -45,6 +45,14 @@ import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
+function toSafeCsvCell(val: unknown): string {
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
 function EmployeeReportPage() {
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
@@ -56,6 +64,8 @@ function EmployeeReportPage() {
   const [selectedDept, setSelectedDept] = useState("all");
   const [selectedType, setSelectedType] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
+  const [tablePage, setTablePage] = useState(1);
+  const tablePageSize = 50;
 
   // Query platform settings for dynamic currency
   const { data: sysConfig } = useQuery({
@@ -83,18 +93,34 @@ function EmployeeReportPage() {
     },
   });
 
-  // Query Employees
-  const { data: rawEmployees = [], isLoading } = useQuery({
-    queryKey: ["employees", tenantId],
+  // Query Employees via paginated traversal so orgs with >200 staff are not silently truncated
+  const { data: employeesPayload, isLoading } = useQuery({
+    queryKey: ["employees-report-paginated", tenantId],
     queryFn: async () => {
       try {
-        const res: any = await api.get("/employees");
-        return Array.isArray(res) ? res : (res?.data || []);
+        const first: any = await api.get("/employees?page=1&limit=100");
+        if (Array.isArray(first)) {
+          return { items: first, total: first.length };
+        }
+        const collected: any[] = Array.isArray(first?.data) ? [...first.data] : [];
+        const total = typeof first?.total === "number" ? first.total : collected.length;
+        const totalPages = typeof first?.totalPages === "number" ? Math.min(first.totalPages, 25) : 1;
+
+        for (let p = 2; p <= totalPages; p++) {
+          const next: any = await api.get(`/employees?page=${p}&limit=100`).catch(() => null);
+          const batch = Array.isArray(next?.data) ? next.data : Array.isArray(next) ? next : [];
+          if (batch.length === 0) break;
+          collected.push(...batch);
+        }
+        return { items: collected, total };
       } catch {
-        return [];
+        return { items: [], total: 0 };
       }
     },
   });
+
+  const rawEmployees: any[] = employeesPayload?.items || [];
+  const totalServerEmployees = employeesPayload?.total ?? rawEmployees.length;
 
   const employees = rawEmployees.map((e: any) => ({
     ...e,
@@ -131,7 +157,7 @@ function EmployeeReportPage() {
   });
 
   // KPIs
-  const totalEmployees = employees.length;
+  const totalEmployees = Math.max(totalServerEmployees, employees.length);
   const activeEmployees = employees.filter((e: any) => (e.status || "").toLowerCase() === "active").length;
   const fullTimeCount = employees.filter((e: any) => {
     const t = (e.employment_type || "").toLowerCase();
@@ -142,6 +168,13 @@ function EmployeeReportPage() {
     return t === "contract" || t === "intern";
   }).length;
   const departmentsCount = departments.length;
+
+  const totalTablePages = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const paginatedEmployees = filtered.slice(
+    (safeTablePage - 1) * tablePageSize,
+    safeTablePage * tablePageSize
+  );
 
   function exportCSV() {
     if (filtered.length === 0) return toast.error("No employees to export");
@@ -157,18 +190,18 @@ function EmployeeReportPage() {
       "Status",
     ];
     const rows = filtered.map((e: any) => [
-      `"${e.employee_code || ""}"`,
-      `"${e.first_name || ""} ${e.last_name || ""}"`,
-      `"${e.email || ""}"`,
-      `"${e.department_name || ""}"`,
-      `"${e.position || ""}"`,
-      e.employment_type,
-      e.joined_at ? new Date(e.joined_at).toISOString().slice(0, 10) : "",
-      e.salary,
-      e.status,
+      toSafeCsvCell(e.employee_code || ""),
+      toSafeCsvCell(`${e.first_name || ""} ${e.last_name || ""}`.trim()),
+      toSafeCsvCell(e.email || ""),
+      toSafeCsvCell(e.department_name || ""),
+      toSafeCsvCell(e.position || ""),
+      toSafeCsvCell(e.employment_type || ""),
+      toSafeCsvCell(e.joined_at ? new Date(e.joined_at).toISOString().slice(0, 10) : ""),
+      toSafeCsvCell(e.salary),
+      toSafeCsvCell(e.status || ""),
     ]);
 
-    const csvContent = [headers.join(","), ...rows.map((row: (string | number)[]) => row.join(","))].join("\n");
+    const csvContent = [headers.map(toSafeCsvCell).join(","), ...rows.map((row: string[]) => row.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -177,6 +210,7 @@ function EmployeeReportPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success("Employee report exported successfully!");
   }
 
@@ -258,7 +292,13 @@ function EmployeeReportPage() {
               </SelectContent>
             </Select>
 
-            <Select value={selectedType} onValueChange={setSelectedType}>
+            <Select
+              value={selectedType}
+              onValueChange={(v) => {
+                setSelectedType(v);
+                setTablePage(1);
+              }}
+            >
               <SelectTrigger className="w-[140px] text-xs h-9">
                 <SelectValue placeholder="Work Type" />
               </SelectTrigger>
@@ -267,7 +307,7 @@ function EmployeeReportPage() {
                 <SelectItem value="full_time">Full Time</SelectItem>
                 <SelectItem value="part_time">Part Time</SelectItem>
                 <SelectItem value="contract">Contract</SelectItem>
-                <SelectItem value="internship">Internship</SelectItem>
+                <SelectItem value="intern">Intern</SelectItem>
               </SelectContent>
             </Select>
 
@@ -338,7 +378,7 @@ function EmployeeReportPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                filtered.map((e: any) => {
+                paginatedEmployees.map((e: any) => {
                   const statusColors: Record<string, string> = {
                     active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
                     probation: "bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300",
@@ -400,7 +440,7 @@ function EmployeeReportPage() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => navigate({ to: "/employee-details", search: { id: e.id } })}
+                          onClick={() => navigate({ to: `/hr/employees/${e.id}` })}
                           className="gap-1 text-xs text-primary hover:text-primary hover:bg-primary/10"
                         >
                           <Eye className="size-3.5" /> Passport
@@ -413,6 +453,33 @@ function EmployeeReportPage() {
             </TableBody>
           </Table>
         </div>
+        {totalTablePages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              Page {safeTablePage} of {totalTablePages} • {filtered.length} matching employee(s) ({totalEmployees} total)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={safeTablePage <= 1}
+                onClick={() => setTablePage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={safeTablePage >= totalTablePages}
+                onClick={() => setTablePage((p) => Math.min(totalTablePages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   );

@@ -39,9 +39,11 @@ function isVoluntaryExit(exit: any): boolean {
 }
 
 function escapeCsv(val: any): string {
-  const str = String(val ?? "");
-  if (/[",\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
-  return str;
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
 }
 
 export default function HrAttritionReportPage() {
@@ -58,17 +60,35 @@ export default function HrAttritionReportPage() {
     },
   });
 
+  // Paginate employee roster cleanly (parsePaginationParams caps limit at 100 per page)
   const { data: employeesRaw = [], isLoading: employeesLoading } = useQuery<any[]>({
     queryKey: ["hr-report-attrition-employees"],
     queryFn: async () => {
+      const fetchPaginatedEmployees = async (basePath: string): Promise<any[]> => {
+        const first: any = await api.get(`${basePath}?page=1&limit=100`);
+        if (Array.isArray(first)) return first;
+        const firstList = first?.data?.employees || first?.employees || first?.data || [];
+        const collected: any[] = Array.isArray(firstList) ? [...firstList] : [];
+        const totalPages =
+          typeof first?.totalPages === "number"
+            ? Math.min(first.totalPages, 25)
+            : typeof first?.total === "number"
+              ? Math.min(Math.ceil(first.total / 100), 25)
+              : 1;
+
+        for (let p = 2; p <= totalPages; p++) {
+          const next: any = await api.get(`${basePath}?page=${p}&limit=100`).catch(() => null);
+          const batch = next?.data?.employees || next?.employees || next?.data || next;
+          if (!Array.isArray(batch) || batch.length === 0) break;
+          collected.push(...batch);
+        }
+        return collected;
+      };
+
       try {
-        const res: any = await api.get("/hr/employees?limit=500");
-        const list = res?.data?.employees || res?.employees || res?.data || res;
-        return Array.isArray(list) ? list : [];
+        return await fetchPaginatedEmployees("/hr/employees");
       } catch {
-        const fallback: any = await api.get("/employees?limit=500").catch(() => []);
-        const list = fallback?.data || fallback?.employees || fallback;
-        return Array.isArray(list) ? list : [];
+        return await fetchPaginatedEmployees("/employees").catch(() => []);
       }
     },
   });

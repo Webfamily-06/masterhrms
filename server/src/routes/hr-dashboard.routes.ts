@@ -2,7 +2,7 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { requireHrOrAdmin } from "../middleware/hr-rbac.middleware.js";
-import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware.js";
+import { requireHrAdminGuard, requireManagerOrAboveGuard } from "../middleware/domain-rbac.middleware.js";
 import { matchesPermissionCode } from "../lib/permission-matcher.js";
 import { prisma, rawPrisma } from "../prisma.js";
 import { getHrMasterHrmsWidgets } from "../services/masterhrms-widgets.service.js";
@@ -86,11 +86,26 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       startDate.getTime() < trendStart.getTime() ? startDate : trendStart;
     const endOfWindow = new Date(endDate.getTime() + 86400000 - 1);
 
+    const leaveWindowWhere = {
+      tenantId,
+      OR: [
+        { startDate: { gte: startDate, lte: endOfWindow } },
+        { createdAt: { gte: startDate, lte: endOfWindow } },
+      ],
+    };
+    const hasLeaveAggregates =
+      typeof db.leaveRequest?.count === "function" && typeof db.leaveRequest?.groupBy === "function";
+
     const [
       employees,
       departments,
       recentAttendance,
       leaveRequests,
+      leaveTotalAgg,
+      leavePendingAgg,
+      leaveApprovedAgg,
+      leaveTypeGroups,
+      leaveTypesCatalog,
       jobPostings,
       trainingCourses,
       payrollRuns,
@@ -135,15 +150,28 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         },
         orderBy: { date: "desc" },
       }),
+      // P4-HR08-006: Fetch pending approvals across all dates (not truncated by createdAt window)
+      // so HR never misses older pending approvals
       db.leaveRequest.findMany({
-        where: { tenantId, createdAt: { gte: startDate, lte: endOfWindow } },
+        where: hasLeaveAggregates ? { tenantId, status: "pending" } : leaveWindowWhere,
         include: {
           employee: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
           leaveType: { select: { id: true, name: true } },
         },
         orderBy: { createdAt: "desc" },
-        take: 100,
+        take: hasLeaveAggregates ? 6 : 100,
       }),
+      hasLeaveAggregates ? db.leaveRequest.count({ where: leaveWindowWhere }) : Promise.resolve(null),
+      hasLeaveAggregates ? db.leaveRequest.count({ where: { tenantId, status: "pending" } }) : Promise.resolve(null),
+      hasLeaveAggregates
+        ? db.leaveRequest.count({ where: { ...leaveWindowWhere, status: "approved" } })
+        : Promise.resolve(null),
+      hasLeaveAggregates
+        ? db.leaveRequest.groupBy({ by: ["leaveTypeId"], where: leaveWindowWhere, _count: true })
+        : Promise.resolve(null),
+      hasLeaveAggregates && typeof db.leaveType?.findMany === "function"
+        ? db.leaveType.findMany({ where: { tenantId }, select: { id: true, name: true } })
+        : Promise.resolve([]),
       // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET / (jobPosting) totals
       db.jobPosting.findMany({
         where: { tenantId },
@@ -156,7 +184,7 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
       }),
       db.payrollRun.findMany({
         where: { tenantId, createdAt: { lte: endOfWindow } },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ periodYear: "desc" }, { periodMonth: "desc" }, { createdAt: "desc" }],
         take: 6,
       }),
       db.holiday.findMany({
@@ -238,9 +266,20 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         lateMinutes: Number(a.lateMinutes || 0),
       }));
 
-    // Leave stats & pending approvals
-    const pendingLeaveApprovals = leaveRequests
-      .filter((lr) => String(lr.status).toLowerCase() === "pending")
+    // Leave stats & pending approvals (P3-CA01-002 + P4-HR08-006: DB-aggregated counts, never capped at take: 100)
+    const allPendingLeaves = leaveRequests.filter(
+      (lr) => String(lr.status).toLowerCase() === "pending"
+    );
+    const truePendingLeaveCount =
+      typeof leavePendingAgg === "number" ? leavePendingAgg : allPendingLeaves.length;
+    const trueTotalLeaveRequests =
+      typeof leaveTotalAgg === "number" ? leaveTotalAgg : leaveRequests.length;
+    const trueApprovedLeaveCount =
+      typeof leaveApprovedAgg === "number"
+        ? leaveApprovedAgg
+        : leaveRequests.filter((l) => String(l.status).toLowerCase() === "approved").length;
+
+    const pendingLeaveApprovals = allPendingLeaves
       .slice(0, 6)
       .map((lr) => ({
         id: lr.id,
@@ -253,15 +292,26 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         status: lr.status,
       }));
 
-    const leaveTypeMap = new Map<string, number>();
-    for (const lr of leaveRequests) {
-      const name = lr.leaveType?.name || "Other";
-      leaveTypeMap.set(name, (leaveTypeMap.get(name) || 0) + 1);
+    let leaveDistribution: Array<{ name: string; count: number }>;
+    if (Array.isArray(leaveTypeGroups)) {
+      const ltNameById = new Map<string, string>(
+        (leaveTypesCatalog || []).map((t: any) => [t.id, t.name])
+      );
+      leaveDistribution = leaveTypeGroups.map((g: any) => ({
+        name: (g.leaveTypeId && ltNameById.get(g.leaveTypeId)) || "Other",
+        count: typeof g._count === "number" ? g._count : Number(g._count?._all || 0),
+      }));
+    } else {
+      const leaveTypeMap = new Map<string, number>();
+      for (const lr of leaveRequests) {
+        const name = lr.leaveType?.name || "Other";
+        leaveTypeMap.set(name, (leaveTypeMap.get(name) || 0) + 1);
+      }
+      leaveDistribution = Array.from(leaveTypeMap.entries()).map(([name, count]) => ({
+        name,
+        count,
+      }));
     }
-    const leaveDistribution = Array.from(leaveTypeMap.entries()).map(([name, count]) => ({
-      name,
-      count,
-    }));
 
     // Recruitment stats
     const openJobs = jobPostings.filter((j) =>
@@ -278,8 +328,10 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
     const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase();
     const perms = req.user?.permissions || [];
     const isUnrestrictedAdmin =
-      roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner"].includes(r)) ||
-      ["workspace admin", "tenant admin", "administrator", "super admin", "owner"].includes(wsRole) ||
+      roles.some((r) =>
+        ["super_admin", "tenant_admin", "workspace_admin", "company_admin", "companyadmin", "administrator", "admin", "owner"].includes(r)
+      ) ||
+      ["workspace admin", "tenant admin", "company admin", "administrator", "super admin", "owner"].includes(wsRole) ||
       (["hr manager", "hr admin", "hr administrator"].includes(wsRole) && perms.length === 0);
 
     const canViewPayroll =
@@ -332,9 +384,9 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
         lateArrivalsToday: canViewAttendance ? lateArrivalsToday : [],
         leaveSummary: canViewLeave
           ? {
-              totalRequests: leaveRequests.length,
-              pendingCount: pendingLeaveApprovals.length,
-              approvedCount: leaveRequests.filter((l) => String(l.status).toLowerCase() === "approved").length,
+              totalRequests: trueTotalLeaveRequests,
+              pendingCount: truePendingLeaveCount,
+              approvedCount: trueApprovedLeaveCount,
               distribution: leaveDistribution,
             }
           : { totalRequests: 0, pendingCount: 0, approvedCount: 0, distribution: [] },
@@ -360,8 +412,9 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
                 .reverse()
                 .map((r: any) => {
                   const net = Number(r.totalNet ?? r.totalAmount ?? 0);
-                  const monthNum = Number(r.month || 0);
-                  const yearNum = Number(r.year || 0);
+                  // P4-HR08-006: Read authoritative PayrollRun.periodMonth / periodYear (fallback to legacy aliases)
+                  const monthNum = Number(r.periodMonth ?? r.month ?? 0);
+                  const yearNum = Number(r.periodYear ?? r.year ?? 0);
                   const label =
                     r.periodLabel ||
                     (monthNum >= 1 && monthNum <= 12 && yearNum
@@ -377,6 +430,8 @@ hrDashboardRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) 
                     id: r.id,
                     label,
                     month: label,
+                    periodMonth: monthNum || null,
+                    periodYear: yearNum || null,
                     net,
                     totalNet: net,
                     deductions: Number(r.totalDeductions ?? 0),
@@ -421,8 +476,10 @@ hrDashboardRouter.get("/masterhrms-widgets", requireAuth, async (req: AuthReques
     const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase();
     const perms = req.user?.permissions || [];
     const isUnrestrictedAdmin =
-      roles.some((r) => ["super_admin", "tenant_admin", "workspace_admin", "admin", "owner"].includes(r)) ||
-      ["workspace admin", "tenant admin", "administrator", "super admin", "owner"].includes(wsRole) ||
+      roles.some((r) =>
+        ["super_admin", "tenant_admin", "workspace_admin", "company_admin", "companyadmin", "administrator", "admin", "owner"].includes(r)
+      ) ||
+      ["workspace admin", "tenant admin", "company admin", "administrator", "super admin", "owner"].includes(wsRole) ||
       (["hr manager", "hr admin", "hr administrator"].includes(wsRole) && perms.length === 0);
 
     const scopes = {
@@ -453,8 +510,24 @@ hrDashboardRouter.get("/masterhrms-widgets", requireAuth, async (req: AuthReques
 /**
  * POST /api/hr/dashboard/masterhrms-widgets/leave/:id/decision
  * Approves or declines a pending leave request directly from the Leave Requests widget.
+ * P3-CA01-002: Requires explicit leave-approval permission/role (blocks read-only hrm.view / hrm.dashboard.view users).
  */
-hrDashboardRouter.post("/masterhrms-widgets/leave/:id/decision", requireAuth, async (req: AuthRequest, res: Response) => {
+hrDashboardRouter.post(
+  "/masterhrms-widgets/leave/:id/decision",
+  requireAuth,
+  requireManagerOrAboveGuard({
+    allowedPermissions: [
+      "hrm.leave.approve",
+      "hrm.leave.manage",
+      "hrm.leave.manage_all",
+      "hrm.leave-applications.approve",
+      "hrm.leave-applications.manage",
+      "hrm.approvals.manage",
+    ],
+    deniedMessage: "Forbidden: Leave approval privileges are required to decide leave requests.",
+    code: "LEAVE_APPROVAL_REQUIRED",
+  }),
+  async (req: AuthRequest, res: Response) => {
   const tenantId = req.user?.tenantId;
   const userId = req.user?.userId || req.user?.id;
   if (!tenantId || !userId) {
@@ -507,10 +580,17 @@ hrDashboardRouter.post(
       return res.status(404).json({ error: "Payroll run not found." });
     }
     const currentStatus = String(existing.status || "draft").toLowerCase();
-    // FIX-013: Prevent reopening finalized/paid payroll runs from dashboard widget
-    if (reopen && ["paid", "completed", "processing"].includes(currentStatus)) {
+    const currentApprovalStatus = String(existing.approvalStatus || "draft").toLowerCase();
+    const isPublishedRun = Boolean(existing.isPublished);
+    // FIX-013 + P4-HR08-006: Prevent reopening published, closed, finalized, or paid payroll runs from dashboard widget
+    if (
+      reopen &&
+      (isPublishedRun ||
+        ["paid", "completed", "processing", "finalized", "closed", "published"].includes(currentStatus) ||
+        ["closed", "outputs_generated", "finalized", "published", "disbursed"].includes(currentApprovalStatus))
+    ) {
       return res.status(409).json({
-        error: `Cannot reopen a payroll run in '${currentStatus}' status from the dashboard widget. Use a formal reversal workflow.`,
+        error: `Cannot reopen a published or finalized payroll run (status: '${currentStatus}', approvalStatus: '${existing.approvalStatus || "draft"}', published: ${isPublishedRun}). Use a formal reversal workflow.`,
         code: "PAYROLL_RUN_IMMUTABLE",
       });
     }

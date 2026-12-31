@@ -1,7 +1,9 @@
 import { Router, Response, NextFunction } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { requireCoreModule, requireEntitlement } from "../middleware/entitlements";
+import { checkTenantEntitlement, requireCoreModule, requireEntitlement } from "../middleware/entitlements";
+import { isSuperAdminUser } from "../lib/super-audit";
+import { prisma } from "../prisma";
 import { SmartReportsService } from "../services/smart-reports.service";
 import { RetailReportsService } from "../services/retail-reports.service";
 import { resolveStoreScope, StoreScopedRequest } from "../middleware/store-scope.middleware";
@@ -18,7 +20,10 @@ const requireSmartReportsAddon = requireEntitlement("smart-reports");
 function requireReportEntitlement(reportIdParam?: string) {
   return (req: StoreScopedRequest, res: Response, next: NextFunction) => {
     const id = reportIdParam || String(req.params.reportId || req.query.report || "catalogue");
-    if (id === "catalogue" || RetailReportsService.isRetailReport(id)) {
+    if (id === "catalogue") {
+      return next();
+    }
+    if (RetailReportsService.isRetailReport(id)) {
       return requireCommerceCore(req, res, next);
     }
     return requireSmartReportsAddon(req, res, next);
@@ -29,14 +34,14 @@ function requireReportEntitlement(reportIdParam?: string) {
  * Role-Based Access Control configuration for Smart Reports & Retail Reports
  */
 export const REPORT_ROLES: Record<string, string[]> = {
-  "attendance-summary": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
-  "payroll-sheet": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "payroll_admin", "hr_manager", "store_manager"],
-  "leave-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
-  "sales-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "accountant", "finance_manager", "finance_admin", "store_manager", "sales_manager"],
-  "purchase-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "accountant", "finance_manager", "finance_admin", "store_manager", "inventory_manager"],
-  "deal-pipeline": ["super_admin", "admin", "tenant_admin", "workspace_admin", "sales_admin", "sales_manager", "crm_manager", "sales_rep", "store_manager", "manager"],
-  "product-stock": ["super_admin", "admin", "tenant_admin", "workspace_admin", "inventory_manager", "warehouse_manager", "operations_manager", "store_manager", "manager"],
-  "project-progress": ["super_admin", "admin", "tenant_admin", "workspace_admin", "hr_admin", "hr_manager", "project_manager", "operations_manager", "manager", "team_lead"],
+  "attendance-summary": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
+  "payroll-sheet": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "payroll_admin", "payroll_manager", "payroll_officer", "finance_admin", "hr_manager"],
+  "leave-report": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager", "store_manager", "manager", "operations_manager"],
+  "sales-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "accountant", "finance_manager", "finance_admin", "store_manager", "sales_manager"],
+  "purchase-invoice": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "accountant", "finance_manager", "finance_admin", "store_manager", "inventory_manager"],
+  "deal-pipeline": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "sales_admin", "sales_manager", "crm_manager", "sales_rep", "store_manager", "manager"],
+  "product-stock": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "inventory_manager", "warehouse_manager", "operations_manager", "store_manager", "manager"],
+  "project-progress": ["super_admin", "admin", "tenant_admin", "workspace_admin", "company_admin", "owner", "hr_admin", "hr_manager", "project_manager", "operations_manager", "manager", "team_lead"],
   ...RetailReportsService.getRetailReportRolesMap(),
 };
 
@@ -74,7 +79,78 @@ function requireReportRole(reportId: string) {
   };
 }
 
-async function fetchReportData(reportId: string, tenantId: string, query: any, req?: StoreScopedRequest) {
+const TENANT_WIDE_HR_REPORT_ROLES = new Set([
+  "super_admin",
+  "admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "hr_admin",
+  "hr_manager",
+  "payroll_admin",
+  "payroll_manager",
+  "payroll_officer",
+  "finance_admin",
+]);
+
+/**
+ * P4-HR08-005: Restrict non-HR managers (`manager`, `store_manager`, `operations_manager`)
+ * strictly to their own employee record, direct reports, and departments they head.
+ * Returns `null` when the caller has tenant-wide HR/Admin visibility.
+ */
+async function resolveScopedHrEmployeeIds(
+  req: AuthRequest | StoreScopedRequest | undefined,
+  tenantId: string
+): Promise<string[] | null> {
+  if (!req) return null;
+  const roles = getUserRoles(req).map((r) => String(r).toLowerCase().trim());
+  if (roles.some((r) => TENANT_WIDE_HR_REPORT_ROLES.has(r))) {
+    return null;
+  }
+
+  const userId = req.user?.userId || (req.user as any)?.id;
+  if (!userId) return [];
+
+  const callerEmp = await prisma.employee.findFirst({
+    where: { tenantId, userId },
+    select: { id: true, departmentId: true },
+  });
+  if (!callerEmp) return [];
+
+  const directReports = await prisma.employee.findMany({
+    where: { tenantId, managerId: callerEmp.id },
+    select: { id: true },
+  });
+
+  let managedDeptEmpIds: string[] = [];
+  if (typeof prisma.department?.findMany === "function") {
+    const managedDepts = await prisma.department.findMany({
+      where: { tenantId, headEmployeeId: callerEmp.id },
+      select: { id: true },
+    });
+    const managedDeptIds = managedDepts.map((d: any) => d.id).filter(Boolean);
+    if (managedDeptIds.length > 0) {
+      const deptEmps = await prisma.employee.findMany({
+        where: { tenantId, departmentId: { in: managedDeptIds } },
+        select: { id: true },
+      });
+      managedDeptEmpIds = deptEmps.map((e: any) => e.id);
+    }
+  }
+
+  return Array.from(
+    new Set([callerEmp.id, ...directReports.map((d: any) => d.id), ...managedDeptEmpIds])
+  );
+}
+
+async function fetchReportData(
+  reportId: string,
+  tenantId: string,
+  query: any,
+  req?: StoreScopedRequest,
+  options: { isExport?: boolean } = {}
+) {
   if (RetailReportsService.isRetailReport(reportId)) {
     return RetailReportsService.generateReport(reportId, tenantId, {
       ...query,
@@ -82,80 +158,156 @@ async function fetchReportData(reportId: string, tenantId: string, query: any, r
       allowedWarehouseIds: req?.storeScope?.allowedWarehouseIds || undefined,
     });
   }
+  const enrichedQuery: any = { ...query, isExport: Boolean(options.isExport) };
+  if (reportId === "attendance-summary" || reportId === "leave-report") {
+    const scopedIds = await resolveScopedHrEmployeeIds(req, tenantId);
+    if (scopedIds !== null) {
+      if (query?.employeeId && !scopedIds.includes(String(query.employeeId))) {
+        const err: any = new Error("Forbidden: You can only report on your direct reports or managed department.");
+        err.status = 403;
+        throw err;
+      }
+      enrichedQuery.allowedEmployeeIds = scopedIds;
+    }
+  } else if (reportId === "project-progress") {
+    const scopedIds = await resolveScopedHrEmployeeIds(req, tenantId);
+    if (scopedIds !== null) {
+      enrichedQuery.allowedOwnerIds = scopedIds;
+      if (req?.user?.userId && !scopedIds.includes(req.user.userId)) {
+        enrichedQuery.allowedOwnerIds = [...scopedIds, req.user.userId];
+      }
+      if (typeof prisma.department?.findMany === "function" && scopedIds.length > 0) {
+        const callerEmp = await prisma.employee.findFirst({
+          where: { tenantId, userId: req?.user?.userId || "" },
+          select: { id: true, departmentId: true },
+        });
+        const managedDepts = callerEmp
+          ? await prisma.department.findMany({
+              where: { tenantId, headEmployeeId: callerEmp.id },
+              select: { id: true },
+            }).catch(() => [])
+          : [];
+        enrichedQuery.allowedDepartmentIds = Array.from(
+          new Set(
+            [
+              callerEmp?.departmentId,
+              ...managedDepts.map((d: any) => d.id),
+            ].filter(Boolean)
+          )
+        );
+      }
+    }
+  }
+
   switch (reportId) {
     case "attendance-summary":
-      return SmartReportsService.getAttendanceSummary(tenantId, query);
+      return SmartReportsService.getAttendanceSummary(tenantId, enrichedQuery);
     case "payroll-sheet":
-      return SmartReportsService.getPayrollSheet(tenantId, query);
+      return SmartReportsService.getPayrollSheet(tenantId, enrichedQuery);
     case "leave-report":
-      return SmartReportsService.getLeaveReport(tenantId, query);
+      return SmartReportsService.getLeaveReport(tenantId, enrichedQuery);
     case "sales-invoice":
-      return SmartReportsService.getSalesInvoiceReport(tenantId, query);
+      return SmartReportsService.getSalesInvoiceReport(tenantId, enrichedQuery);
     case "purchase-invoice":
-      return SmartReportsService.getPurchaseInvoiceReport(tenantId, query);
+      return SmartReportsService.getPurchaseInvoiceReport(tenantId, enrichedQuery);
     case "deal-pipeline":
-      return SmartReportsService.getDealPipelineReport(tenantId, query);
+      return SmartReportsService.getDealPipelineReport(tenantId, enrichedQuery);
     case "product-stock":
-      return SmartReportsService.getProductStockReport(tenantId, query);
+      return SmartReportsService.getProductStockReport(tenantId, enrichedQuery);
     case "project-progress":
-      return SmartReportsService.getProjectProgressReport(tenantId, query);
+      return SmartReportsService.getProjectProgressReport(tenantId, enrichedQuery);
     case "catalogue":
-      return [
-        ...(await SmartReportsService.getCatalogueOverview(tenantId)),
-        ...(await RetailReportsService.getRetailCatalogueCards(tenantId)),
-      ];
+      return getFilteredCatalogueCards(tenantId, req ? isSuperAdminUser(req) : false);
     default:
       return null;
   }
 }
 
-// GET /api/smart-reports/catalogue
-smartReportsRouter.get("/catalogue", requireReportEntitlement("catalogue"), async (req: StoreScopedRequest, res: Response) => {
+async function getFilteredCatalogueCards(tenantId: string, isSuperAdmin: boolean) {
+  const [hrmsEnt, commerceEnt, financeEnt, crmEnt, inventoryEnt, projectsEnt] = await Promise.all([
+    checkTenantEntitlement(tenantId, "hrms", isSuperAdmin),
+    checkTenantEntitlement(tenantId, "commerce", isSuperAdmin),
+    checkTenantEntitlement(tenantId, "finance", isSuperAdmin),
+    checkTenantEntitlement(tenantId, "crm", isSuperAdmin),
+    checkTenantEntitlement(tenantId, "inventory", isSuperAdmin),
+    checkTenantEntitlement(tenantId, "projects", isSuperAdmin),
+  ]);
+
+  const isCardEntitled = (cardId: string): boolean => {
+    switch (cardId) {
+      case "attendance-summary":
+      case "payroll-sheet":
+      case "leave-report":
+        return hrmsEnt.entitled;
+      case "sales-invoice":
+      case "purchase-invoice":
+        return financeEnt.entitled || commerceEnt.entitled;
+      case "deal-pipeline":
+        return crmEnt.entitled;
+      case "product-stock":
+        return inventoryEnt.entitled || commerceEnt.entitled;
+      case "project-progress":
+        return projectsEnt.entitled;
+      default:
+        return commerceEnt.entitled;
+    }
+  };
+
+  const [coreCards, retailCards] = await Promise.all([
+    SmartReportsService.getCatalogueOverview(tenantId),
+    commerceEnt.entitled ? RetailReportsService.getRetailCatalogueCards(tenantId) : Promise.resolve([]),
+  ]);
+
+  return [
+    ...coreCards.filter((card) => isCardEntitled(card.id)),
+    ...retailCards,
+  ];
+}
+
+// GET /api/smart-reports/catalogue — filters by tenant's enabled modules so pure-HRMS tenants work cleanly
+smartReportsRouter.get("/catalogue", async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-    const [coreCards, retailCards] = await Promise.all([
-      SmartReportsService.getCatalogueOverview(tenantId),
-      RetailReportsService.getRetailCatalogueCards(tenantId),
-    ]);
-    return res.json({ success: true, data: [...coreCards, ...retailCards] });
+    const cards = await getFilteredCatalogueCards(tenantId, isSuperAdminUser(req));
+    return res.json({ success: true, data: cards });
   } catch (error: any) {
     console.error("SmartReports Catalogue Error:", error);
     return res.status(500).json({ error: error.message || "Failed to fetch catalogue" });
   }
 });
 
-// Dedicated report endpoints with granular role protection
-smartReportsRouter.get("/attendance-summary", requireReportRole("attendance-summary"), async (req: AuthRequest, res: Response) => {
+// Dedicated report endpoints with entitlement + granular role protection
+smartReportsRouter.get("/attendance-summary", requireReportEntitlement("attendance-summary"), requireReportRole("attendance-summary"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-    const data = await SmartReportsService.getAttendanceSummary(tenantId, req.query);
+    const data = await fetchReportData("attendance-summary", tenantId, req.query, req);
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch attendance summary" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch attendance summary" });
   }
 });
 
-smartReportsRouter.get("/payroll-sheet", requireReportRole("payroll-sheet"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/payroll-sheet", requireReportEntitlement("payroll-sheet"), requireReportRole("payroll-sheet"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-    const data = await SmartReportsService.getPayrollSheet(tenantId, req.query);
+    const data = await fetchReportData("payroll-sheet", tenantId, req.query, req);
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch payroll sheet" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch payroll sheet" });
   }
 });
 
-smartReportsRouter.get("/leave-report", requireReportRole("leave-report"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/leave-report", requireReportEntitlement("leave-report"), requireReportRole("leave-report"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-    const data = await SmartReportsService.getLeaveReport(tenantId, req.query);
+    const data = await fetchReportData("leave-report", tenantId, req.query, req);
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch leave report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch leave report" });
   }
 });
 
-smartReportsRouter.get("/sales-invoice", requireReportRole("sales-invoice"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/sales-invoice", requireReportEntitlement("sales-invoice"), requireReportRole("sales-invoice"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
     const data = await SmartReportsService.getSalesInvoiceReport(tenantId, req.query);
@@ -165,7 +317,7 @@ smartReportsRouter.get("/sales-invoice", requireReportRole("sales-invoice"), asy
   }
 });
 
-smartReportsRouter.get("/purchase-invoice", requireReportRole("purchase-invoice"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/purchase-invoice", requireReportEntitlement("purchase-invoice"), requireReportRole("purchase-invoice"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
     const data = await SmartReportsService.getPurchaseInvoiceReport(tenantId, req.query);
@@ -175,7 +327,7 @@ smartReportsRouter.get("/purchase-invoice", requireReportRole("purchase-invoice"
   }
 });
 
-smartReportsRouter.get("/deal-pipeline", requireReportRole("deal-pipeline"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/deal-pipeline", requireReportEntitlement("deal-pipeline"), requireReportRole("deal-pipeline"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
     const data = await SmartReportsService.getDealPipelineReport(tenantId, req.query);
@@ -185,7 +337,7 @@ smartReportsRouter.get("/deal-pipeline", requireReportRole("deal-pipeline"), asy
   }
 });
 
-smartReportsRouter.get("/product-stock", requireReportRole("product-stock"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/product-stock", requireReportEntitlement("product-stock"), requireReportRole("product-stock"), async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
     const data = await SmartReportsService.getProductStockReport(tenantId, req.query);
@@ -195,13 +347,13 @@ smartReportsRouter.get("/product-stock", requireReportRole("product-stock"), asy
   }
 });
 
-smartReportsRouter.get("/project-progress", requireReportRole("project-progress"), async (req: AuthRequest, res: Response) => {
+smartReportsRouter.get("/project-progress", requireReportEntitlement("project-progress"), requireReportRole("project-progress"), async (req: StoreScopedRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
-    const data = await SmartReportsService.getProjectProgressReport(tenantId, req.query);
+    const data = await fetchReportData("project-progress", tenantId, req.query, req);
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch project progress report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch project progress report" });
   }
 });
 
@@ -220,7 +372,7 @@ smartReportsRouter.get("/export", requireReportEntitlement(), async (req: StoreS
       });
     }
 
-    const exportData = await fetchReportData(report, tenantId, req.query, req);
+    const exportData = await fetchReportData(report, tenantId, req.query, req, { isExport: true });
     if (!exportData) {
       return res.status(404).json({ error: `Report '${report}' not found.` });
     }
@@ -236,7 +388,7 @@ smartReportsRouter.get("/export", requireReportEntitlement(), async (req: StoreS
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     return res.send(JSON.stringify(exportData, null, 2));
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to export report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to export report" });
   }
 });
 
@@ -261,7 +413,7 @@ smartReportsRouter.get("/report/:reportId", requireReportEntitlement(), async (r
     }
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch report" });
   }
 });
 
@@ -281,7 +433,7 @@ smartReportsRouter.get("/export/:reportId", requireReportEntitlement(), async (r
       });
     }
 
-    const exportData = await fetchReportData(reportId, tenantId, req.query, req);
+    const exportData = await fetchReportData(reportId, tenantId, req.query, req, { isExport: true });
     if (!exportData) {
       return res.status(404).json({ error: `Report '${reportId}' not found.` });
     }
@@ -297,7 +449,7 @@ smartReportsRouter.get("/export/:reportId", requireReportEntitlement(), async (r
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     return res.send(JSON.stringify(exportData, null, 2));
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to export report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to export report" });
   }
 });
 
@@ -319,7 +471,7 @@ smartReportsRouter.get("/:reportId", requireReportEntitlement(), async (req: Sto
     if (!data) return res.status(404).json({ error: `Report '${reportId}' not found.` });
     return res.json({ success: true, data });
   } catch (error: any) {
-    return res.status(500).json({ error: error.message || "Failed to fetch report" });
+    return res.status(error?.status || 500).json({ error: error.message || "Failed to fetch report" });
   }
 });
 

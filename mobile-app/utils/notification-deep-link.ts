@@ -97,6 +97,28 @@ function translateWebRouteToMobile(pathWithQuery: string, canUseHrRoutes: boolea
   if (lower.startsWith('/me/expenses')) {
     return '/ess/expenses';
   }
+  if (
+    lower === '/manager-hub' ||
+    lower.startsWith('/manager-hub/') ||
+    lower === '/me/team/hub' ||
+    lower.startsWith('/me/team/hub/') ||
+    lower === '/me/approvals' ||
+    lower.startsWith('/me/approvals/')
+  ) {
+    return '/ess/manager-hub';
+  }
+  if (lower === '/me/team' || lower.startsWith('/me/team/')) {
+    return '/ess/manager-hub?tab=team';
+  }
+  if (lower.startsWith('/me/leave/team-calendar')) {
+    return '/ess/leave';
+  }
+  if (lower.startsWith('/me/performance')) {
+    return '/ess/performance';
+  }
+  if (lower === '/hr/approvals' || lower.startsWith('/hr/approvals/')) {
+    return canUseHrRoutes ? '/hr/approvals' : '/ess/manager-hub';
+  }
   if (lower.startsWith('/me/chat')) {
     return resolvedCal.replace(/^\/me\/chat/i, '/chat');
   }

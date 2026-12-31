@@ -425,11 +425,11 @@ commonFlowsAuthRouter.get("/bug-reports", async (req: AuthRequest, res: Response
 // GET /api/v1/super/bug-reports
 commonFlowsSuperBugReportsRouter.get("/", async (_req: AuthRequest, res: Response) => {
   try {
-    const [reports, tenants] = await Promise.all([
-      BugReportService.listBugReports({ userId: "super", isSuperAdmin: true }),
-      // @bounded-exception: internal-get-helper — Helper-scoped tenant query in GET / without direct request pagination scope
-      prisma.tenant.findMany({ select: { id: true, name: true, slug: true } }),
-    ]);
+    const reports = await BugReportService.listBugReports({ userId: "super", isSuperAdmin: true });
+    const tenantIds = Array.from(new Set(reports.map((r: any) => r.tenantId).filter(Boolean))) as string[];
+    const tenants = tenantIds.length > 0
+      ? await prisma.tenant.findMany({ where: { id: { in: tenantIds.slice(0, 500) } }, select: { id: true, name: true, slug: true }, take: 500 })
+      : [];
     const tenantMap = new Map(tenants.map((t) => [t.id, t.name]));
     const enriched = reports.map((r) => ({
       ...r,

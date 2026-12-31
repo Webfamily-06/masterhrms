@@ -4,18 +4,27 @@
  * Implements RFC 4918 read-only gateway on /webdav/*:
  * - OPTIONS, PROPFIND, GET, HEAD
  * - Rejects all write methods with 405 Method Not Allowed
- * - HTTP Basic Auth / Bearer Token resolution
+ * - HTTP Basic Auth / Bearer Token resolution with rawPrisma + AsyncLocalStorage tenant binding
  * - Strictly enforces FileAclService permissions & returns 404 on missing path segments
  */
 
+import crypto from "crypto";
+import path from "path";
 import { Router, Request, Response, NextFunction } from "express";
 import { WebdavService } from "../services/webdav/webdav.service";
 import { DocumentPreviewService } from "../services/files/document-preview.service";
 import { FileAclService } from "../services/files/file-acl.service";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+import { tenantStorage, TenantContext } from "../context/tenant-context";
+import { TenantConnectionManager } from "../services/tenant-connection-manager.service";
 
-const prisma = proxiedPrisma;
+const db = rawPrisma || proxiedPrisma;
 export const webdavRouter = Router();
+
+const WEBDAV_MAX_PROPFIND_ITEMS = 500;
+const WEBDAV_DEFAULT_PROPFIND_ITEMS = 200;
+const WEBDAV_ACTIVE_MARKUP_EXTENSIONS = new Set([".html", ".htm", ".svg", ".xml", ".xhtml", ".mhtml"]);
+const WEBDAV_ACTIVE_MARKUP_MIME_RE = /(?:text\/html|image\/svg\+xml|application\/xhtml\+xml|application\/xml|text\/xml)/i;
 
 interface WebdavPrincipalContext {
   tenantId: string;
@@ -24,6 +33,72 @@ interface WebdavPrincipalContext {
   userRoles: string[];
   userPermissions: string[];
   tokenRecord: any;
+  tenantContext: TenantContext;
+}
+
+/**
+ * Verifies a WebDAV token strictly via rawPrisma so authentication never crashes
+ * with TENANT_CONTEXT_REQUIRED before AsyncLocalStorage tenant binding is established.
+ */
+async function verifyWebdavTokenRaw(tokenString: string) {
+  if (!tokenString) return null;
+  const cleanToken = tokenString.trim();
+  if (!cleanToken) return null;
+
+  const hash = crypto.createHash("sha256").update(cleanToken).digest("hex");
+  const webdavTokenModel = (db as any)?.webdavToken;
+  if (!webdavTokenModel || typeof webdavTokenModel.findFirst !== "function") {
+    return WebdavService.verifyToken(cleanToken);
+  }
+
+  const record = await webdavTokenModel.findFirst({
+    where: {
+      tokenHash: hash,
+      isRevoked: false,
+    },
+  });
+
+  if (!record) return null;
+  if (record.expiresAt && new Date(record.expiresAt) < new Date()) {
+    return null;
+  }
+
+  await webdavTokenModel
+    .update({
+      where: { id: record.id },
+      data: { lastUsedAt: new Date() },
+    })
+    .catch(() => {});
+
+  return record;
+}
+
+async function resolveWebdavTenantContext(
+  tenantId: string,
+  userId: string,
+  roles: string[]
+): Promise<TenantContext> {
+  try {
+    const connectionManager = TenantConnectionManager.getInstance();
+    const { client, strategy, status } = await connectionManager.getClientForTenant(tenantId);
+    return {
+      tenantId,
+      userId,
+      roles,
+      status,
+      tenancyStrategy: strategy,
+      db: client,
+    };
+  } catch {
+    return {
+      tenantId,
+      userId,
+      roles,
+      status: "ACTIVE",
+      tenancyStrategy: "SHARED_SCHEMA",
+      db: db as any,
+    };
+  }
 }
 
 async function resolveWebdavPrincipal(tenantId: string, userId: string): Promise<{
@@ -33,14 +108,14 @@ async function resolveWebdavPrincipal(tenantId: string, userId: string): Promise
 }> {
   const [userRolesRows, assignment] = await Promise.all([
     // @bounded-exception: internal-service-helper — Internal FN resolveWebdavPrincipal (userRole) requires complete scoped set for transactional/business integrity
-    prisma.userRole.findMany({
+    db.userRole.findMany({
       where: {
         userId,
         OR: [{ tenantId }, { role: "super_admin" }],
       },
       select: { role: true },
     }),
-    prisma.userRoleAssignment.findUnique({
+    db.userRoleAssignment.findUnique({
       where: { userId_tenantId: { userId, tenantId } },
       include: {
         role: {
@@ -69,42 +144,58 @@ async function resolveWebdavPrincipal(tenantId: string, userId: string): Promise
 }
 
 /**
- * Authentication middleware for WebDAV endpoints
+ * Authentication middleware for WebDAV endpoints.
+ * Verifies token via rawPrisma and executes downstream handlers inside tenantStorage.run(...).
  */
 async function requireWebdavAuth(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) {
-    res.setHeader("WWW-Authenticate", 'Basic realm="MASTERHRMS WebDAV"');
-    return res.status(401).send("Authentication required for WebDAV gateway.");
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader) {
+      res.setHeader("WWW-Authenticate", 'Basic realm="MASTERHRMS WebDAV"');
+      return res.status(401).send("Authentication required for WebDAV gateway.");
+    }
+
+    let tokenString = "";
+    if (authHeader.startsWith("Bearer ")) {
+      tokenString = authHeader.slice(7).trim();
+    } else if (authHeader.startsWith("Basic ")) {
+      const credentials = Buffer.from(authHeader.slice(6), "base64").toString("utf-8");
+      // Format is username:password. The WebDAV token can be passed as password or username.
+      const parts = credentials.split(":");
+      tokenString = parts[1] || parts[0];
+    }
+
+    const tokenRecord = await verifyWebdavTokenRaw(tokenString);
+    if (!tokenRecord || !tokenRecord.tenantId || !tokenRecord.userId) {
+      res.setHeader("WWW-Authenticate", 'Basic realm="MASTERHRMS WebDAV"');
+      return res.status(401).send("Invalid or expired WebDAV token.");
+    }
+
+    const principal = await resolveWebdavPrincipal(tokenRecord.tenantId, tokenRecord.userId);
+    const tenantContext = await resolveWebdavTenantContext(
+      tokenRecord.tenantId,
+      tokenRecord.userId,
+      principal.userRoles
+    );
+
+    (req as any).tenantContext = tenantContext;
+    (req as any).webdav = {
+      tenantId: tokenRecord.tenantId,
+      userId: tokenRecord.userId,
+      isSuper: principal.isSuper,
+      userRoles: principal.userRoles,
+      userPermissions: principal.userPermissions,
+      tokenRecord,
+      tenantContext,
+    } as WebdavPrincipalContext;
+
+    return tenantStorage.run(tenantContext, () => {
+      next();
+    });
+  } catch (err: any) {
+    console.error("[WebDAV Auth Error]:", err);
+    return res.status(500).send("WebDAV authentication error.");
   }
-
-  let tokenString = "";
-  if (authHeader.startsWith("Bearer ")) {
-    tokenString = authHeader.slice(7).trim();
-  } else if (authHeader.startsWith("Basic ")) {
-    const credentials = Buffer.from(authHeader.slice(6), "base64").toString("utf-8");
-    // Format is username:password. The WebDAV token can be passed as password or username.
-    const parts = credentials.split(":");
-    tokenString = parts[1] || parts[0];
-  }
-
-  const tokenRecord = await WebdavService.verifyToken(tokenString);
-  if (!tokenRecord) {
-    res.setHeader("WWW-Authenticate", 'Basic realm="MASTERHRMS WebDAV"');
-    return res.status(401).send("Invalid or expired WebDAV token.");
-  }
-
-  const principal = await resolveWebdavPrincipal(tokenRecord.tenantId, tokenRecord.userId);
-  (req as any).webdav = {
-    tenantId: tokenRecord.tenantId,
-    userId: tokenRecord.userId,
-    isSuper: principal.isSuper,
-    userRoles: principal.userRoles,
-    userPermissions: principal.userPermissions,
-    tokenRecord,
-  } as WebdavPrincipalContext;
-
-  next();
 }
 
 async function canReadNode(ctx: WebdavPrincipalContext, fileId: string): Promise<boolean> {
@@ -169,7 +260,7 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
         } catch {
           return res.status(400).send("Malformed WebDAV path encoding.");
         }
-        const found = await prisma.mediaFile.findFirst({
+        const found = await db.mediaFile.findFirst({
           where: {
             tenantId,
             status: "ACTIVE",
@@ -192,15 +283,20 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
         }
       }
 
-      // Fetch children and filter strictly through FileAclService for tokenRecord.userId
-      // @bounded-exception: internal-service-helper — Internal OTHER module (mediaFile) requires complete scoped set for transactional/business integrity
-      const rawChildren = await prisma.mediaFile.findMany({
+      // Fetch children with strict bounded take and filter through FileAclService for tokenRecord.userId
+      const requestedLimit = Number(req.query.limit);
+      const boundedTake = Number.isFinite(requestedLimit) && requestedLimit > 0
+        ? Math.min(WEBDAV_MAX_PROPFIND_ITEMS, Math.floor(requestedLimit))
+        : WEBDAV_DEFAULT_PROPFIND_ITEMS;
+
+      const rawChildren = await db.mediaFile.findMany({
         where: {
           tenantId,
           status: "ACTIVE",
           parentId: currentNode ? currentNode.id : null,
         },
         orderBy: [{ isFolder: "desc" }, { fileName: "asc" }],
+        take: boundedTake,
       });
 
       const authorizedChildren: any[] = [];
@@ -216,6 +312,7 @@ webdavRouter.all("*", async (req: Request, res: Response, next: NextFunction) =>
         authorizedChildren
       );
       res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("X-Content-Type-Options", "nosniff");
       return res.status(207).send(xml);
     } catch (err: any) {
       console.error("[WebDAV PROPFIND Error]:", err);
@@ -247,7 +344,7 @@ webdavRouter.get("*", requireWebdavAuth, async (req: Request, res: Response) => 
       } catch {
         return res.status(400).send("Malformed WebDAV path encoding.");
       }
-      const found = await prisma.mediaFile.findFirst({
+      const found = await db.mediaFile.findFirst({
         where: {
           tenantId,
           status: "ACTIVE",
@@ -282,10 +379,21 @@ webdavRouter.get("*", requireWebdavAuth, async (req: Request, res: Response) => 
       return res.status(404).send("File binary stream unreadable.");
     }
 
-    res.setHeader("Content-Type", targetFile.mimeType || "application/octet-stream");
+    const mimeType = targetFile.mimeType || "application/octet-stream";
+    const ext = path.extname(String(targetFile.fileName || "")).toLowerCase();
+    const isActiveMarkup =
+      WEBDAV_ACTIVE_MARKUP_EXTENSIONS.has(ext) || WEBDAV_ACTIVE_MARKUP_MIME_RE.test(mimeType);
+
+    res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", buffer.length);
     res.setHeader("Last-Modified", WebdavService.toHttpDate(new Date(targetFile.updatedAt || targetFile.createdAt)));
     res.setHeader("ETag", `"${targetFile.checksumSha || targetFile.id}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+    if (isActiveMarkup) {
+      const encodedName = encodeURIComponent(String(targetFile.fileName || "file"));
+      res.setHeader("Content-Disposition", `attachment; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
+    }
 
     if (req.method === "HEAD") {
       return res.status(200).end();

@@ -5,6 +5,10 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrAdminActor, requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import {
+  computeDynamicQrToken,
+  verifySignedAttendanceQrToken,
+} from "../lib/attendance-policy-enforcement";
 
 const requireAttendanceAdmin = requireHrAdminGuard({
   allowedPermissions: ["hrm.attendance.manage"],
@@ -34,12 +38,6 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function computeDynamicQrToken(seed: string, code: string, intervalSec: number, offsetSteps = 0): string {
-  const step = Math.floor(Date.now() / 1000 / Math.max(15, intervalSec)) + offsetSteps;
-  const hmac = crypto.createHmac("sha256", seed).update(`${code}:${step}`).digest("hex").slice(0, 12).toUpperCase();
-  return `MHRMS-QR:${code}:${step}:${hmac}`;
 }
 
 function ipMatchesRule(clientIp: string, rule: string): boolean {
@@ -303,14 +301,17 @@ attendanceVerificationRouter.post("/qr-groups/verify", async (req: AuthRequest, 
     const group = await db.qrCodeGroup.findFirst({ where: { tenantId, code, isActive: true } });
     if (!group) return res.status(404).json({ valid: false, error: "QR checkpoint not found or inactive" });
 
-    if (group.mode === "static") {
-      return res.json({ valid: token === `MHRMS-QR:${group.code}:STATIC`, checkpoint: group.name, mode: "static" });
-    }
-    // Accept current window or previous window (grace for clock/scan lag)
-    const curr = computeDynamicQrToken(group.secretSeed, group.code, group.rotationIntervalSec, 0);
-    const prev = computeDynamicQrToken(group.secretSeed, group.code, group.rotationIntervalSec, -1);
-    const valid = token === curr || token === prev;
-    return res.json({ valid, checkpoint: group.name, mode: "dynamic" });
+    const verification = verifySignedAttendanceQrToken(token, group.secretSeed, Date.now(), 120, {
+      code: group.code,
+      mode: group.mode,
+      rotationIntervalSec: group.rotationIntervalSec,
+    });
+    return res.json({
+      valid: verification.valid,
+      checkpoint: group.name,
+      mode: group.mode === "static" ? "static" : "dynamic",
+      ...(verification.valid ? {} : { reason: verification.reason }),
+    });
   } catch (err: any) {
     return res.status(400).json({ error: err?.message || "Failed to verify QR token" });
   }

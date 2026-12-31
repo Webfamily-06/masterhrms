@@ -1,7 +1,8 @@
 import { Router, Response } from "express";
 import { Prisma } from "@prisma/client";
-import { requireAuth, AuthRequest, requireRole } from "../middleware/auth.js";
+import { requireAuth, AuthRequest } from "../middleware/auth.js";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
+import { matchesPermissionCode } from "../lib/permission-matcher.js";
 import { AssetService } from "../services/asset.service.js";
 import { AuditService } from "../services/audit.service.js";
 import { getTenantDb } from "../context/tenant-context.js";
@@ -12,16 +13,72 @@ export const hrAssetsRouter = Router();
 // Strict Authentication and Tenant AsyncLocalStorage Isolation
 hrAssetsRouter.use(requireAuth, resolveTenantContext);
 
+const SAFE_HR_ASSET_EMPLOYEE_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  position: true,
+  department: { select: { id: true, name: true } },
+};
+
 // Authorized Asset Administration Roles
-const ASSET_ADMIN_ROLES = [
+const ASSET_ADMIN_ROLES = new Set([
   "admin",
   "super_admin",
   "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
   "hr_admin",
-  "assets_admin",
   "hr_manager",
-];
-const requireAssetAdmin = requireRole(...ASSET_ADMIN_ROLES);
+  "assets_admin",
+  "asset_manager",
+  "it_admin",
+  "operations_manager",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "hr admin",
+  "hr manager",
+  "asset manager",
+  "it admin",
+  "operations manager",
+]);
+
+const requireAssetAdmin = (req: AuthRequest, res: Response, next: any) => {
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: "Authentication required." });
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+
+  if (
+    denied.length > 0 &&
+    (denied.includes("*") ||
+      denied.includes("hrm.*") ||
+      denied.includes("hrm.assets.manage") ||
+      denied.includes("assets.manage"))
+  ) {
+    return res.status(403).json({ error: "Forbidden: Asset administration permission is explicitly denied." });
+  }
+
+  if (
+    granted.length > 0 &&
+    ["*", "hrm.assets.manage", "assets.manage"].some((c) => matchesPermissionCode(c, granted))
+  ) {
+    return next();
+  }
+
+  const roles = [
+    ...(user.roles || []),
+    String((user as any).workspaceRole || ""),
+  ].map((r) => String(r || "").toLowerCase().trim());
+  if (roles.some((r) => ASSET_ADMIN_ROLES.has(r))) {
+    return next();
+  }
+  return res.status(403).json({ error: "Forbidden: Asset administration role or permission required." });
+};
 
 // =========================================================================
 // HELPERS: METADATA & LIVE DEPRECIATION CALCULATION
@@ -666,7 +723,7 @@ hrAssetsRouter.get("/requests-maintenance", requireAssetAdmin, async (req: AuthR
     const [requests, maintenance] = await Promise.all([
       db.assetRequest.findMany({
         where: { tenantId },
-        include: { employee: true },
+        include: { employee: { select: SAFE_HR_ASSET_EMPLOYEE_SELECT } },
         orderBy: { requestedAt: "desc" },
         take: 500,
       }),

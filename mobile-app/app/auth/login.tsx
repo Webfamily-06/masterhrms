@@ -537,12 +537,20 @@ export default function LoginScreen() {
       }
 
       if (res.requires2FA) {
+        const devOtp =
+          typeof __DEV__ !== 'undefined' &&
+          __DEV__ &&
+          typeof res.devOtp === 'string' &&
+          res.devOtp.trim()
+            ? res.devOtp.trim()
+            : undefined;
         setMfaPending({
           mfaToken: String(res.mfaToken || ''),
           email: String(res.email || email.trim()),
           maskedEmail: String(res.maskedEmail || res.email || identifier),
           twoFactorMethod: res.twoFactorMethod === 'TOTP' ? 'TOTP' : 'EMAIL_OTP',
           isSetup: Boolean(res.isSetup),
+          devOtp,
         });
         router.push('/auth/otp');
         return;

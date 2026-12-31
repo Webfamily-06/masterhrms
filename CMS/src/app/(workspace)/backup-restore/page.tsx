@@ -2,8 +2,11 @@
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, apiRequestBlob } from "@/lib/api";
 import { useCurrentProfile } from "@/lib/session";
+import { usePermissions } from "@/lib/permissions";
+import { AccessDenied } from "@/components/access-denied";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -74,6 +77,8 @@ interface BackupPolicy {
 function BackupRestorePage() {
   const qc = useQueryClient();
   const { data: profile } = useCurrentProfile();
+  const { isWorkspaceAdmin, isSuperAdmin, loading: isPermsLoading } = usePermissions();
+  const isAuthorized = isWorkspaceAdmin || isSuperAdmin;
   const workspaceSlug = (profile as any)?.tenant?.slug || "workspace";
 
   const [activeTab, setActiveTab] = useState<"backups" | "restore" | "policy">("backups");
@@ -81,33 +86,65 @@ function BackupRestorePage() {
   const [dryRunReport, setDryRunReport] = useState<DryRunReport | null>(null);
   const [showRestoreConfirmModal, setShowRestoreConfirmModal] = useState(false);
   const [confirmationPhraseInput, setConfirmationPhraseInput] = useState("");
+  const [downloadingBackupId, setDownloadingBackupId] = useState<string | null>(null);
 
-  // 1. Fetch Backups
-  const { data: backups = [], isLoading: isBackupsLoading, refetch: refetchBackups } = useQuery<BackupItem[]>({
+  // 1. Fetch Backups (propagate 403/entitlement errors honestly instead of swallowing to [])
+  const {
+    data: backups = [],
+    isLoading: isBackupsLoading,
+    isError: isBackupsError,
+    error: backupsError,
+    refetch: refetchBackups,
+  } = useQuery<BackupItem[]>({
     queryKey: ["tenant-backups"],
     queryFn: async () => {
-      try {
-        const res = await api.get<any>("/backup-restore/backups");
-        if (Array.isArray(res)) return res;
-        return res?.backups || [];
-      } catch {
-        return [];
-      }
+      const res = await api.get<any>("/backup-restore/backups");
+      if (Array.isArray(res)) return res;
+      return res?.backups || [];
     },
+    enabled: isAuthorized,
+    retry: false,
   });
 
   // 2. Fetch Policy
-  const { data: policy, isLoading: isPolicyLoading } = useQuery<BackupPolicy>({
+  const {
+    data: policy,
+    isLoading: isPolicyLoading,
+    isError: isPolicyError,
+    error: policyError,
+    refetch: refetchPolicy,
+  } = useQuery<BackupPolicy>({
     queryKey: ["tenant-backup-policy"],
     queryFn: async () => {
-      try {
-        const res = await api.get<{ policy: BackupPolicy }>("/backup-restore/policy");
-        return res?.policy || { retentionDays: 30, frequency: "daily", requireApproval: false, autoDeleteExpired: true };
-      } catch {
-        return { retentionDays: 30, frequency: "daily", requireApproval: false, autoDeleteExpired: true };
-      }
+      const res = await api.get<{ policy: BackupPolicy }>("/backup-restore/policy");
+      return res?.policy || { retentionDays: 30, frequency: "daily", requireApproval: false, autoDeleteExpired: true };
     },
+    enabled: isAuthorized,
+    retry: false,
   });
+
+  const handleDownloadBackup = async (backup: BackupItem) => {
+    setDownloadingBackupId(backup.id);
+    try {
+      const blob = await apiRequestBlob(
+        `/backup-restore/backups/${encodeURIComponent(backup.id)}/download?redirect=true`,
+        { method: "GET" }
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = backup.filename || `backup-${backup.id}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded backup ${backup.filename || backup.id}.`);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to download backup snapshot.");
+    } finally {
+      setDownloadingBackupId(null);
+    }
+  };
 
   // 3. Create Backup Mutation
   const createBackupMutation = useMutation({
@@ -179,6 +216,10 @@ function BackupRestorePage() {
 
   const expectedPhrase = `CONFIRM_RESTORE_${workspaceSlug}`;
 
+  if (!isPermsLoading && !isAuthorized) {
+    return <AccessDenied moduleName="Backup & Disaster Recovery" requiredPermission="tenant.backup.manage" />;
+  }
+
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
       {/* Header */}
@@ -226,7 +267,24 @@ function BackupRestorePage() {
       {/* TAB 1: BACKUPS LIST */}
       {activeTab === "backups" && (
         <div className="space-y-4">
-          {isBackupsLoading ? (
+          {isBackupsError ? (
+            <Alert variant="danger" role="alert">
+              <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+                <AlertDescription className="text-xs flex items-center gap-2">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  <span>
+                    {(backupsError as any)?.status === 403
+                      ? (backupsError as any)?.message ||
+                        "Access denied or Backup & Restore add-on entitlement is not active for this workspace."
+                      : (backupsError as any)?.message || "Failed to load backup snapshots."}
+                  </span>
+                </AlertDescription>
+                <Button size="sm" variant="outline" onClick={() => refetchBackups()} className="min-h-11">
+                  Retry
+                </Button>
+              </div>
+            </Alert>
+          ) : isBackupsLoading ? (
             <Card className="p-12 text-center">
               <Loader2 className="size-8 animate-spin mx-auto text-primary" />
               <p className="text-xs text-muted-foreground mt-2">Loading snapshot ledger...</p>
@@ -282,11 +340,15 @@ function BackupRestorePage() {
                       size="sm"
                       variant="outline"
                       className="text-xs font-semibold gap-1.5"
-                      asChild
+                      disabled={downloadingBackupId === b.id}
+                      onClick={() => void handleDownloadBackup(b)}
                     >
-                      <a href={`/api/backup-restore/backups/${b.id}/download`} target="_blank" rel="noreferrer">
-                        <Download className="size-3.5" /> Download
-                      </a>
+                      {downloadingBackupId === b.id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                      Download
                     </Button>
                   </div>
                 </Card>
@@ -304,10 +366,23 @@ function BackupRestorePage() {
               <Clock className="size-5 text-primary" /> Automated Backup Policy
             </CardTitle>
             <CardDescription className="text-xs">
-              Configure automatic backup intervals and retention retention periods for this workspace instance.
+              Configure automatic backup intervals and retention periods for this workspace instance.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
+            {isPolicyError && (
+              <Alert variant="danger" role="alert">
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                  <AlertDescription className="text-xs">
+                    {(policyError as any)?.message ||
+                      "Failed to load workspace backup retention policy. Verify entitlement and retry."}
+                  </AlertDescription>
+                  <Button size="xs" variant="outline" onClick={() => refetchPolicy()}>
+                    Retry
+                  </Button>
+                </div>
+              </Alert>
+            )}
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Backup Frequency</Label>
               <div className="grid grid-cols-3 gap-2">

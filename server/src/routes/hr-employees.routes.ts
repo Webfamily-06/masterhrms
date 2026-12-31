@@ -6,6 +6,9 @@ import { rawPrisma } from "../prisma";
 import { requireWithinLimit } from "../middleware/limits";
 import { getTenantDb } from "../context/tenant-context";
 import { EmployeeService } from "../services/employee.service";
+import { AuditService } from "../services/audit.service";
+import { lockWorkspaceCapacity } from "../services/workspace-policy.service";
+import { SETTINGS_REGISTRY } from "../services/settings/settings-registry";
 import { resolveUserSecurityContext } from "../lib/data-scope";
 import { validateBody } from "../middleware/validate.middleware";
 import { createEmployeeSchema, updateEmployeeSchema } from "../schemas/employee.schema";
@@ -35,9 +38,11 @@ function sanitizeEmployeeRouteError(err: any, fallback: string): { status: numbe
       code: err?.code === "P2028" ? "TRANSACTION_TIMEOUT" : "INTERNAL_ERROR",
     };
   }
+  const statusFromErr = err?.statusCode || err?.status;
   return {
-    status: err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400,
+    status: statusFromErr && statusFromErr >= 400 && statusFromErr < 600 ? statusFromErr : 400,
     message: rawMessage || fallback,
+    ...(err?.code ? { code: err.code } : {}),
   };
 }
 
@@ -91,7 +96,14 @@ hrEmployeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create
     const employee = await EmployeeService.createEmployeeAtomic(
       tenantId,
       actorId,
-      req.body
+      req.body,
+      {
+        actorAuth: {
+          roles: req.user?.roles || [],
+          permissions: req.user?.permissions || [],
+          workspaceRole: (req.user as any)?.workspaceRole || null,
+        },
+      }
     );
 
     return res.status(201).json({
@@ -153,8 +165,13 @@ hrEmployeesRouter.post(
       return res.status(400).json({ error: "No validated rows provided for commit" });
     }
 
-    const result = await EmployeeService.commitImport(tenantId, actorId, validatedRows);
-    return res.status(201).json(result);
+    const result = await EmployeeService.commitImport(tenantId, actorId, validatedRows, {
+      roles: req.user?.roles || [],
+      permissions: req.user?.permissions || [],
+      workspaceRole: (req.user as any)?.workspaceRole || null,
+    });
+    const statusCode = result.failedCount > 0 && result.importedCount > 0 ? 207 : result.importedCount > 0 ? 201 : 400;
+    return res.status(statusCode).json(result);
   } catch (err: any) {
     console.error("[POST /api/hr/employees/import/commit] Error:", err);
     const sanitized = sanitizeEmployeeRouteError(err, "Unable to complete employee import. Please retry.");
@@ -202,13 +219,25 @@ hrEmployeesRouter.put("/system-id/config", requireAuth, async (req: AuthRequest,
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
 
-    const userRoles = req.user?.roles || [];
+    const userRoles = (req.user?.roles || []).map((r: string) => String(r || "").toLowerCase().trim());
+    const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().trim();
+    const allowedRoles = new Set([
+      "super_admin",
+      "admin",
+      "tenant_admin",
+      "workspace_admin",
+      "company_admin",
+      "owner",
+      "hr_admin",
+      "hr_manager",
+      "workspace admin",
+      "tenant admin",
+      "company admin",
+      "hr manager",
+      "hr admin",
+    ]);
     const isAuthorized =
-      userRoles.includes("super_admin") ||
-      userRoles.includes("admin") ||
-      userRoles.includes("hr_admin") ||
-      userRoles.includes("Workspace Admin") ||
-      userRoles.includes("HR Manager");
+      userRoles.some((r: string) => allowedRoles.has(r)) || allowedRoles.has(wsRole);
 
     if (!isAuthorized) {
       return res.status(403).json({ error: "Forbidden: Only HR and Tenant Administrators can update System ID settings." });
@@ -225,23 +254,50 @@ hrEmployeesRouter.put("/system-id/config", requireAuth, async (req: AuthRequest,
 
     const actorId = req.user?.userId || "system";
 
+    // P4-HR09-001: Pre-validate ALL provided System ID fields before writing ANY key (prevents partial saves)
+    const pendingWrites: Array<{ key: string; value: any }> = [];
     if (autoGenerate !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.auto_generate", Boolean(autoGenerate), actorId);
+      pendingWrites.push({ key: "hr.employee_id.auto_generate", value: Boolean(autoGenerate) });
     }
     if (companyPrefix !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.company_prefix", String(companyPrefix).trim(), actorId);
+      const normalizedCompanyPrefix = String(companyPrefix ?? "").trim().toUpperCase() || "AUTO";
+      pendingWrites.push({ key: "hr.employee_id.company_prefix", value: normalizedCompanyPrefix });
     }
     if (locationPrefix !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.location_prefix", String(locationPrefix).trim(), actorId);
+      const rawLoc = String(locationPrefix ?? "").trim().toUpperCase();
+      const normalizedLocationPrefix = rawLoc === "" ? "NONE" : rawLoc;
+      pendingWrites.push({ key: "hr.employee_id.location_prefix", value: normalizedLocationPrefix });
     }
     if (sequenceStart !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.sequence_start", Number(sequenceStart), actorId);
+      pendingWrites.push({ key: "hr.employee_id.sequence_start", value: Number(sequenceStart) });
     }
     if (sequenceDigits !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.sequence_digits", Number(sequenceDigits), actorId);
+      pendingWrites.push({ key: "hr.employee_id.sequence_digits", value: Number(sequenceDigits) });
     }
     if (separator !== undefined) {
-      await SettingsService.set("TENANT", tenantId, "hr.employee_id.separator", String(separator).trim(), actorId);
+      pendingWrites.push({ key: "hr.employee_id.separator", value: String(separator ?? "").trim() });
+    }
+
+    const validationErrors: Array<{ key: string; error: string }> = [];
+    for (const item of pendingWrites) {
+      const meta = SETTINGS_REGISTRY[item.key];
+      if (meta?.validation) {
+        const check = meta.validation(item.value);
+        if (!check.valid) {
+          validationErrors.push({ key: item.key, error: check.error || `Invalid value for ${item.key}` });
+        }
+      }
+    }
+    if (validationErrors.length > 0) {
+      return res.status(400).json({
+        error: validationErrors.map((e) => e.error).join("; "),
+        code: "SYSTEM_ID_VALIDATION_FAILED",
+        validationErrors,
+      });
+    }
+
+    for (const item of pendingWrites) {
+      await SettingsService.set("TENANT", tenantId, item.key, item.value, actorId);
     }
 
     const updatedConfig = await EmployeeSystemIdService.getConfig(tenantId);
@@ -354,7 +410,7 @@ async function handlePasswordChange(req: AuthRequest, res: Response) {
       return res.status(403).json({ error: "Tenant context and authenticated actor required" });
     }
 
-    const { newPassword, confirmPassword } = req.body || {};
+    const { newPassword, confirmPassword, currentPassword } = req.body || {};
     if (!newPassword || typeof newPassword !== "string") {
       return res.status(400).json({ error: "New password is required." });
     }
@@ -375,7 +431,8 @@ async function handlePasswordChange(req: AuthRequest, res: Response) {
       actorId,
       req.params.id,
       newPassword,
-      userContext
+      userContext,
+      currentPassword
     );
 
     return res.json(result);
@@ -443,7 +500,16 @@ hrEmployeesRouter.post("/:id/toggle-status", requireAuth, handleToggleAccountSta
 // =========================================================================
 // 9. BULK ACTIONS (STATUS & DELETION)
 // =========================================================================
-const requireHrEmployeeAdmin = requireRole("admin", "super_admin", "tenant_admin", "hr_admin");
+const requireHrEmployeeAdmin = requireRole(
+  "admin",
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "hr_admin",
+  "hr_manager"
+);
 
 // FIX-021: Align strictly with Prisma enum EmployeeStatus (active, on_leave, terminated, inactive)
 // Optional DB enum expansion (probation, resigned, suspended) staged separately for production review.
@@ -457,6 +523,7 @@ const ALLOWED_BULK_EMPLOYEE_STATUSES = new Set([
 hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
+    const actorId = req.user?.userId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
     const { ids, status } = req.body;
     if (!Array.isArray(ids) || ids.length === 0 || !status) {
@@ -475,7 +542,7 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
     // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-status (employee) requires complete scoped set for transactional/business integrity
     const matched = await db.employee.findMany({
       where: { tenantId, id: { in: uniqueIds } },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, status: true },
     });
     const matchedSet = new Set(matched.map((e: any) => e.id));
     const notFoundIds = uniqueIds.filter((id) => !matchedSet.has(id));
@@ -484,9 +551,79 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
       return res.status(404).json({ success: false, error: "No matching employees found in this workspace.", notFoundIds });
     }
 
-    const result = await db.employee.updateMany({
-      where: { tenantId, id: { in: Array.from(matchedSet) } },
-      data: { status: normalizedStatus as any },
+    // P4-HR01-009: Prevent admin self-deactivation / self-termination
+    if (["inactive", "terminated"].includes(normalizedStatus) && actorId) {
+      const includesSelf = matched.some((m: any) => m.userId && m.userId === actorId);
+      if (includesSelf) {
+        return res.status(400).json({
+          error: "You cannot deactivate or terminate your own employee account.",
+          code: "SELF_DEACTIVATION_FORBIDDEN",
+        });
+      }
+    }
+
+    // P4-HR01-009: Enforce workspace seat capacity atomically when reactivating inactive/terminated staff
+    const reactivatingCount =
+      normalizedStatus === "active" || normalizedStatus === "on_leave"
+        ? matched.filter((m: any) => !["active", "on_leave"].includes(String(m.status || "").toLowerCase())).length
+        : 0;
+
+    const result = await db.$transaction(async (tx: any) => {
+      if (reactivatingCount > 0) {
+        await lockWorkspaceCapacity(tx, tenantId, "employees", reactivatingCount);
+      }
+
+      const upd = await tx.employee.updateMany({
+        where: { tenantId, id: { in: Array.from(matchedSet) } },
+        data: { status: normalizedStatus as any },
+      });
+
+      const now = new Date();
+      for (const emp of matched as any[]) {
+        if (typeof tx.employeeEvent?.create === "function") {
+          await tx.employeeEvent
+            .create({
+              data: {
+                tenantId,
+                employeeId: emp.id,
+                eventType:
+                  normalizedStatus === "terminated"
+                    ? "TERMINATED"
+                    : normalizedStatus === "inactive"
+                    ? "DEACTIVATED"
+                    : normalizedStatus === "active"
+                    ? "REACTIVATED"
+                    : "STATUS_CHANGED",
+                effectiveDate: now,
+                previousState: { status: emp.status },
+                newState: { status: normalizedStatus },
+                changedFields: ["status"],
+                actorId: actorId || "hr_admin",
+                source: "bulk_status",
+                reason: `Bulk status update to ${normalizedStatus}`,
+              },
+            })
+            .catch(() => {});
+        }
+      }
+
+      await AuditService.logMutation(
+        {
+          tenantId,
+          actorId: actorId || "hr_admin",
+          action: "EMPLOYEE_BULK_STATUS_UPDATE",
+          entityType: "Employee",
+          entityId: Array.from(matchedSet)[0] || "bulk",
+          newState: {
+            status: normalizedStatus,
+            employeeIds: Array.from(matchedSet),
+            updatedCount: upd.count,
+          },
+        },
+        tx
+      ).catch(() => {});
+
+      return upd;
     });
 
     // Revoke active sessions immediately if bulk-status deactivates/terminates employees (SREM-001 parity)
@@ -511,6 +648,10 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
       message: `Successfully updated status for ${result.count} of ${uniqueIds.length} employee(s).`,
     });
   } catch (err: any) {
+    const status = err?.status || err?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
+    }
     return res.status(500).json({ error: "Failed to update employee status" });
   }
 });
@@ -518,6 +659,7 @@ hrEmployeesRouter.post("/bulk-status", requireAuth, requireHrEmployeeAdmin, asyn
 hrEmployeesRouter.post("/bulk-delete", requireAuth, requireHrEmployeeAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
+    const actorId = req.user?.userId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required" });
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) {
@@ -528,7 +670,7 @@ hrEmployeesRouter.post("/bulk-delete", requireAuth, requireHrEmployeeAdmin, asyn
     // @bounded-exception: mutation-batch-or-cascade — Internal POST /bulk-delete (employee) requires complete scoped set for transactional/business integrity
     const matched = await db.employee.findMany({
       where: { tenantId, id: { in: uniqueIds } },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, status: true },
     });
     const matchedSet = new Set(matched.map((e: any) => e.id));
     const notFoundIds = uniqueIds.filter((id) => !matchedSet.has(id));
@@ -537,9 +679,59 @@ hrEmployeesRouter.post("/bulk-delete", requireAuth, requireHrEmployeeAdmin, asyn
       return res.status(404).json({ success: false, error: "No matching employees found in this workspace.", notFoundIds });
     }
 
-    const result = await db.employee.updateMany({
-      where: { tenantId, id: { in: Array.from(matchedSet) } },
-      data: { status: "inactive" },
+    // P4-HR01-009: Prevent admin self-deactivation via bulk-delete
+    if (actorId && matched.some((m: any) => m.userId && m.userId === actorId)) {
+      return res.status(400).json({
+        error: "You cannot deactivate your own employee account.",
+        code: "SELF_DEACTIVATION_FORBIDDEN",
+      });
+    }
+
+    const result = await db.$transaction(async (tx: any) => {
+      const upd = await tx.employee.updateMany({
+        where: { tenantId, id: { in: Array.from(matchedSet) } },
+        data: { status: "inactive" },
+      });
+
+      const now = new Date();
+      for (const emp of matched as any[]) {
+        if (typeof tx.employeeEvent?.create === "function") {
+          await tx.employeeEvent
+            .create({
+              data: {
+                tenantId,
+                employeeId: emp.id,
+                eventType: "DEACTIVATED",
+                effectiveDate: now,
+                previousState: { status: emp.status },
+                newState: { status: "inactive" },
+                changedFields: ["status"],
+                actorId: actorId || "hr_admin",
+                source: "bulk_delete",
+                reason: "Bulk employee deactivation",
+              },
+            })
+            .catch(() => {});
+        }
+      }
+
+      await AuditService.logMutation(
+        {
+          tenantId,
+          actorId: actorId || "hr_admin",
+          action: "EMPLOYEE_BULK_DEACTIVATE",
+          entityType: "Employee",
+          entityId: Array.from(matchedSet)[0] || "bulk",
+          newState: {
+            status: "inactive",
+            employeeIds: Array.from(matchedSet),
+            deletedCount: upd.count,
+          },
+        },
+        tx
+      ).catch(() => {});
+
+      return upd;
     });
 
     // PARTIAL-003 / SREM-001 parity: revoke all active DeviceSessions immediately upon bulk deactivation

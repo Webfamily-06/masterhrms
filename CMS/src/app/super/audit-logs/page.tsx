@@ -1,7 +1,7 @@
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -176,7 +176,13 @@ export default function SuperAuditLogsPage() {
   const [tenantId, setTenantId] = useState("all");
   const [actionFilter, setActionFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [fromDate, setFromDate] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [toDate, setToDate] = useState("");
 
   // Inspection Dialog
@@ -187,7 +193,7 @@ export default function SuperAuditLogsPage() {
   const [configCategoryFilter, setConfigCategoryFilter] = useState("all");
 
   // 1. Tenants list for filter dropdown
-  const { data: tenants = [] } = useQuery<Array<{ id: string; name: string; slug: string }>>({
+  const { data: tenants = [], isError: tenantsError, refetch: refetchTenants } = useQuery<Array<{ id: string; name: string; slug: string }>>({
     queryKey: ["super-tenants-audit-filter"],
     queryFn: async () => {
       const res = await api.get("/super/tenants");
@@ -208,12 +214,12 @@ export default function SuperAuditLogsPage() {
     error: logsError,
     refetch: refetchLogs,
   } = useQuery<AuditLogsResponse>({
-    queryKey: ["super-audit-logs", page, limit, tenantId, actionFilter, search, fromDate, toDate],
+    queryKey: ["super-audit-logs", page, limit, tenantId, actionFilter, debouncedSearch, fromDate, toDate],
     queryFn: async () => {
       const params: Record<string, string | number> = { page, limit };
       if (tenantId !== "all") params.tenantId = tenantId;
       if (actionFilter !== "all") params.action = actionFilter;
-      if (search.trim()) params.search = search.trim();
+      if (debouncedSearch) params.search = debouncedSearch;
       if (fromDate) params.from = new Date(`${fromDate}T00:00:00.000Z`).toISOString();
       if (toDate) params.to = new Date(`${toDate}T23:59:59.999Z`).toISOString();
 
@@ -368,7 +374,7 @@ export default function SuperAuditLogsPage() {
               disabled={logs.length === 0}
             >
               <ExcelIcon className="size-3.5" />
-              Export CSV
+              Export Page CSV
             </Button>
           </>
         }
@@ -444,6 +450,13 @@ export default function SuperAuditLogsPage() {
 
         {/* TAB 1: PLATFORM AUDIT TRAIL */}
         <TabsContent value="audit_trail" className="space-y-4 pt-4">
+          {tenantsError && (
+            <Alert variant="ghost-warning" className="flex items-center justify-between gap-2">
+              <AlertDescription className="text-xs">Tenant filter list failed to load. Showing global logs.</AlertDescription>
+              <Button size="sm" variant="outline" onClick={() => refetchTenants()}>Retry Tenants</Button>
+            </Alert>
+          )}
+
           {logsError && (
             <Alert variant="ghost-danger" icon={<AlertTriangle className="size-4" />}>
               <AlertTitle>Failed to load platform audit logs</AlertTitle>
@@ -763,7 +776,7 @@ export default function SuperAuditLogsPage() {
                       ? "Environment Passed Production Readiness Checks"
                       : "Production Hardening Recommendations Detected"}
                   </span>
-                  <Badge variant="outline"className="text-[10px]">
+                  <Badge variant="outline" className="text-[10px]">
                     NODE_ENV: {configAudit.nodeEnv}
                   </Badge>
                 </AlertTitle>

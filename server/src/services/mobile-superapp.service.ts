@@ -3,6 +3,7 @@ import { prisma as proxiedPrisma, rawPrisma } from "../prisma";
 import { matchesPermissionCode } from "../lib/permission-matcher";
 import { CredentialVaultService } from "./security/credential-vault.service";
 import { resolveTenantCoreModules } from "./core-modules.service";
+import { AttendanceService } from "./attendance.service";
 
 /**
  * MASTERHRMS — Unified Mobile Super-App Orchestration Service (Phase 6 Wave 1)
@@ -424,13 +425,17 @@ export interface MobileBootstrapManifest {
 }
 
 export type OfflinePunchType = "check_in" | "check_out";
-export type OfflineCaptureMode = "offline_sync" | "selfie_mobile" | "field_gps";
+export type OfflineCaptureMode = "offline_sync" | "selfie_mobile" | "field_gps" | "office_gps" | "wfh";
 
 export interface OfflinePunchSyncInput {
-  offlineClientUuid: string;
-  punchType: string;
+  offlineClientUuid?: string;
+  clientPunchId?: string;
+  punchType?: string;
+  direction?: string;
+  type?: string;
   captureMode?: string;
-  punchTime: string;
+  punchTime?: string;
+  punchedAt?: string;
   latitude?: number | null;
   longitude?: number | null;
   note?: string | null;
@@ -441,6 +446,8 @@ export interface StoredOfflinePunchRecord {
   dedupeKey: string;
   tenantId: string;
   userId: string;
+  employeeId?: string | null;
+  attendanceId?: string | null;
   offlineClientUuid: string;
   punchType: OfflinePunchType;
   captureMode: OfflineCaptureMode;
@@ -455,6 +462,8 @@ export interface OfflinePunchSyncItemResult {
   offlineClientUuid: string;
   status: "synced" | "duplicate" | "rejected";
   punchId?: string;
+  attendanceId?: string;
+  syncedToCoreAttendance?: boolean;
   dedupeKey?: string;
   punchType?: OfflinePunchType;
   punchTime?: string;
@@ -463,6 +472,7 @@ export interface OfflinePunchSyncItemResult {
   syncedAt?: string;
   code?: string;
   reason?: string;
+  retryable?: boolean;
 }
 
 export interface OfflinePunchSyncSummary {
@@ -1222,14 +1232,15 @@ export class MobileSuperappService {
 
   /**
    * Synchronizes queued offline attendance punches with strict GPS bounds validation,
-   * future-timestamp protection (>24h rejected), and idempotent deduplication keyed by
-   * `${tenantId}:${userId}:${offlineClientUuid}`.
+   * future-timestamp protection (>24h rejected), idempotent deduplication keyed by
+   * `${tenantId}:${userId}:${offlineClientUuid}`, and authoritative core Attendance
+   * persistence via `AttendanceService.recordPunch`.
    */
   static async syncOfflinePunches(
     tenantId: string,
     userId: string,
     punches: readonly OfflinePunchSyncInput[],
-    options?: { now?: Date }
+    options?: { now?: Date; employeeId?: string; ipAddress?: string }
   ): Promise<OfflinePunchSyncSummary> {
     const cleanTenantId = validateTenantId(tenantId);
     const cleanUserId = validateUserId(userId);
@@ -1252,15 +1263,129 @@ export class MobileSuperappService {
     const storedPunches = await MobileSuperappService.store.loadOfflinePunches(cleanTenantId);
     const results: OfflinePunchSyncItemResult[] = [];
 
+    const RETRYABLE_ERROR_CODES = new Set([
+      "RATE_LIMITED",
+      "TEMPORARY_FAILURE",
+      "DB_TIMEOUT",
+      "SERVICE_UNAVAILABLE",
+      "NETWORK_ERROR",
+      "LOCK_TIMEOUT",
+      "TRY_AGAIN",
+      "P1001",
+      "P1002",
+      "P1008",
+      "P2024",
+      "P2034",
+      "ETIMEDOUT",
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "DEADLOCK",
+    ]);
+
+    const classifyCoreAttendanceError = (
+      err: unknown
+    ): { code: string; reason: string; retryable: boolean } => {
+      const anyErr = err as { code?: unknown; statusCode?: unknown; status?: unknown; message?: unknown } | null;
+      const rawCode = typeof anyErr?.code === "string" ? anyErr.code.trim().toUpperCase() : "";
+      const statusNum =
+        typeof anyErr?.statusCode === "number"
+          ? anyErr.statusCode
+          : typeof anyErr?.status === "number"
+            ? anyErr.status
+            : undefined;
+      const rawMsg =
+        typeof anyErr?.message === "string" && anyErr.message.trim()
+          ? anyErr.message.trim()
+          : "Failed to persist offline attendance punch.";
+
+      if (rawCode && RETRYABLE_ERROR_CODES.has(rawCode)) {
+        const mappedCode =
+          rawCode.startsWith("P10") || rawCode === "P2024" || rawCode === "ETIMEDOUT"
+            ? "DB_TIMEOUT"
+            : rawCode === "P2034" || rawCode === "DEADLOCK"
+              ? "LOCK_TIMEOUT"
+              : rawCode;
+        return { code: mappedCode, reason: rawMsg, retryable: true };
+      }
+      if (statusNum === 429) {
+        return { code: rawCode || "RATE_LIMITED", reason: rawMsg, retryable: true };
+      }
+      if (statusNum !== undefined && statusNum >= 500) {
+        return { code: rawCode || "SERVICE_UNAVAILABLE", reason: rawMsg, retryable: true };
+      }
+      if (/timeout|deadlock|rate limit|temporar|econnreset|unavailable|too many connections/i.test(rawMsg)) {
+        return { code: rawCode || "DB_TIMEOUT", reason: rawMsg, retryable: true };
+      }
+      if (rawCode === "PERIOD_LOCKED" || statusNum === 423) {
+        return { code: "PERIOD_LOCKED", reason: rawMsg, retryable: false };
+      }
+      if (statusNum !== undefined && statusNum >= 400 && statusNum < 500) {
+        return { code: rawCode || "ATTENDANCE_REJECTED", reason: rawMsg, retryable: false };
+      }
+      if (/not found/i.test(rawMsg)) {
+        return { code: rawCode || "EMPLOYEE_NOT_FOUND", reason: rawMsg, retryable: false };
+      }
+      return { code: rawCode || "TEMPORARY_FAILURE", reason: rawMsg, retryable: true };
+    };
+
+    const normalizePunchDirection = (raw: OfflinePunchSyncInput): OfflinePunchType | null => {
+      const candidate = String(raw?.punchType ?? raw?.direction ?? raw?.type ?? "")
+        .trim()
+        .toLowerCase();
+      if (candidate === "check_in" || candidate === "in" || candidate === "checkin") {
+        return "check_in";
+      }
+      if (candidate === "check_out" || candidate === "out" || candidate === "checkout") {
+        return "check_out";
+      }
+      return null;
+    };
+
+    let resolvedEmployeeId: string | null =
+      typeof options?.employeeId === "string" && options.employeeId.trim()
+        ? options.employeeId.trim()
+        : null;
+    let employeeLookupError: { code: string; reason: string; retryable: boolean } | null = null;
+
+    if (!resolvedEmployeeId) {
+      try {
+        const emp = await rawPrisma.employee?.findFirst?.({
+          where: { tenantId: cleanTenantId, userId: cleanUserId },
+          select: { id: true },
+        });
+        resolvedEmployeeId = emp?.id ?? null;
+      } catch (err) {
+        employeeLookupError = classifyCoreAttendanceError(err);
+      }
+    }
+
     let syncedCount = 0;
     let duplicateCount = 0;
     let rejectedCount = 0;
+    let shouldSaveStore = false;
 
-    for (const rawPunch of punches) {
+    interface ValidatedPunch {
+      index: number;
+      rawUuid: string;
+      punchType: OfflinePunchType;
+      captureMode: OfflineCaptureMode;
+      parsedDate: Date;
+      parsedMs: number;
+      latitude: number | null;
+      longitude: number | null;
+      note: string | null;
+    }
+
+    const validatedPunches: ValidatedPunch[] = [];
+
+    for (let i = 0; i < punches.length; i += 1) {
+      const rawPunch = punches[i];
       const rawUuid =
-        rawPunch && typeof rawPunch.offlineClientUuid === "string"
+        rawPunch && typeof rawPunch.offlineClientUuid === "string" && rawPunch.offlineClientUuid.trim()
           ? rawPunch.offlineClientUuid.trim()
-          : "";
+          : rawPunch && typeof rawPunch.clientPunchId === "string"
+            ? rawPunch.clientPunchId.trim()
+            : "";
 
       if (!rawUuid || rawUuid.length > 128 || /[\x00-\x1f]/.test(rawUuid)) {
         rejectedCount += 1;
@@ -1269,17 +1394,22 @@ export class MobileSuperappService {
           status: "rejected",
           code: "INVALID_CLIENT_UUID",
           reason: "offlineClientUuid must be a non-empty string up to 128 characters.",
+          retryable: false,
+          syncedToCoreAttendance: false,
         });
         continue;
       }
 
-      if (rawPunch.punchType !== "check_in" && rawPunch.punchType !== "check_out") {
+      const normalizedPunchType = normalizePunchDirection(rawPunch);
+      if (!normalizedPunchType) {
         rejectedCount += 1;
         results.push({
           offlineClientUuid: rawUuid,
           status: "rejected",
           code: "INVALID_PUNCH_TYPE",
           reason: "punchType must be 'check_in' or 'check_out'.",
+          retryable: false,
+          syncedToCoreAttendance: false,
         });
         continue;
       }
@@ -1288,22 +1418,29 @@ export class MobileSuperappService {
       if (
         rawCaptureMode !== "offline_sync" &&
         rawCaptureMode !== "selfie_mobile" &&
-        rawCaptureMode !== "field_gps"
+        rawCaptureMode !== "field_gps" &&
+        rawCaptureMode !== "office_gps" &&
+        rawCaptureMode !== "wfh"
       ) {
         rejectedCount += 1;
         results.push({
           offlineClientUuid: rawUuid,
           status: "rejected",
           code: "INVALID_CAPTURE_MODE",
-          reason: "captureMode must be 'offline_sync', 'selfie_mobile', or 'field_gps'.",
+          reason: "captureMode must be 'offline_sync', 'selfie_mobile', 'field_gps', 'office_gps', or 'wfh'.",
+          retryable: false,
+          syncedToCoreAttendance: false,
         });
         continue;
       }
 
-      const parsedDate =
+      const rawTimestamp =
         typeof rawPunch.punchTime === "string" && rawPunch.punchTime.trim().length > 0
-          ? new Date(rawPunch.punchTime)
-          : new Date(NaN);
+          ? rawPunch.punchTime.trim()
+          : typeof rawPunch.punchedAt === "string" && rawPunch.punchedAt.trim().length > 0
+            ? rawPunch.punchedAt.trim()
+            : "";
+      const parsedDate = rawTimestamp ? new Date(rawTimestamp) : new Date(NaN);
       const parsedMs = parsedDate.getTime();
       if (
         Number.isNaN(parsedMs) ||
@@ -1316,6 +1453,8 @@ export class MobileSuperappService {
           status: "rejected",
           code: "INVALID_PUNCH_TIME",
           reason: "punchTime must be a valid ISO timestamp and cannot be more than 24 hours in the future.",
+          retryable: false,
+          syncedToCoreAttendance: false,
         });
         continue;
       }
@@ -1346,6 +1485,8 @@ export class MobileSuperappService {
             code: "INVALID_GPS_COORDINATES",
             reason:
               "GPS coordinates must be finite numbers within latitude [-90, 90] and longitude [-180, 180].",
+            retryable: false,
+            syncedToCoreAttendance: false,
           });
           continue;
         }
@@ -1358,18 +1499,39 @@ export class MobileSuperappService {
           status: "rejected",
           code: "GPS_REQUIRED_FOR_FIELD_VISIT",
           reason: "latitude and longitude are required when captureMode is 'field_gps'.",
+          retryable: false,
+          syncedToCoreAttendance: false,
         });
         continue;
       }
 
-      const dedupeKey = `${cleanTenantId}:${cleanUserId}:${rawUuid}`;
+      validatedPunches.push({
+        index: i,
+        rawUuid,
+        punchType: normalizedPunchType,
+        captureMode: rawCaptureMode,
+        parsedDate,
+        parsedMs,
+        latitude,
+        longitude,
+        note: typeof rawPunch.note === "string" && rawPunch.note.trim() ? rawPunch.note.trim() : null,
+      });
+    }
+
+    // Process valid punches chronologically so check_in precedes check_out for the same shift
+    validatedPunches.sort((a, b) => a.parsedMs - b.parsedMs || a.index - b.index);
+
+    for (const item of validatedPunches) {
+      const dedupeKey = `${cleanTenantId}:${cleanUserId}:${item.rawUuid}`;
       const existing = storedPunches[dedupeKey];
       if (existing) {
         duplicateCount += 1;
         results.push({
-          offlineClientUuid: rawUuid,
+          offlineClientUuid: item.rawUuid,
           status: "duplicate",
           punchId: existing.punchId,
+          attendanceId: existing.attendanceId ?? undefined,
+          syncedToCoreAttendance: true,
           dedupeKey,
           punchType: existing.punchType,
           punchTime: existing.punchTime,
@@ -1380,37 +1542,150 @@ export class MobileSuperappService {
         continue;
       }
 
-      const record: StoredOfflinePunchRecord = {
-        punchId: crypto.randomUUID(),
-        dedupeKey,
-        tenantId: cleanTenantId,
-        userId: cleanUserId,
-        offlineClientUuid: rawUuid,
-        punchType: rawPunch.punchType,
-        captureMode: rawCaptureMode,
-        punchTime: parsedDate.toISOString(),
-        latitude,
-        longitude,
-        note: typeof rawPunch.note === "string" && rawPunch.note.trim() ? rawPunch.note.trim() : null,
-        syncedAt: nowIso,
-      };
+      if (employeeLookupError) {
+        rejectedCount += 1;
+        results.push({
+          offlineClientUuid: item.rawUuid,
+          status: "rejected",
+          code: employeeLookupError.code,
+          reason: employeeLookupError.reason,
+          retryable: employeeLookupError.retryable,
+          syncedToCoreAttendance: false,
+        });
+        continue;
+      }
 
-      storedPunches[dedupeKey] = record;
-      syncedCount += 1;
-      results.push({
-        offlineClientUuid: rawUuid,
-        status: "synced",
-        punchId: record.punchId,
-        dedupeKey,
-        punchType: record.punchType,
-        punchTime: record.punchTime,
-        latitude: record.latitude,
-        longitude: record.longitude,
-        syncedAt: record.syncedAt,
-      });
+      if (!resolvedEmployeeId) {
+        rejectedCount += 1;
+        results.push({
+          offlineClientUuid: item.rawUuid,
+          status: "rejected",
+          code: "EMPLOYEE_NOT_FOUND",
+          reason: "Employee profile not found for authenticated user.",
+          retryable: false,
+          syncedToCoreAttendance: false,
+        });
+        continue;
+      }
+
+      const clientPunchMarker = `[OfflineSync:${item.rawUuid}]`;
+
+      // Guard against replay when a previous call persisted to core Attendance before saving store mirror
+      try {
+        const existingCoreAttendance = await rawPrisma.attendance?.findFirst?.({
+          where: {
+            tenantId: cleanTenantId,
+            employeeId: resolvedEmployeeId,
+            notes: { contains: clientPunchMarker },
+          },
+          select: { id: true },
+        });
+        if (existingCoreAttendance?.id) {
+          const repairedRecord: StoredOfflinePunchRecord = {
+            punchId: crypto.randomUUID(),
+            dedupeKey,
+            tenantId: cleanTenantId,
+            userId: cleanUserId,
+            employeeId: resolvedEmployeeId,
+            attendanceId: existingCoreAttendance.id,
+            offlineClientUuid: item.rawUuid,
+            punchType: item.punchType,
+            captureMode: item.captureMode,
+            punchTime: item.parsedDate.toISOString(),
+            latitude: item.latitude,
+            longitude: item.longitude,
+            note: item.note,
+            syncedAt: nowIso,
+          };
+          storedPunches[dedupeKey] = repairedRecord;
+          shouldSaveStore = true;
+          duplicateCount += 1;
+          results.push({
+            offlineClientUuid: item.rawUuid,
+            status: "duplicate",
+            punchId: repairedRecord.punchId,
+            attendanceId: existingCoreAttendance.id,
+            syncedToCoreAttendance: true,
+            dedupeKey,
+            punchType: repairedRecord.punchType,
+            punchTime: repairedRecord.punchTime,
+            latitude: repairedRecord.latitude,
+            longitude: repairedRecord.longitude,
+            syncedAt: repairedRecord.syncedAt,
+          });
+          continue;
+        }
+      } catch {
+        // Non-fatal fallback: proceed to authoritative AttendanceService.recordPunch
+      }
+
+      const noteSegments = [
+        clientPunchMarker,
+        item.captureMode !== "offline_sync" ? `[Mode:${item.captureMode}]` : "",
+        item.note || "",
+      ].filter(Boolean);
+
+      try {
+        const coreResult = (await AttendanceService.recordPunch(cleanTenantId, resolvedEmployeeId, {
+          type: item.punchType,
+          timestamp: item.parsedDate,
+          latitude: item.latitude ?? undefined,
+          longitude: item.longitude ?? undefined,
+          notes: noteSegments.join(" ").trim(),
+          source: "MOBILE_OFFLINE_SYNC",
+          ipAddress: options?.ipAddress,
+        })) as { attendance?: { id?: string }; id?: string } | null;
+
+        const attendanceId = coreResult?.attendance?.id || coreResult?.id || null;
+
+        const record: StoredOfflinePunchRecord = {
+          punchId: crypto.randomUUID(),
+          dedupeKey,
+          tenantId: cleanTenantId,
+          userId: cleanUserId,
+          employeeId: resolvedEmployeeId,
+          attendanceId,
+          offlineClientUuid: item.rawUuid,
+          punchType: item.punchType,
+          captureMode: item.captureMode,
+          punchTime: item.parsedDate.toISOString(),
+          latitude: item.latitude,
+          longitude: item.longitude,
+          note: item.note,
+          syncedAt: nowIso,
+        };
+
+        storedPunches[dedupeKey] = record;
+        shouldSaveStore = true;
+        syncedCount += 1;
+        results.push({
+          offlineClientUuid: item.rawUuid,
+          status: "synced",
+          punchId: record.punchId,
+          attendanceId: attendanceId ?? undefined,
+          syncedToCoreAttendance: true,
+          dedupeKey,
+          punchType: record.punchType,
+          punchTime: record.punchTime,
+          latitude: record.latitude,
+          longitude: record.longitude,
+          syncedAt: record.syncedAt,
+        });
+      } catch (err) {
+        const classified = classifyCoreAttendanceError(err);
+        rejectedCount += 1;
+        results.push({
+          offlineClientUuid: item.rawUuid,
+          status: "rejected",
+          code: classified.code,
+          reason: classified.reason,
+          retryable: classified.retryable,
+          syncedToCoreAttendance: false,
+        });
+      }
     }
 
-    if (syncedCount > 0) {
+    if (shouldSaveStore) {
       await MobileSuperappService.store.saveOfflinePunches(
         cleanTenantId,
         storedPunches,

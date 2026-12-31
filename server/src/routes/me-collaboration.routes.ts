@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { CalendarService } from "../services/calendar.service.js";
 import { TodoService, TodoAuthorizationError } from "../services/todo.service.js";
 import { NotificationService } from "../services/notification.service.js";
@@ -10,6 +11,7 @@ import { isValidIanaTimezone } from "../lib/calendar-timezone.js";
 import { getTenantDb } from "../context/tenant-context.js";
 
 export const meCollaborationRouter = Router();
+meCollaborationRouter.use(requireAuth, resolveTenantContext);
 
 function parseVirtualRefForMeCollab(rawId: string): { valid: boolean; masterId: string; occurrenceDate?: Date } {
   const clean = String(rawId || "").trim();
@@ -247,8 +249,11 @@ meCollaborationRouter.get("/todo/items", requireAuth, async (req: AuthRequest, r
 // POST /api/v1/me/todo/items (Create personal todo)
 meCollaborationRouter.post("/todo/items", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const tenantId = req.user?.tenantId!;
-    const userId = req.user?.userId!;
+    const tenantId = req.user?.tenantId;
+    const userId = req.user?.userId;
+    if (!tenantId || !userId) {
+      return res.status(403).json({ error: "Tenant and user context required.", code: "TENANT_CONTEXT_REQUIRED" });
+    }
     const { title, description, priority, dueDate, tag } = req.body;
 
     if (!title) return res.status(400).json({ error: "Title is required" });

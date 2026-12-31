@@ -2,6 +2,7 @@ import { Router, Response } from "express";
 import { prisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { TodoNotificationService } from "../services/todo-notification.service";
 import { AuditService } from "../services/audit.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
@@ -353,8 +354,15 @@ todosRouter.get("/categories", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// POST /api/todos/categories - Create a new category
-todosRouter.post("/categories", async (req: AuthRequest, res: Response) => {
+const requireTodoCategoryAdmin = requireHrAdminGuard({
+  allowReads: false,
+  allowedPermissions: ["hrm.settings.manage", "tenant.settings.manage", "todos.categories.manage"],
+  deniedMessage: "Forbidden: Workspace or HR Administrator privileges are required to manage task categories.",
+  code: "TODO_CATEGORY_ADMIN_REQUIRED",
+});
+
+// POST /api/todos/categories - Create a new category (Workspace/HR Admin only)
+todosRouter.post("/categories", requireTodoCategoryAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { name, color } = req.body;
@@ -392,8 +400,8 @@ todosRouter.post("/categories", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// PUT /api/todos/categories/:id - Edit an existing category
-todosRouter.put("/categories/:id", async (req: AuthRequest, res: Response) => {
+// PUT /api/todos/categories/:id - Edit an existing category (Workspace/HR Admin only)
+todosRouter.put("/categories/:id", requireTodoCategoryAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -452,8 +460,8 @@ todosRouter.put("/categories/:id", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// DELETE /api/todos/categories/:id - Delete category with safe task reassignment
-todosRouter.delete("/categories/:id", async (req: AuthRequest, res: Response) => {
+// DELETE /api/todos/categories/:id - Delete category with safe task reassignment (Workspace/HR Admin only)
+todosRouter.delete("/categories/:id", requireTodoCategoryAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;

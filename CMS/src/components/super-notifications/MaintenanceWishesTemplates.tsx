@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 import {
   CATEGORY_OPTIONS,
   ChannelHealth,
@@ -152,9 +153,11 @@ export function MaintenanceAnnouncementsPanel({
                           size="xs"
                           variant="outline"
                           disabled={lifecycleMut.isPending}
-                          onClick={() =>
-                            lifecycleMut.mutate({ id: item.id, lifecycleStatus: "notification_sent" })
-                          }
+                          onClick={async () => {
+                            if (await confirmAction(`Send advance maintenance notice for "${item.title}" to affected tenants?`)) {
+                              lifecycleMut.mutate({ id: item.id, lifecycleStatus: "notification_sent" });
+                            }
+                          }}
                         >
                           Send Advance Notice
                         </Button>
@@ -164,9 +167,11 @@ export function MaintenanceAnnouncementsPanel({
                           size="xs"
                           variant="warning"
                           disabled={lifecycleMut.isPending}
-                          onClick={() =>
-                            lifecycleMut.mutate({ id: item.id, lifecycleStatus: "maintenance_active" })
-                          }
+                          onClick={async () => {
+                            if (await confirmAction(`Mark maintenance "${item.title}" as ACTIVE across tenants?`)) {
+                              lifecycleMut.mutate({ id: item.id, lifecycleStatus: "maintenance_active" });
+                            }
+                          }}
                         >
                           Mark Active
                         </Button>
@@ -176,13 +181,15 @@ export function MaintenanceAnnouncementsPanel({
                           size="xs"
                           variant="success"
                           disabled={lifecycleMut.isPending}
-                          onClick={() =>
-                            lifecycleMut.mutate({
-                              id: item.id,
-                              lifecycleStatus: "maintenance_completed",
-                              sendCompletionNotification: true,
-                            })
-                          }
+                          onClick={async () => {
+                            if (await confirmAction(`Mark "${item.title}" COMPLETED and broadcast completion notification?`)) {
+                              lifecycleMut.mutate({
+                                id: item.id,
+                                lifecycleStatus: "maintenance_completed",
+                                sendCompletionNotification: true,
+                              });
+                            }
+                          }}
                         >
                           Complete &amp; Notify
                         </Button>
@@ -192,9 +199,11 @@ export function MaintenanceAnnouncementsPanel({
                           size="xs"
                           variant="destructive"
                           disabled={lifecycleMut.isPending}
-                          onClick={() =>
-                            lifecycleMut.mutate({ id: item.id, lifecycleStatus: "cancelled" })
-                          }
+                          onClick={async () => {
+                            if (await confirmAction(`Cancel maintenance advisory "${item.title}"?`)) {
+                              lifecycleMut.mutate({ id: item.id, lifecycleStatus: "cancelled" });
+                            }
+                          }}
                         >
                           Cancel
                         </Button>
@@ -304,7 +313,16 @@ export function WishesGreetingsPanel({
             <i className="ph ph-magnifying-glass mr-1.5" />
             Dry-Run Today&apos;s Wishes
           </Button>
-          <Button size="sm" variant="secondary" disabled={runMut.isPending} onClick={() => runMut.mutate(false)}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={runMut.isPending}
+            onClick={async () => {
+              if (await confirmAction("Execute the live Wishes engine now and send real birthday/anniversary greetings to opted-in tenants?")) {
+                runMut.mutate(false);
+              }
+            }}
+          >
             <i className="ph ph-play mr-1.5" />
             Run Opt-In Engine Now
           </Button>
@@ -565,7 +583,11 @@ export function NotificationTemplatesPanel({
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={() => deleteMut.mutate(tpl.id)}
+                      onClick={async () => {
+                        if (await confirmAction(`Delete notification template "${tpl.name}"?`)) {
+                          deleteMut.mutate(tpl.id);
+                        }
+                      }}
                     >
                       <i className="ph ph-trash text-rose-600" />
                     </Button>

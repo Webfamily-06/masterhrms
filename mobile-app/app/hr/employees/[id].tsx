@@ -127,14 +127,14 @@ export default function HrEmployeeDetailScreen() {
   const payrollProfileQuery = useQuery({
     queryKey: ['paydesk-employee-payroll-profile', employeeId],
     queryFn: () => paydeskApi.getEmployeePayrollProfile(employeeId),
-    enabled: allowed && Boolean(employeeId),
+    enabled: allowed && canPayroll && Boolean(employeeId),
     retry: false,
   });
 
   const compHistoryQuery = useQuery({
     queryKey: ['paydesk-employee-comp-history', employeeId],
     queryFn: () => paydeskApi.getEmployeeCompHistory(employeeId),
-    enabled: allowed && Boolean(employeeId),
+    enabled: allowed && canPayroll && Boolean(employeeId),
     retry: false,
   });
 
@@ -181,13 +181,13 @@ export default function HrEmployeeDetailScreen() {
   }, [raisePctText]);
 
   useEffect(() => {
-    if (activeTab !== 'compensation' || !allowed || !employeeId) return;
+    if (activeTab !== 'compensation' || !allowed || !canPayroll || !employeeId) return;
     const timer = setTimeout(() => {
       simulateRaiseMutation.mutate({ raisePct: parsedRaisePct, taxRegime: simRegime });
     }, 220);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, allowed, employeeId, parsedRaisePct, simRegime]);
+  }, [activeTab, allowed, canPayroll, employeeId, parsedRaisePct, simRegime]);
 
   const raw = detailQuery.data || {};
   const emp = ((raw.employee as Record<string, unknown> | undefined) || raw) as Record<
@@ -325,27 +325,37 @@ export default function HrEmployeeDetailScreen() {
         nextReviewLabel = `${m} ${next.getFullYear()}`;
       }
     }
-    // Derive Grade band around midpoint (compa-ratio visualization)
-    const bandMid = currentMonthlyBase > 0 ? Math.round((currentMonthlyBase / 0.96) / 500) * 500 : 50000;
-    const bandMin = Math.round(bandMid * 0.78);
-    const bandMax = Math.round(bandMid * 1.24);
-    const compaRatio = bandMid > 0 && currentMonthlyBase > 0 ? currentMonthlyBase / bandMid : 0;
-    const bandPositionPct =
-      bandMax > bandMin
-        ? Math.max(0, Math.min(100, Math.round(((currentMonthlyBase - bandMin) / (bandMax - bandMin)) * 100)))
-        : 50;
+    // Only render grade band metrics when authoritative server grade-band bounds exist
+    const gradeBandObj = (compData.gradeBand as Record<string, unknown> | undefined) || {};
+    const bandMin = asNum(salaryAssignment.bandMin ?? gradeBandObj.min ?? gradeBandObj.bandMin, 0);
+    const bandMid = asNum(salaryAssignment.bandMid ?? gradeBandObj.mid ?? gradeBandObj.bandMid, 0);
+    const bandMax = asNum(salaryAssignment.bandMax ?? gradeBandObj.max ?? gradeBandObj.bandMax, 0);
+    const hasGradeBand = bandMin > 0 && bandMid > 0 && bandMax > bandMin;
+    const compaRatio = hasGradeBand && currentMonthlyBase > 0 ? currentMonthlyBase / bandMid : 0;
+    const bandPositionPct = hasGradeBand
+      ? Math.max(0, Math.min(100, Math.round(((currentMonthlyBase - bandMin) / (bandMax - bandMin)) * 100)))
+      : 0;
 
     return {
       lastRaisePct,
       avgYearlyRaisePct,
       nextReviewLabel,
+      hasGradeBand,
       bandMin,
       bandMid,
       bandMax,
       compaRatio,
       bandPositionPct,
     };
-  }, [assignments, currentMonthlyBase, joiningDateRaw]);
+  }, [
+    assignments,
+    compData.gradeBand,
+    currentMonthlyBase,
+    joiningDateRaw,
+    salaryAssignment.bandMax,
+    salaryAssignment.bandMid,
+    salaryAssignment.bandMin,
+  ]);
 
   // Smart recommendations for Overview tab
   const recommendations = useMemo(() => {
@@ -437,7 +447,7 @@ export default function HrEmployeeDetailScreen() {
     taxDeclaration,
   ]);
 
-  // 12-month Stacked chart data from recentPayslips / payslipTrend
+  // 12-month Stacked chart data from authoritative payslip fields (no fabricated component splits)
   const twelveMonthChartData = useMemo<StackedCostMonth[]>(() => {
     if (recentPayslips.length > 0) {
       return [...recentPayslips]
@@ -447,13 +457,14 @@ export default function HrEmployeeDetailScreen() {
           const gross = asNum(p.grossSalary, 0);
           const ded = asNum(p.deductions, 0);
           const net = asNum(p.netSalary, Math.max(0, gross - ded));
+          const hasSplit = p.basicSalary !== undefined || p.allowances !== undefined;
           const m = asNum(p.periodMonth, 1);
           return {
             id: asStr(p.id),
             month: MONTH_SHORT[Math.max(0, Math.min(11, m - 1))] ?? `M${m}`,
-            base: Math.round(net * 0.72),
-            allowances: Math.round(net * 0.28),
-            overtime: 0,
+            base: hasSplit ? Math.round(asNum(p.basicSalary, 0)) : Math.round(net),
+            allowances: hasSplit ? Math.round(asNum(p.allowances, 0)) : 0,
+            overtime: Math.round(asNum(p.overtime, 0)),
             statutory: Math.round(ded),
           };
         });
@@ -462,14 +473,15 @@ export default function HrEmployeeDetailScreen() {
       const gross = asNum(p.gross, 0);
       const net = asNum(p.net, 0);
       const ded = Math.max(0, gross - net);
+      const hasSplit = p.base !== undefined || p.allowances !== undefined;
       const periodStr = asStr(p.period, `M${idx + 1}`);
       const mPart = Number(periodStr.split('/')[0]);
       return {
         id: asStr(p.id, `pt-${idx}`),
         month: Number.isFinite(mPart) && mPart >= 1 && mPart <= 12 ? MONTH_SHORT[mPart - 1] : periodStr,
-        base: Math.round(net * 0.72),
-        allowances: Math.round(net * 0.28),
-        overtime: 0,
+        base: hasSplit ? Math.round(asNum(p.base, 0)) : Math.round(net),
+        allowances: hasSplit ? Math.round(asNum(p.allowances, 0)) : 0,
+        overtime: Math.round(asNum(p.overtime, 0)),
         statutory: Math.round(ded),
       };
     });
@@ -575,8 +587,8 @@ export default function HrEmployeeDetailScreen() {
   const handleRefreshAll = () => {
     void Promise.all([
       detailQuery.refetch(),
-      payrollProfileQuery.refetch(),
-      compHistoryQuery.refetch(),
+      canPayroll ? payrollProfileQuery.refetch() : Promise.resolve(),
+      canPayroll ? compHistoryQuery.refetch() : Promise.resolve(),
     ]);
   };
 
@@ -641,7 +653,7 @@ export default function HrEmployeeDetailScreen() {
                       <View style={styles.badgeRow}>
                         <AppBadge label={status} tone={statusTone(status)} />
                         {employeeCode ? <AppBadge label={employeeCode} tone="info" /> : null}
-                        {currentMonthlyBase > 0 ? (
+                        {canPayroll && currentMonthlyBase > 0 ? (
                           <PaydeskStatusPill
                             label={`${formatCompactCurrency(currentMonthlyBase, currency)}/mo`}
                             tone="ready"
@@ -652,39 +664,41 @@ export default function HrEmployeeDetailScreen() {
                     </View>
                   </View>
 
-                  {/* Rolling Salary & Payslip KPI Strip */}
-                  <View style={styles.heroKpiStrip}>
-                    <View style={[styles.heroKpiChip, { backgroundColor: theme.bgSuccessSoft }]}>
-                      <AppText variant="micro" color={theme.textSecondary}>
-                        Monthly Base
-                      </AppText>
-                      <RollingNumber
-                        formatted={formatCompactCurrency(currentMonthlyBase, currency)}
-                        variant="bodySemiBold"
-                        color={theme.success}
-                      />
+                  {/* Rolling Salary & Payslip KPI Strip (Payroll-authorized users only) */}
+                  {canPayroll ? (
+                    <View style={styles.heroKpiStrip}>
+                      <View style={[styles.heroKpiChip, { backgroundColor: theme.bgSuccessSoft }]}>
+                        <AppText variant="micro" color={theme.textSecondary}>
+                          Monthly Base
+                        </AppText>
+                        <RollingNumber
+                          formatted={formatCompactCurrency(currentMonthlyBase, currency)}
+                          variant="bodySemiBold"
+                          color={theme.success}
+                        />
+                      </View>
+                      <View style={[styles.heroKpiChip, { backgroundColor: theme.bgInfoSoft }]}>
+                        <AppText variant="micro" color={theme.textSecondary}>
+                          YTD Net Pay
+                        </AppText>
+                        <RollingNumber
+                          formatted={formatCompactCurrency(ytdNet, currency)}
+                          variant="bodySemiBold"
+                          color={theme.accentInfo}
+                        />
+                      </View>
+                      <View style={[styles.heroKpiChip, { backgroundColor: theme.bgVioletSoft }]}>
+                        <AppText variant="micro" color={theme.textSecondary}>
+                          Payslips
+                        </AppText>
+                        <RollingNumber
+                          value={recentPayslips.length}
+                          variant="bodySemiBold"
+                          color={theme.accentViolet}
+                        />
+                      </View>
                     </View>
-                    <View style={[styles.heroKpiChip, { backgroundColor: theme.bgInfoSoft }]}>
-                      <AppText variant="micro" color={theme.textSecondary}>
-                        YTD Net Pay
-                      </AppText>
-                      <RollingNumber
-                        formatted={formatCompactCurrency(ytdNet, currency)}
-                        variant="bodySemiBold"
-                        color={theme.accentInfo}
-                      />
-                    </View>
-                    <View style={[styles.heroKpiChip, { backgroundColor: theme.bgVioletSoft }]}>
-                      <AppText variant="micro" color={theme.textSecondary}>
-                        Payslips
-                      </AppText>
-                      <RollingNumber
-                        value={recentPayslips.length}
-                        variant="bodySemiBold"
-                        color={theme.accentViolet}
-                      />
-                    </View>
-                  </View>
+                  ) : null}
 
                   <View style={[styles.infoDivider, { backgroundColor: theme.borderSubtle }]} />
 
@@ -821,90 +835,95 @@ export default function HrEmployeeDetailScreen() {
                 entering={reducedMotion ? undefined : FadeInDown.duration(220)}
                 style={styles.tabStack}
               >
-                {/* Recommended for Employee */}
-                <PaydeskSectionCard
-                  title={`Recommended for ${displayName.split(' ')[0] || 'Employee'}`}
-                  subtitle="Smart payroll, tax, and compensation insights"
-                  icon="bolt"
-                >
-                  {recommendations.map((rec) => (
-                    <ExplainabilityNote
-                      key={rec.id}
-                      title={rec.title}
-                      message={rec.message}
-                      tone={rec.tone}
-                      icon={rec.icon}
-                      actionLabel={rec.actionLabel}
-                      onActionPress={rec.onActionPress}
-                    />
-                  ))}
-                </PaydeskSectionCard>
+                {/* Payroll Overview Sections (Payroll-authorized users only) */}
+                {canPayroll ? (
+                  <>
+                    {/* Recommended for Employee */}
+                    <PaydeskSectionCard
+                      title={`Recommended for ${displayName.split(' ')[0] || 'Employee'}`}
+                      subtitle="Smart payroll, tax, and compensation insights"
+                      icon="bolt"
+                    >
+                      {recommendations.map((rec) => (
+                        <ExplainabilityNote
+                          key={rec.id}
+                          title={rec.title}
+                          message={rec.message}
+                          tone={rec.tone}
+                          icon={rec.icon}
+                          actionLabel={rec.actionLabel}
+                          onActionPress={rec.onActionPress}
+                        />
+                      ))}
+                    </PaydeskSectionCard>
 
-                {/* 12-Month Net Pay Summary */}
-                <PaydeskSectionCard
-                  title="12-Month Net Pay Summary"
-                  subtitle={`${recentPayslips.length} published payslip${recentPayslips.length === 1 ? '' : 's'} tracked`}
-                  icon="chart.bar"
-                  actionLabel="Payslips"
-                  onActionPress={() => setActiveTab('payslips')}
-                >
-                  <View style={styles.kpiRow}>
-                    <PaydeskKpiTile
-                      label="YTD Net Pay"
-                      value={formatCompactCurrency(ytdNet, currency)}
-                      subtitle="Take-home total"
-                      icon="wallet"
-                      iconTone="ready"
-                    />
-                    <PaydeskKpiTile
-                      label="YTD Gross"
-                      value={formatCompactCurrency(ytdGross, currency)}
-                      subtitle={`Ded: ${formatCompactCurrency(ytdDed, currency)}`}
-                      icon="banknote"
-                      iconTone="pending"
-                    />
-                  </View>
+                    {/* 12-Month Net Pay Summary */}
+                    <PaydeskSectionCard
+                      title="12-Month Net Pay Summary"
+                      subtitle={`${recentPayslips.length} published payslip${recentPayslips.length === 1 ? '' : 's'} tracked`}
+                      icon="chart.bar"
+                      actionLabel="Payslips"
+                      onActionPress={() => setActiveTab('payslips')}
+                    >
+                      <View style={styles.kpiRow}>
+                        <PaydeskKpiTile
+                          label="YTD Net Pay"
+                          value={formatCompactCurrency(ytdNet, currency)}
+                          subtitle="Take-home total"
+                          icon="wallet"
+                          iconTone="ready"
+                        />
+                        <PaydeskKpiTile
+                          label="YTD Gross"
+                          value={formatCompactCurrency(ytdGross, currency)}
+                          subtitle={`Ded: ${formatCompactCurrency(ytdDed, currency)}`}
+                          icon="banknote"
+                          iconTone="pending"
+                        />
+                      </View>
 
-                  {twelveMonthChartData.length > 0 ? (
-                    <StackedCostBarsSvg data={twelveMonthChartData} currency={currency} height={195} />
-                  ) : (
-                    <ExplainabilityNote
-                      tone="neutral"
-                      icon="receipt"
-                      message="No published monthly payslips yet. Once the first pay run completes, the 12-month take-home chart will appear here."
-                    />
-                  )}
-                </PaydeskSectionCard>
+                      {twelveMonthChartData.length > 0 ? (
+                        <StackedCostBarsSvg data={twelveMonthChartData} currency={currency} height={195} />
+                      ) : (
+                        <ExplainabilityNote
+                          tone="neutral"
+                          icon="receipt"
+                          message="No published monthly payslips yet. Once the first pay run completes, the 12-month take-home chart will appear here."
+                        />
+                      )}
+                    </PaydeskSectionCard>
 
-                {/* Payroll & Statutory Snapshot */}
-                <PaydeskSectionCard title="Payroll & Tax Profile" icon="shield.checkmark" noPadding>
-                  <PaydeskDetailRow
-                    icon="banknote"
-                    iconTone="ready"
-                    title="Salary Bank Account"
-                    subtitle={asStr(profileEmp.bankName, 'Direct deposit account')}
-                    value={asStr(profileEmp.bankAccountMasked, 'Not linked')}
-                  />
-                  <PaydeskDetailRow
-                    icon="doc.badge.ellipsis"
-                    iconTone="pending"
-                    title="Active Tax Regime"
-                    subtitle={
-                      taxDeclaration
-                        ? `Declaration: ${asStr(taxDeclaration.status, 'submitted')}`
-                        : 'No FY declaration submitted'
-                    }
-                    value={`${asStr(profileEmp.taxRegime, 'new').toUpperCase()} Regime`}
-                  />
-                  <PaydeskDetailRow
-                    icon="creditcard"
-                    iconTone={loans.length > 0 ? 'warning' : 'neutral'}
-                    title="Loans & EWA Advances"
-                    subtitle={`${loans.length} loan${loans.length === 1 ? '' : 's'} · ${ewaRequests.length} EWA drawdown${ewaRequests.length === 1 ? '' : 's'}`}
-                    value={loans.length > 0 ? 'Active' : 'Clear'}
-                    showSeparator={false}
-                  />
-                </PaydeskSectionCard>
+                    {/* Payroll & Statutory Snapshot */}
+                    <PaydeskSectionCard title="Payroll & Tax Profile" icon="shield.checkmark" noPadding>
+                      <PaydeskDetailRow
+                        icon="banknote"
+                        iconTone="ready"
+                        title="Salary Bank Account"
+                        subtitle={asStr(profileEmp.bankName, 'Direct deposit account')}
+                        value={asStr(profileEmp.bankAccountMasked, 'Not linked')}
+                      />
+                      <PaydeskDetailRow
+                        icon="doc.badge.ellipsis"
+                        iconTone="pending"
+                        title="Active Tax Regime"
+                        subtitle={
+                          taxDeclaration
+                            ? `Declaration: ${asStr(taxDeclaration.status, 'submitted')}`
+                            : 'No FY declaration submitted'
+                        }
+                        value={`${asStr(profileEmp.taxRegime, 'new').toUpperCase()} Regime`}
+                      />
+                      <PaydeskDetailRow
+                        icon="creditcard"
+                        iconTone={loans.length > 0 ? 'warning' : 'neutral'}
+                        title="Loans & EWA Advances"
+                        subtitle={`${loans.length} loan${loans.length === 1 ? '' : 's'} · ${ewaRequests.length} EWA drawdown${ewaRequests.length === 1 ? '' : 's'}`}
+                        value={loans.length > 0 ? 'Active' : 'Clear'}
+                        showSeparator={false}
+                      />
+                    </PaydeskSectionCard>
+                  </>
+                ) : null}
 
                 {/* Preserved Employment Details & Contact Information */}
                 <GroupedSection header="Employment Details" disableViewToggle>
@@ -987,6 +1006,16 @@ export default function HrEmployeeDetailScreen() {
 
             {/* ==================== TAB 2: COMPENSATION (M09b) ==================== */}
             {activeTab === 'compensation' ? (
+              !canPayroll ? (
+                <EmptyState
+                  appearance="filled"
+                  accent="primary"
+                  backdrop="floor"
+                  illustration="permissions"
+                  title="Payroll Access Required"
+                  message="Viewing employee compensation bands, revision history, and raise simulations requires HR Payroll permissions."
+                />
+              ) : (
               <Animated.View
                 entering={reducedMotion ? undefined : FadeInDown.duration(220)}
                 style={styles.tabStack}
@@ -1029,61 +1058,73 @@ export default function HrEmployeeDetailScreen() {
                   />
                 </View>
 
-                {/* Grade Band & Compa-Ratio */}
+                {/* Grade Band & Compa-Ratio (Only when authoritative server grade band exists) */}
                 <PaydeskSectionCard
                   title="Grade Band & Compa-Ratio"
                   subtitle={`Positioning within ${designation} compensation range`}
                   icon="slider.horizontal.3"
                   statusPill={{
                     label:
-                      compStats.compaRatio > 0
+                      compStats.hasGradeBand && compStats.compaRatio > 0
                         ? `${compStats.compaRatio.toFixed(2)}x Mid`
                         : 'Band Unset',
                     tone:
-                      compStats.compaRatio >= 0.92 && compStats.compaRatio <= 1.12
+                      compStats.hasGradeBand &&
+                      compStats.compaRatio >= 0.92 &&
+                      compStats.compaRatio <= 1.12
                         ? 'ready'
-                        : compStats.compaRatio > 0
+                        : compStats.hasGradeBand && compStats.compaRatio > 0
                           ? 'warning'
                           : 'neutral',
                   }}
                 >
-                  <HatchedBar
-                    value={compStats.bandPositionPct}
-                    max={100}
-                    tone={
-                      compStats.compaRatio >= 0.92 && compStats.compaRatio <= 1.12
-                        ? 'success'
-                        : 'amber'
-                    }
-                    height={12}
-                    accessibilityLabel={`Grade band position ${compStats.bandPositionPct} percent`}
-                  />
-                  <View style={styles.bandAxisRow}>
-                    <View>
-                      <AppText variant="micro" color={theme.textMuted}>
-                        Band Min
-                      </AppText>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary} tabular>
-                        {formatCompactCurrency(compStats.bandMin, currency)}
-                      </AppText>
-                    </View>
-                    <View style={styles.centerAlign}>
-                      <AppText variant="micro" color={theme.textMuted}>
-                        Midpoint (1.00x)
-                      </AppText>
-                      <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
-                        {formatCompactCurrency(compStats.bandMid, currency)}
-                      </AppText>
-                    </View>
-                    <View style={styles.rightAlign}>
-                      <AppText variant="micro" color={theme.textMuted}>
-                        Band Max
-                      </AppText>
-                      <AppText variant="captionSemiBold" color={theme.textSecondary} tabular>
-                        {formatCompactCurrency(compStats.bandMax, currency)}
-                      </AppText>
-                    </View>
-                  </View>
+                  {compStats.hasGradeBand ? (
+                    <>
+                      <HatchedBar
+                        value={compStats.bandPositionPct}
+                        max={100}
+                        tone={
+                          compStats.compaRatio >= 0.92 && compStats.compaRatio <= 1.12
+                            ? 'success'
+                            : 'amber'
+                        }
+                        height={12}
+                        accessibilityLabel={`Grade band position ${compStats.bandPositionPct} percent`}
+                      />
+                      <View style={styles.bandAxisRow}>
+                        <View>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            Band Min
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.textSecondary} tabular>
+                            {formatCompactCurrency(compStats.bandMin, currency)}
+                          </AppText>
+                        </View>
+                        <View style={styles.centerAlign}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            Midpoint (1.00x)
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
+                            {formatCompactCurrency(compStats.bandMid, currency)}
+                          </AppText>
+                        </View>
+                        <View style={styles.rightAlign}>
+                          <AppText variant="micro" color={theme.textMuted}>
+                            Band Max
+                          </AppText>
+                          <AppText variant="captionSemiBold" color={theme.textSecondary} tabular>
+                            {formatCompactCurrency(compStats.bandMax, currency)}
+                          </AppText>
+                        </View>
+                      </View>
+                    </>
+                  ) : (
+                    <ExplainabilityNote
+                      tone="neutral"
+                      icon="slider.horizontal.3"
+                      message="No salary grade band is configured for this designation yet. Configure job grade ranges in MasterHRMS Web to compute live compa-ratio positioning."
+                    />
+                  )}
                 </PaydeskSectionCard>
 
                 {/* Live Raise Impact Calculator */}
@@ -1344,10 +1385,21 @@ export default function HrEmployeeDetailScreen() {
                   )}
                 </PaydeskSectionCard>
               </Animated.View>
+              )
             ) : null}
 
             {/* ==================== TAB 3: PAYSLIPS ==================== */}
             {activeTab === 'payslips' ? (
+              !canPayroll ? (
+                <EmptyState
+                  appearance="filled"
+                  accent="primary"
+                  backdrop="floor"
+                  illustration="permissions"
+                  title="Payroll Access Required"
+                  message="Viewing employee payslips and settlement records requires HR Payroll permissions."
+                />
+              ) : (
               <Animated.View
                 entering={reducedMotion ? undefined : FadeInDown.duration(220)}
                 style={styles.tabStack}
@@ -1437,6 +1489,7 @@ export default function HrEmployeeDetailScreen() {
                   ) : null}
                 </PaydeskSectionCard>
               </Animated.View>
+              )
             ) : null}
 
             {/* ==================== TAB 4: ACTIONS ==================== */}

@@ -55,7 +55,7 @@ import { BrandColors, CallSurfaceTokens, LayoutGrid, Radius, ThemeMode } from '@
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { MOBILE_LANGUAGE_REGISTRY } from '@/utils/i18n';
 import { extractAvatarUrl } from '@/utils/media-url';
-import { canAccessHrModule } from '@/utils/permissions';
+import { canAccessHrModule, isWorkspaceAdmin } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 const THEME_SEGMENT_OPTIONS: readonly MorphSegmentOption<ThemeMode>[] = [
@@ -135,6 +135,7 @@ export default function ProfileSettingsTabScreen() {
   const offlineQueueCount = useAppStore((s) => s.offlineQueue.length);
   const setConfirmAction = useSheetStore((s) => s.setConfirmAction);
   const canAccessHr = isHrUser(user);
+  const canManageBilling = isWorkspaceAdmin(user);
   const isHrMode = canAccessHr && activeWorkspaceMode === 'hr';
 
   const [bioCap, setBioCap] = useState<BiometricCapability | null>(null);
@@ -1176,13 +1177,15 @@ export default function ProfileSettingsTabScreen() {
             {/* 5. Support, Share & Legal */}
             <StaggerReveal index={5}>
               <GroupedSection header="Support & Legal" disableViewToggle>
-                <GroupedRow
-                  title="Workspace Plan & Pro Trial"
-                  subtitle="3-day free trial, Yearly & Monthly options"
-                  leading={renderAssetIcon('shield', theme.bgBrandSoft)}
-                  onPress={() => router.push('/paywall' as never)}
-                  showChevron
-                />
+                {canManageBilling ? (
+                  <GroupedRow
+                    title="Workspace Plan & Pro Trial"
+                    subtitle="3-day free trial, Yearly & Monthly options"
+                    leading={renderAssetIcon('shield', theme.bgBrandSoft)}
+                    onPress={() => router.push('/paywall' as never)}
+                    showChevron
+                  />
+                ) : null}
                 <GroupedRow
                   title="Device Permissions"
                   subtitle="Camera, location, microphone, photos & notifications"

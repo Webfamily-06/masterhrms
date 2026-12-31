@@ -529,8 +529,12 @@ function EmployeeEditWizardPage() {
         newErrors.email = "Enter a valid email address.";
       }
 
-      if (formData.password && formData.password.length < 6) {
-        newErrors.password = "New password must be at least 6 characters.";
+      if (
+        formData.password &&
+        !/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/.test(formData.password.trim())
+      ) {
+        newErrors.password =
+          "Password must be 8–128 characters with uppercase, lowercase, number, and special character.";
       }
 
       if (formData.phone.trim()) {
@@ -575,26 +579,48 @@ function EmployeeEditWizardPage() {
       }
     } else if (stepNumber === 4) {
       if (canEditSensitive) {
+        const isMaskedPlaceholder = (v: string) => /[•*]{2,}/.test(v) || /^X{4,}[A-Z0-9]{0,6}$/i.test(v);
         if (formData.salary && (!/^\d+(\.\d{1,2})?$/.test(formData.salary) || Number(formData.salary) < 0)) {
           newErrors.salary = "Enter a valid numeric salary amount.";
         }
-        if (formData.taxPayerId.trim() && !PAN_REGEX.test(formData.taxPayerId.trim().toUpperCase())) {
+        if (
+          formData.taxPayerId.trim() &&
+          !isMaskedPlaceholder(formData.taxPayerId.trim()) &&
+          !PAN_REGEX.test(formData.taxPayerId.trim().toUpperCase())
+        ) {
           newErrors.taxPayerId = "Invalid PAN format (e.g. ABCDE1234F).";
         }
-        if (formData.aadhaar.trim() && !/^\d{12}$/.test(formData.aadhaar.trim())) {
+        if (
+          formData.aadhaar.trim() &&
+          !isMaskedPlaceholder(formData.aadhaar.trim()) &&
+          !/^\d{12}$/.test(formData.aadhaar.trim())
+        ) {
           newErrors.aadhaar = "Aadhaar number must be exactly 12 digits.";
         }
-        if (formData.uan.trim() && !/^\d{12}$/.test(formData.uan.trim())) {
+        if (
+          formData.uan.trim() &&
+          !isMaskedPlaceholder(formData.uan.trim()) &&
+          !/^\d{12}$/.test(formData.uan.trim())
+        ) {
           newErrors.uan = "UAN must be exactly 12 digits.";
         }
-        if (formData.esiNumber.trim() && !/^\d{10,17}$/.test(formData.esiNumber.trim())) {
+        if (
+          formData.esiNumber.trim() &&
+          !isMaskedPlaceholder(formData.esiNumber.trim()) &&
+          !/^\d{10,17}$/.test(formData.esiNumber.trim())
+        ) {
           newErrors.esiNumber = "ESI number must be 10–17 digits.";
         }
-        if (formData.bankAccount.trim() && !/^\d{9,18}$/.test(formData.bankAccount.trim())) {
+        if (
+          formData.bankAccount.trim() &&
+          !isMaskedPlaceholder(formData.bankAccount.trim()) &&
+          !/^\d{9,18}$/.test(formData.bankAccount.trim())
+        ) {
           newErrors.bankAccount = "Account number must be 9–18 digits.";
         }
         if (
           formData.bankAccount.trim() &&
+          !isMaskedPlaceholder(formData.bankAccount.trim()) &&
           formData.confirmBankAccount.trim() !== formData.bankAccount.trim()
         ) {
           newErrors.confirmBankAccount = "Account number and confirmation must match.";
@@ -717,19 +743,37 @@ function EmployeeEditWizardPage() {
     }
 
     if (canEditSensitive) {
+      const isMaskedPlaceholder = (v: string) => /[•*]{2,}/.test(v) || /^X{4,}[A-Z0-9]{0,6}$/i.test(v);
+      const rawBankAcc = formData.bankAccount.trim();
+      const rawPan = formData.taxPayerId.trim().toUpperCase();
+      const rawAadhaar = formData.aadhaar.trim();
+      const rawUan = formData.uan.trim();
+      const rawEsi = formData.esiNumber.trim();
+
       payload.bankName = formData.bankName.trim() || null;
       payload.accountHolderName = formData.accountHolderName.trim() || null;
-      payload.bankAccount = formData.bankAccount.trim() || null;
-      payload.confirmBankAccount = formData.confirmBankAccount.trim() || null;
+      // P4-HR01-008: Strip masked placeholders (•••• / XXXX) so edit submit never overwrites real PII
+      if (!isMaskedPlaceholder(rawBankAcc)) {
+        payload.bankAccount = rawBankAcc || null;
+        payload.confirmBankAccount = formData.confirmBankAccount.trim() || null;
+      }
       payload.bicSwift = formData.bicSwift.trim().toUpperCase() || null;
       payload.bankIfsc = formData.bicSwift.trim().toUpperCase() || null;
       payload.bankBranch = formData.bankBranch.trim() || null;
-      payload.taxPayerId = formData.taxPayerId.trim().toUpperCase() || null;
-      payload.pan = formData.taxPayerId.trim().toUpperCase() || null;
+      if (!isMaskedPlaceholder(rawPan)) {
+        payload.taxPayerId = rawPan || null;
+        payload.pan = rawPan || null;
+      }
       payload.taxRegime = formData.taxRegime || "new";
-      payload.aadhaar = formData.aadhaar.trim() || null;
-      payload.uan = formData.uan.trim() || null;
-      payload.esiNumber = formData.esiNumber.trim() || null;
+      if (!isMaskedPlaceholder(rawAadhaar)) {
+        payload.aadhaar = rawAadhaar || null;
+      }
+      if (!isMaskedPlaceholder(rawUan)) {
+        payload.uan = rawUan || null;
+      }
+      if (!isMaskedPlaceholder(rawEsi)) {
+        payload.esiNumber = rawEsi || null;
+      }
       payload.pfNumber = formData.pfNumber.trim() || null;
       payload.pfEligible = formData.pfEligible;
       payload.esiEligible = formData.esiEligible;

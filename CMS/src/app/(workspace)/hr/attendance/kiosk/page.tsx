@@ -18,7 +18,6 @@ const OFFLINE_STORAGE_KEY = "masterhrms_kiosk_offline_queue_v1";
 interface QueuedKioskPunch {
   offlineClientUuid: string;
   kioskId: string;
-  kioskPin?: string;
   employeeCode: string;
   punchType: "check_in" | "check_out";
   punchTime: string;
@@ -43,7 +42,22 @@ export default function ShopFloorKioskModePage() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(OFFLINE_STORAGE_KEY);
-      if (saved) setOfflineQueue(JSON.parse(saved));
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          // P4-HR02-014: Scrub any legacy plaintext kioskPin if previously persisted
+          const sanitized: QueuedKioskPunch[] = parsed.map((item: any) => ({
+            offlineClientUuid: String(item.offlineClientUuid || ""),
+            kioskId: String(item.kioskId || ""),
+            employeeCode: String(item.employeeCode || ""),
+            punchType: item.punchType === "check_out" ? "check_out" : "check_in",
+            punchTime: String(item.punchTime || ""),
+            selfiePhotoUrl: String(item.selfiePhotoUrl || ""),
+          }));
+          setOfflineQueue(sanitized);
+          localStorage.setItem(OFFLINE_STORAGE_KEY, JSON.stringify(sanitized));
+        }
+      }
     } catch {
       // ignore storage errors
     }
@@ -172,10 +186,10 @@ export default function ShopFloorKioskModePage() {
 
       const selfie = capturedSelfie || `face-kiosk:${cleanCode}|${Date.now()}`;
       if (offlineMode) {
+        // P4-HR02-014: Never persist plaintext kioskPin in localStorage on shared shop-floor tablets
         const queuedItem: QueuedKioskPunch = {
           offlineClientUuid: `kiosk-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           kioskId: selectedKioskId,
-          kioskPin: cleanPin,
           employeeCode: cleanCode,
           punchType,
           punchTime: new Date().toISOString(),
@@ -216,6 +230,11 @@ export default function ShopFloorKioskModePage() {
 
   const syncOfflineQueue = async () => {
     if (offlineQueue.length === 0 || syncingQueue) return;
+    const livePin = kioskPin.trim();
+    if (!livePin) {
+      toast.error("Enter the Kiosk Unlock PIN above to authenticate offline queue sync.");
+      return;
+    }
     setSyncingQueue(true);
     let synced = 0;
     const remaining: QueuedKioskPunch[] = [];
@@ -227,7 +246,7 @@ export default function ShopFloorKioskModePage() {
           punchTime: item.punchTime,
           selfiePhotoUrl: item.selfiePhotoUrl,
           offlineClientUuid: item.offlineClientUuid,
-          kioskPin: item.kioskPin || kioskPin.trim() || undefined,
+          kioskPin: livePin,
         });
         synced++;
       } catch {

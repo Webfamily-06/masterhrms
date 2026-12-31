@@ -45,7 +45,7 @@ export default function ProfileSettingsPage() {
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
 
-  const { data: authUser, isLoading } = useQuery({
+  const { data: authUser, isLoading, isError: isProfileError, error: profileError, refetch: refetchProfile } = useQuery({
     queryKey: ["auth-me-profile"],
     queryFn: async () => {
       const res: any = await api.get("/auth/me");
@@ -81,11 +81,15 @@ export default function ProfileSettingsPage() {
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["auth-me-profile"] });
     queryClient.invalidateQueries({ queryKey: ["current-session-user"] });
+    queryClient.invalidateQueries({ queryKey: ["current-profile"] });
     queryClient.invalidateQueries({ queryKey: ["auth-2fa-status"] });
   };
 
   const forceLogoutToLogin = (message: string) => {
     toast.success(message);
+    const isSuperRoute =
+      (typeof window !== "undefined" && window.location.pathname.startsWith("/super")) ||
+      Boolean(authUser?.roles?.includes("super_admin"));
     clearToken();
     try {
       localStorage.removeItem("auth_token");
@@ -95,7 +99,7 @@ export default function ProfileSettingsPage() {
       localStorage.removeItem("hrms_tenant_admin_backup_token");
     } catch {}
     setTimeout(() => {
-      window.location.href = "/login";
+      window.location.href = isSuperRoute ? "/super06" : "/login";
     }, 900);
   };
 

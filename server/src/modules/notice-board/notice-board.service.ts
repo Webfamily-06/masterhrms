@@ -1,6 +1,7 @@
 import { rawPrisma, prisma as proxiedPrisma } from "../../prisma";
 import { AuditService } from "../../services/audit.service";
 import { OutboxService } from "../../services/outbox.service";
+import { getTenantContext } from "../../context/tenant-context";
 const db = proxiedPrisma;
 
 export interface CreateNoticeInput {
@@ -8,9 +9,10 @@ export interface CreateNoticeInput {
   summary?: string;
   content: string;
   category?: string; // company_news, policy_update, event, celebration, urgent_alert, holiday
-  priority?: "low" | "normal" | "high" | "urgent";
+  priority?: string; // low | normal | high | urgent | INFO | WARNING | URGENT | CRITICAL
   targetType?: "all_company" | "department" | "specific_roles";
-  targetDepartmentId?: string;
+  targetDepartmentId?: string | null;
+  targetDepartment?: string | null;
   isPinned?: boolean;
   publishDate?: Date;
   expiryDate?: Date;
@@ -18,6 +20,7 @@ export interface CreateNoticeInput {
   authorId?: string;
   attachmentUrl?: string;
   acknowledgementRequired?: boolean;
+  requiresAcknowledgement?: boolean;
 }
 
 export interface NoticeFilterOptions {
@@ -26,6 +29,89 @@ export interface NoticeFilterOptions {
   departmentId?: string;
   search?: string;
   role?: string;
+  limit?: number;
+  page?: number;
+  viewerUserId?: string;
+  viewerEmployeeId?: string;
+}
+
+export function normalizeNoticePriority(raw?: string | null): "low" | "normal" | "high" | "urgent" {
+  const p = String(raw || "").trim().toLowerCase();
+  if (p === "urgent" || p === "critical") return "urgent";
+  if (p === "high" || p === "warning") return "high";
+  if (p === "low") return "low";
+  return "normal";
+}
+
+function toUiPriorityLabel(priority?: string | null): "INFO" | "WARNING" | "URGENT" {
+  const p = normalizeNoticePriority(priority);
+  if (p === "urgent") return "URGENT";
+  if (p === "high") return "WARNING";
+  return "INFO";
+}
+
+function formatNoticeForClient(notice: any, viewerEmployeeId?: string | null) {
+  const acks = Array.isArray(notice?.acknowledgements) ? notice.acknowledgements : [];
+  const ackCount = acks.length;
+  const acknowledgedByMe = Boolean(
+    viewerEmployeeId && acks.some((a: any) => a.employeeId === viewerEmployeeId)
+  );
+  const reqAck = Boolean(notice?.acknowledgementRequired);
+  const targetDepartmentName =
+    notice?.targetDepartment && typeof notice.targetDepartment === "object"
+      ? notice.targetDepartment.name || null
+      : null;
+
+  return {
+    ...notice,
+    priority: normalizeNoticePriority(notice?.priority),
+    priorityLevel: toUiPriorityLabel(notice?.priority),
+    acknowledgementRequired: reqAck,
+    requiresAcknowledgement: reqAck,
+    acknowledgementsCount: ackCount,
+    acknowledgedByMe,
+    targetDepartmentName,
+  };
+}
+
+async function resolveSafeTargetDepartmentId(
+  tenantId: string,
+  rawDepartment?: string | null
+): Promise<string | null> {
+  if (!rawDepartment || typeof rawDepartment !== "string") return null;
+  const trimmed = rawDepartment.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") return null;
+  try {
+    const dept = await db.department.findFirst({
+      where: {
+        tenantId,
+        OR: [{ id: trimmed }, { name: { equals: trimmed, mode: "insensitive" } }],
+      },
+      select: { id: true },
+    });
+    return dept?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveViewerEmployeeId(
+  tenantId: string,
+  explicitEmployeeId?: string,
+  explicitUserId?: string
+): Promise<string | null> {
+  if (explicitEmployeeId) return explicitEmployeeId;
+  const userId = explicitUserId || getTenantContext()?.userId;
+  if (!userId) return null;
+  try {
+    const emp = await db.employee.findFirst({
+      where: { tenantId, userId },
+      select: { id: true },
+    });
+    return emp?.id || null;
+  } catch {
+    return null;
+  }
 }
 
 export class NoticeBoardService {
@@ -44,6 +130,11 @@ export class NoticeBoardService {
       throw new Error("Notice content is required");
     }
 
+    const rawDept = input.targetDepartmentId ?? input.targetDepartment ?? null;
+    const resolvedDeptId = await resolveSafeTargetDepartmentId(tenantId, rawDept);
+    const ackRequired = Boolean(input.acknowledgementRequired ?? input.requiresAcknowledgement);
+    const normalizedPriority = normalizeNoticePriority(input.priority);
+
     const notice = await db.announcement.create({
       data: {
         tenantId,
@@ -51,19 +142,20 @@ export class NoticeBoardService {
         summary: input.summary ? input.summary.trim() : null,
         content: input.content.trim(),
         category: input.category || "company_news",
-        priority: input.priority || "normal",
-        targetType: input.targetType || "all_company",
-        targetDepartmentId: input.targetDepartmentId || null,
+        priority: normalizedPriority,
+        targetType: resolvedDeptId ? "department" : input.targetType || "all_company",
+        targetDepartmentId: resolvedDeptId,
         isPinned: Boolean(input.isPinned),
         publishDate: input.publishDate || new Date(),
         expiryDate: input.expiryDate || null,
         authorName: input.authorName || "Management / HR",
         authorId: input.authorId || null,
         attachmentUrl: input.attachmentUrl || null,
-        acknowledgementRequired: Boolean(input.acknowledgementRequired),
+        acknowledgementRequired: ackRequired,
       },
       include: {
         targetDepartment: true,
+        acknowledgements: true,
       },
     });
 
@@ -98,11 +190,11 @@ export class NoticeBoardService {
       },
     }).catch(() => {});
 
-    return notice;
+    return formatNoticeForClient(notice, null);
   }
 
   /**
-   * Query notices for a tenant with audience and category filtering.
+   * Query notices for a tenant with audience, category, bounded take & acknowledgement metadata.
    */
   static async listNotices(
     tenantId: string,
@@ -114,7 +206,7 @@ export class NoticeBoardService {
       where.category = filters.category;
     }
     if (filters.priority && filters.priority !== "all") {
-      where.priority = filters.priority;
+      where.priority = normalizeNoticePriority(filters.priority);
     }
     if (filters.departmentId && filters.departmentId !== "all") {
       where.OR = [
@@ -135,25 +227,36 @@ export class NoticeBoardService {
       ];
     }
 
-    return await db.announcement.findMany({
-      where,
-      include: {
-        targetDepartment: true,
-        acknowledgements: {
-          include: {
-            employee: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                employeeCode: true,
+    const boundedTake = Math.min(200, Math.max(1, Number(filters.limit) || 100));
+    const pageNum = Math.max(1, Number(filters.page) || 1);
+    const skip = (pageNum - 1) * boundedTake;
+
+    const [notices, viewerEmpId] = await Promise.all([
+      db.announcement.findMany({
+        where,
+        include: {
+          targetDepartment: true,
+          acknowledgements: {
+            include: {
+              employee: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  employeeCode: true,
+                },
               },
             },
           },
         },
-      },
-      orderBy: [{ isPinned: "desc" }, { publishDate: "desc" }],
-    });
+        orderBy: [{ isPinned: "desc" }, { publishDate: "desc" }],
+        take: boundedTake,
+        skip,
+      }),
+      resolveViewerEmployeeId(tenantId, filters.viewerEmployeeId, filters.viewerUserId),
+    ]);
+
+    return notices.map((n: any) => formatNoticeForClient(n, viewerEmpId));
   }
 
   /**
@@ -172,17 +275,15 @@ export class NoticeBoardService {
       throw new Error("Notice not found");
     }
 
-    const rawPriority = typeof input.priority === "string" ? input.priority.toLowerCase() : undefined;
     const normalizedPriority =
-      rawPriority === "urgent" || rawPriority === "high" || rawPriority === "low" || rawPriority === "normal"
-        ? rawPriority
-        : rawPriority === "critical"
-        ? "urgent"
-        : rawPriority === "warning"
-        ? "high"
-        : rawPriority === "info"
-        ? "normal"
+      typeof input.priority === "string" && input.priority.trim()
+        ? normalizeNoticePriority(input.priority)
         : existing.priority;
+
+    const hasDeptUpdate = input.targetDepartmentId !== undefined || input.targetDepartment !== undefined;
+    const resolvedDeptId = hasDeptUpdate
+      ? await resolveSafeTargetDepartmentId(tenantId, input.targetDepartmentId ?? input.targetDepartment ?? null)
+      : undefined;
 
     const updated = await db.announcement.update({
       where: { id: existing.id },
@@ -192,10 +293,11 @@ export class NoticeBoardService {
         ...(input.summary !== undefined ? { summary: input.summary ? input.summary.trim() : null } : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
         priority: normalizedPriority,
-        ...(input.targetDepartmentId !== undefined
-          ? { targetDepartmentId: input.targetDepartmentId || null }
-          : input.targetDepartment !== undefined
-          ? { targetDepartmentId: input.targetDepartment || null }
+        ...(hasDeptUpdate
+          ? {
+              targetDepartmentId: resolvedDeptId ?? null,
+              targetType: resolvedDeptId ? "department" : "all_company",
+            }
           : {}),
         ...(input.isPinned !== undefined ? { isPinned: Boolean(input.isPinned) } : {}),
         ...(input.acknowledgementRequired !== undefined
@@ -206,6 +308,7 @@ export class NoticeBoardService {
       },
       include: {
         targetDepartment: true,
+        acknowledgements: true,
       },
     });
 
@@ -218,7 +321,8 @@ export class NoticeBoardService {
       newState: { title: updated.title, priority: updated.priority, category: updated.category },
     }).catch(() => {});
 
-    return updated;
+    const viewerEmpId = await resolveViewerEmployeeId(tenantId, undefined, actorUserId);
+    return formatNoticeForClient(updated, viewerEmpId);
   }
 
   /**
@@ -248,7 +352,8 @@ export class NoticeBoardService {
       throw new Error("Notice not found");
     }
 
-    return notice;
+    const viewerEmpId = await resolveViewerEmployeeId(tenantId);
+    return formatNoticeForClient(notice, viewerEmpId);
   }
 
   /**

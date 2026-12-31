@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useTenantBranding } from "@/lib/useTenantBranding";
@@ -78,10 +78,24 @@ export function CustomDomainSettings() {
     ? validateCustomDomain(rawInput, effectiveBaseDomain)
     : null;
 
+  useEffect(() => {
+    if (!isRequestModalOpen && !deleteCandidate) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsRequestModalOpen(false);
+        setDeleteCandidate(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isRequestModalOpen, deleteCandidate]);
+
   // 1. Fetch Tenant Custom Domains
   const {
     data: domainData,
     isLoading,
+    isError,
+    error,
     refetch,
   } = useQuery<{
     success: boolean;
@@ -266,8 +280,32 @@ export function CustomDomainSettings() {
         </Card>
       )}
 
+      {/* Error State */}
+      {!isLoading && isError && (
+        <Card role="alert" className="p-6 border border-rose-300 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="size-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="font-semibold text-sm text-foreground">Failed to Load Custom Domains</h4>
+              <p className="text-xs text-muted-foreground">
+                {(error as any)?.message || "Could not retrieve custom domain settings. Please check your permissions and retry."}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            className="min-h-11 gap-1.5 shrink-0"
+          >
+            <RefreshCw className="size-3.5" /> Retry
+          </Button>
+        </Card>
+      )}
+
       {/* Empty State */}
-      {!isLoading && domains.length === 0 && (
+      {!isLoading && !isError && domains.length === 0 && (
         <Card className="p-10 text-center text-xs border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30 rounded-xl space-y-3">
           <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto">
             <Globe className="size-6" />
@@ -550,16 +588,22 @@ export function CustomDomainSettings() {
 
       {/* Connect Domain Modal */}
       {isRequestModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-stretch justify-end p-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connect-custom-domain-title"
+          className="fixed inset-0 z-50 flex items-stretch justify-end p-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xl max-w-md w-full overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border-color">
-              <h4 className="font-semibold text-sm text-foreground flex items-center gap-2">
+              <h4 id="connect-custom-domain-title" className="font-semibold text-sm text-foreground flex items-center gap-2">
                 <Globe className="size-4 text-primary" /> Connect Custom Domain
               </h4>
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setIsRequestModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground p-1 rounded-md"
+                className="text-muted-foreground hover:text-foreground min-h-11 min-w-11 inline-flex items-center justify-center rounded-md"
               >
                 <X className="size-4" />
               </button>
@@ -617,7 +661,7 @@ export function CustomDomainSettings() {
                   variant="outline"
                   size="sm"
                   onClick={() => setIsRequestModalOpen(false)}
-                  className="text-xs h-8 cursor-pointer"
+                  className="text-xs min-h-11 px-4 cursor-pointer"
                 >
                   Cancel
                 </Button>
@@ -625,7 +669,7 @@ export function CustomDomainSettings() {
                   type="submit"
                   size="sm"
                   disabled={requestMutation.isPending || !validationPreview?.valid}
-                  className="text-xs h-8 gap-1.5 bg-primary hover:bg-primary/90 text-white cursor-pointer"
+                  className="text-xs min-h-11 px-4 gap-1.5 bg-primary hover:bg-primary/90 text-white cursor-pointer"
                 >
                   {requestMutation.isPending ? (
                     <RefreshCw className="size-3.5 animate-spin" />
@@ -642,12 +686,27 @@ export function CustomDomainSettings() {
 
       {/* Delete Confirmation Modal */}
       {deleteCandidate && (
-        <div className="fixed inset-0 z-50 flex items-stretch justify-end p-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-custom-domain-title"
+          className="fixed inset-0 z-50 flex items-stretch justify-end p-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 *:h-dvh! *:max-h-dvh! *:rounded-none! *:sm:rounded-l-2xl! *:overflow-y-auto! *:animate-in *:slide-in-from-right *:duration-300 *:ease-out"
+        >
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xl max-w-sm w-full p-5 text-center space-y-3">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setDeleteCandidate(null)}
+                className="text-muted-foreground hover:text-foreground min-h-11 min-w-11 inline-flex items-center justify-center rounded-md"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
             <div className="w-12 h-12 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 flex items-center justify-center mx-auto">
               <AlertTriangle className="size-6" />
             </div>
-            <h4 className="font-semibold text-base text-foreground">Remove Custom Domain?</h4>
+            <h4 id="delete-custom-domain-title" className="font-semibold text-base text-foreground">Remove Custom Domain?</h4>
             <p className="text-xs text-muted-foreground leading-relaxed">
               Are you sure you want to remove{" "}
               <strong className="text-foreground">{deleteCandidate.domain}</strong>? The domain will no longer route to your workspace. Your default workspace address will remain active.
@@ -657,7 +716,7 @@ export function CustomDomainSettings() {
                 variant="outline"
                 size="sm"
                 onClick={() => setDeleteCandidate(null)}
-                className="text-xs h-8 cursor-pointer"
+                className="text-xs min-h-11 px-4 cursor-pointer"
               >
                 Cancel
               </Button>
@@ -666,7 +725,7 @@ export function CustomDomainSettings() {
                 variant="destructive"
                 disabled={deleteMutation.isPending}
                 onClick={() => deleteMutation.mutate(deleteCandidate.id)}
-                className="text-xs h-8 gap-1.5 cursor-pointer bg-rose-600 hover:bg-rose-700 text-white"
+                className="text-xs min-h-11 px-4 gap-1.5 cursor-pointer bg-rose-600 hover:bg-rose-700 text-white"
               >
                 {deleteMutation.isPending && <RefreshCw className="size-3 animate-spin" />}
                 Confirm Remove

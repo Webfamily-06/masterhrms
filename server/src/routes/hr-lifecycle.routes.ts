@@ -6,6 +6,8 @@ import { rawPrisma } from "../prisma";
 import { LifecycleService } from "../services/lifecycle.service";
 import { ProbationService } from "../services/probation.service.js";
 import { AuditService } from "../services/audit.service";
+import { NotificationService } from "../services/notification.service";
+import { dispatchLifecycleProvisioningEvent } from "../services/supergroups.service";
 import { parsePaginationParams, formatPaginatedResponse, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { dispatchComplaintFollowUpNotificationIfDueToday } from "../cron/complaint-followup-reminder.cron";
 import { calculateCodeOnWagesBase, calculateStatutoryGratuity } from "../services/payroll-engine.service";
@@ -29,10 +31,23 @@ const requireComplaintAdmin = requireRole(...COMPLAINT_ADMIN_ROLES);
 hrLifecycleRouter.get("/overview", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    // P4-HR01-007: Opportunistically activate due scheduled promotions/salaries/transfers (fail-safe)
+    await LifecycleService.processDueLifecycleEvents(tenantId).catch(() => {});
     const metrics = await LifecycleService.getOverviewMetrics(tenantId);
     return res.json(metrics);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load lifecycle overview." });
+  }
+});
+
+// P4-HR01-007: Explicit admin trigger for scheduled lifecycle mutations (promotions, salaries, transfers)
+hrLifecycleRouter.post("/process-due", requireHrAdmin, async (req: AuthRequest, res: Response) => {
+  try {
+    const tenantId = req.user?.tenantId!;
+    const summary = await LifecycleService.processDueLifecycleEvents(tenantId);
+    return res.json({ success: true, ...summary });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to process due lifecycle events." });
   }
 });
 
@@ -110,7 +125,23 @@ hrLifecycleRouter.delete("/awards/:id", requireHrAdmin, async (req: AuthRequest,
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.award.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.award.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Award record not found." });
+    if (["awarded", "approved", "completed"].includes(String(existing.status || "").toLowerCase())) {
+      return res.status(409).json({
+        error: "Cannot hard-delete a finalized/awarded recognition record.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.award.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_AWARD_DELETED",
+      entityType: "Award",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete award." });
@@ -122,11 +153,14 @@ hrLifecycleRouter.delete("/awards/:id", requireHrAdmin, async (req: AuthRequest,
 // =========================================================================
 const EMPLOYEE_PROFILE_SELECT = {
   id: true,
+  userId: true,
   firstName: true,
   lastName: true,
   email: true,
   employeeCode: true,
   position: true,
+  salary: true,
+  managerId: true,
   branchId: true,
   departmentId: true,
   designationId: true,
@@ -135,50 +169,152 @@ const EMPLOYEE_PROFILE_SELECT = {
   user: { select: { profile: { select: { avatarUrl: true } } } },
 };
 
-async function syncEmployeeFromApprovedPromotion(
+async function applyOrScheduleApprovedPromotion(
   db: any,
   tenantId: string,
+  actorId: string,
   promotion: {
+    id: string;
     employeeId: string;
+    previousDesignation?: string | null;
     newDesignation?: string | null;
+    previousDepartment?: string | null;
     newDepartment?: string | null;
+    previousSalary?: any;
     newSalary?: any;
+    promotionDate?: Date | string;
+    effectiveDate?: Date | string | null;
+    remarks?: string | null;
+    employee?: { userId?: string | null } | null;
   },
   explicitIds?: { newDesignationId?: string; newDepartmentId?: string }
 ) {
-  const empUpdate: any = {};
-  if (promotion.newDesignation) {
-    empUpdate.position = promotion.newDesignation;
-    if (explicitIds?.newDesignationId) {
-      empUpdate.designationId = explicitIds.newDesignationId;
-    } else {
-      const matchedDesig = await db.designation.findFirst({
-        where: {
-          tenantId,
-          name: { equals: promotion.newDesignation, mode: "insensitive" },
-        },
+  const effectiveDate = new Date(promotion.effectiveDate || promotion.promotionDate || Date.now());
+  const isEffectiveNow = effectiveDate <= new Date();
+
+  let resolvedDesigId = explicitIds?.newDesignationId || null;
+  if (!resolvedDesigId && promotion.newDesignation) {
+    const matchedDesig = await db.designation
+      .findFirst({
+        where: { tenantId, name: { equals: promotion.newDesignation, mode: "insensitive" } },
         select: { id: true },
-      });
-      if (matchedDesig) empUpdate.designationId = matchedDesig.id;
+      })
+      .catch(() => null);
+    if (matchedDesig) resolvedDesigId = matchedDesig.id;
+  }
+
+  let resolvedDeptId = explicitIds?.newDepartmentId || null;
+  if (!resolvedDeptId && promotion.newDepartment && promotion.newDepartment !== "N/A") {
+    const matchedDept = await db.department
+      .findFirst({
+        where: { tenantId, name: { equals: promotion.newDepartment, mode: "insensitive" } },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (matchedDept) resolvedDeptId = matchedDept.id;
+  }
+
+  const newSalaryNum = promotion.newSalary ? Number(promotion.newSalary) : 0;
+
+  await db.$transaction(async (tx: any) => {
+    if (newSalaryNum > 0 && tx.employeeSalaryAssignment) {
+      const existingAssign = await tx.employeeSalaryAssignment
+        .findFirst({
+          where: {
+            tenantId,
+            employeeId: promotion.employeeId,
+            effectiveFrom: effectiveDate,
+            ctcMonthly: newSalaryNum,
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+
+      if (!existingAssign) {
+        if (isEffectiveNow) {
+          const prior = await tx.employeeSalaryAssignment
+            .findFirst({
+              where: { tenantId, employeeId: promotion.employeeId, isCurrent: true },
+              orderBy: { effectiveFrom: "desc" },
+            })
+            .catch(() => null);
+          if (prior) {
+            const dayBefore = new Date(effectiveDate);
+            dayBefore.setDate(dayBefore.getDate() - 1);
+            await tx.employeeSalaryAssignment.update({
+              where: { id: prior.id },
+              data: { isCurrent: false, effectiveTo: dayBefore },
+            });
+          }
+        }
+
+        await tx.employeeSalaryAssignment.create({
+          data: {
+            tenantId,
+            employeeId: promotion.employeeId,
+            ctcAnnual: newSalaryNum * 12,
+            ctcMonthly: newSalaryNum,
+            effectiveFrom: effectiveDate,
+            isCurrent: isEffectiveNow,
+            remarks: `${isEffectiveNow ? "Promotion" : "Scheduled Promotion"} #${promotion.id}: ${promotion.newDesignation || ""}`.slice(0, 250),
+          },
+        });
+      }
     }
-  }
-  if (explicitIds?.newDepartmentId) {
-    empUpdate.departmentId = explicitIds.newDepartmentId;
-  } else if (promotion.newDepartment && promotion.newDepartment !== "N/A") {
-    const matchedDept = await db.department.findFirst({
-      where: {
-        tenantId,
-        name: { equals: promotion.newDepartment, mode: "insensitive" },
-      },
-      select: { id: true },
-    });
-    if (matchedDept) empUpdate.departmentId = matchedDept.id;
-  }
-  if (promotion.newSalary && Number(promotion.newSalary) > 0) {
-    empUpdate.salary = Number(promotion.newSalary);
-  }
-  if (Object.keys(empUpdate).length > 0) {
-    await db.employee.update({ where: { id: promotion.employeeId }, data: empUpdate });
+
+    if (isEffectiveNow) {
+      const empUpdate: any = {};
+      if (promotion.newDesignation) empUpdate.position = promotion.newDesignation;
+      if (resolvedDesigId) empUpdate.designationId = resolvedDesigId;
+      if (resolvedDeptId) empUpdate.departmentId = resolvedDeptId;
+      if (newSalaryNum > 0) empUpdate.salary = newSalaryNum;
+
+      if (Object.keys(empUpdate).length > 0) {
+        await tx.employee.update({ where: { id: promotion.employeeId }, data: empUpdate });
+      }
+    }
+  });
+
+  await LifecycleService.recordEvent({
+    tenantId,
+    employeeId: promotion.employeeId,
+    eventType: "PROMOTED",
+    effectiveDate,
+    previousState: {
+      designation: promotion.previousDesignation,
+      department: promotion.previousDepartment,
+      salary: promotion.previousSalary ? Number(promotion.previousSalary) : null,
+    },
+    newState: {
+      designation: promotion.newDesignation,
+      department: promotion.newDepartment,
+      salary: newSalaryNum > 0 ? newSalaryNum : null,
+      deferred: !isEffectiveNow,
+    },
+    changedFields: [
+      "position",
+      ...(resolvedDesigId ? ["designationId"] : []),
+      ...(resolvedDeptId ? ["departmentId"] : []),
+      ...(newSalaryNum > 0 ? ["salary"] : []),
+    ],
+    actorId,
+    source: "hr_admin",
+    reason: promotion.remarks || "Promotion approved",
+    referenceId: promotion.id,
+  }).catch(() => {});
+
+  const empUserId = promotion.employee?.userId;
+  if (empUserId) {
+    await NotificationService.createNotification({
+      tenantId,
+      userId: empUserId,
+      type: "PROMOTION_APPROVED",
+      title: isEffectiveNow ? "Promotion Approved & Active" : "Promotion Scheduled",
+      message: isEffectiveNow
+        ? `Your promotion to ${promotion.newDesignation || "your new role"} is now effective.`
+        : `Your promotion to ${promotion.newDesignation || "your new role"} is approved and scheduled for ${effectiveDate.toISOString().slice(0, 10)}.`,
+      actionUrl: "/me/lifecycle",
+    }).catch(() => {});
   }
 }
 
@@ -263,27 +399,27 @@ hrLifecycleRouter.post("/promotions", requireHrAdmin, async (req: AuthRequest, r
       },
     });
 
-    // If immediately approved, update employee profile (position, designationId, departmentId, salary)
+    // If immediately approved, create EmployeeSalaryAssignment & apply only if effectiveDate <= now
     if (normalizedStatus === "approved") {
-      await syncEmployeeFromApprovedPromotion(db, tenantId, promotion, {
+      await applyOrScheduleApprovedPromotion(db, tenantId, actorId, promotion, {
         newDesignationId,
         newDepartmentId,
       });
+    } else {
+      await LifecycleService.recordEvent({
+        tenantId,
+        employeeId: employee.id,
+        eventType: "PROMOTION_CREATED",
+        effectiveDate: eDate,
+        previousState: { designation: prevDesig, salary: employee.salary ? Number(employee.salary) : null },
+        newState: { designation: newDesignation, status: normalizedStatus, salary: newSalary ? Number(newSalary) : null },
+        changedFields: ["position"],
+        actorId,
+        source: "hr_admin",
+        reason: remarks || "Promotion recorded.",
+        referenceId: promotion.id,
+      }).catch(() => {});
     }
-
-    await LifecycleService.recordEvent({
-      tenantId,
-      employeeId: employee.id,
-      eventType: "PROMOTED",
-      effectiveDate: eDate,
-      previousState: { designation: prevDesig },
-      newState: { designation: newDesignation, status: normalizedStatus },
-      changedFields: ["position"],
-      actorId,
-      source: "hr_admin",
-      reason: remarks || "Promotion recorded.",
-      referenceId: promotion.id,
-    }).catch(() => {});
 
     return res.status(201).json(promotion);
   } catch (err: any) {
@@ -294,15 +430,24 @@ hrLifecycleRouter.post("/promotions", requireHrAdmin, async (req: AuthRequest, r
 hrLifecycleRouter.put("/promotions/:id", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
     const existing = await (db.promotionRecord as any).findFirst({ where: { id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Promotion record not found." });
 
+    if (["completed", "rejected"].includes(String(existing.status || "").toLowerCase())) {
+      return res.status(409).json({
+        error: `Cannot edit promotion record in '${existing.status}' status.`,
+        code: "PROMOTION_STATUS_CONFLICT",
+      });
+    }
+
     const {
       employeeId,
       previousDesignation,
       newDesignation,
+      newDepartment,
       promotionDate,
       effectiveDate,
       newSalary,
@@ -313,17 +458,20 @@ hrLifecycleRouter.put("/promotions/:id", requireHrAdmin, async (req: AuthRequest
       remarks,
     } = req.body;
 
+    const nextStatus = status !== undefined ? String(status).toLowerCase() : existing.status;
+
     const updated = await (db.promotionRecord as any).update({
       where: { id },
       data: {
         ...(employeeId ? { employeeId } : {}),
         ...(previousDesignation !== undefined ? { previousDesignation } : {}),
         ...(newDesignation !== undefined ? { newDesignation } : {}),
+        ...(newDepartment !== undefined ? { newDepartment } : {}),
         ...(promotionDate ? { promotionDate: new Date(promotionDate) } : {}),
         ...(effectiveDate !== undefined ? { effectiveDate: effectiveDate ? new Date(effectiveDate) : null } : {}),
         ...(newSalary !== undefined ? { newSalary: newSalary ? Number(newSalary) : null } : {}),
         ...(promotionType !== undefined ? { promotionType } : {}),
-        ...(status !== undefined ? { status: String(status).toLowerCase() } : {}),
+        ...(status !== undefined ? { status: nextStatus } : {}),
         ...(documentUrl !== undefined ? { documentUrl } : {}),
         ...(documentName !== undefined ? { documentName } : {}),
         ...(remarks !== undefined ? { remarks } : {}),
@@ -333,11 +481,21 @@ hrLifecycleRouter.put("/promotions/:id", requireHrAdmin, async (req: AuthRequest
       },
     });
 
-    if (updated.status === "approved") {
-      await syncEmployeeFromApprovedPromotion(db, tenantId, updated, {
+    if (nextStatus === "approved" && String(existing.status || "").toLowerCase() !== "approved") {
+      await applyOrScheduleApprovedPromotion(db, tenantId, actorId, updated, {
         newDesignationId: req.body.newDesignationId,
         newDepartmentId: req.body.newDepartmentId,
       });
+    } else {
+      await AuditService.logMutation({
+        tenantId,
+        actorId,
+        action: "LIFECYCLE_PROMOTION_UPDATED",
+        entityType: "PromotionRecord",
+        entityId: updated.id,
+        oldState: { status: existing.status, newSalary: existing.newSalary },
+        newState: { status: updated.status, newSalary: updated.newSalary },
+      }).catch(() => {});
     }
 
     return res.json(updated);
@@ -349,6 +507,7 @@ hrLifecycleRouter.put("/promotions/:id", requireHrAdmin, async (req: AuthRequest
 hrLifecycleRouter.patch("/promotions/:id/status", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
     const { status } = req.body;
@@ -357,7 +516,15 @@ hrLifecycleRouter.patch("/promotions/:id/status", requireHrAdmin, async (req: Au
     const existing = await (db.promotionRecord as any).findFirst({ where: { id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Promotion record not found." });
 
+    const prevStatus = String(existing.status || "").toLowerCase();
     const normalizedStatus = String(status).toLowerCase();
+    if (["completed", "rejected"].includes(prevStatus) || (prevStatus === "approved" && normalizedStatus === "approved")) {
+      return res.status(409).json({
+        error: `Cannot transition promotion from '${existing.status}' to '${normalizedStatus}'.`,
+        code: "PROMOTION_STATUS_CONFLICT",
+      });
+    }
+
     const updated = await (db.promotionRecord as any).update({
       where: { id },
       data: { status: normalizedStatus },
@@ -367,7 +534,17 @@ hrLifecycleRouter.patch("/promotions/:id/status", requireHrAdmin, async (req: Au
     });
 
     if (normalizedStatus === "approved") {
-      await syncEmployeeFromApprovedPromotion(db, tenantId, updated);
+      await applyOrScheduleApprovedPromotion(db, tenantId, actorId, updated);
+    } else {
+      await AuditService.logMutation({
+        tenantId,
+        actorId,
+        action: "LIFECYCLE_PROMOTION_STATUS_UPDATED",
+        entityType: "PromotionRecord",
+        entityId: updated.id,
+        oldState: { status: prevStatus },
+        newState: { status: normalizedStatus },
+      }).catch(() => {});
     }
 
     return res.json(updated);
@@ -380,7 +557,23 @@ hrLifecycleRouter.delete("/promotions/:id", requireHrAdmin, async (req: AuthRequ
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.promotionRecord.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.promotionRecord.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Promotion record not found." });
+    if (["approved", "completed"].includes(String(existing.status || "").toLowerCase())) {
+      return res.status(409).json({
+        error: "Cannot hard-delete an approved or completed promotion record.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.promotionRecord.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_PROMOTION_DELETED",
+      entityType: "PromotionRecord",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete promotion." });
@@ -445,6 +638,7 @@ hrLifecycleRouter.get("/transfers", requireHrAdmin, async (req: AuthRequest, res
 hrLifecycleRouter.post("/transfers", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const {
       employeeId,
@@ -472,42 +666,88 @@ hrLifecycleRouter.post("/transfers", requireHrAdmin, async (req: AuthRequest, re
     });
     if (!employee) return res.status(404).json({ error: "Employee not found." });
 
+    await LifecycleService.validateTransferTargets(
+      tenantId,
+      employee.id,
+      { toBranchId, toDeptId, toDesignationId, newManagerId },
+      db
+    );
+
     let resolvedToDesigName = toDesignation || null;
     if (toDesignationId && !resolvedToDesigName) {
       const d = await db.designation.findFirst({ where: { id: toDesignationId, tenantId }, select: { name: true } });
       resolvedToDesigName = d?.name || null;
     }
 
-    const transfer = await (db.employeeTransfer as any).create({
-      data: {
+    const parsedEffectiveDate = new Date(effectiveDate);
+    const requestedStatus = String(status || "PENDING").toUpperCase();
+    const isDueNow = parsedEffectiveDate <= new Date();
+    const shouldMutateNow = (requestedStatus === "APPROVED" || requestedStatus === "COMPLETED") && isDueNow;
+    const persistedStatus = shouldMutateNow ? "COMPLETED" : requestedStatus;
+
+    const transfer = await db.$transaction(async (tx: any) => {
+      const created = await (tx.employeeTransfer as any).create({
+        data: {
+          tenantId,
+          employeeId: employee.id,
+          fromBranchId: employee.branchId || null,
+          toBranchId: toBranchId || null,
+          fromDeptId: employee.departmentId || null,
+          toDeptId: toDeptId || null,
+          fromDesignationId: employee.designationId || null,
+          toDesignationId: toDesignationId || null,
+          fromDesignation: employee.designation?.name || employee.position || null,
+          toDesignation: resolvedToDesigName,
+          oldManagerId: employee.managerId || null,
+          newManagerId: newManagerId || null,
+          transferDate: transferDate ? new Date(transferDate) : new Date(),
+          effectiveDate: parsedEffectiveDate,
+          reason: reason || null,
+          notes: notes || null,
+          documentUrl: documentUrl || null,
+          documentName: documentName || null,
+          status: persistedStatus,
+        },
+        include: {
+          employee: { select: EMPLOYEE_PROFILE_SELECT },
+        },
+      });
+
+      if (shouldMutateNow) {
+        const empUpdate: any = {};
+        if (toBranchId) empUpdate.branchId = toBranchId;
+        if (toDeptId) empUpdate.departmentId = toDeptId;
+        if (toDesignationId) empUpdate.designationId = toDesignationId;
+        if (resolvedToDesigName) empUpdate.position = resolvedToDesigName;
+        if (newManagerId) empUpdate.managerId = newManagerId;
+        if (Object.keys(empUpdate).length > 0) {
+          await (tx.employee as any).update({ where: { id: employee.id }, data: empUpdate });
+        }
+      }
+
+      return created;
+    });
+
+    if (shouldMutateNow) {
+      await LifecycleService.recordEvent({
         tenantId,
         employeeId: employee.id,
-        fromBranchId: employee.branchId || null,
-        toBranchId: toBranchId || null,
-        fromDeptId: employee.departmentId || null,
-        toDeptId: toDeptId || null,
-        fromDesignationId: employee.designationId || null,
-        toDesignationId: toDesignationId || null,
-        fromDesignation: employee.designation?.name || employee.position || null,
-        toDesignation: resolvedToDesigName,
-        oldManagerId: employee.managerId || null,
-        newManagerId: newManagerId || null,
-        transferDate: transferDate ? new Date(transferDate) : new Date(),
-        effectiveDate: new Date(effectiveDate),
-        reason: reason || null,
-        notes: notes || null,
-        documentUrl: documentUrl || null,
-        documentName: documentName || null,
-        status: (status || "PENDING").toUpperCase(),
-      },
-      include: {
-        employee: { select: EMPLOYEE_PROFILE_SELECT },
-      },
-    });
+        eventType: "TRANSFERRED",
+        effectiveDate: parsedEffectiveDate,
+        previousState: { branchId: employee.branchId, deptId: employee.departmentId, managerId: employee.managerId },
+        newState: { branchId: toBranchId || employee.branchId, deptId: toDeptId || employee.departmentId, managerId: newManagerId || employee.managerId },
+        changedFields: ["branchId", "departmentId", "managerId"],
+        actorId,
+        source: "hr_admin",
+        reason: reason || "Transfer executed",
+        referenceId: transfer.id,
+      }).catch(() => {});
+    }
 
     return res.status(201).json(transfer);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to execute employee transfer." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to execute employee transfer.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -518,6 +758,13 @@ hrLifecycleRouter.put("/transfers/:id", requireHrAdmin, async (req: AuthRequest,
     const { id } = req.params;
     const existing = await (db.employeeTransfer as any).findFirst({ where: { id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Transfer record not found." });
+
+    if (["COMPLETED", "REJECTED", "CANCELLED"].includes(String(existing.status || "").toUpperCase())) {
+      return res.status(409).json({
+        error: `Cannot edit finalized transfer record (${existing.status}).`,
+        code: "TRANSFER_STATUS_CONFLICT",
+      });
+    }
 
     const {
       toBranchId,
@@ -532,6 +779,18 @@ hrLifecycleRouter.put("/transfers/:id", requireHrAdmin, async (req: AuthRequest,
       documentUrl,
       documentName,
     } = req.body;
+
+    await LifecycleService.validateTransferTargets(
+      tenantId,
+      existing.employeeId,
+      {
+        toBranchId: toBranchId !== undefined ? toBranchId : undefined,
+        toDeptId: toDeptId !== undefined ? toDeptId : undefined,
+        toDesignationId: toDesignationId !== undefined ? toDesignationId : undefined,
+        newManagerId: newManagerId !== undefined ? newManagerId : undefined,
+      },
+      db
+    );
 
     let resolvedToDesigName = toDesignation;
     if (toDesignationId && !resolvedToDesigName) {
@@ -561,7 +820,8 @@ hrLifecycleRouter.put("/transfers/:id", requireHrAdmin, async (req: AuthRequest,
 
     return res.json(updated);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update transfer." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update transfer.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -577,34 +837,85 @@ hrLifecycleRouter.patch("/transfers/:id/status", requireHrAdmin, async (req: Aut
     const existing = await (db.employeeTransfer as any).findFirst({ where: { id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Transfer record not found." });
 
+    const prevStatus = String(existing.status || "PENDING").toUpperCase();
     const normalized = String(status).toUpperCase();
-    const updated = await (db.employeeTransfer as any).update({
-      where: { id },
-      data: {
-        status: normalized,
-        ...(notes !== undefined && String(notes).trim().length > 0 ? { notes: String(notes).trim() } : {}),
-      },
-      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
-    });
 
-    if (normalized === "APPROVED") {
-      const empUpdate: any = {};
+    if (["COMPLETED", "REJECTED", "CANCELLED"].includes(prevStatus)) {
+      return res.status(409).json({
+        error: `Cannot change status of finalized transfer (${prevStatus}).`,
+        code: "TRANSFER_STATUS_CONFLICT",
+      });
+    }
+    if (prevStatus === "APPROVED" && normalized === "APPROVED") {
+      return res.status(409).json({
+        error: "Transfer is already approved.",
+        code: "TRANSFER_STATUS_CONFLICT",
+      });
+    }
+
+    const isApproving = normalized === "APPROVED" || normalized === "COMPLETED";
+    if (isApproving) {
+      await LifecycleService.validateTransferTargets(
+        tenantId,
+        existing.employeeId,
+        {
+          toBranchId: existing.toBranchId,
+          toDeptId: existing.toDeptId,
+          toDesignationId: existing.toDesignationId,
+          newManagerId: existing.newManagerId,
+        },
+        db
+      );
+    }
+
+    const isDueNow = existing.effectiveDate ? new Date(existing.effectiveDate) <= new Date() : true;
+    const shouldMutateNow = isApproving && isDueNow;
+    const finalStatus = shouldMutateNow ? "COMPLETED" : normalized;
+
+    const empUpdate: any = {};
+    if (shouldMutateNow) {
       if (existing.toBranchId) empUpdate.branchId = existing.toBranchId;
       if (existing.toDeptId) empUpdate.departmentId = existing.toDeptId;
       if (existing.toDesignationId) empUpdate.designationId = existing.toDesignationId;
       if (existing.toDesignation) empUpdate.position = existing.toDesignation;
       if (existing.newManagerId) empUpdate.managerId = existing.newManagerId;
-      if (Object.keys(empUpdate).length > 0) {
-        await (db.employee as any).update({ where: { id: existing.employeeId }, data: empUpdate });
-      }
+    }
 
+    const updated = await db.$transaction(async (tx: any) => {
+      const rec = await (tx.employeeTransfer as any).update({
+        where: { id },
+        data: {
+          status: finalStatus,
+          ...(notes !== undefined && String(notes).trim().length > 0 ? { notes: String(notes).trim() } : {}),
+        },
+        include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
+      });
+
+      if (shouldMutateNow && Object.keys(empUpdate).length > 0) {
+        await (tx.employee as any).update({ where: { id: existing.employeeId }, data: empUpdate });
+      }
+      return rec;
+    });
+
+    if (isApproving) {
       await LifecycleService.recordEvent({
         tenantId,
         employeeId: existing.employeeId,
-        eventType: "TRANSFERRED",
+        eventType: shouldMutateNow ? "TRANSFERRED" : "TRANSFER_SCHEDULED",
         effectiveDate: existing.effectiveDate,
-        previousState: { branchId: existing.fromBranchId, deptId: existing.fromDeptId, designation: existing.fromDesignation },
-        newState: { branchId: existing.toBranchId, deptId: existing.toDeptId, designation: existing.toDesignation },
+        previousState: {
+          branchId: existing.fromBranchId,
+          deptId: existing.fromDeptId,
+          designation: existing.fromDesignation,
+          managerId: existing.oldManagerId,
+        },
+        newState: {
+          branchId: existing.toBranchId,
+          deptId: existing.toDeptId,
+          designation: existing.toDesignation,
+          managerId: existing.newManagerId,
+          deferred: !shouldMutateNow,
+        },
         changedFields: Object.keys(empUpdate),
         actorId,
         source: "hr_admin",
@@ -615,7 +926,8 @@ hrLifecycleRouter.patch("/transfers/:id/status", requireHrAdmin, async (req: Aut
 
     return res.json(updated);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update transfer status." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update transfer status.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -623,7 +935,23 @@ hrLifecycleRouter.delete("/transfers/:id", requireHrAdmin, async (req: AuthReque
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.employeeTransfer.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.employeeTransfer.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Transfer record not found." });
+    if (["APPROVED", "COMPLETED"].includes(String(existing.status || "").toUpperCase())) {
+      return res.status(409).json({
+        error: "Cannot hard-delete an approved or completed transfer record.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.employeeTransfer.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_TRANSFER_DELETED",
+      entityType: "EmployeeTransfer",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete transfer." });
@@ -911,7 +1239,23 @@ hrLifecycleRouter.delete("/warnings/:id", requireHrAdmin, async (req: AuthReques
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.disciplinaryWarning.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.disciplinaryWarning.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Warning record not found." });
+    if (["acknowledged", "resolved", "closed"].includes(String(existing.status || "").toLowerCase())) {
+      return res.status(409).json({
+        error: "Cannot hard-delete an acknowledged or closed disciplinary warning.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.disciplinaryWarning.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_WARNING_DELETED",
+      entityType: "DisciplinaryWarning",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete warning." });
@@ -995,12 +1339,117 @@ hrLifecycleRouter.post("/resignations", requireHrAdmin, async (req: AuthRequest,
   }
 });
 
+async function completeExitLifecycleWithRevocation(
+  db: any,
+  tenantId: string,
+  actorId: string,
+  exitRecord: any,
+  options?: {
+    eventType?: "EXITED" | "TERMINATED";
+    forceOverride?: boolean;
+    overrideReason?: string;
+    rehireEligible?: boolean;
+  }
+) {
+  const unreturnedCount =
+    (typeof db.assetAssignment?.count === "function"
+      ? await db.assetAssignment.count({
+          where: {
+            employeeId: exitRecord.employeeId,
+            returnedAt: null,
+            status: { in: ["active", "assigned", "issued"] },
+          },
+        })
+      : 0) +
+    (typeof db.asset?.count === "function"
+      ? await db.asset.count({
+          where: {
+            tenantId,
+            assignedEmployeeId: exitRecord.employeeId,
+            status: { in: ["assigned", "active", "issued"] },
+          },
+        })
+      : 0);
+
+  const hasValidOverride = Boolean(
+    options?.forceOverride && typeof options?.overrideReason === "string" && options.overrideReason.trim().length >= 10
+  );
+
+  if (unreturnedCount > 0 && !hasValidOverride) {
+    const err: any = new Error(
+      `Cannot complete exit: employee still holds ${unreturnedCount} unreturned asset(s). Return assets or provide forceOverride with overrideReason (≥10 chars).`
+    );
+    err.statusCode = 409;
+    err.code = "UNRETURNED_ASSETS";
+    throw err;
+  }
+
+  const terminatedEmp = await (db.employee as any)
+    .update({
+      where: { id: exitRecord.employeeId },
+      data: {
+        status: "terminated",
+        ...(options?.rehireEligible !== undefined ? { rehireEligible: Boolean(options.rehireEligible) } : {}),
+      },
+      select: { id: true, userId: true, email: true, firstName: true, lastName: true, status: true },
+    })
+    .catch(() => null);
+
+  await LifecycleService.revokeTerminatedEmployeeAccess(
+    tenantId,
+    terminatedEmp || { id: exitRecord.employeeId, userId: exitRecord.employee?.userId },
+    db
+  );
+
+  await LifecycleService.recordEvent({
+    tenantId,
+    employeeId: exitRecord.employeeId,
+    eventType: options?.eventType || "EXITED",
+    effectiveDate: new Date(),
+    previousState: { status: exitRecord.status },
+    newState: {
+      status: "completed",
+      employeeStatus: "terminated",
+      exitId: exitRecord.id,
+      forceOverride: hasValidOverride,
+    },
+    changedFields: ["status"],
+    actorId,
+    source: "hr_admin",
+    reason: hasValidOverride ? `Completed with HR override: ${options?.overrideReason}` : "Exit completed",
+    referenceId: exitRecord.id,
+  }).catch(() => {});
+
+  await AuditService.log({
+    tenantId,
+    actorId,
+    action: `${options?.eventType || "EXIT"}_COMPLETED_ACCESS_REVOKED`,
+    entityType: "EmployeeExit",
+    entityId: exitRecord.id,
+    details: {
+      employeeId: exitRecord.employeeId,
+      userId: terminatedEmp?.userId || exitRecord.employee?.userId || null,
+      status: "completed",
+      forceOverride: hasValidOverride,
+    },
+  }).catch(() => {});
+
+  await dispatchLifecycleProvisioningEvent(tenantId, "employee.exited", {
+    ...(terminatedEmp || { id: exitRecord.employeeId }),
+    status: "terminated",
+  }).catch(() => {});
+}
+
 hrLifecycleRouter.put("/resignations/:id", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
-    const existing = await (db.employeeExit as any).findFirst({ where: { id, tenantId } });
+    const existing = await (db.employeeExit as any).findFirst({
+      where: { id, tenantId },
+      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
+    });
     if (!existing) return res.status(404).json({ error: "Resignation record not found." });
 
     const {
@@ -1017,7 +1466,21 @@ hrLifecycleRouter.put("/resignations/:id", requireHrAdmin, async (req: AuthReque
       exitInterviewConducted,
       exitInterviewDate,
       exitInterviewNotes,
+      forceOverride,
+      overrideReason,
+      rehireEligible,
     } = req.body;
+
+    const nextStatus = status !== undefined ? String(status).toLowerCase() : existing.status;
+
+    if (nextStatus === "completed" && String(existing.status || "").toLowerCase() !== "completed") {
+      await completeExitLifecycleWithRevocation(db, tenantId, actorId, existing, {
+        eventType: "EXITED",
+        forceOverride: Boolean(forceOverride),
+        overrideReason,
+        rehireEligible,
+      });
+    }
 
     const updated = await (db.employeeExit as any).update({
       where: { id },
@@ -1031,10 +1494,11 @@ hrLifecycleRouter.put("/resignations/:id", requireHrAdmin, async (req: AuthReque
         ...(description !== undefined ? { description } : {}),
         ...(documentUrl !== undefined ? { documentUrl } : {}),
         ...(documentName !== undefined ? { documentName } : {}),
-        ...(status !== undefined ? { status: String(status).toLowerCase() } : {}),
+        ...(status !== undefined ? { status: nextStatus } : {}),
         ...(exitInterviewConducted !== undefined ? { exitInterviewConducted: Boolean(exitInterviewConducted) } : {}),
         ...(exitInterviewDate !== undefined ? { exitInterviewDate: exitInterviewDate ? new Date(exitInterviewDate) : null } : {}),
         ...(exitInterviewNotes !== undefined ? { exitInterviewNotes } : {}),
+        ...(rehireEligible !== undefined ? { rehireEligible: Boolean(rehireEligible) } : {}),
       },
       include: {
         employee: { select: EMPLOYEE_PROFILE_SELECT },
@@ -1042,43 +1506,65 @@ hrLifecycleRouter.put("/resignations/:id", requireHrAdmin, async (req: AuthReque
     });
     return res.json(updated);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update resignation." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update resignation.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
 hrLifecycleRouter.patch("/resignations/:id/status", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
-    const { status, exitInterviewConducted, exitInterviewDate, exitInterviewNotes } = req.body;
+    const {
+      status,
+      exitInterviewConducted,
+      exitInterviewDate,
+      exitInterviewNotes,
+      forceOverride,
+      overrideReason,
+      rehireEligible,
+    } = req.body;
     if (!status) return res.status(400).json({ error: "Status is required." });
 
-    const existing = await (db.employeeExit as any).findFirst({ where: { id, tenantId } });
+    const existing = await (db.employeeExit as any).findFirst({
+      where: { id, tenantId },
+      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
+    });
     if (!existing) return res.status(404).json({ error: "Resignation record not found." });
+
+    const nextStatusLower = String(status).toLowerCase();
+    if (nextStatusLower === "completed" && String(existing.status || "").toLowerCase() !== "completed") {
+      await completeExitLifecycleWithRevocation(db, tenantId, actorId, existing, {
+        eventType: "EXITED",
+        forceOverride: Boolean(forceOverride),
+        overrideReason,
+        rehireEligible,
+      });
+    }
 
     const updated = await (db.employeeExit as any).update({
       where: { id: existing.id },
       data: {
-        status: String(status).toLowerCase(),
+        status: nextStatusLower,
         ...(exitInterviewConducted !== undefined ? { exitInterviewConducted: Boolean(exitInterviewConducted) } : {}),
         ...(exitInterviewDate !== undefined ? { exitInterviewDate: exitInterviewDate ? new Date(exitInterviewDate) : null } : {}),
         ...(exitInterviewNotes !== undefined ? { exitInterviewNotes } : {}),
+        ...(rehireEligible !== undefined ? { rehireEligible: Boolean(rehireEligible) } : {}),
       },
       include: {
         employee: { select: EMPLOYEE_PROFILE_SELECT },
       },
     });
-    const nextStatusLower = String(status).toLowerCase();
     const checklists =
       ["approved", "serving_notice", "in_progress"].includes(nextStatusLower)
         ? await LifecycleService.seedDefaultExitChecklist(db, updated.id)
-        : await db.exitChecklistItem.findMany({ where: { exitId: updated.id },
-  take: 500,
-});
+        : await db.exitChecklistItem.findMany({ where: { exitId: updated.id }, take: 500 });
     return res.json({ ...updated, checklists });
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update resignation status." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update resignation status.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -1124,7 +1610,29 @@ hrLifecycleRouter.delete("/resignations/:id", requireHrAdmin, async (req: AuthRe
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.employeeExit.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.employeeExit.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Resignation record not found." });
+    if (
+      ["approved", "serving_notice", "clearance_pending", "completed", "exited"].includes(
+        String(existing.status || "").toLowerCase()
+      ) ||
+      existing.fnfSettlementStatus === "paid" ||
+      existing.fnfSettledAt
+    ) {
+      return res.status(409).json({
+        error: "Cannot hard-delete an active, completed, or F&F-settled resignation record.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.employeeExit.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_RESIGNATION_DELETED",
+      entityType: "EmployeeExit",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete resignation." });
@@ -1204,9 +1712,13 @@ hrLifecycleRouter.post("/terminations", requireHrAdmin, async (req: AuthRequest,
 hrLifecycleRouter.put("/terminations/:id", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
-    const existing = await (db.employeeExit as any).findFirst({ where: { id, tenantId } });
+    const existing = await (db.employeeExit as any).findFirst({
+      where: { id, tenantId },
+      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
+    });
     if (!existing) return res.status(404).json({ error: "Termination record not found." });
 
     const {
@@ -1223,7 +1735,21 @@ hrLifecycleRouter.put("/terminations/:id", requireHrAdmin, async (req: AuthReque
       exitInterviewConducted,
       exitInterviewDate,
       exitInterviewNotes,
+      forceOverride,
+      overrideReason,
+      rehireEligible,
     } = req.body;
+
+    const nextStatus = status !== undefined ? String(status).toLowerCase() : existing.status;
+
+    if (nextStatus === "completed" && String(existing.status || "").toLowerCase() !== "completed") {
+      await completeExitLifecycleWithRevocation(db, tenantId, actorId, existing, {
+        eventType: "TERMINATED",
+        forceOverride: Boolean(forceOverride),
+        overrideReason,
+        rehireEligible,
+      });
+    }
 
     const updated = await (db.employeeExit as any).update({
       where: { id },
@@ -1237,10 +1763,11 @@ hrLifecycleRouter.put("/terminations/:id", requireHrAdmin, async (req: AuthReque
         ...(description !== undefined ? { description } : {}),
         ...(documentUrl !== undefined ? { documentUrl } : {}),
         ...(documentName !== undefined ? { documentName } : {}),
-        ...(status !== undefined ? { status: String(status).toLowerCase() } : {}),
+        ...(status !== undefined ? { status: nextStatus } : {}),
         ...(exitInterviewConducted !== undefined ? { exitInterviewConducted: Boolean(exitInterviewConducted) } : {}),
         ...(exitInterviewDate !== undefined ? { exitInterviewDate: exitInterviewDate ? new Date(exitInterviewDate) : null } : {}),
         ...(exitInterviewNotes !== undefined ? { exitInterviewNotes } : {}),
+        ...(rehireEligible !== undefined ? { rehireEligible: Boolean(rehireEligible) } : {}),
       },
       include: {
         employee: { select: EMPLOYEE_PROFILE_SELECT },
@@ -1248,22 +1775,44 @@ hrLifecycleRouter.put("/terminations/:id", requireHrAdmin, async (req: AuthReque
     });
     return res.json(updated);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update termination." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update termination.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
 hrLifecycleRouter.patch("/terminations/:id/status", requireHrAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId!;
+    const actorId = req.user?.userId || "hr_admin";
     const db = getTenantDb();
     const { id } = req.params;
-    const { status, exitInterviewConducted, exitInterviewDate, exitInterviewNotes } = req.body;
+    const {
+      status,
+      exitInterviewConducted,
+      exitInterviewDate,
+      exitInterviewNotes,
+      forceOverride,
+      overrideReason,
+      rehireEligible,
+    } = req.body;
     if (!status) return res.status(400).json({ error: "Status is required." });
 
-    const existing = await (db.employeeExit as any).findFirst({ where: { id, tenantId } });
+    const existing = await (db.employeeExit as any).findFirst({
+      where: { id, tenantId },
+      include: { employee: { select: EMPLOYEE_PROFILE_SELECT } },
+    });
     if (!existing) return res.status(404).json({ error: "Termination record not found." });
 
     const normalized = String(status).toLowerCase();
+    if (normalized === "completed" && String(existing.status || "").toLowerCase() !== "completed") {
+      await completeExitLifecycleWithRevocation(db, tenantId, actorId, existing, {
+        eventType: "TERMINATED",
+        forceOverride: Boolean(forceOverride),
+        overrideReason,
+        rehireEligible,
+      });
+    }
+
     const updated = await (db.employeeExit as any).update({
       where: { id },
       data: {
@@ -1271,42 +1820,17 @@ hrLifecycleRouter.patch("/terminations/:id/status", requireHrAdmin, async (req: 
         ...(exitInterviewConducted !== undefined ? { exitInterviewConducted: Boolean(exitInterviewConducted) } : {}),
         ...(exitInterviewDate !== undefined ? { exitInterviewDate: exitInterviewDate ? new Date(exitInterviewDate) : null } : {}),
         ...(exitInterviewNotes !== undefined ? { exitInterviewNotes } : {}),
+        ...(rehireEligible !== undefined ? { rehireEligible: Boolean(rehireEligible) } : {}),
       },
       include: {
         employee: { select: EMPLOYEE_PROFILE_SELECT },
       },
     });
 
-    if (normalized === "completed") {
-      const terminatedEmp = await (db.employee as any).update({
-        where: { id: existing.employeeId },
-        data: { status: "terminated" },
-        select: { id: true, userId: true, email: true },
-      }).catch(() => null);
-
-      // REM-001 (DEFECT-016): Immediately revoke all active sessions & invalidate auth cache on termination completion
-      const targetUserId = terminatedEmp?.userId || (updated as any)?.employee?.userId;
-      if (targetUserId) {
-        await rawPrisma.deviceSession.updateMany({
-          where: { userId: targetUserId, revoked: false },
-          data: { revoked: true },
-        }).catch(() => {});
-        invalidateAuthCache(targetUserId, tenantId);
-      }
-
-      await AuditService.log({
-        tenantId,
-        actorId: req.user?.userId || null,
-        action: "TERMINATION_COMPLETED_SESSIONS_REVOKED",
-        entityType: "EmployeeExit",
-        entityId: id,
-        details: { employeeId: existing.employeeId, userId: targetUserId || null, status: "completed" },
-      }).catch(() => {});
-    }
-
     return res.json(updated);
   } catch (err: any) {
-    return res.status(500).json({ error: err.message || "Failed to update termination status." });
+    const statusCode = err?.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    return res.status(statusCode).json({ error: err.message || "Failed to update termination status.", ...(err?.code ? { code: err.code } : {}) });
   }
 });
 
@@ -1314,7 +1838,29 @@ hrLifecycleRouter.delete("/terminations/:id", requireHrAdmin, async (req: AuthRe
   try {
     const tenantId = req.user?.tenantId!;
     const db = getTenantDb();
-    await db.employeeExit.deleteMany({ where: { id: req.params.id, tenantId } });
+    const existing = await db.employeeExit.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Termination record not found." });
+    if (
+      ["approved", "serving_notice", "clearance_pending", "completed", "exited"].includes(
+        String(existing.status || "").toLowerCase()
+      ) ||
+      existing.fnfSettlementStatus === "paid" ||
+      existing.fnfSettledAt
+    ) {
+      return res.status(409).json({
+        error: "Cannot hard-delete an active, completed, or F&F-settled termination record.",
+        code: "FINALIZED_RECORD_DELETE_FORBIDDEN",
+      });
+    }
+    await db.employeeExit.delete({ where: { id: existing.id } });
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || "hr_admin",
+      action: "LIFECYCLE_TERMINATION_DELETED",
+      entityType: "EmployeeExit",
+      entityId: existing.id,
+      oldState: { status: existing.status, employeeId: existing.employeeId },
+    }).catch(() => {});
     return res.json({ success: true });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete termination." });

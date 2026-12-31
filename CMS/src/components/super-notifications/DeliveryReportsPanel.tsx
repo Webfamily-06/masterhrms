@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/system-states";
 import { CsvIcon } from "@/components/ui/document-export-icons";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
+import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 import { priorityBadgeVariant, statusBadgeVariant } from "./types";
 
 interface DeliveryReportsPanelProps {
@@ -98,6 +100,13 @@ export function DeliveryReportsPanel({ initialNotificationId, tenants }: Deliver
 
   return (
     <div className="space-y-5">
+      {reportQuery.isError && (
+        <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+          <span className="text-xs">Failed to load delivery report: {(reportQuery.error as any)?.message || "Request failed."}</span>
+          <Button size="sm" variant="outline" onClick={() => reportQuery.refetch()} className="min-h-11 shrink-0">Retry</Button>
+        </Alert>
+      )}
+
       {/* Summary KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         {[
@@ -136,7 +145,11 @@ export function DeliveryReportsPanel({ initialNotificationId, tenants }: Deliver
                 size="sm"
                 variant="outline"
                 disabled={retryMut.isPending}
-                onClick={() => retryMut.mutate({ notificationId: notificationId || undefined })}
+                onClick={async () => {
+                  if (await confirmAction(notificationId ? "Re-queue failed deliveries for this campaign?" : "Re-queue ALL failed deliveries across all campaigns?")) {
+                    retryMut.mutate({ notificationId: notificationId || undefined });
+                  }
+                }}
               >
                 <i className="ph ph-arrows-clockwise mr-1.5" />
                 Retry Failed

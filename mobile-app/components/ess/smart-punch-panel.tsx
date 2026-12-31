@@ -253,10 +253,41 @@ export function SmartPunchPanel() {
     }
   }, []);
 
-  // Auto-acquire GPS once on mount
+  // P4-HR09-017: Check foreground location permission silently on mount without prompting the user.
+  // Only call requestForegroundPermissionsAsync() upon explicit user tap via handleAcquireGps().
   useEffect(() => {
-    void handleAcquireGps();
-  }, [handleAcquireGps]);
+    let active = true;
+    const silentlyCheckGpsPermission = async () => {
+      if (Platform.OS === 'web') return;
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (!active || perm.status !== 'granted') return;
+        const loc =
+          (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null)) ||
+          (await Location.getLastKnownPositionAsync().catch(() => null));
+        if (!active || !loc) return;
+        const lat = Number(loc.coords.latitude.toFixed(6));
+        const lng = Number(loc.coords.longitude.toFixed(6));
+        const acc =
+          typeof loc.coords.accuracy === 'number' && Number.isFinite(loc.coords.accuracy)
+            ? Math.round(loc.coords.accuracy)
+            : null;
+        setCoords({
+          lat,
+          lng,
+          accuracyMeters: acc,
+          address: null,
+          capturedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        });
+      } catch {
+        // Silent mount check never raises error banner
+      }
+    };
+    void silentlyCheckGpsPermission();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // ── Live Selfie Camera Capture (Web getUserMedia + File fallback; Native Front Camera) ──
   const handleStartCamera = async () => {
@@ -1248,6 +1279,7 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   input: {
+    minHeight: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

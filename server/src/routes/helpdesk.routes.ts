@@ -1088,40 +1088,117 @@ helpdeskRouter.post("/tickets/:id/escalate-to-project", requireAuth, async (req:
   }
 });
 
-// GET /api/helpdesk/sla-policies (Persisted tenant SLA matrix + live compliance stats)
+// GET /api/helpdesk/sla-policies (Persisted tenant SLA matrix + live compliance stats via count/groupBy)
 helpdeskRouter.get("/sla-policies", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
+    const tiers = await loadTenantSlaPolicies(tenantId);
+
     const statsWhere: any = { tenantId };
     if (!isHelpdeskAdmin(req)) {
       const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
-      if (callerEmpId) statsWhere.employeeId = callerEmpId;
+      if (!callerEmpId) {
+        return res.json({
+          success: true,
+          policies: tiers,
+          tiers,
+          liveStats: {
+            totalTickets: 0,
+            openTickets: 0,
+            resolvedTickets: 0,
+            breachedTickets: 0,
+            slaCompliancePct: 100,
+          },
+        });
+      }
+      statsWhere.employeeId = callerEmpId;
     }
 
-    const [tiers, tickets] = await Promise.all([
-      loadTenantSlaPolicies(tenantId),
-      prisma.helpdeskTicket.findMany({
-        where: statsWhere,
-        select: { priority: true, status: true, slaHours: true, createdAt: true, resolvedAt: true, category: true, assignedAgent: true },
-        take: resolveSafeTake(req),
-        skip: resolveSafeSkip(req, resolveSafeTake(req)),
-      }),
-    ]);
+    let totalTickets = 0;
+    let openTickets = 0;
+    let resolvedTickets = 0;
+    let breachedTickets = 0;
+    const nowMs = Date.now();
 
-    const live = computeLiveHelpdeskStats(tickets);
+    if (
+      typeof (prisma as any).helpdeskTicket?.groupBy === "function" &&
+      typeof (prisma as any).helpdeskTicket?.count === "function"
+    ) {
+      const [statusGroups, openSlaGroups] = await Promise.all([
+        prisma.helpdeskTicket.groupBy({
+          by: ["status"],
+          where: statsWhere,
+          _count: { _all: true },
+        }),
+        prisma.helpdeskTicket.groupBy({
+          by: ["slaHours"],
+          where: { ...statsWhere, status: { in: ["open", "in_progress"] } },
+          _count: { _all: true },
+        }),
+      ]);
+
+      for (const row of statusGroups as any[]) {
+        const cnt = Number(row._count?._all ?? row._count ?? 0);
+        totalTickets += cnt;
+        if (row.status === "open" || row.status === "in_progress") {
+          openTickets += cnt;
+        } else if (row.status === "resolved" || row.status === "closed") {
+          resolvedTickets += cnt;
+        }
+      }
+
+      // Count exact breached active tickets per distinct SLA bucket via Prisma count (no 200-row truncation)
+      const breachedCounts = await Promise.all(
+        (openSlaGroups as any[]).map((bucket) => {
+          const hours = Math.max(1, Number(bucket.slaHours || 24));
+          const cutoff = new Date(nowMs - hours * 60 * 60 * 1000);
+          return prisma.helpdeskTicket.count({
+            where: {
+              ...statsWhere,
+              status: { in: ["open", "in_progress"] },
+              slaHours: bucket.slaHours,
+              createdAt: { lt: cutoff },
+            },
+          });
+        })
+      );
+
+      breachedTickets = breachedCounts.reduce((acc, n) => acc + Number(n || 0), 0);
+    } else {
+      // Fallback for partial unit-test Prisma mocks that only stub helpdeskTicket.findMany
+      const tickets = await prisma.helpdeskTicket.findMany({
+        where: statsWhere,
+        select: { status: true, slaHours: true, createdAt: true },
+      });
+      totalTickets = tickets.length;
+      for (const t of tickets as any[]) {
+        if (t.status === "open" || t.status === "in_progress") {
+          openTickets++;
+          const hours = Math.max(1, Number(t.slaHours || 24));
+          const created = new Date(t.createdAt).getTime();
+          if (Number.isFinite(created) && nowMs - created > hours * 60 * 60 * 1000) {
+            breachedTickets++;
+          }
+        } else if (t.status === "resolved" || t.status === "closed") {
+          resolvedTickets++;
+        }
+      }
+    }
+    const withinSlaCount = Math.max(0, totalTickets - breachedTickets);
+    const slaCompliancePct = totalTickets > 0 ? Math.round((withinSlaCount / totalTickets) * 100) : 100;
 
     return res.json({
       success: true,
       policies: tiers,
       tiers,
       liveStats: {
-        totalTickets: live.totalTickets,
-        openTickets: live.openCount + live.inProgressCount,
-        resolvedTickets: live.resolvedCount,
-        breachedTickets: live.breachedCount,
-        slaCompliancePct: live.slaCompliance,
+        totalTickets,
+        openTickets,
+        resolvedTickets,
+        breachedTickets,
+        slaCompliancePct,
       },
     });
   } catch (err: any) {
@@ -1310,8 +1387,21 @@ helpdeskRouter.get("/tickets/:id/meetings", async (req: AuthRequest, res: Respon
   try {
     const tenantId = req.user?.tenantId!;
     const ticketId = String(req.params.id);
-    const ticket = await prisma.helpdeskTicket.findFirst({ where: { id: ticketId, tenantId }, select: { id: true } });
+    const ticket = await prisma.helpdeskTicket.findFirst({
+      where: { id: ticketId, tenantId },
+      select: { id: true, employeeId: true },
+    });
     if (!ticket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view meetings for your own support tickets.",
+          code: "HELPDESK_TICKET_FORBIDDEN",
+        });
+      }
+    }
 
     const actor = ConferencingRbacService.extractActor(req);
     const meetings = await VideoConferenceOrchestrator.listMeetings(actor, {
@@ -1336,6 +1426,16 @@ helpdeskRouter.post("/tickets/:id/meetings", async (req: AuthRequest, res: Respo
       include: { employee: { select: { id: true, userId: true, email: true, firstName: true, lastName: true } } },
     });
     if (!ticket) return res.status(404).json({ error: "Helpdesk ticket not found." });
+
+    if (!isHelpdeskAdmin(req)) {
+      const callerEmpId = await resolveHelpdeskEmployeeId(tenantId, req);
+      if (!callerEmpId || ticket.employeeId !== callerEmpId) {
+        return res.status(403).json({
+          error: "Forbidden: You can only schedule meetings for your own support tickets.",
+          code: "HELPDESK_TICKET_FORBIDDEN",
+        });
+      }
+    }
 
     const actor = ConferencingRbacService.extractActor(req);
     const created = await VideoConferenceOrchestrator.scheduleMeeting(actor, {

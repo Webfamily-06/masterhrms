@@ -84,6 +84,7 @@ hrOrgEntitiesRouter.put("/establishments/:id", async (req: AuthRequest, res: Res
         ...(req.body?.epfCode !== undefined ? { epfCode: req.body.epfCode ? String(req.body.epfCode).trim() : null } : {}),
         ...(req.body?.esicCode !== undefined ? { esicCode: req.body.esicCode ? String(req.body.esicCode).trim() : null } : {}),
         ...(req.body?.ptRegistrationNo !== undefined ? { ptRegistrationNo: req.body.ptRegistrationNo ? String(req.body.ptRegistrationNo).trim() : null } : {}),
+        ...(req.body?.lwfRegistrationNo !== undefined ? { lwfRegistrationNo: req.body.lwfRegistrationNo ? String(req.body.lwfRegistrationNo).trim() : null } : {}),
         ...(req.body?.clraLicenceNo !== undefined ? { clraLicenceNo: req.body.clraLicenceNo ? String(req.body.clraLicenceNo).trim() : null } : {}),
         ...(req.body?.status !== undefined ? { status: req.body.status === "inactive" ? "inactive" : "active" } : {}),
       },
@@ -139,14 +140,31 @@ hrOrgEntitiesRouter.post("/positions", async (req: AuthRequest, res: Response) =
     const budgetedAnnualCtcPerSeat = Math.max(0, Number(req.body?.budgetedAnnualCtcPerSeat ?? 0));
     if (!title) return res.status(400).json({ error: "Position title is required." });
 
+    const departmentId = req.body?.departmentId ? String(req.body.departmentId).trim() : null;
+    const branchId = req.body?.branchId ? String(req.body.branchId).trim() : null;
+    const designationId = req.body?.designationId ? String(req.body.designationId).trim() : null;
+
+    if (departmentId) {
+      const dept = await db.department.findFirst({ where: { id: departmentId, tenantId }, select: { id: true } });
+      if (!dept) return res.status(400).json({ error: "Invalid departmentId for this organization." });
+    }
+    if (branchId) {
+      const branch = await db.branch.findFirst({ where: { id: branchId, tenantId }, select: { id: true } });
+      if (!branch) return res.status(400).json({ error: "Invalid branchId for this organization." });
+    }
+    if (designationId) {
+      const desig = await db.designation.findFirst({ where: { id: designationId, tenantId }, select: { id: true } });
+      if (!desig) return res.status(400).json({ error: "Invalid designationId for this organization." });
+    }
+
     const created = await db.workforcePosition.create({
       data: {
         tenantId,
         positionCode,
         title,
-        departmentId: req.body?.departmentId || null,
-        branchId: req.body?.branchId || null,
-        designationId: req.body?.designationId || null,
+        departmentId,
+        branchId,
+        designationId,
         fiscalYear: String(req.body?.fiscalYear || "2026-27").trim(),
         sanctionedHeadcount,
         filledHeadcount: Math.max(0, Math.round(Number(req.body?.filledHeadcount ?? 0))),
@@ -232,12 +250,18 @@ hrOrgEntitiesRouter.post("/cost-centers", async (req: AuthRequest, res: Response
     const code = String(req.body?.code || `CC-${Date.now().toString().slice(-4)}`).trim().toUpperCase();
     if (!name) return res.status(400).json({ error: "Cost center name is required." });
 
+    const departmentId = req.body?.departmentId ? String(req.body.departmentId).trim() : null;
+    if (departmentId) {
+      const dept = await db.department.findFirst({ where: { id: departmentId, tenantId }, select: { id: true } });
+      if (!dept) return res.status(400).json({ error: "Invalid departmentId for this organization." });
+    }
+
     const created = await db.costCenter.create({
       data: {
         tenantId,
         code,
         name,
-        departmentId: req.body?.departmentId || null,
+        departmentId,
         glPrefix: req.body?.glPrefix ? String(req.body.glPrefix).trim() : null,
         budgetMonthly: Math.max(0, Number(req.body?.budgetMonthly ?? 0)),
         isActive: req.body?.isActive !== false,

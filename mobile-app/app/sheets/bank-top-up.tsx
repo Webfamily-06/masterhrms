@@ -28,8 +28,10 @@ import { ApprovalCardSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { FontFamily, Radius, Spacing } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessHrModule, hasAnyPermission } from '@/utils/permissions';
 
 type ScheduleOption = 'today' | 'tomorrow' | 'pre_payday';
 
@@ -39,12 +41,7 @@ const SCHEDULE_OPTIONS: readonly { key: ScheduleOption; label: string; offsetDay
     { key: 'pre_payday', label: '2 Days Ahead', offsetDays: 2 },
   ];
 
-const AMOUNT_PRESETS = [
-  { label: '₹2L', value: 200000 },
-  { label: '₹5L', value: 500000 },
-  { label: '₹10L', value: 1000000 },
-  { label: '₹25L', value: 2500000 },
-] as const;
+const AMOUNT_PRESET_VALUES = [200000, 500000, 1000000, 2500000] as const;
 
 function normalizeAccounts(raw: unknown): Record<string, unknown>[] {
   if (Array.isArray(raw)) return raw as Record<string, unknown>[];
@@ -67,12 +64,21 @@ export default function BankTopUpSheet() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion() ?? false;
+  const user = useAppStore((s) => s.user);
+  const canFundPayroll =
+    Boolean(user?.authContextHydrated) &&
+    canAccessHrModule(user, 'payroll') &&
+    hasAnyPermission(user, [
+      'hrm.payroll.manage',
+      'hrm.payroll.approve',
+      'hrm.payroll.run',
+      'hrm.manage',
+    ]);
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
   const { toAccountId: paramToAccountId, suggestedAmount: paramSuggestedAmount } =
     useLocalSearchParams<{ toAccountId?: string; suggestedAmount?: string }>();
 
-  const currency = 'INR';
   const purposeRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const [fromAccountIdDraft, setFromAccountIdDraft] = useState<string | null>(null);
@@ -94,18 +100,29 @@ export default function BankTopUpSheet() {
   const accountsQuery = useQuery({
     queryKey: ['paydesk-treasury-accounts'],
     queryFn: () => paydeskApi.getTreasuryAccounts(),
+    enabled: canFundPayroll,
     staleTime: 15_000,
   });
 
   const liquidityQuery = useQuery({
     queryKey: ['paydesk-treasury-liquidity'],
     queryFn: () => paydeskApi.getTreasuryLiquidity(),
+    enabled: canFundPayroll,
     staleTime: 15_000,
   });
 
   const guardrailsQuery = useQuery({
     queryKey: ['paydesk-approval-guardrails'],
     queryFn: () => paydeskApi.getApprovalGuardrails(),
+    enabled: canFundPayroll,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const payrollHomeQuery = useQuery({
+    queryKey: ['paydesk-payroll-home-meta'],
+    queryFn: () => paydeskApi.getPayrollHome(),
+    enabled: canFundPayroll,
     retry: false,
     staleTime: 60_000,
   });
@@ -116,6 +133,26 @@ export default function BankTopUpSheet() {
     if (primaryList.length > 0) return primaryList;
     return normalizeAccounts(liquidity.accounts);
   }, [accountsQuery.data, liquidity.accounts]);
+
+  const currency = useMemo(
+    () =>
+      asStr(
+        liquidity.currency ||
+          accounts[0]?.currency ||
+          payrollHomeQuery.data?.currency,
+        'INR'
+      ).toUpperCase(),
+    [accounts, liquidity.currency, payrollHomeQuery.data?.currency]
+  );
+
+  const amountPresets = useMemo(
+    () =>
+      AMOUNT_PRESET_VALUES.map((value) => ({
+        value,
+        label: formatCompactCurrency(value, currency),
+      })),
+    [currency]
+  );
 
   // Resolve default To (primary payroll account) and From (first different account)
   const resolvedToId = useMemo(() => {
@@ -244,6 +281,27 @@ export default function BankTopUpSheet() {
   const isLoading = accountsQuery.isLoading && liquidityQuery.isLoading;
   const postPaydayCoveragePct =
     neededNextPayday > 0 ? Math.min(100, Math.round((toPostBalance / neededNextPayday) * 100)) : 100;
+
+  if (!canFundPayroll) {
+    return (
+      <BottomSheetFrame
+        title="Top Up Account"
+        variant="sheet"
+        heightRatio={0.62}
+        onClose={() => router.back()}
+      >
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Access Restricted"
+            message="Funding payroll treasury accounts requires Payroll Management or Workspace Administrator privileges."
+            actionLabel="Close"
+            onAction={() => router.back()}
+          />
+        </View>
+      </BottomSheetFrame>
+    );
+  }
 
   return (
     <BottomSheetFrame
@@ -555,7 +613,7 @@ export default function BankTopUpSheet() {
                         </Pressable>
                       ) : null}
 
-                      {AMOUNT_PRESETS.map((p) => {
+                      {amountPresets.map((p) => {
                         const active = parsedAmount === p.value;
                         return (
                           <Pressable

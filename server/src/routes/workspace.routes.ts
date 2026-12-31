@@ -33,7 +33,9 @@ import { resolveCoreModuleKey } from "../lib/core-modules";
 import { resolveTenantCoreModules } from "../services/core-modules.service";
 import { invalidateTenantCaches } from "../services/tenant-lifecycle-sync.service";
 import { getWorkspacePolicy } from "../services/workspace-policy.service";
-import { SettingsService, encryptSecret } from "../services/settings/settings.service";
+import { SettingsService, encryptSecret, decryptSecret } from "../services/settings/settings.service";
+import { SsrfGuardService, SsrfGuardError } from "../services/security/ssrf-guard.service";
+import { isPermissionExplicitlyDenied } from "../middleware/domain-rbac.middleware";
 import { CompanyProfileService } from "../services/company-profile/company-profile.service";
 import { generateToken, verifyToken } from "../lib/jwt";
 import { createDeviceSession, revokeSession, revokeAllSessions } from "../services/device-session.service";
@@ -52,6 +54,7 @@ import {
   ROLE_PERMISSION_TEMPLATES,
   resolveEffectivePermissions,
   normalizeScopeLevel,
+  matchesPermissionCode,
 } from "../lib/permission-matcher";
 import { AuditService } from "../services/audit.service";
 import { redactAuditPayload } from "../lib/audit-redaction";
@@ -593,8 +596,36 @@ workspaceRouter.post("/subscription/cancel", requireWorkspaceAdminGuard, async (
   }
 });
 
-// Helper: Ensure user has Workspace Admin or Super Admin authority
-async function checkIsWorkspaceAdmin(req: AuthRequest, tenantId: string): Promise<boolean> {
+// Helper: Check whether explicit user-level DENY overrides block any required permission
+function isExplicitlyDeniedForWorkspace(req: AuthRequest, requiredPermissions: string[] = []): boolean {
+  const normalizedRoles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
+  const isPlatformSuper = normalizedRoles.includes("super_admin") && !(req.user as any)?.isImpersonating;
+  if (isPlatformSuper) return false;
+
+  const deniedPerms = Array.isArray(req.user?.deniedPermissions)
+    ? req.user!.deniedPermissions!.map((p) => String(p).toLowerCase().trim()).filter(Boolean)
+    : [];
+  if (deniedPerms.length === 0) return false;
+
+  if (deniedPerms.includes("*") || deniedPerms.includes("admin") || deniedPerms.includes("tenant.*") || deniedPerms.includes("tenant")) {
+    return true;
+  }
+  if (requiredPermissions.length > 0) {
+    return requiredPermissions.some((perm) => isPermissionExplicitlyDenied(perm, deniedPerms));
+  }
+  return false;
+}
+
+// Helper: Ensure user has Workspace Admin or Super Admin authority (honoring explicit DENY overrides)
+async function checkIsWorkspaceAdmin(
+  req: AuthRequest,
+  tenantId: string,
+  requiredPermissions: string[] = []
+): Promise<boolean> {
+  if (isExplicitlyDeniedForWorkspace(req, requiredPermissions)) {
+    return false;
+  }
+
   const normalizedRoles = (req.user?.roles || []).map((r) => String(r).toLowerCase().trim());
   const singleRole = String((req.user as any)?.role || "").toLowerCase().trim();
   if (singleRole) normalizedRoles.push(singleRole);
@@ -602,7 +633,16 @@ async function checkIsWorkspaceAdmin(req: AuthRequest, tenantId: string): Promis
   if (normalizedRoles.includes("super_admin")) return true;
   if (
     normalizedRoles.some((r) =>
-      ["admin", "tenant_admin", "workspace_admin", "organization_admin", "company_admin", "owner"].includes(r)
+      [
+        "admin",
+        "administrator",
+        "tenant_admin",
+        "workspace_admin",
+        "organization_admin",
+        "company_admin",
+        "companyadmin",
+        "owner",
+      ].includes(r)
     )
   ) {
     return true;
@@ -619,9 +659,11 @@ async function checkIsWorkspaceAdmin(req: AuthRequest, tenantId: string): Promis
       "tenant admin",
       "organization admin",
       "company admin",
+      "companyadmin",
       "super admin",
       "tenant_admin",
       "workspace_admin",
+      "company_admin",
     ].includes(wsRoleLower)
   ) {
     return true;
@@ -645,9 +687,15 @@ async function checkIsWorkspaceAdmin(req: AuthRequest, tenantId: string): Promis
   const assignedName = String(assignment?.role?.name || "").toLowerCase().trim();
   return (
     Boolean(assignment?.role?.isActive) &&
-    ["workspace admin", "tenant admin", "organization admin", "company admin", "administrator", "owner"].includes(
-      assignedName
-    )
+    [
+      "workspace admin",
+      "tenant admin",
+      "organization admin",
+      "company admin",
+      "companyadmin",
+      "administrator",
+      "owner",
+    ].includes(assignedName)
   );
 }
 
@@ -753,6 +801,20 @@ async function checkIsHrPolicyManager(
   );
 }
 
+function inferWorkspaceAdminRequiredPermissions(req: AuthRequest): string[] {
+  const p = String(req.path || "").toLowerCase();
+  if (p.startsWith("/system-settings") || p.startsWith("/settings") || p.startsWith("/email-templates") || p.startsWith("/data-")) {
+    return ["tenant.settings.manage"];
+  }
+  if (p.startsWith("/subscription") || p.startsWith("/modules") || p.startsWith("/core-modules") || p.startsWith("/billing")) {
+    return ["tenant.billing.manage"];
+  }
+  if (p.startsWith("/google") || p.startsWith("/tally-import") || p.startsWith("/integrations")) {
+    return ["tenant.integrations.manage"];
+  }
+  return [];
+}
+
 // Middleware guard for Workspace Admin endpoints
 async function requireWorkspaceAdminGuard(req: AuthRequest, res: Response, next: Function) {
   const tenantId = req.user?.tenantId;
@@ -760,17 +822,81 @@ async function requireWorkspaceAdminGuard(req: AuthRequest, res: Response, next:
     return res.status(400).json({ error: "Tenant context missing" });
   }
 
-  const isAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+  const requiredPerms = inferWorkspaceAdminRequiredPermissions(req);
+  if (isExplicitlyDeniedForWorkspace(req, requiredPerms)) {
+    return res.status(403).json({
+      error: "Forbidden: Access explicitly denied by permission override.",
+      code: "PERMISSION_EXPLICITLY_DENIED",
+    });
+  }
+
+  const isAdmin = await checkIsWorkspaceAdmin(req, tenantId, requiredPerms);
   if (!isAdmin) {
     return res.status(403).json({ error: "Forbidden: Workspace Administrator access required" });
   }
   next();
 }
 
+/**
+ * Parameterized Workspace Access Guard (P3-CA01-001 & P3-CA03-003):
+ * - Honors explicit `req.user.deniedPermissions` overrides for ALL actors (including Workspace Admins).
+ * - Allows delegated RBAC users holding `readPermissions` on read-only endpoints while keeping
+ *   mutations strictly restricted to Workspace Admins (who are not explicitly denied `writePermissions`).
+ */
+function requireWorkspaceAccessGuard(options: {
+  readPermissions?: string[];
+  writePermissions?: string[];
+} = {}) {
+  const { readPermissions = [], writePermissions = [] } = options;
+  const requiredForDenyCheck = readPermissions.length > 0 ? readPermissions : writePermissions;
+
+  return async (req: AuthRequest, res: Response, next: Function) => {
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(400).json({ error: "Tenant context missing" });
+    }
+
+    if (isExplicitlyDeniedForWorkspace(req, requiredForDenyCheck)) {
+      return res.status(403).json({
+        error: "Forbidden: Access explicitly denied by permission override.",
+        code: "PERMISSION_EXPLICITLY_DENIED",
+      });
+    }
+
+    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId, requiredForDenyCheck);
+    if (isAdmin) {
+      return next();
+    }
+
+    if (readPermissions.length > 0) {
+      const deniedPerms = Array.isArray(req.user?.deniedPermissions)
+        ? req.user!.deniedPermissions!.map((p) => String(p).toLowerCase().trim()).filter(Boolean)
+        : [];
+      const grantedPerms = (req.user?.permissions || [])
+        .map((p) => String(p).toLowerCase().trim())
+        .filter((p) => Boolean(p) && !isPermissionExplicitlyDenied(p, deniedPerms));
+      if (readPermissions.some((code) => matchesPermissionCode(code, grantedPerms))) {
+        return next();
+      }
+    }
+
+    return res.status(403).json({ error: "Forbidden: Workspace Administrator access required" });
+  };
+}
+
+const requireRolesReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.roles.view"] });
+const requireRolesWriteGuard = requireWorkspaceAccessGuard({ writePermissions: ["tenant.roles.manage"] });
+const requireUsersReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.users.view"] });
+const requireUsersWriteGuard = requireWorkspaceAccessGuard({ writePermissions: ["tenant.users.manage"] });
+const requireDashboardReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.dashboard.view"] });
+const requireAuditLogsReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.audit-logs.view"] });
+const requireBillingReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.billing.manage"] });
+const requireIntegrationsReadGuard = requireWorkspaceAccessGuard({ readPermissions: ["tenant.integrations.manage"] });
+
 // -------------------------------------------------------------
 // 1. GET /api/workspace/roles - List all roles for current tenant
 // -------------------------------------------------------------
-workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/roles", requireRolesReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     await ensureTenantRetailRoles(tenantId).catch((err) => {
@@ -842,14 +968,14 @@ workspaceRouter.get("/roles", requireWorkspaceAdminGuard, async (req: AuthReques
 // -------------------------------------------------------------
 // 1b. GET /api/workspace/roles/templates - Enterprise Role Templates
 // -------------------------------------------------------------
-workspaceRouter.get("/roles/templates", requireWorkspaceAdminGuard, async (_req: AuthRequest, res: Response) => {
+workspaceRouter.get("/roles/templates", requireRolesReadGuard, async (_req: AuthRequest, res: Response) => {
   return res.json({ templates: ROLE_PERMISSION_TEMPLATES });
 });
 
 // -------------------------------------------------------------
 // 1c. GET /api/workspace/users-directory - Users list for RBAC assignment & overrides
 // -------------------------------------------------------------
-workspaceRouter.get("/rbac/users", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/rbac/users", requireUsersReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const members = await prisma.userRole.findMany({
@@ -905,7 +1031,7 @@ workspaceRouter.get("/rbac/users", requireWorkspaceAdminGuard, async (req: AuthR
 // -------------------------------------------------------------
 // 2. GET /api/workspace/roles/:id - Get role details with permissions
 // -------------------------------------------------------------
-workspaceRouter.get("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/roles/:id", requireRolesReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -945,7 +1071,7 @@ workspaceRouter.get("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
 // -------------------------------------------------------------
 // 3. POST /api/workspace/roles - Create role in tenant
 // -------------------------------------------------------------
-workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/roles", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { name, description, permissionCodes, permissionScopes, templateKey, isActive } = req.body;
@@ -1053,7 +1179,7 @@ workspaceRouter.post("/roles", requireWorkspaceAdminGuard, async (req: AuthReque
 // -------------------------------------------------------------
 // 4. PUT /api/workspace/roles/:id - Update role & permissions
 // -------------------------------------------------------------
-workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.put("/roles/:id", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -1065,6 +1191,33 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
 
     if (!existingRole) {
       return res.status(404).json({ error: "Role not found in this workspace" });
+    }
+
+    // P3-CA04-001: Reject "*" and "super.*" permissions & reserved platform role names for non-super-admins (matching POST /roles)
+    const normalizedAttemptedName = String(name || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+    const hasPlatformPerm =
+      Array.isArray(permissionCodes) &&
+      permissionCodes.some((c: any) => {
+        const code = String(c || "").trim().toLowerCase();
+        return code === "*" || code.startsWith("super.");
+      });
+    if (
+      !req.user?.roles?.includes("super_admin") &&
+      (["super admin", "platform admin", "root admin"].includes(normalizedAttemptedName) || hasPlatformPerm)
+    ) {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || "SYSTEM",
+        actorEmail: req.user?.email || null,
+        action: "rbac.escalation_blocked",
+        entityType: "WorkspaceRole",
+        entityId: id,
+        newState: { attemptedName: name?.trim() || existingRole.name, hasPlatformPerm },
+      }).catch(() => { });
+      return res.status(403).json({
+        error: "Forbidden: Tenant administrators cannot assign wildcard (*) or platform (super.*) permissions or reserved platform role names.",
+        code: "ROLE_ESCALATION_FORBIDDEN",
+      });
     }
 
     if (existingRole.isSystem && existingRole.name === "Workspace Admin" && isActive === false) {
@@ -1095,37 +1248,44 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
         )
         : undefined;
 
-    // Update metadata
-    await prisma.workspaceRole.update({
-      where: { id },
-      data: {
-        name: name ? name.trim() : existingRole.name,
-        description: description !== undefined ? (description?.trim() || null) : existingRole.description,
-        isActive: isActive !== undefined ? !!isActive : existingRole.isActive,
-        ...(sanitizedScopes !== undefined ? { permissionScopes: sanitizedScopes } : {}),
-      },
-    });
-
-    // Update permissions if provided
-    if (Array.isArray(permissionCodes)) {
-      await prisma.rolePermission.deleteMany({
-        where: { roleId: id },
+    // P3-CA04-001: Atomically update role metadata and permissions inside a single transaction
+    const applyRoleUpdate = async (tx: any) => {
+      await tx.workspaceRole.update({
+        where: { id },
+        data: {
+          name: name ? name.trim() : existingRole.name,
+          description: description !== undefined ? (description?.trim() || null) : existingRole.description,
+          isActive: isActive !== undefined ? !!isActive : existingRole.isActive,
+          ...(sanitizedScopes !== undefined ? { permissionScopes: sanitizedScopes } : {}),
+        },
       });
 
-      // @bounded-exception: mutation-batch-or-cascade — Internal PUT /roles/:id (permission) requires complete scoped set for transactional/business integrity
-      const perms = await prisma.permission.findMany({
-        where: { code: { in: permissionCodes } },
-        select: { id: true },
-      });
-
-      if (perms.length > 0) {
-        await prisma.rolePermission.createMany({
-          data: perms.map((p) => ({
-            roleId: id,
-            permissionId: p.id,
-          })),
+      if (Array.isArray(permissionCodes)) {
+        await tx.rolePermission.deleteMany({
+          where: { roleId: id },
         });
+
+        // @bounded-exception: mutation-batch-or-cascade — Internal PUT /roles/:id (permission) requires complete scoped set for transactional/business integrity
+        const perms = await tx.permission.findMany({
+          where: { code: { in: permissionCodes } },
+          select: { id: true },
+        });
+
+        if (perms.length > 0) {
+          await tx.rolePermission.createMany({
+            data: perms.map((p: any) => ({
+              roleId: id,
+              permissionId: p.id,
+            })),
+          });
+        }
       }
+    };
+
+    if (typeof prisma.$transaction === "function") {
+      await prisma.$transaction(async (tx) => applyRoleUpdate(tx));
+    } else {
+      await applyRoleUpdate(prisma);
     }
 
     // Bump permissionVersion for ALL primary + secondary multi-role holders in this role and invalidate auth cache
@@ -1196,7 +1356,7 @@ workspaceRouter.put("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRe
 // -------------------------------------------------------------
 // 4b. POST /api/workspace/roles/:id/users - Assign workspace user(s) to role
 // -------------------------------------------------------------
-workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/roles/:id/users", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -1281,7 +1441,7 @@ workspaceRouter.post("/roles/:id/users", requireWorkspaceAdminGuard, async (req:
 // -------------------------------------------------------------
 // 4c. DELETE /api/workspace/roles/:id/users/:userId - Remove user from role
 // -------------------------------------------------------------
-workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.delete("/roles/:id/users/:userId", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id, userId } = req.params;
@@ -1385,7 +1545,7 @@ workspaceRouter.delete("/roles/:id/users/:userId", requireWorkspaceAdminGuard, a
 // -------------------------------------------------------------
 // 4d. GET /api/workspace/users/:userId/permission-overrides
 // -------------------------------------------------------------
-workspaceRouter.get("/users/:userId/permission-overrides", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/users/:userId/permission-overrides", requireUsersReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
@@ -1457,7 +1617,7 @@ workspaceRouter.get("/users/:userId/permission-overrides", requireWorkspaceAdmin
 // -------------------------------------------------------------
 // 4e. PUT /api/workspace/users/:userId/permission-overrides
 // -------------------------------------------------------------
-workspaceRouter.put("/users/:userId/permission-overrides", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.put("/users/:userId/permission-overrides", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
@@ -1596,7 +1756,7 @@ workspaceRouter.put("/users/:userId/permission-overrides", requireWorkspaceAdmin
 // -------------------------------------------------------------
 // 5. POST /api/workspace/roles/:id/duplicate - Duplicate a role
 // -------------------------------------------------------------
-workspaceRouter.post("/roles/:id/duplicate", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/roles/:id/duplicate", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -1623,27 +1783,57 @@ workspaceRouter.post("/roles/:id/duplicate", requireWorkspaceAdminGuard, async (
       copyName = sourceRole.name + " (Copy " + counter + ")";
     }
 
-    const newRole = await prisma.workspaceRole.create({
-      data: {
-        tenantId,
-        name: copyName,
-        description: sourceRole.description ? "Copy of " + sourceRole.description : null,
-        isActive: true,
-        isSystem: false,
-        // FIX-066: Preserve templateKey when cloning role
-        templateKey: (sourceRole as any).templateKey ?? null,
-      },
-    });
-
-    if (sourceRole.permissions.length > 0) {
-      await prisma.rolePermission.createMany({
-        data: sourceRole.permissions.map((p: any) => ({
-          roleId: newRole.id,
-          permissionId: p.permissionId,
-          ...(p.scope !== undefined ? { scope: p.scope } : {}),
-        })),
+    // P3-CA04-001: Wrap role creation + permission cloning atomically inside prisma.$transaction
+    const runDuplicate = async (tx: any) => {
+      const created = await tx.workspaceRole.create({
+        data: {
+          tenantId,
+          name: copyName,
+          description: sourceRole.description ? "Copy of " + sourceRole.description : null,
+          isActive: true,
+          isSystem: false,
+          // FIX-066: Preserve templateKey & permissionScopes when cloning role
+          templateKey: (sourceRole as any).templateKey ?? null,
+          ...((sourceRole as any).permissionScopes ? { permissionScopes: (sourceRole as any).permissionScopes } : {}),
+        },
       });
-    }
+
+      if (sourceRole.permissions.length > 0) {
+        await tx.rolePermission.createMany({
+          data: sourceRole.permissions.map((p: any) => ({
+            roleId: created.id,
+            permissionId: p.permissionId,
+            ...(p.scope !== undefined ? { scope: p.scope } : {}),
+          })),
+        });
+      }
+      return created;
+    };
+
+    const newRole =
+      typeof prisma.$transaction === "function"
+        ? await prisma.$transaction(async (tx) => runDuplicate(tx))
+        : await runDuplicate(prisma);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "rbac.role_duplicated",
+      entityType: "WorkspaceRole",
+      entityId: newRole.id,
+      newState: {
+        sourceRoleId: sourceRole.id,
+        sourceRoleName: sourceRole.name,
+        name: newRole.name,
+        permissionsCount: sourceRole.permissions.length,
+      },
+      ipAddress: req.ip || null,
+      userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+      outcome: "SUCCESS",
+      category: "rbac",
+      severity: "info",
+    }).catch(() => { });
 
     return res.status(201).json({
       message: "Role duplicated successfully",
@@ -1658,7 +1848,7 @@ workspaceRouter.post("/roles/:id/duplicate", requireWorkspaceAdminGuard, async (
 // -------------------------------------------------------------
 // 6. DELETE /api/workspace/roles/:id - Delete a role
 // -------------------------------------------------------------
-workspaceRouter.delete("/roles/:id", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.delete("/roles/:id", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { id } = req.params;
@@ -1721,7 +1911,7 @@ workspaceRouter.delete("/roles/:id", requireWorkspaceAdminGuard, async (req: Aut
 // -------------------------------------------------------------
 // 7. GET /api/workspace/permissions - Catalog of all permissions (auto-seeds HRM catalog)
 // -------------------------------------------------------------
-workspaceRouter.get("/permissions", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/permissions", requireRolesReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     await ensureHrmPermissionsSeeded();
     const tenantId = req.user?.tenantId;
@@ -1767,7 +1957,7 @@ workspaceRouter.get("/permissions", requireWorkspaceAdminGuard, async (req: Auth
 // -------------------------------------------------------------
 // 7b. POST /api/workspace/roles/sync-hr-defaults - Sync HRM defaults to HR role(s)
 // -------------------------------------------------------------
-workspaceRouter.post("/roles/sync-hr-defaults", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/roles/sync-hr-defaults", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const result = await syncHrRoleDefaultPermissions(tenantId);
@@ -1788,7 +1978,7 @@ workspaceRouter.post("/roles/sync-hr-defaults", requireWorkspaceAdminGuard, asyn
 // -------------------------------------------------------------
 // 7c. POST /api/workspace/roles/sync-retail-defaults - Ensure & sync Workspace Admin, Store Manager & Cashier roles
 // -------------------------------------------------------------
-workspaceRouter.post("/roles/sync-retail-defaults", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/roles/sync-retail-defaults", requireRolesWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const result = await ensureTenantRetailRoles(tenantId, { forceSync: true });
@@ -2080,7 +2270,7 @@ workspaceRouter.post("/core-modules/:moduleKey/purchase", requireWorkspaceAdminG
 // -------------------------------------------------------------
 // 10. GET /api/workspace/users - List workspace users with assigned role
 // -------------------------------------------------------------
-workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/users", requireUsersReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
 
@@ -2180,7 +2370,7 @@ workspaceRouter.get("/users", requireWorkspaceAdminGuard, async (req: AuthReques
 // -------------------------------------------------------------
 // 11. PUT /api/workspace/users/:userId/role - Assign role to user
 // -------------------------------------------------------------
-workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.put("/users/:userId/role", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
@@ -2280,7 +2470,7 @@ workspaceRouter.put("/users/:userId/role", requireWorkspaceAdminGuard, async (re
 // -------------------------------------------------------------
 // 11.1 POST /api/workspace/users - Create/Provision User in workspace
 // -------------------------------------------------------------
-workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/users", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const {
@@ -2348,6 +2538,13 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
     const targetWorkspaceRole = roleId
       ? await prisma.workspaceRole.findFirst({ where: { id: roleId, tenantId } })
       : null;
+    const targetWsRoleNorm = String(targetWorkspaceRole?.name || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+    if (!callerIsSuperAdmin && ["super admin", "platform admin", "root admin"].includes(targetWsRoleNorm)) {
+      return res.status(403).json({
+        error: "Forbidden: Assigning reserved platform or Super Admin roles from a tenant workspace is prohibited.",
+        code: "ROLE_ESCALATION_FORBIDDEN",
+      });
+    }
     const roleNameLower = String(targetWorkspaceRole?.name || "").toLowerCase().trim();
     const resolvedLegacyRole: "hr_admin" | "manager" | "employee" =
       legacyRole === "hr_admin" ||
@@ -2396,6 +2593,51 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
           roleId: targetWorkspaceRole.id,
         },
       });
+    }
+
+    // P3-CA03-002: Persist durable user_disabled:<id> Setting whenever loginStatus === "disabled" (even when roleId is provided)
+    if (loginStatus === "disabled") {
+      const disabledKey = buildWorkspaceUserDisabledKey(newUser.id);
+      const disabledPayload = {
+        disabled: true,
+        disabledAt: new Date().toISOString(),
+        disabledBy: req.user!.userId || req.user!.id || null,
+      };
+      if (typeof prisma.setting?.upsert === "function") {
+        await prisma.setting.upsert({
+          where: {
+            scope_scopeId_key: {
+              scope: "TENANT",
+              scopeId: tenantId,
+              key: disabledKey,
+            },
+          },
+          update: {
+            group: WORKSPACE_USER_ACCESS_GROUP,
+            valueJson: disabledPayload,
+            valueType: "json",
+            isSecret: false,
+            updatedBy: req.user!.userId || req.user!.id || null,
+            version: { increment: 1 },
+          },
+          create: {
+            scope: "TENANT",
+            scopeId: tenantId,
+            group: WORKSPACE_USER_ACCESS_GROUP,
+            key: disabledKey,
+            valueJson: disabledPayload,
+            valueType: "json",
+            isSecret: false,
+            updatedBy: req.user!.userId || req.user!.id || null,
+          },
+        });
+      }
+      try {
+        const markDisabledFn = (authMiddleware as any).markWorkspaceUserDisabled;
+        if (typeof markDisabledFn === "function") {
+          await Promise.resolve(markDisabledFn(tenantId, newUser.id, true)).catch(() => { });
+        }
+      } catch { }
     }
 
     // M-P1-06: Bidirectional User <-> Employee sync on workspace user creation
@@ -2544,7 +2786,7 @@ workspaceRouter.post("/users", requireWorkspaceAdminGuard, async (req: AuthReque
 // -------------------------------------------------------------
 // 11.2 PUT /api/workspace/users/:userId - Update user profile & mapping
 // -------------------------------------------------------------
-workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.put("/users/:userId", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
@@ -2784,6 +3026,23 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
         where: { id: roleId, tenantId },
       });
       if (role) {
+        // P3-CA03-002: Block assigning reserved platform/super roles from tenant workspace
+        const targetRoleNorm = String(role.name || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+        if (!req.user?.roles?.includes("super_admin") && ["super admin", "platform admin", "root admin"].includes(targetRoleNorm)) {
+          await AuditService.logMutation({
+            tenantId,
+            actorId: req.user?.userId || req.user?.id || "SYSTEM",
+            actorEmail: req.user?.email || null,
+            action: "rbac.escalation_blocked",
+            entityType: "User",
+            entityId: userId,
+            newState: { attemptedRoleId: roleId, attemptedRoleName: role.name },
+          }).catch(() => { });
+          return res.status(403).json({
+            error: "Forbidden: Assigning reserved platform or Super Admin privileges from a tenant workspace is prohibited.",
+            code: "ROLE_ESCALATION_FORBIDDEN",
+          });
+        }
         await prisma.userRoleAssignment.upsert({
           where: { userId_tenantId: { userId, tenantId } },
           update: { roleId },
@@ -2793,7 +3052,7 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
         try {
           const roleNameLower = String(role.name || "").toLowerCase().trim();
           const syncedLegacyRole: "hr_admin" | "manager" | "employee" =
-            ["workspace admin", "tenant admin", "organization admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
+            ["workspace admin", "tenant admin", "organization admin", "company admin", "administrator", "admin", "owner", "hr manager", "hr admin", "hr administrator", "human resources", "hr executive", "people ops"].includes(roleNameLower)
               ? "hr_admin"
               : ["manager", "store manager", "branch manager", "retail manager", "team lead", "department head", "department manager"].includes(roleNameLower)
                 ? "manager"
@@ -2824,7 +3083,47 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
       }
     }
 
+    // P3-CA03-002: Bump user.permissionVersion so live sessions & caches immediately refresh
+    if (typeof prisma.user?.update === "function") {
+      await prisma.user
+        .update({
+          where: { id: userId },
+          data: { permissionVersion: { increment: 1 } },
+        })
+        .catch(() => { });
+    }
+
     invalidateAuthCache(userId, tenantId);
+
+    if (loginStatus !== "disabled" && loginStatus !== "enabled" && typeof AuditService?.logMutation === "function") {
+      await Promise.resolve(
+        AuditService.logMutation({
+          tenantId,
+          actorId: req.user!.userId || req.user!.id || null,
+          actorEmail: req.user!.email || null,
+          action: "USER_UPDATED",
+          entityType: "User",
+          entityId: userId,
+          oldState: {
+            fullName: profile.fullName || null,
+            email: profile.user?.email || profile.email || null,
+            phone: profile.phone || null,
+          },
+          newState: {
+            ...(fullName !== undefined ? { fullName: String(fullName).trim() } : {}),
+            ...(email !== undefined ? { email: String(email).trim().toLowerCase() } : {}),
+            ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
+            ...(roleId !== undefined ? { roleId } : {}),
+            ...(employeeId !== undefined ? { employeeId } : {}),
+          },
+          ipAddress: req.ip || null,
+          userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+          outcome: "SUCCESS",
+          category: "admin",
+          severity: roleId ? "high" : "info",
+        })
+      ).catch(() => { });
+    }
 
     return res.json({ message: "User profile updated successfully" });
   } catch (err: any) {
@@ -2835,11 +3134,12 @@ workspaceRouter.put("/users/:userId", requireWorkspaceAdminGuard, async (req: Au
 // -------------------------------------------------------------
 // 11.3 POST /api/workspace/users/:userId/reset-password - Reset password
 // -------------------------------------------------------------
-workspaceRouter.post("/users/:userId/reset-password", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/users/:userId/reset-password", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
-    const { newPassword } = req.body;
+    // P3-CA03-001: Keep newPassword primary, defensively accept legacy password alias
+    const newPassword = req.body?.newPassword ?? req.body?.password;
 
     const profile = await prisma.profile.findFirst({
       where: { userId, tenantId },
@@ -2915,7 +3215,7 @@ workspaceRouter.post("/users/:userId/reset-password", requireWorkspaceAdminGuard
 // -------------------------------------------------------------
 // 11.3b POST /api/workspace/users/:userId/login-as - Tenant Admin Login As User
 // -------------------------------------------------------------
-workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.post("/users/:userId/login-as", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const actorId = req.user!.userId || req.user!.id;
@@ -2955,12 +3255,27 @@ workspaceRouter.post("/users/:userId/login-as", requireWorkspaceAdminGuard, asyn
       return res.status(403).json({ error: "Cannot impersonate a Super Admin account." });
     }
 
+    // P3-CA03-002: Reject disabled/deactivated target users before issuing impersonation session (prevents admin lockout trap!)
+    const isTargetDisabled =
+      typeof isWorkspaceUserDisabled === "function"
+        ? await isWorkspaceUserDisabled(tenantId, userId)
+        : false;
+    if (isTargetDisabled) {
+      return res.status(400).json({
+        error: "Cannot login as a disabled or deactivated user account. Re-enable the user first.",
+        code: "TARGET_USER_DISABLED",
+      });
+    }
+
     const tenantLegacyRoles = (profile.user.roles || [])
       .filter((r: any) => r.tenantId === tenantId)
       .map((r: any) => r.role);
     const assignment = profile.user.workspaceRoleAssignments?.[0];
     if (tenantLegacyRoles.length === 0 && !assignment) {
-      return res.status(403).json({ error: "This user's login account is currently disabled." });
+      return res.status(400).json({
+        error: "This user's login account is currently disabled.",
+        code: "TARGET_USER_DISABLED",
+      });
     }
 
     const effectiveRoles = Array.from(
@@ -3193,18 +3508,28 @@ workspaceRouter.post("/users/leave-impersonation", async (req: AuthRequest, res:
 // -------------------------------------------------------------
 // 11.4 DELETE /api/workspace/users/:userId - Remove User from workspace
 // -------------------------------------------------------------
-workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.delete("/users/:userId", requireUsersWriteGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user!.tenantId!;
     const { userId } = req.params;
 
-    if (userId === req.user!.id) {
+    if (userId === req.user!.userId || userId === req.user!.id) {
       return res.status(400).json({ error: "Cannot delete your own administrator account" });
     }
 
     const profile = await prisma.profile.findFirst({
       where: { userId, tenantId },
-      include: { user: { include: { roles: true } } },
+      include: {
+        user: {
+          include: {
+            roles: true,
+            workspaceRoleAssignments: {
+              where: { tenantId },
+              include: { role: { select: { name: true, isActive: true } } },
+            },
+          },
+        },
+      },
     });
 
     if (!profile) {
@@ -3214,6 +3539,100 @@ workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req:
     const isSuperAdmin = profile.user?.roles?.some((r: any) => r.role === "super_admin");
     if (isSuperAdmin) {
       return res.status(403).json({ error: "Cannot remove Super-Admin from workspace" });
+    }
+
+    // P3-CA03-002: Prevent deleting the last remaining active Workspace Admin in the tenant
+    const WS_ADMIN_NAMES = new Set([
+      "workspace admin",
+      "tenant admin",
+      "organization admin",
+      "company admin",
+      "companyadmin",
+      "administrator",
+      "owner",
+    ]);
+    const WS_ADMIN_LEGACY = new Set([
+      "admin",
+      "administrator",
+      "tenant_admin",
+      "workspace_admin",
+      "organization_admin",
+      "company_admin",
+      "companyadmin",
+      "owner",
+    ]);
+    const targetIsWsAdmin =
+      (profile.user?.workspaceRoleAssignments || []).some(
+        (a: any) => a?.role?.isActive !== false && WS_ADMIN_NAMES.has(String(a?.role?.name || "").toLowerCase().trim())
+      ) ||
+      (profile.user?.roles || []).some(
+        (r: any) =>
+          (!r.tenantId || r.tenantId === tenantId) &&
+          WS_ADMIN_LEGACY.has(String(r.role || "").toLowerCase().trim())
+      );
+
+    if (targetIsWsAdmin) {
+      const [otherAdminAssignments, otherLegacyAdmins, disabledRows] = await Promise.all([
+        typeof prisma.userRoleAssignment?.findMany === "function"
+          ? prisma.userRoleAssignment
+              .findMany({
+                where: { tenantId, userId: { not: userId }, role: { isActive: true } },
+                include: { role: { select: { name: true } } },
+                take: 200,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+        typeof prisma.userRole?.findMany === "function"
+          ? prisma.userRole
+              .findMany({
+                where: { tenantId, userId: { not: userId } },
+                select: { userId: true, role: true },
+                take: 200,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+        typeof prisma.setting?.findMany === "function"
+          ? prisma.setting
+              .findMany({
+                where: {
+                  scope: "TENANT",
+                  scopeId: tenantId,
+                  group: WORKSPACE_USER_ACCESS_GROUP,
+                  key: { startsWith: "user_disabled:" },
+                },
+                select: { key: true, valueJson: true },
+                take: 500,
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const disabledSet = new Set<string>();
+      for (const s of disabledRows as any[]) {
+        const val = s?.valueJson as any;
+        if (val === true || val?.disabled === true) {
+          disabledSet.add(String(s.key || "").replace(/^user_disabled:/, ""));
+        }
+      }
+
+      const otherActiveAdminIds = new Set<string>();
+      for (const a of otherAdminAssignments as any[]) {
+        if (WS_ADMIN_NAMES.has(String(a?.role?.name || "").toLowerCase().trim()) && !disabledSet.has(a.userId)) {
+          otherActiveAdminIds.add(a.userId);
+        }
+      }
+      for (const r of otherLegacyAdmins as any[]) {
+        if (WS_ADMIN_LEGACY.has(String(r?.role || "").toLowerCase().trim()) && !disabledSet.has(r.userId)) {
+          otherActiveAdminIds.add(r.userId);
+        }
+      }
+
+      if (otherActiveAdminIds.size === 0) {
+        return res.status(400).json({
+          error: "Cannot delete the last remaining active Workspace Administrator in this workspace.",
+          code: "LAST_WORKSPACE_ADMIN",
+        });
+      }
     }
 
     // P1-SESS-002: Immediately revoke all active sessions for the removed user before unlinking/deleting
@@ -3229,6 +3648,25 @@ workspaceRouter.delete("/users/:userId", requireWorkspaceAdminGuard, async (req:
     await prisma.userRoleAssignment.deleteMany({
       where: { userId, tenantId },
     });
+
+    // P3-CA03-002: Clean up UserPermissionOverride and user_disabled / multi-role Setting rows
+    if (typeof prisma.userPermissionOverride?.deleteMany === "function") {
+      await prisma.userPermissionOverride.deleteMany({
+        where: { tenantId, userId },
+      });
+    }
+    if (typeof prisma.setting?.deleteMany === "function") {
+      await prisma.setting.deleteMany({
+        where: {
+          scope: "TENANT",
+          scopeId: tenantId,
+          OR: [
+            { group: WORKSPACE_USER_ACCESS_GROUP, key: buildWorkspaceUserDisabledKey(userId) },
+            { group: "multi_role_assignments", key: userId },
+          ],
+        },
+      });
+    }
 
     // Remove profile for this tenant
     await prisma.profile.delete({
@@ -4034,7 +4472,7 @@ workspaceRouter.put("/settings/company", requireWorkspaceAdminGuard, async (req:
 // ═══════════════════════════════════════════════════════════════════════════
 
 // GET /api/workspace/dashboard-summary
-workspaceRouter.get("/dashboard-summary", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/dashboard-summary", requireDashboardReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -4138,7 +4576,7 @@ workspaceRouter.get("/dashboard-summary", requireWorkspaceAdminGuard, async (req
 });
 
 // GET /api/workspace/audit-logs
-workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/audit-logs", requireAuditLogsReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -4229,7 +4667,7 @@ workspaceRouter.get("/audit-logs", requireWorkspaceAdminGuard, async (req: AuthR
 });
 
 // GET /api/workspace/billing/invoices
-workspaceRouter.get("/billing/invoices", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/billing/invoices", requireBillingReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -4281,7 +4719,7 @@ workspaceRouter.get("/billing/invoices", requireWorkspaceAdminGuard, async (req:
 });
 
 // GET /api/workspace/integrations/status
-workspaceRouter.get("/integrations/status", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+workspaceRouter.get("/integrations/status", requireIntegrationsReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
@@ -4350,14 +4788,49 @@ workspaceRouter.get("/integrations/status", requireWorkspaceAdminGuard, async (r
   }
 });
 
-// GET /api/workspace/login-history (Real-time User Login History strictly scoped to current tenant)
-workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: AuthRequest, res: Response) => {
+// GET /api/workspace/login-history (P3-CA09-002: Strictly scoped by tenantId without 200-profile silent truncation)
+workspaceRouter.get("/login-history", requireAuditLogsReadGuard, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
 
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 300);
+    const skip = (page - 1) * limit;
+
+    // Query loginHistory & deviceSession strictly scoped to tenantId directly (no 200-profile pre-truncation)
+    const [historyRows, sessionRows] = await Promise.all([
+      prisma.loginHistory.findMany({
+        where: {
+          user: {
+            profile: { tenantId },
+          },
+        },
+        orderBy: { date: "desc" },
+        take: limit,
+        skip,
+      }),
+      prisma.deviceSession.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip,
+      }),
+    ]);
+
+    const matchedUserIds = Array.from(
+      new Set<string>([
+        ...(historyRows as any[]).map((h) => String(h.userId || "")).filter(Boolean),
+        ...(sessionRows as any[]).map((s) => String(s.userId || "")).filter(Boolean),
+      ])
+    );
+
+    if (matchedUserIds.length === 0) {
+      return res.json({ success: true, items: [], total: 0, page, limit });
+    }
+
     const tenantProfiles = await prisma.profile.findMany({
-      where: { tenantId },
+      where: { tenantId, userId: { in: matchedUserIds } },
       include: {
         user: {
           select: {
@@ -4371,15 +4844,13 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
           },
         },
       },
-      take: resolveSafeTake(req),
-      skip: resolveSafeSkip(req, resolveSafeTake(req)),
+      take: matchedUserIds.length,
     });
 
     const userMap = new Map<string, { name: string; email: string; role: string }>();
-    const tenantUserIds: string[] = [];
     for (const p of tenantProfiles as any[]) {
       if (!p.userId) continue;
-      tenantUserIds.push(p.userId);
+      if (p.tenantId && p.tenantId !== tenantId) continue;
       const wsRole = p.user?.workspaceRoleAssignments?.[0]?.role?.name;
       const legacyRole = p.user?.roles?.[0]?.role;
       const roleLabel =
@@ -4395,23 +4866,6 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
         role: roleLabel,
       });
     }
-
-    if (tenantUserIds.length === 0) {
-      return res.json({ success: true, items: [], total: 0 });
-    }
-
-    const [historyRows, sessionRows] = await Promise.all([
-      prisma.loginHistory.findMany({
-        where: { userId: { in: tenantUserIds } },
-        orderBy: { date: "desc" },
-        take: 300,
-      }),
-      prisma.deviceSession.findMany({
-        where: { tenantId, userId: { in: tenantUserIds } },
-        orderBy: { createdAt: "desc" },
-        take: 200,
-      }),
-    ]);
 
     const normalized: Array<{
       id: string;
@@ -4430,13 +4884,15 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
 
     const seenKeys = new Set<string>();
 
-    for (const h of historyRows) {
+    for (const h of historyRows as any[]) {
       const info = userMap.get(h.userId);
       if (!info) continue;
       let parsed: Record<string, any> = {};
       try {
         if (h.details) parsed = JSON.parse(h.details);
       } catch { }
+      // Strict defense-in-depth tenant isolation check if entry carries tenantId metadata
+      if (parsed.tenantId && parsed.tenantId !== tenantId) continue;
       const ip = String(h.ip || "127.0.0.1").replace(/^::ffff:/, "").replace(/^::1$/, "127.0.0.1");
       const ts = (h.date || h.createdAt).toISOString();
       const dedupeKey = `${h.userId}:${ts.slice(0, 16)}`;
@@ -4460,6 +4916,7 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
     }
 
     for (const s of sessionRows as any[]) {
+      if (s.tenantId && s.tenantId !== tenantId) continue;
       const info = userMap.get(s.userId);
       if (!info) continue;
       const ts = (s.createdAt || new Date()).toISOString();
@@ -4492,6 +4949,8 @@ workspaceRouter.get("/login-history", requireWorkspaceAdminGuard, async (req: Au
       success: true,
       items: normalized,
       total: normalized.length,
+      page,
+      limit,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to load user login history." });
@@ -4724,7 +5183,133 @@ export function buildDefaultSystemSettings(tenant: { name?: string | null; logoU
   };
 }
 
-export async function loadTenantSystemSettings(tenantId: string) {
+const MASKED_SECRET_SENTINEL = "••••••••••••";
+
+const SENSITIVE_SYSTEM_SETTING_FIELDS: Record<string, readonly string[]> = {
+  email: ["password", "smtpPassword"],
+  slack: ["botToken", "webhookUrl"],
+  telegram: ["botToken"],
+  twilio: ["authToken"],
+  zoom: ["clientSecret"],
+  clickup: ["clientSecret"],
+  asana: ["clientSecret"],
+  wrike: ["clientSecret"],
+};
+
+interface EncryptedSettingFieldEnvelope {
+  __enc: "aes-256-gcm";
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  keyVersion?: number;
+}
+
+function isEncryptedSettingEnvelope(val: any): val is EncryptedSettingFieldEnvelope {
+  return Boolean(
+    val &&
+      typeof val === "object" &&
+      val.__enc === "aes-256-gcm" &&
+      typeof val.ciphertext === "string" &&
+      typeof val.iv === "string" &&
+      typeof val.authTag === "string"
+  );
+}
+
+function isMaskedSecretPlaceholder(val: unknown): boolean {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return /^[•*]{4,}$/.test(trimmed) || trimmed === "__REDACTED__" || trimmed === "[REDACTED]";
+}
+
+function decryptSystemSettingField(val: any): string {
+  if (isEncryptedSettingEnvelope(val)) {
+    try {
+      return decryptSecret(val.ciphertext, val.iv, val.authTag);
+    } catch {
+      return "";
+    }
+  }
+  return typeof val === "string" ? val : "";
+}
+
+function encryptSystemSettingSection(
+  section: string,
+  existingVal: Record<string, any>,
+  incomingPayload: Record<string, any>
+): Record<string, any> {
+  const mergedVal: Record<string, any> = { ...existingVal, ...incomingPayload };
+  const secretFields = SENSITIVE_SYSTEM_SETTING_FIELDS[section];
+  if (!secretFields) return mergedVal;
+
+  for (const field of secretFields) {
+    const hasIncoming = Object.prototype.hasOwnProperty.call(incomingPayload, field);
+    const prevVal = existingVal[field];
+
+    if (hasIncoming) {
+      const rawIncoming = incomingPayload[field];
+      if (isMaskedSecretPlaceholder(rawIncoming)) {
+        // Preserve existing secret (migrating legacy plaintext to AES-256-GCM if needed)
+        if (isEncryptedSettingEnvelope(prevVal)) {
+          mergedVal[field] = prevVal;
+        } else if (typeof prevVal === "string" && prevVal.trim().length > 0) {
+          mergedVal[field] = { __enc: "aes-256-gcm", ...encryptSecret(prevVal.trim()) };
+        } else {
+          mergedVal[field] = "";
+        }
+      } else if (typeof rawIncoming === "string" && rawIncoming.trim().length > 0) {
+        mergedVal[field] = { __enc: "aes-256-gcm", ...encryptSecret(rawIncoming.trim()) };
+      } else {
+        mergedVal[field] = "";
+      }
+    } else if (typeof prevVal === "string" && prevVal.trim().length > 0 && !isMaskedSecretPlaceholder(prevVal)) {
+      // Opportunistically encrypt legacy plaintext secret on any save to this section
+      mergedVal[field] = { __enc: "aes-256-gcm", ...encryptSecret(prevVal.trim()) };
+    }
+  }
+  return mergedVal;
+}
+
+function sanitizeSystemSettingSection(
+  section: string,
+  data: Record<string, any>,
+  options?: { decryptSecrets?: boolean }
+): Record<string, any> {
+  const secretFields = SENSITIVE_SYSTEM_SETTING_FIELDS[section];
+  if (!secretFields || !data || typeof data !== "object") return data;
+  const out: Record<string, any> = { ...data };
+  for (const field of secretFields) {
+    const val = out[field];
+    if (options?.decryptSecrets) {
+      out[field] = decryptSystemSettingField(val);
+    } else if (isEncryptedSettingEnvelope(val) || (typeof val === "string" && val.trim().length > 0)) {
+      out[field] = MASKED_SECRET_SENTINEL;
+    } else {
+      out[field] = "";
+    }
+  }
+  return out;
+}
+
+async function assertSafeSmtpHost(rawHost: string, rawPort?: number | string): Promise<string> {
+  const host = String(rawHost || "").trim();
+  if (!host || /\s|[/?#@\\]/.test(host)) {
+    throw new SsrfGuardError("INVALID_URL", "SMTP host is invalid or contains prohibited characters.");
+  }
+  const portNum = Number(rawPort || 587);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new SsrfGuardError("PORT_NOT_ALLOWED", "SMTP port must be a valid TCP port between 1 and 65535.");
+  }
+  const hostForUrl = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  await SsrfGuardService.assertSafeOutboundUrl(`https://${hostForUrl}:${portNum}`, {
+    allowedPorts: [portNum],
+  });
+  return host;
+}
+
+export async function loadTenantSystemSettings(
+  tenantId: string,
+  options?: { decryptSecrets?: boolean }
+) {
   const [tenant, rows] = await Promise.all([
     prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -4740,6 +5325,11 @@ export async function loadTenantSystemSettings(tenantId: string) {
   for (const row of rows) {
     if (row.key && merged[row.key] && row.valueJson && typeof row.valueJson === "object") {
       merged[row.key] = { ...merged[row.key], ...(row.valueJson as Record<string, any>) };
+    }
+  }
+  for (const section of Object.keys(SENSITIVE_SYSTEM_SETTING_FIELDS)) {
+    if (merged[section]) {
+      merged[section] = sanitizeSystemSettingSection(section, merged[section], options);
     }
   }
   if (merged.system) {
@@ -4791,7 +5381,14 @@ workspaceRouter.get("/system-settings", async (req: AuthRequest, res: Response) 
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(403).json({ error: "Tenant context required." });
 
-    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+    if (isExplicitlyDeniedForWorkspace(req, ["tenant.settings.view"])) {
+      return res.status(403).json({
+        error: "Forbidden: Access explicitly denied by permission override.",
+        code: "PERMISSION_EXPLICITLY_DENIED",
+      });
+    }
+
+    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId, ["tenant.settings.view"]);
     if (isAdmin) {
       const { tenant, settings } = await loadTenantSystemSettings(tenantId);
       return res.json({ success: true, scope: "full", data: { tenant, settings } });
@@ -4863,7 +5460,14 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
 
     const section = String(req.params.section || "").trim();
 
-    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId);
+    if (isExplicitlyDeniedForWorkspace(req, ["tenant.settings.manage"])) {
+      return res.status(403).json({
+        error: "Forbidden: Access explicitly denied by permission override.",
+        code: "PERMISSION_EXPLICITLY_DENIED",
+      });
+    }
+
+    const isAdmin = await checkIsWorkspaceAdmin(req, tenantId, ["tenant.settings.manage"]);
     if (!isAdmin) {
       const isHrManager = await checkIsHrPolicyManager(req, tenantId, { allowView: false });
       if (!isHrManager) {
@@ -4924,20 +5528,39 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
       }
     }
 
-    // Upsert into Setting table (PostgreSQL)
+    if (section === "email" && typeof payload.host === "string" && payload.host.trim().length > 0) {
+      try {
+        await assertSafeSmtpHost(payload.host, payload.port);
+      } catch (ssrfErr: any) {
+        if (ssrfErr instanceof SsrfGuardError) {
+          return res.status(400).json({
+            error: ssrfErr.message,
+            code: "SSRF_HOST_BLOCKED",
+            ssrfReason: ssrfErr.code,
+          });
+        }
+        throw ssrfErr;
+      }
+    }
+
+    // Upsert into Setting table (PostgreSQL) — P3-CA06-001: encrypt sensitive credential fields before persistence
     const existing = await prisma.setting.findFirst({
       where: { scope: "TENANT", scopeId: tenantId, group: "tenant_system_settings", key: section },
     });
 
-    const mergedVal = {
-      ...((existing?.valueJson as Record<string, any>) || {}),
-      ...payload,
-    };
+    const existingVal = (existing?.valueJson as Record<string, any>) || {};
+    const mergedVal = encryptSystemSettingSection(section, existingVal, payload);
+    const hasSensitiveFields = Boolean(SENSITIVE_SYSTEM_SETTING_FIELDS[section]);
 
     if (existing) {
       await prisma.setting.update({
         where: { id: existing.id },
-        data: { valueJson: mergedVal, valueType: "json", updatedBy: req.user?.userId || null },
+        data: {
+          valueJson: mergedVal,
+          valueType: "json",
+          isSecret: hasSensitiveFields,
+          updatedBy: req.user?.userId || null,
+        },
       });
     } else {
       await prisma.setting.create({
@@ -4948,6 +5571,7 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
           key: section,
           valueJson: mergedVal,
           valueType: "json",
+          isSecret: hasSensitiveFields,
           updatedBy: req.user?.userId || null,
         },
       });
@@ -5079,7 +5703,9 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
       ).catch(() => { });
     }
 
-    // P1-AUDIT-003: Audited through AuditService with full write-time secret redaction & before/after diff
+    // P1-AUDIT-003 & P3-CA06-001: Audited through AuditService with masked secret values (never leak plaintext or raw ciphertext)
+    const maskedOldState = existing ? sanitizeSystemSettingSection(section, existingVal) : null;
+    const maskedNewState = sanitizeSystemSettingSection(section, mergedVal);
     await AuditService.logMutation({
       tenantId,
       actorId: req.user?.userId || req.user?.id || null,
@@ -5087,8 +5713,8 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
       action: "TENANT_SETTINGS_UPDATED",
       entityType: "TenantSystemSettings",
       entityId: section,
-      oldState: (existing?.valueJson as Record<string, any>) ?? null,
-      newState: mergedVal,
+      oldState: maskedOldState,
+      newState: maskedNewState,
       metadata: { section },
       ipAddress: req.ip || null,
       userAgent: req.get("user-agent") || null,
@@ -5102,7 +5728,7 @@ workspaceRouter.put("/system-settings/:section", async (req: AuthRequest, res: R
     return res.json({
       success: true,
       section,
-      data: mergedVal,
+      data: maskedNewState,
       message: "Settings saved and applied across workspace.",
     });
   } catch (err: any) {
@@ -5151,8 +5777,29 @@ workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAdminGuard
     }
     if (ext === "svg") {
       const svgText = buffer.toString("utf8");
-      if (!/<svg[\s>]/i.test(svgText) || /<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|\bon[a-z]+\s*=|javascript\s*:|data\s*:\s*text\/html/i.test(svgText)) {
+      if (
+        !/<svg[\s>]/i.test(svgText) ||
+        /<script\b|<foreignObject\b|<iframe\b|<object\b|<embed\b|<use\b|\bxlink:href\b|\bhref\s*=\s*["']?\s*(?:https?:|javascript:|data:)|\bon[a-z]+\s*=|javascript\s*:|data\s*:\s*text\/html/i.test(
+          svgText
+        )
+      ) {
         return res.status(400).json({ error: "Unsafe SVG content rejected. Please upload a clean SVG or PNG/WEBP logo.", code: "UNSAFE_SVG_UPLOAD" });
+      }
+    } else if (ext === "ico") {
+      const isIcoOrCur =
+        buffer.length >= 4 &&
+        buffer[0] === 0x00 &&
+        buffer[1] === 0x00 &&
+        (buffer[2] === 0x01 || buffer[2] === 0x02) &&
+        buffer[3] === 0x00;
+      const isPngInIco =
+        buffer.length >= 8 &&
+        buffer[0] === 0x89 &&
+        buffer[1] === 0x50 &&
+        buffer[2] === 0x4e &&
+        buffer[3] === 0x47;
+      if (!isIcoOrCur && !isPngInIco) {
+        return res.status(400).json({ error: "Invalid ICO image signature.", code: "INVALID_ICO_UPLOAD" });
       }
     } else if (ext === "png") {
       if (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
@@ -5217,6 +5864,24 @@ workspaceRouter.post("/system-settings/brand/upload", requireWorkspaceAdminGuard
 
     invalidateTenantCaches(tenantId);
 
+    if (typeof AuditService?.logMutation === "function") {
+      await AuditService.logMutation({
+        tenantId,
+        actorId: req.user?.userId || req.user?.id || null,
+        actorEmail: req.user?.email || null,
+        action: "TENANT_BRAND_ASSET_UPLOADED",
+        entityType: "TenantBranding",
+        entityId: tenantId,
+        oldState: existing?.valueJson ? { [assetType]: (existing.valueJson as Record<string, any>)[assetType] || null } : null,
+        newState: { assetType, url, mime, sizeBytes: buffer.length },
+        ipAddress: req.ip || null,
+        userAgent: typeof req.get === "function" ? req.get("user-agent") || null : null,
+        outcome: "SUCCESS",
+        category: "tenant_config",
+        severity: "info",
+      }).catch(() => { });
+    }
+
     return res.json({ success: true, assetType, url, message: "Brand asset uploaded." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to upload brand asset." });
@@ -5234,10 +5899,10 @@ workspaceRouter.post("/system-settings/test-email", requireWorkspaceAdminGuard, 
       return res.status(400).json({ error: "Please enter a valid recipient email address." });
     }
 
-    const { settings } = await loadTenantSystemSettings(tenantId);
+    const { settings } = await loadTenantSystemSettings(tenantId, { decryptSecrets: true });
     const incoming = smtp || {};
     const incomingPass = String(incoming.password ?? "").trim();
-    const isMaskedPass = !incomingPass || /^[•*]+$/.test(incomingPass);
+    const isMaskedPass = !incomingPass || isMaskedSecretPlaceholder(incomingPass);
 
     const cfg = {
       ...settings.email,
@@ -5253,6 +5918,20 @@ workspaceRouter.post("/system-settings/test-email", requireWorkspaceAdminGuard, 
 
     if (!cfg.host) {
       return res.status(400).json({ error: "SMTP Host is required before sending a test email." });
+    }
+
+    // P3-CA06-001: Block SSRF targets (loopback, RFC-1918, IMDS, internal hosts) before opening any SMTP socket
+    try {
+      await assertSafeSmtpHost(cfg.host, cfg.port);
+    } catch (ssrfErr: any) {
+      if (ssrfErr instanceof SsrfGuardError) {
+        return res.status(400).json({
+          error: ssrfErr.message,
+          code: "SSRF_HOST_BLOCKED",
+          ssrfReason: ssrfErr.code,
+        });
+      }
+      throw ssrfErr;
     }
 
     const isSsl = cfg.encryption === "SSL" || cfg.port === 465;
@@ -5411,7 +6090,7 @@ workspaceRouter.post("/email-templates/test", requireWorkspaceAdminGuard, async 
       return res.status(400).json({ error: "Valid recipient email address is required." });
     }
 
-    const { settings } = await loadTenantSystemSettings(tenantId);
+    const { settings } = await loadTenantSystemSettings(tenantId, { decryptSecrets: true });
     const saved = (settings.email || {}) as Record<string, any>;
 
     const cfg = {
@@ -5426,6 +6105,20 @@ workspaceRouter.post("/email-templates/test", requireWorkspaceAdminGuard, async 
 
     if (!cfg.host) {
       return res.status(400).json({ error: "SMTP Host is not configured. Please configure Mail Settings in Workspace Settings first." });
+    }
+
+    // P3-CA06-001: Validate SMTP host against SSRF before opening any outbound SMTP socket
+    try {
+      await assertSafeSmtpHost(cfg.host, cfg.port);
+    } catch (ssrfErr: any) {
+      if (ssrfErr instanceof SsrfGuardError) {
+        return res.status(400).json({
+          error: ssrfErr.message,
+          code: "SSRF_HOST_BLOCKED",
+          ssrfReason: ssrfErr.code,
+        });
+      }
+      throw ssrfErr;
     }
 
     const branding = await resolveUniversalEmailBranding(tenantId);
@@ -5714,6 +6407,9 @@ workspaceRouter.get("/data-export", requireWorkspaceAdminGuard, async (req: Auth
         },
       })
       .catch(() => { });
+
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.setHeader("Pragma", "no-cache");
 
     return res.json({
       exportedAt: new Date().toISOString(),

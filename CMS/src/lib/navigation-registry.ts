@@ -2049,6 +2049,15 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "order": 10
   },
   {
+    "id": "sa-analytics",
+    "portal": "sa",
+    "module": "saas",
+    "label": "Platform Analytics",
+    "route": "/super/analytics",
+    "icon": "BarChart3",
+    "order": 15
+  },
+  {
     "id": "sa-tenants",
     "portal": "sa",
     "module": "saas",
@@ -2056,6 +2065,24 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "route": "/super/tenants",
     "icon": "Building",
     "order": 20
+  },
+  {
+    "id": "sa-modules",
+    "portal": "sa",
+    "module": "saas",
+    "label": "Core Modules",
+    "route": "/super/modules",
+    "icon": "Blocks",
+    "order": 22
+  },
+  {
+    "id": "sa-usage-metrics",
+    "portal": "sa",
+    "module": "saas",
+    "label": "Tenant Usage Metrics",
+    "route": "/super/tenant-usage-metrics",
+    "icon": "Gauge",
+    "order": 25
   },
   {
     "id": "sa-subscriptions",
@@ -2067,6 +2094,87 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "order": 30
   },
   {
+    "id": "sa-transactions",
+    "portal": "sa",
+    "module": "billing",
+    "label": "Purchase Transactions",
+    "route": "/super/transactions",
+    "icon": "Receipt",
+    "order": 31
+  },
+  {
+    "id": "sa-coupons",
+    "portal": "sa",
+    "module": "billing",
+    "label": "Discount Coupons",
+    "route": "/super/coupons",
+    "icon": "Ticket",
+    "order": 32
+  },
+  {
+    "id": "sa-referrals",
+    "portal": "sa",
+    "module": "billing",
+    "label": "Referral Program",
+    "route": "/super/referrals",
+    "icon": "Gift",
+    "order": 33
+  },
+  {
+    "id": "sa-users",
+    "portal": "sa",
+    "module": "access",
+    "label": "Platform Users",
+    "route": "/super/users",
+    "icon": "Users",
+    "order": 34
+  },
+  {
+    "id": "sa-roles",
+    "portal": "sa",
+    "module": "access",
+    "label": "Roles & RBAC Matrix",
+    "route": "/super/roles",
+    "icon": "ShieldCheck",
+    "order": 35
+  },
+  {
+    "id": "sa-compliance",
+    "portal": "sa",
+    "module": "access",
+    "label": "Statutory Compliance",
+    "route": "/super/compliance",
+    "icon": "Scale",
+    "order": 36
+  },
+  {
+    "id": "sa-marketplace",
+    "portal": "sa",
+    "module": "extensions",
+    "label": "Addons Marketplace",
+    "route": "/super/marketplace",
+    "icon": "Store",
+    "order": 37
+  },
+  {
+    "id": "sa-integrations",
+    "portal": "sa",
+    "module": "extensions",
+    "label": "App Integrations",
+    "route": "/super/integrations",
+    "icon": "Plug",
+    "order": 38
+  },
+  {
+    "id": "sa-domains",
+    "portal": "sa",
+    "module": "extensions",
+    "label": "Custom Domains",
+    "route": "/super/domains",
+    "icon": "Globe",
+    "order": 39
+  },
+  {
     "id": "sa-settings",
     "portal": "sa",
     "module": "settings",
@@ -2074,6 +2182,186 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
     "route": "/super/settings",
     "icon": "Settings",
     "order": 40
+  },
+  {
+    "id": "sa-app-versions",
+    "portal": "sa",
+    "module": "settings",
+    "label": "App Versions & Store",
+    "route": "/super/app-versions",
+    "icon": "Smartphone",
+    "order": 41
+  },
+  {
+    "id": "sa-storage",
+    "portal": "sa",
+    "module": "settings",
+    "label": "Storage & R2 Buckets",
+    "route": "/super/files/storage",
+    "icon": "HardDrive",
+    "order": 42
+  },
+  {
+    "id": "sa-audit-logs",
+    "portal": "sa",
+    "module": "ops",
+    "label": "Audit Logs",
+    "route": "/super/audit-logs",
+    "icon": "FileSearch",
+    "order": 43
+  },
+  {
+    "id": "sa-languages",
+    "portal": "sa",
+    "module": "ops",
+    "label": "Localization (i18n)",
+    "route": "/super/languages",
+    "icon": "Languages",
+    "order": 44
+  },
+  {
+    "id": "sa-backup",
+    "portal": "sa",
+    "module": "ops",
+    "label": "Database Backups",
+    "route": "/super/backup",
+    "icon": "Database",
+    "order": 45
+  },
+  {
+    "id": "sa-developer",
+    "portal": "sa",
+    "module": "ops",
+    "label": "Developer Portal",
+    "route": "/super/developer",
+    "icon": "Code2",
+    "order": 46
+  },
+  {
+    "id": "sa-notifications",
+    "portal": "sa",
+    "module": "comms",
+    "label": "Broadcast Alerts",
+    "route": "/super/notifications",
+    "icon": "Bell",
+    "order": 47
+  },
+  {
+    "id": "sa-email-templates",
+    "portal": "sa",
+    "module": "comms",
+    "label": "Email Templates",
+    "route": "/super/email-templates",
+    "icon": "Mail",
+    "order": 48
+  },
+  {
+    "id": "sa-whatsapp-templates",
+    "portal": "sa",
+    "module": "comms",
+    "label": "WhatsApp Templates",
+    "route": "/super/whatsapp-templates",
+    "icon": "MessageSquare",
+    "order": 49
+  },
+  {
+    "id": "sa-cms",
+    "portal": "sa",
+    "module": "cms",
+    "label": "Pages Manager",
+    "route": "/super/cms",
+    "icon": "FileText",
+    "order": 50
+  },
+  {
+    "id": "sa-blogs",
+    "portal": "sa",
+    "module": "cms",
+    "label": "Blog Studio",
+    "route": "/super/blogs",
+    "icon": "BookOpen",
+    "order": 51
+  },
+  {
+    "id": "sa-case-studies",
+    "portal": "sa",
+    "module": "cms",
+    "label": "Case Studies",
+    "route": "/super/case-studies",
+    "icon": "Briefcase",
+    "order": 52
+  },
+  {
+    "id": "sa-enquiries",
+    "portal": "sa",
+    "module": "cms",
+    "label": "Contact & Demo Enquiries",
+    "route": "/super/enquiries",
+    "icon": "Inbox",
+    "order": 53
+  },
+  {
+    "id": "sa-files",
+    "portal": "sa",
+    "module": "cms",
+    "label": "Media & File Manager",
+    "route": "/super/files",
+    "icon": "FolderOpen",
+    "order": 54
+  },
+  {
+    "id": "sa-support",
+    "portal": "sa",
+    "module": "support",
+    "label": "Support Tickets",
+    "route": "/super/support",
+    "icon": "LifeBuoy",
+    "order": 55
+  },
+  {
+    "id": "sa-agents",
+    "portal": "sa",
+    "module": "support",
+    "label": "Support Agents",
+    "route": "/super/agents",
+    "icon": "Headphones",
+    "order": 56
+  },
+  {
+    "id": "sa-sla-policies",
+    "portal": "sa",
+    "module": "support",
+    "label": "SLA Policies",
+    "route": "/super/sla-policies",
+    "icon": "Clock",
+    "order": 57
+  },
+  {
+    "id": "sa-escalation-rules",
+    "portal": "sa",
+    "module": "support",
+    "label": "Escalation Rules",
+    "route": "/super/escalation-rules",
+    "icon": "AlertTriangle",
+    "order": 58
+  },
+  {
+    "id": "sa-bug-reports",
+    "portal": "sa",
+    "module": "support",
+    "label": "Bug Reports",
+    "route": "/super/bug-reports",
+    "icon": "Bug",
+    "order": 59
+  },
+  {
+    "id": "sa-profile",
+    "portal": "sa",
+    "module": "access",
+    "label": "My Super Admin Profile",
+    "route": "/super/profile",
+    "icon": "UserCog",
+    "order": 60
   },
   {
     "id": "client-dashboard",

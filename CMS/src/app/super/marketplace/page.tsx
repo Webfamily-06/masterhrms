@@ -269,7 +269,9 @@ function MarketplaceAdmin() {
 
   // Search & Category filter
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("Free Addons");
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
+  const [confirmSyncCanonical, setConfirmSyncCanonical] = useState(false);
+  const [pendingStatusToggle, setPendingStatusToggle] = useState<{ addon: Addon; newStatus: string } | null>(null);
 
   // Addon Editor State
   const [editing, setEditing] = useState<Partial<Addon> | null>(null);
@@ -615,7 +617,7 @@ function MarketplaceAdmin() {
       qc.invalidateQueries({ queryKey: ["admin-addon-categories"] });
       setCategoryToDelete(null);
       if (selectedCategory === categoryToDelete?.name) {
-        setSelectedCategory("Free Addons");
+        setSelectedCategory("ALL");
       }
     },
     onError: (e: any) => toast.error(e?.message || "Failed to delete category"),
@@ -654,6 +656,13 @@ function MarketplaceAdmin() {
     setCategoryModalMode("create");
     setTargetCategoryOldName("");
     setCategoryInputName("");
+    setCategoryModalOpen(true);
+  }
+
+  function openEditCategory(cat: CategoryDetail) {
+    setCategoryModalMode("edit");
+    setTargetCategoryOldName(cat.name);
+    setCategoryInputName(cat.name);
     setCategoryModalOpen(true);
   }
 
@@ -782,9 +791,9 @@ function MarketplaceAdmin() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => syncCanonicalMutation.mutate()}
+              onClick={() => setConfirmSyncCanonical(true)}
               disabled={syncCanonicalMutation.isPending}
-              className="gap-1.5 text-xs"
+              className="gap-1.5 text-xs min-h-11"
             >
               {syncCanonicalMutation.isPending ? (
                 <Loader2 className="size-3.5 animate-spin text-emerald-600" />
@@ -864,6 +873,26 @@ function MarketplaceAdmin() {
 
           <Card className="border border-border/80 shadow-xs overflow-hidden rounded-xl bg-card">
             <div className="p-2 space-y-1 max-h-[540px] overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory("ALL")}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold transition-all text-left ${
+                  selectedCategory === "ALL"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                <span>All Categories</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] shrink-0 ${
+                    selectedCategory === "ALL"
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {metrics.total}
+                </span>
+              </button>
               {isLoadingCategories ? (
                 <div className="py-6 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
                   <Loader2 className="size-3.5 animate-spin text-emerald-600" /> Loading categories...
@@ -894,12 +923,22 @@ function MarketplaceAdmin() {
                           {cat.count}
                         </span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditCategory(cat)}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 text-muted-foreground hover:text-foreground rounded transition-opacity"
+                        title={`Rename category ${cat.name}`}
+                        aria-label={`Rename category ${cat.name}`}
+                      >
+                        <Pencil className="size-3" />
+                      </button>
                       {cat.isDeletable && (
                         <button
                           type="button"
                           onClick={() => setCategoryToDelete(cat)}
-                          className="opacity-0 group-hover:opacity-100 p-1.5 text-muted-foreground hover:text-destructive rounded transition-opacity"
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 text-muted-foreground hover:text-destructive rounded transition-opacity"
                           title={`Delete category ${cat.name}`}
+                          aria-label={`Delete category ${cat.name}`}
                         >
                           <Trash2 className="size-3" />
                         </button>
@@ -944,7 +983,9 @@ function MarketplaceAdmin() {
             </Card>
           ) : (
             <div className="space-y-8">
-              {orderedCategoryDetails.map((cat) => {
+              {orderedCategoryDetails
+                .filter((cat) => selectedCategory === "ALL" || cat.name.toLowerCase() === selectedCategory.toLowerCase())
+                .map((cat) => {
                 const rawItems = groupedAddonsByCategory.get(cat.name) || [];
                 const items = sortAddonsByReference(rawItems);
                 if (items.length === 0) return null;
@@ -973,9 +1014,13 @@ function MarketplaceAdmin() {
                           onViewDetails={() => openViewDetails(addon)}
                           onEdit={() => openEditAddon(addon)}
                           onManageReleases={() => openReleasesManager(addon)}
-                          onToggleStatus={(newStatus) =>
-                            toggleStatusMutation.mutate({ id: addon.id, newStatus })
-                          }
+                          onToggleStatus={(newStatus) => {
+                            if (newStatus === "disabled") {
+                              setPendingStatusToggle({ addon, newStatus });
+                            } else {
+                              toggleStatusMutation.mutate({ id: addon.id, newStatus });
+                            }
+                          }}
                           onDelete={() => setAddonToDelete(addon)}
                           isToggling={
                             toggleStatusMutation.isPending && toggleStatusMutation.variables?.id === addon.id
@@ -1361,11 +1406,16 @@ function MarketplaceAdmin() {
                   value={editing.name ?? ""}
                   onChange={(e) => {
                     const name = e.target.value;
+                    const prevAuto = (editing.name || "")
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")
+                      .replace(/^-|-$/g, "");
                     const autoSlug = name
                       .toLowerCase()
                       .replace(/[^a-z0-9]+/g, "-")
                       .replace(/^-|-$/g, "");
-                    setEditing({ ...editing, name, slug: editing.slug || autoSlug });
+                    const shouldSyncSlug = !editing.slug || editing.slug === prevAuto;
+                    setEditing({ ...editing, name, slug: shouldSyncSlug ? autoSlug : editing.slug });
                   }}
                   placeholder="e.g. WhatsApp Instant Alerts"
                   className="rounded-xl text-xs h-9"
@@ -1719,6 +1769,40 @@ function MarketplaceAdmin() {
         isLoading={deleteAddon.isPending}
         onConfirm={() => {
           if (addonToDelete) deleteAddon.mutate(addonToDelete.id);
+        }}
+      />
+
+      {/* SYNC CANONICAL ADDONS CONFIRMATION DIALOG */}
+      <ConfirmationDialog
+        open={confirmSyncCanonical}
+        onOpenChange={setConfirmSyncCanonical}
+        title="Synchronize Canonical Add-ons Catalog?"
+        description="This will reconcile the canonical platform catalog definition with the live add-ons database. Existing pricing and tenant entitlements are preserved, and missing catalog entries will be created."
+        confirmLabel="Sync Catalog"
+        isLoading={syncCanonicalMutation.isPending}
+        onConfirm={() => {
+          setConfirmSyncCanonical(false);
+          syncCanonicalMutation.mutate();
+        }}
+      />
+
+      {/* DISABLE ADDON STATUS CONFIRMATION DIALOG */}
+      <ConfirmationDialog
+        open={Boolean(pendingStatusToggle)}
+        onOpenChange={(open) => !open && setPendingStatusToggle(null)}
+        title={`Disable Add-on "${pendingStatusToggle?.addon.name}"?`}
+        description="Disabling this add-on hides it from the workspace marketplace catalog for new activations. Existing active tenant entitlements remain unaffected until explicitly revoked."
+        confirmLabel="Disable Add-on"
+        variant="destructive"
+        isLoading={toggleStatusMutation.isPending}
+        onConfirm={() => {
+          if (pendingStatusToggle) {
+            toggleStatusMutation.mutate({
+              id: pendingStatusToggle.addon.id,
+              newStatus: pendingStatusToggle.newStatus,
+            });
+            setPendingStatusToggle(null);
+          }
         }}
       />
     </div>

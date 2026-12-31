@@ -2,8 +2,9 @@ import { Router, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { prisma } from '../prisma';
-import { requireAuth, requireRole, AuthRequest } from '../middleware/auth';
+import { requireAuth, AuthRequest } from '../middleware/auth';
 import { resolveTenantContext } from '../middleware/tenant-context.middleware';
+import { matchesPermissionCode } from '../lib/permission-matcher';
 import { StatutoryReturnService } from '../services/statutory-return.service';
 import { Form16Service } from '../services/form-16.service';
 import { Form24QService } from '../services/form-24q.service';
@@ -11,11 +12,66 @@ import { EpfoEsicService } from '../services/epfo-esic.service';
 
 export const statutoryReturnsRouter = Router();
 
-// Enforce authentication, tenant isolation, and strict role boundaries
+const STATUTORY_PAYROLL_ROLES = new Set([
+  'super_admin',
+  'tenant_admin',
+  'workspace_admin',
+  'company_admin',
+  'owner',
+  'admin',
+  'hr_admin',
+  'hr_manager',
+  'payroll_manager',
+  'payroll_officer',
+  'finance_admin',
+  'finance_manager',
+  'workspace admin',
+  'tenant admin',
+  'company admin',
+  'hr admin',
+  'hr manager',
+]);
+
+function requireStatutoryPayrollAccess(req: AuthRequest, res: Response, next: any) {
+  const user = req.user;
+  if (!user) return res.status(401).json({ error: 'Authentication required.' });
+  const isGet = req.method.toUpperCase() === 'GET' || req.method.toUpperCase() === 'HEAD';
+  const denied = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const granted = (user.permissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const requiredCodes = isGet
+    ? ['hrm.payroll.view', 'hrm.payroll.manage', 'hrm.payroll', 'payroll.manage']
+    : ['hrm.payroll.manage', 'hrm.payroll.run', 'hrm.payroll.approve', 'hrm.payroll', 'payroll.manage'];
+
+  if (
+    denied.length > 0 &&
+    (denied.includes('*') ||
+      denied.includes('hrm.*') ||
+      denied.includes('hrm.payroll') ||
+      denied.includes('hrm.payroll.*') ||
+      requiredCodes.some((c) => matchesPermissionCode(c, denied)))
+  ) {
+    return res.status(403).json({ error: 'Forbidden: Statutory payroll permission is explicitly denied.' });
+  }
+
+  if (granted.length > 0 && requiredCodes.some((c) => matchesPermissionCode(c, granted))) {
+    return next();
+  }
+
+  const roles = [
+    ...(user.roles || []),
+    String((user as any).workspaceRole || ''),
+  ].map((r) => String(r).toLowerCase().trim());
+  if (roles.some((r) => STATUTORY_PAYROLL_ROLES.has(r))) {
+    return next();
+  }
+  return res.status(403).json({ error: 'Forbidden: Payroll or Statutory Admin role required.' });
+}
+
+// Enforce authentication, tenant isolation, and unified payroll RBAC boundaries
 statutoryReturnsRouter.use(
   requireAuth,
   resolveTenantContext,
-  requireRole('super_admin', 'tenant_admin', 'hr_admin', 'hr_manager', 'admin')
+  requireStatutoryPayrollAccess
 );
 
 /**

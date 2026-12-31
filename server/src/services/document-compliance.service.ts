@@ -51,7 +51,15 @@ export interface EmployeeComplianceDetail {
     documentTypeCode: string;
     description?: string | null;
     isRequired: boolean;
-    fulfillmentStatus: "COMPLIANT" | "EXPIRING_SOON" | "EXPIRED" | "PENDING_VERIFICATION" | "REJECTED" | "MISSING";
+    fulfillmentStatus:
+      | "COMPLIANT"
+      | "EXPIRING_SOON"
+      | "EXPIRED"
+      | "PENDING_VERIFICATION"
+      | "PENDING"
+      | "NON_COMPLIANT"
+      | "REJECTED"
+      | "MISSING";
     document?: {
       id: string;
       documentCode: string;
@@ -197,12 +205,25 @@ export class DocumentComplianceService {
         }
 
         const classification = DocumentExpiryService.classifyDocument(doc, now);
+        const normalizedStatus = String(doc.status || "").toLowerCase().trim();
+        const isCompliantDocStatus = ["verified", "approved", "published", "signed", "active"].includes(
+          normalizedStatus
+        );
 
-        if (doc.status === "rejected") {
+        if (normalizedStatus === "rejected") {
           statusCounts.rejected++;
-        } else if (doc.status === "pending_verification") {
+        } else if (
+          normalizedStatus === "pending_verification" ||
+          normalizedStatus === "pending_signature" ||
+          normalizedStatus === "under_review" ||
+          normalizedStatus === "pending"
+        ) {
           statusCounts.pendingVerification++;
           deptGroup.pendingCount++;
+        } else if (!isCompliantDocStatus) {
+          // P4-HR06-007: Never classify draft, archived, or unknown statuses as COMPLIANT
+          statusCounts.missingMandatory++;
+          deptGroup.missingCount++;
         } else if (classification.isExpired) {
           statusCounts.expired++;
           deptGroup.expiredCount++;
@@ -332,12 +353,29 @@ export class DocumentComplianceService {
       }
 
       const classification = DocumentExpiryService.classifyDocument(doc, now);
-      let fulfillmentStatus: "COMPLIANT" | "EXPIRING_SOON" | "EXPIRED" | "PENDING_VERIFICATION" | "REJECTED" | "MISSING" = "COMPLIANT";
+      const normalizedStatus = String(doc.status || "").toLowerCase().trim();
+      const isCompliantDocStatus = ["verified", "approved", "published", "signed", "active"].includes(
+        normalizedStatus
+      );
+      let fulfillmentStatus:
+        | "COMPLIANT"
+        | "EXPIRING_SOON"
+        | "EXPIRED"
+        | "PENDING_VERIFICATION"
+        | "PENDING"
+        | "NON_COMPLIANT"
+        | "REJECTED"
+        | "MISSING" = "NON_COMPLIANT";
 
-      if (doc.status === "rejected") {
+      if (normalizedStatus === "rejected") {
         fulfillmentStatus = "REJECTED";
-      } else if (doc.status === "pending_verification") {
+      } else if (normalizedStatus === "pending_verification" || normalizedStatus === "under_review") {
         fulfillmentStatus = "PENDING_VERIFICATION";
+      } else if (normalizedStatus === "pending_signature" || normalizedStatus === "pending") {
+        fulfillmentStatus = "PENDING";
+      } else if (!isCompliantDocStatus) {
+        // P4-HR06-007: draft / archived / unrecognized statuses must never report COMPLIANT
+        fulfillmentStatus = "NON_COMPLIANT";
       } else if (classification.isExpired) {
         fulfillmentStatus = "EXPIRED";
       } else if (classification.isExpiringSoon) {

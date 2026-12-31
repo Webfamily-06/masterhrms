@@ -317,7 +317,11 @@ meLeaveRouter.post("/applications/:id/cancel", requireNonAlumniActiveEmployee, a
       tenantId,
       id,
       req.user!.userId,
-      reason || "Cancelled by employee"
+      reason || "Cancelled by employee",
+      {
+        isSelfCancellation: true,
+        allowPastApprovedCancellation: false,
+      }
     );
     return res.json(result);
   } catch (err: any) {
@@ -414,7 +418,7 @@ meLeaveRouter.get("/policies", async (req: AuthRequest, res: Response) => {
   }
 });
 
-// GET /api/v1/me/leave/team-calendar (Peer & team absence grid with privacy filter)
+// GET /api/v1/me/leave/team-calendar (Peer & team absence grid with privacy filter & P5-MGR04-001 direct_reports/branch scoping)
 meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.tenantId!;
@@ -422,16 +426,34 @@ meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
     const now = new Date();
     const month = parseInt(String(req.query.month || now.getUTCMonth() + 1), 10);
     const year = parseInt(String(req.query.year || now.getUTCFullYear()), 10);
+    const scope = String(req.query.scope || "team").toLowerCase();
 
     const start = new Date(Date.UTC(year, month - 1, 1));
     const end = new Date(Date.UTC(year, month, 0, 23, 59, 59));
 
+    const directReportCount =
+      typeof rawPrisma.employee?.count === "function"
+        ? await rawPrisma.employee.count({ where: { tenantId, managerId: employee.id } }).catch(() => 0)
+        : 0;
+    const isManager = directReportCount > 0;
+
     const peerOrConditions: any[] = [{ id: employee.id }, { managerId: employee.id }];
-    if (employee.departmentId) {
-      peerOrConditions.push({ departmentId: employee.departmentId });
+    if (scope !== "direct_reports") {
+      if (employee.departmentId) {
+        peerOrConditions.push({ departmentId: employee.departmentId });
+      }
+      if (employee.managerId) {
+        peerOrConditions.push({ id: employee.managerId });
+      }
     }
-    if (employee.managerId) {
-      peerOrConditions.push({ id: employee.managerId });
+
+    const holidayWhere: any = {
+      tenantId,
+      status: "active",
+      date: { gte: start, lte: end },
+    };
+    if ((employee as any).branchId) {
+      holidayWhere.OR = [{ branchId: null }, { branchId: (employee as any).branchId }];
     }
 
     const [teamLeaves, holidays] = await Promise.all([
@@ -466,11 +488,7 @@ meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
         take: 500,
       }),
       rawPrisma.holiday.findMany({
-        where: {
-          tenantId,
-          status: "active",
-          date: { gte: start, lte: end },
-        },
+        where: holidayWhere,
         select: { id: true, name: true, date: true, type: true },
         orderBy: { date: "asc" },
         take: 500,
@@ -481,6 +499,8 @@ meLeaveRouter.get("/team-calendar", async (req: AuthRequest, res: Response) => {
       return res.json({
         month,
         year,
+        scope: scope === "direct_reports" ? "direct_reports" : "team",
+        isManager,
         leaves: teamLeaves.map((l) => ({ ...l, days: Number(l.days) })),
         holidays,
       });
@@ -770,8 +790,11 @@ async function handleSelfCompOffVerify(req: AuthRequest, res: Response) {
       workType: req.body?.workType,
       attendanceId: req.body?.attendanceId || null,
       overtimeRequestId: req.body?.overtimeRequestId || null,
-      actualHoursWorked:
-        req.body?.actualHoursWorked !== undefined ? Number(req.body.actualHoursWorked) : undefined,
+      // P4-HR03-003: Never accept client-spoofable actualHoursWorked on self-service preview;
+      // derive strictly from verified server-side Attendance / approved OvertimeRequest evidence.
+      actualHoursWorked: undefined,
+      isSelfService: true,
+      allowManualHoursOverride: false,
       requestedDays:
         req.body?.requestedDays !== undefined
           ? Number(req.body.requestedDays)
@@ -808,8 +831,8 @@ async function handleCreateSelfCompOff(req: AuthRequest, res: Response) {
         workType: req.body?.workType,
         attendanceId: req.body?.attendanceId,
         overtimeRequestId: req.body?.overtimeRequestId,
-        actualHoursWorked:
-          req.body?.actualHoursWorked !== undefined ? Number(req.body.actualHoursWorked) : undefined,
+        // P4-HR03-003: Strip client-supplied actualHoursWorked on self-service submission
+        actualHoursWorked: undefined,
         requestedDays:
           req.body?.requestedDays !== undefined
             ? Number(req.body.requestedDays)
@@ -850,10 +873,8 @@ meLeaveRouter.patch(
           workType: req.body?.workType,
           attendanceId: req.body?.attendanceId,
           overtimeRequestId: req.body?.overtimeRequestId,
-          actualHoursWorked:
-            req.body?.actualHoursWorked !== undefined
-              ? Number(req.body.actualHoursWorked)
-              : undefined,
+          // P4-HR03-003: Strip client-supplied actualHoursWorked on self-service update
+          actualHoursWorked: undefined,
           requestedDays:
             req.body?.requestedDays !== undefined
               ? Number(req.body.requestedDays)
@@ -919,10 +940,8 @@ async function handleUnifiedSelfUpdate(req: AuthRequest, res: Response) {
           workType: req.body?.workType,
           attendanceId: req.body?.attendanceId,
           overtimeRequestId: req.body?.overtimeRequestId,
-          actualHoursWorked:
-            req.body?.actualHoursWorked !== undefined
-              ? Number(req.body.actualHoursWorked)
-              : undefined,
+          // P4-HR03-003: Strip client-supplied actualHoursWorked on self-service update
+          actualHoursWorked: undefined,
           requestedDays:
             req.body?.requestedDays !== undefined
               ? Number(req.body.requestedDays)

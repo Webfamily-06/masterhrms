@@ -22,6 +22,41 @@ import { AttendanceService } from "./attendance.service";
 import { AuditService } from "./audit.service";
 import { OutboxService } from "./outbox.service";
 import { LeaveEncashmentCompOffService } from "./leave-encashment-compoff.service";
+import { isWorkingDay, parseSaturdayPolicy } from "../lib/working-days";
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+async function resolveActivePoliciesForTenant(tenantId: string) {
+  const [policies, metaRows] = await Promise.all([
+    rawPrisma.attendancePolicy.findMany({ where: { tenantId } }),
+    rawPrisma.setting
+      ?.findMany?.({
+        where: { scope: "TENANT", scopeId: tenantId, group: "policy_meta" },
+      })
+      .catch(() => []) ?? Promise.resolve([]),
+  ]);
+  const inactiveIds = new Set<string>();
+  for (const m of metaRows || []) {
+    const val = m.valueJson as any;
+    if (val && String(val.status || "").toLowerCase() === "inactive") {
+      inactiveIds.add(String(m.key || "").replace(/^policy_meta:/, ""));
+    }
+  }
+  const active = policies.filter((p) => !inactiveIds.has(p.id));
+  const defaultPolicy = active.find((p) => p.isDefault) || active[0] || null;
+  const resolveForEmployee = (emp?: { branchId?: string | null; departmentId?: string | null } | null) => {
+    if (!emp) return defaultPolicy;
+    return (
+      active.find((p) => p.branchId && emp.branchId && p.branchId === emp.branchId && p.departmentId && emp.departmentId && p.departmentId === emp.departmentId) ||
+      active.find((p) => p.branchId && emp.branchId && p.branchId === emp.branchId && !p.departmentId) ||
+      active.find((p) => p.departmentId && emp.departmentId && p.departmentId === emp.departmentId && !p.branchId) ||
+      defaultPolicy
+    );
+  };
+  return { active, defaultPolicy, resolveForEmployee };
+}
 
 export interface JobExecutionResult {
   jobCode: string;
@@ -254,6 +289,46 @@ export class AttendanceAutomationService {
         let syncedCount = 0;
         for (const leave of approvedLeaves) {
           const leaveName = leave.leaveType?.name || "Approved Leave";
+          const isHalfDayLeave = Boolean((leave as any).halfDay) || Number(leave.days || 0) === 0.5;
+
+          const existing = await rawPrisma.attendance.findUnique({
+            where: {
+              tenantId_employeeId_date: {
+                tenantId,
+                employeeId: leave.employeeId,
+                date: targetDate,
+              },
+            },
+          });
+
+          if (isHalfDayLeave) {
+            // P4-HR02-012: Preserve half-day leaves & worked punches instead of overwriting as full on_leave
+            if (existing) {
+              const halfNote = `Half-Day Leave: ${leaveName}`;
+              const nextNotes = existing.notes?.includes(halfNote)
+                ? existing.notes
+                : [existing.notes, halfNote].filter(Boolean).join(" | ");
+              await rawPrisma.attendance.update({
+                where: { id: existing.id },
+                data: { notes: nextNotes },
+              });
+            } else {
+              await rawPrisma.attendance.create({
+                data: {
+                  tenantId,
+                  employeeId: leave.employeeId,
+                  date: targetDate,
+                  status: "half_day",
+                  hours: 0,
+                  notes: `Half-Day Leave: ${leaveName} (${leave.reason || "Approved"})`,
+                  source: "LEAVE_SYNC",
+                },
+              });
+            }
+            syncedCount++;
+            continue;
+          }
+
           await rawPrisma.attendance.upsert({
             where: {
               tenantId_employeeId_date: {
@@ -314,17 +389,17 @@ export class AttendanceAutomationService {
           },
         });
 
-        // Resolve default policy
-        const defaultPolicy = await rawPrisma.attendancePolicy.findFirst({
-          where: { tenantId, isDefault: true },
-        });
-        const graceMins = defaultPolicy?.graceMinutes ?? 15;
-        const halfDayHours = Number(defaultPolicy?.halfDayHours ?? 4.0);
-        const fullDayHours = Number(defaultPolicy?.fullDayHours ?? 8.0);
+        // Resolve branch/department/default active policies (P4-HR02-012)
+        const { resolveForEmployee } = await resolveActivePoliciesForTenant(tenantId);
 
         let processedCount = 0;
         for (const record of records) {
-          if (!record.checkIn) continue;
+          if (!record.checkIn || record.status === "on_leave") continue;
+
+          const empPolicy = resolveForEmployee(record.employee);
+          const graceMins = empPolicy?.graceMinutes ?? 15;
+          const halfDayHours = Number(empPolicy?.halfDayHours ?? 4.0);
+          const fullDayHours = Number(empPolicy?.fullDayHours ?? 8.0);
 
           let hours = record.hours ? Number(record.hours) : 0;
           if (record.checkIn && record.checkOut) {
@@ -375,21 +450,65 @@ export class AttendanceAutomationService {
         const isLocked = await AttendanceService.isMonthLocked(tenantId, targetDate);
         if (isLocked) return { recordsProcessed: 0 };
 
-        // Check if date is a weekend (e.g., Saturday 6 or Sunday 0)
-        const dayOfWeek = targetDate.getUTCDay();
-        const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-        if (isWeekend) {
-          return { recordsProcessed: 0 };
-        }
+        const nextDay = new Date(targetDate.getTime() + 86_400_000);
 
-        // Fetch active employees
-        const employees = await rawPrisma.employee.findMany({
-          where: { tenantId, status: "active" },
-          select: { id: true, firstName: true, lastName: true },
+        // P4-HR02-012: Respect tenant workingDays, saturdayPolicy, ShiftRoster OFF, and active mandatory Holidays
+        const [{ resolveForEmployee }, holidays, rosters, employees] = await Promise.all([
+          resolveActivePoliciesForTenant(tenantId),
+          rawPrisma.holiday
+            ?.findMany?.({
+              where: {
+                tenantId,
+                status: "active",
+                date: { gte: targetDate, lt: nextDay },
+              },
+              select: { id: true, name: true, type: true, branchIds: true },
+            })
+            .catch(() => []) ?? Promise.resolve([]),
+          rawPrisma.shiftRoster
+            ?.findMany?.({
+              where: { tenantId, rosterDate: targetDate },
+              include: { shift: { select: { code: true } } },
+            })
+            .catch(() => []) ?? Promise.resolve([]),
+          rawPrisma.employee.findMany({
+            where: { tenantId, status: "active" },
+            select: { id: true, firstName: true, lastName: true, branchId: true, departmentId: true },
+          }),
+        ]);
+
+        const mandatoryHolidays = (holidays || []).filter((h: any) => {
+          const t = String(h.type || "public").toLowerCase();
+          return t !== "optional" && t !== "restricted";
         });
+        const rosterByEmp = new Map<string, any>();
+        for (const r of rosters || []) {
+          rosterByEmp.set(r.employeeId, r);
+        }
 
         let missingCount = 0;
         for (const emp of employees) {
+          // Skip active mandatory public holidays applicable to employee's branch
+          const isHoliday = mandatoryHolidays.some((h: any) => {
+            if (!Array.isArray(h.branchIds) || h.branchIds.length === 0) return true;
+            return emp.branchId ? h.branchIds.includes(emp.branchId) : true;
+          });
+          if (isHoliday) continue;
+
+          // Check explicit roster vs policy working days & saturdayPolicy
+          const roster = rosterByEmp.get(emp.id);
+          if (roster) {
+            const isRosterOff =
+              String(roster.status || "").toLowerCase() === "weekly_off" ||
+              String(roster.shift?.code || "").toUpperCase() === "OFF";
+            if (isRosterOff) continue;
+          } else {
+            const empPolicy = resolveForEmployee(emp);
+            const workingDaysCfg = empPolicy?.workingDays || "Mon,Tue,Wed,Thu,Fri";
+            const satPolicy = parseSaturdayPolicy((empPolicy as any)?.saturdayPolicy, workingDaysCfg);
+            if (!isWorkingDay(targetDate, workingDaysCfg, satPolicy)) continue;
+          }
+
           const record = await rawPrisma.attendance.findUnique({
             where: {
               tenantId_employeeId_date: {
@@ -450,30 +569,49 @@ export class AttendanceAutomationService {
         const isLocked = await AttendanceService.isMonthLocked(tenantId, targetDate);
         if (isLocked) return { recordsProcessed: 0 };
 
-        const policy = await rawPrisma.attendancePolicy.findFirst({
-          where: { tenantId, isDefault: true },
-        });
+        // P4-HR02-012: Respect branch/department policies AND ShiftDefinition.isOvertimeEligible
+        const [{ resolveForEmployee }, records, shifts, rosters] = await Promise.all([
+          resolveActivePoliciesForTenant(tenantId),
+          rawPrisma.attendance.findMany({
+            where: {
+              tenantId,
+              date: targetDate,
+              hours: { gt: 0 },
+            },
+            include: {
+              employee: { select: { id: true, branchId: true, departmentId: true } },
+            },
+          }),
+          rawPrisma.shiftDefinition.findMany({
+            where: { tenantId },
+            select: { id: true, isOvertimeEligible: true },
+          }),
+          rawPrisma.shiftRoster
+            ?.findMany?.({
+              where: { tenantId, rosterDate: targetDate },
+              select: { employeeId: true, shiftId: true },
+            })
+            .catch(() => []) ?? Promise.resolve([]),
+        ]);
 
-        if (!policy?.isOvertimeAllowed) {
-          return { recordsProcessed: 0 };
-        }
-
-        const fullDayHours = Number(policy.fullDayHours || 8.0);
-        const minOTMins = policy.minOvertimeMinutes || 60;
-
-        const records = await rawPrisma.attendance.findMany({
-          where: {
-            tenantId,
-            date: targetDate,
-            hours: { gt: fullDayHours },
-          },
-        });
+        const shiftById = new Map(shifts.map((s) => [s.id, s]));
+        const rosterShiftByEmp = new Map((rosters || []).map((r: any) => [r.employeeId, r.shiftId]));
 
         let updatedOT = 0;
         for (const record of records) {
-          const excessHours = Number(record.hours) - fullDayHours;
-          const excessMinutes = Math.round(excessHours * 60);
+          const empPolicy = resolveForEmployee(record.employee);
+          if (!empPolicy?.isOvertimeAllowed) continue;
 
+          const effectiveShiftId = record.shiftId || rosterShiftByEmp.get(record.employeeId);
+          const shiftDef = effectiveShiftId ? shiftById.get(effectiveShiftId) : null;
+          if (shiftDef && shiftDef.isOvertimeEligible === false) continue;
+
+          const fullDayHours = Number(empPolicy.fullDayHours || 8.0);
+          const minOTMins = empPolicy.minOvertimeMinutes || 60;
+          const workedHours = Number(record.hours || 0);
+          if (workedHours <= fullDayHours) continue;
+
+          const excessMinutes = Math.round((workedHours - fullDayHours) * 60);
           if (excessMinutes >= minOTMins) {
             await rawPrisma.attendance.update({
               where: { id: record.id },
@@ -598,15 +736,24 @@ export class AttendanceAutomationService {
   }
 
   /**
-   * Get all registered background attendance job statuses from SystemCronJob.
+   * P4-HR02-001: Get background attendance job statuses strictly scoped to `tenantId`.
+   * Prevents cross-tenant cron schedule and errorMessage leakage.
    */
-  static async getJobExecutions() {
+  static async getJobExecutions(tenantId: string) {
+    const cleanTenantId = String(tenantId || "").trim();
+    if (!cleanTenantId) {
+      return [];
+    }
     const jobs = await rawPrisma.systemCronJob.findMany({
       where: {
-        code: { startsWith: "ATTN_" },
+        AND: [
+          { code: { startsWith: "ATTN_" } },
+          { code: { contains: `_${cleanTenantId}` } },
+        ],
       },
       orderBy: { lastRun: "desc" },
     });
-    return jobs;
+    const exactTenantCodePattern = new RegExp(`^ATTN_[A-Z_]+_${escapeRegExp(cleanTenantId)}(?:_|$)`);
+    return jobs.filter((job) => exactTenantCodePattern.test(String(job.code || "")));
   }
 }

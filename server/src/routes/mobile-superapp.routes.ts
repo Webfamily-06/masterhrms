@@ -134,7 +134,15 @@ mobileSuperappRouter.post("/sync-offline-punches", async (req: AuthRequest, res:
       });
     }
 
-    const summary = await MobileSuperappService.syncOfflinePunches(tenantId, userId, punches);
+    const ipAddress =
+      (typeof req.headers["x-forwarded-for"] === "string"
+        ? req.headers["x-forwarded-for"].split(",")[0].trim()
+        : "") ||
+      req.socket?.remoteAddress ||
+      "";
+    const summary = await MobileSuperappService.syncOfflinePunches(tenantId, userId, punches, {
+      ipAddress: ipAddress || undefined,
+    });
     return res.status(200).json(summary);
   } catch (err) {
     return handleRouteError(res, err, "Failed to synchronize offline attendance punches.");

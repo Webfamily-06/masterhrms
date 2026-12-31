@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { hashPasswordQueued } from "../lib/password-worker-pool";
+import { hashPasswordQueued, verifyPasswordQueued } from "../lib/password-worker-pool";
+import { STRONG_PASSWORD_REGEX, STRONG_PASSWORD_MESSAGE } from "../lib/password-policy";
 import { getTenantDb } from "../context/tenant-context";
 import { provisionEmployeeUser } from "../lib/auth-helpers";
 import { AuditService } from "./audit.service";
@@ -17,7 +18,71 @@ import {
   DataScope,
 } from "../lib/data-scope";
 import { EmployeeSystemIdService } from "./employee-system-id.service";
-import { normalizePhoneE164 } from "../schemas/employee.schema";
+import {
+  normalizePhoneE164,
+  bulkEmployeeImportRowSchema,
+  UNAUTHORIZED_BULK_IMPORT_KEYS,
+} from "../schemas/employee.schema";
+
+const ROLE_ASSIGNMENT_ADMIN_TOKENS = new Set([
+  "super_admin",
+  "admin",
+  "tenant_admin",
+  "workspace_admin",
+  "company_admin",
+  "owner",
+  "workspace admin",
+  "tenant admin",
+  "company admin",
+  "administrator",
+]);
+
+const ROLE_ASSIGNMENT_PERMISSIONS = new Set([
+  "*",
+  "tenant.roles.manage",
+  "tenant.users.manage",
+  "roles.manage",
+  "users.manage",
+]);
+
+export interface ActorRoleAssignmentContext {
+  roles?: string[];
+  permissions?: string[];
+  workspaceRole?: string | null;
+}
+
+export function isAuthorizedToAssignElevatedRoles(actor?: ActorRoleAssignmentContext): boolean {
+  if (!actor) return false;
+  const roles = (actor.roles || []).map((r) => String(r || "").toLowerCase().trim());
+  const wsRole = String(actor.workspaceRole || "").toLowerCase().trim();
+  if (roles.some((r) => ROLE_ASSIGNMENT_ADMIN_TOKENS.has(r)) || ROLE_ASSIGNMENT_ADMIN_TOKENS.has(wsRole)) {
+    return true;
+  }
+  const perms = (actor.permissions || []).map((p) => String(p || "").toLowerCase().trim());
+  return perms.some((p) => ROLE_ASSIGNMENT_PERMISSIONS.has(p));
+}
+
+export function isElevatedRoleAssignmentRequested(payload: {
+  userRole?: unknown;
+  workspaceRole?: unknown;
+  roleId?: unknown;
+}): boolean {
+  const normRole = (val: unknown) => String(val ?? "").toLowerCase().trim();
+  const ur = normRole(payload.userRole);
+  const wr = normRole(payload.workspaceRole);
+  const rid = String(payload.roleId ?? "").trim();
+  if (rid.length > 0) return true;
+  if (ur.length > 0 && ur !== "employee") return true;
+  if (wr.length > 0 && wr !== "employee") return true;
+  return false;
+}
+
+function isMaskedPiiPlaceholder(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return /[•*]{2,}/.test(trimmed) || /^X{4,}[A-Z0-9]{0,6}$/i.test(trimmed);
+}
 import { validateReportingHierarchy } from "../lib/reporting-hierarchy-validator";
 import { invalidateAuthCache } from "../middleware/auth";
 import { revokeAllSessions } from "./device-session.service";
@@ -311,9 +376,29 @@ export class EmployeeService {
   static async createEmployeeAtomic(
     tenantId: string,
     actorId: string,
-    input: CreateEmployeeInput
+    input: CreateEmployeeInput,
+    options?: {
+      actorAuth?: ActorRoleAssignmentContext;
+      skipBatchCapacityCheck?: boolean;
+    }
   ) {
     const db = getTenantDb();
+
+    // P4-HR01-001: Block or strip unauthorized workspace/admin role assignment (privilege escalation defense)
+    const canAssignRoles = options?.actorAuth
+      ? isAuthorizedToAssignElevatedRoles(options.actorAuth)
+      : false;
+    if (options?.actorAuth && isElevatedRoleAssignmentRequested(input) && !canAssignRoles) {
+      const err: any = new Error(
+        "Forbidden: Only workspace administrators may assign administrative or custom roles during employee creation."
+      );
+      err.statusCode = 403;
+      err.code = "ROLE_ESCALATION_FORBIDDEN";
+      throw err;
+    }
+    const safeUserRole = canAssignRoles ? input.userRole || null : "employee";
+    const safeWorkspaceRole = canAssignRoles ? input.workspaceRole || null : null;
+    const safeRoleId = canAssignRoles ? input.roleId || null : null;
 
     // 1. Pre-validation: uniqueness within tenant
     if (input.employeeCode) {
@@ -384,6 +469,11 @@ export class EmployeeService {
     // 2. Execute Transaction (lean & fast — zero bcrypt/disk I/O and zero metadata loops inside tx)
     const { employee: result, systemId: createdSystemId } = await db.$transaction(
       async (tx: any) => {
+        // P4-HR01-001: Always enforce employee seat quota atomically inside transaction (even when createLoginAccount === false)
+        if (typeof (tx as any)?.$queryRaw === "function") {
+          await lockWorkspaceCapacity(tx, tenantId, "employees", 1);
+        }
+
         // Step A: Optional User Account provisioning (uses preHashedPassword computed before tx)
         let userId: string | null = null;
         if (input.createLoginAccount !== false) {
@@ -397,12 +487,13 @@ export class EmployeeService {
               avatarUrl: safeAvatarUrl,
               password: rawPassword,
               preHashedPassword,
-              userRole: input.userRole || null,
-              workspaceRole: input.workspaceRole || null,
-              roleId: input.roleId || null,
+              userRole: safeUserRole,
+              workspaceRole: safeWorkspaceRole,
+              roleId: safeRoleId,
             });
           } catch (err: any) {
             // If user provisioning fails, rethrow to abort employee creation
+            if (err?.status) throw err;
             throw new Error(`Failed to provision user access: ${err.message}`);
           }
         }
@@ -1545,26 +1636,126 @@ export class EmployeeService {
 
   /**
    * EMPLOYEE IMPORT: COMMIT CONFIRMED BATCH
+   * P4-HR01-001: Validates every row via strict schema, blocks/strips privilege-escalation role keys,
+   * enforces atomic batch seat-capacity lock BEFORE committing, and returns a clean per-row breakdown.
    */
   static async commitImport(
     tenantId: string,
     actorId: string,
-    validatedRows: any[]
+    validatedRows: any[],
+    actorAuth?: ActorRoleAssignmentContext
   ) {
     const db = getTenantDb();
-    let importedCount = 0;
+    const canAssignRoles = isAuthorizedToAssignElevatedRoles(actorAuth);
 
-    for (const record of validatedRows) {
-      await EmployeeService.createEmployeeAtomic(tenantId, actorId, {
-        ...record,
-        createLoginAccount: true,
+    const parsedValidRows: Array<{ rowNumber: number; data: any }> = [];
+    const failed: Array<{ row: number; email?: string; employeeCode?: string; error: string; code?: string }> = [];
+
+    // Step 1: Strictly validate every row & block unauthorized privilege-escalation fields
+    for (let i = 0; i < validatedRows.length; i++) {
+      const rawRow = validatedRows[i];
+      const rowNumber = i + 1;
+
+      if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+        failed.push({ row: rowNumber, error: "Row must be an object.", code: "INVALID_ROW" });
+        continue;
+      }
+
+      // Check for explicit role-escalation attempt by unauthorized caller
+      if (!canAssignRoles && isElevatedRoleAssignmentRequested(rawRow)) {
+        const err: any = new Error(
+          `Row ${rowNumber}: Privilege escalation denied — caller is not authorized to assign administrative or custom workspace roles in bulk import.`
+        );
+        err.statusCode = 403;
+        err.code = "ROLE_ESCALATION_FORBIDDEN";
+        throw err;
+      }
+
+      // Strip unauthorized/escalation keys before strict schema validation
+      const sanitizedRow: Record<string, any> = {};
+      for (const [k, v] of Object.entries(rawRow)) {
+        if (UNAUTHORIZED_BULK_IMPORT_KEYS.has(k)) continue;
+        sanitizedRow[k] = v;
+      }
+
+      const parsed = bulkEmployeeImportRowSchema.safeParse(sanitizedRow);
+      if (!parsed.success) {
+        const issueMsg = parsed.error.issues
+          .map((iss) => `${iss.path.join(".") || "row"}: ${iss.message}`)
+          .join("; ");
+        failed.push({
+          row: rowNumber,
+          email: typeof rawRow.email === "string" ? rawRow.email : undefined,
+          employeeCode: typeof (rawRow.employeeCode || rawRow.code) === "string" ? (rawRow.employeeCode || rawRow.code) : undefined,
+          error: issueMsg || "Row failed strict import validation.",
+          code: "VALIDATION_ERROR",
+        });
+        continue;
+      }
+
+      parsedValidRows.push({
+        rowNumber,
+        data: {
+          ...parsed.data,
+          employeeCode: parsed.data.employeeCode || parsed.data.code || undefined,
+          joinedAt: parsed.data.joinedAt || parsed.data.joinDate || undefined,
+        },
       });
-      importedCount++;
+    }
+
+    // Step 2: Pre-flight atomic batch capacity lock BEFORE creating any employee rows
+    if (parsedValidRows.length > 0) {
+      await db.$transaction(async (tx: any) => {
+        await lockWorkspaceCapacity(tx, tenantId, "employees", parsedValidRows.length);
+        await lockWorkspaceCapacity(tx, tenantId, "users", parsedValidRows.length);
+      });
+    }
+
+    // Step 3: Commit validated rows with clean per-row success/failure reporting
+    const succeeded: Array<{ row: number; id: string; employeeCode: string; email: string }> = [];
+
+    for (const entry of parsedValidRows) {
+      try {
+        const created = await EmployeeService.createEmployeeAtomic(
+          tenantId,
+          actorId,
+          {
+            ...entry.data,
+            createLoginAccount: true,
+            userRole: "employee",
+            workspaceRole: undefined,
+            roleId: undefined,
+          },
+          { actorAuth }
+        );
+        succeeded.push({
+          row: entry.rowNumber,
+          id: created.id,
+          employeeCode: created.employeeCode,
+          email: created.email,
+        });
+      } catch (rowErr: any) {
+        if (rowErr?.status === 409 && rowErr?.code === "QUOTA_EXCEEDED") {
+          throw rowErr;
+        }
+        failed.push({
+          row: entry.rowNumber,
+          email: entry.data.email,
+          employeeCode: entry.data.employeeCode,
+          error: rowErr?.message || "Failed to import employee row.",
+          code: rowErr?.code || "ROW_IMPORT_FAILED",
+        });
+      }
     }
 
     return {
-      success: true,
-      importedCount,
+      success: failed.length === 0 && succeeded.length > 0,
+      partial: succeeded.length > 0 && failed.length > 0,
+      totalRows: validatedRows.length,
+      importedCount: succeeded.length,
+      failedCount: failed.length,
+      succeeded,
+      failed,
     };
   }
 
@@ -1756,7 +1947,8 @@ export class EmployeeService {
       });
       if (codeDuplicate) {
         const err: any = new Error(`An employee with code '${input.employeeCode}' already exists in this workspace.`);
-        err.statusCode = 400;
+        err.statusCode = 409;
+        err.code = "CONFLICT";
         throw err;
       }
     }
@@ -1778,10 +1970,33 @@ export class EmployeeService {
       });
       if (emailDuplicate) {
         const err: any = new Error(`An employee with email '${input.email}' already exists in this workspace.`);
-        err.statusCode = 400;
+        err.statusCode = 409;
+        err.code = "CONFLICT";
         throw err;
       }
     }
+
+    // P4-HR01-008: Enforce strong password policy when updating password via PUT /hr/employees/:id
+    let preHashedNewPassword: string | null = null;
+    if (input.password !== undefined && input.password !== null && String(input.password).trim().length > 0) {
+      const trimmedPw = String(input.password).trim();
+      if (!STRONG_PASSWORD_REGEX.test(trimmedPw)) {
+        const err: any = new Error(STRONG_PASSWORD_MESSAGE);
+        err.statusCode = 400;
+        err.code = "WEAK_PASSWORD";
+        throw err;
+      }
+      preHashedNewPassword = await hashPasswordQueued(trimmedPw);
+    }
+
+    // P4-HR01-008: Strip masked PII placeholders (e.g. ••••••1234 / XXXXXX234F) so forms never overwrite real PII
+    const cleanSensitiveInput = {
+      bankAccount: isMaskedPiiPlaceholder(input.bankAccount) ? undefined : input.bankAccount,
+      pan: isMaskedPiiPlaceholder(input.pan) ? undefined : input.pan,
+      taxPayerId: isMaskedPiiPlaceholder(input.taxPayerId) ? undefined : input.taxPayerId,
+      aadhaar: isMaskedPiiPlaceholder((input as any).aadhaar) ? undefined : (input as any).aadhaar,
+      uan: isMaskedPiiPlaceholder((input as any).uan) ? undefined : (input as any).uan,
+    };
 
     // 5. Validation: Foreign keys belong to tenant
     if (input.branchId && input.branchId !== existing.branchId) {
@@ -1838,10 +2053,10 @@ export class EmployeeService {
     const sensitiveFieldsToCheck: Array<{ name: string; cur: string; inputVal?: any }> = [
       { name: "salary", cur: existing.salary ? String(existing.salary) : "", inputVal: input.salary },
       { name: "bankName", cur: existing.bankName || "", inputVal: input.bankName },
-      { name: "bankAccount", cur: existing.bankAccount || "", inputVal: input.bankAccount },
+      { name: "bankAccount", cur: existing.bankAccount || "", inputVal: cleanSensitiveInput.bankAccount },
       { name: "bankIfsc", cur: existing.bankIfsc || currentMeta.bicSwift || "", inputVal: input.bicSwift || input.bankIfsc },
       { name: "bankBranch", cur: existing.bankBranch || "", inputVal: input.bankBranch },
-      { name: "pan", cur: existing.pan || currentMeta.taxPayerId || "", inputVal: input.taxPayerId || input.pan },
+      { name: "pan", cur: existing.pan || currentMeta.taxPayerId || "", inputVal: cleanSensitiveInput.taxPayerId || cleanSensitiveInput.pan },
       { name: "accountHolderName", cur: currentMeta.accountHolderName || "", inputVal: input.accountHolderName },
     ];
 
@@ -1907,16 +2122,18 @@ export class EmployeeService {
           updateData.salary = input.salary !== null && input.salary !== "" ? String(input.salary) : null;
         }
         if (input.bankName !== undefined) updateData.bankName = input.bankName || null;
-        if (input.bankAccount !== undefined) updateData.bankAccount = input.bankAccount || null;
+        if (cleanSensitiveInput.bankAccount !== undefined) updateData.bankAccount = cleanSensitiveInput.bankAccount || null;
         if (input.bicSwift !== undefined || input.bankIfsc !== undefined) {
-          updateData.bankIfsc = input.bicSwift || input.bankIfsc || null;
+          const rawIfsc = input.bicSwift || input.bankIfsc;
+          updateData.bankIfsc = rawIfsc ? String(rawIfsc).toUpperCase().trim() : null;
         }
         if (input.bankBranch !== undefined) updateData.bankBranch = input.bankBranch || null;
-        if (input.taxPayerId !== undefined || input.pan !== undefined) {
-          updateData.pan = input.taxPayerId || input.pan || null;
+        if (cleanSensitiveInput.taxPayerId !== undefined || cleanSensitiveInput.pan !== undefined) {
+          const rawPan = cleanSensitiveInput.taxPayerId || cleanSensitiveInput.pan;
+          updateData.pan = rawPan ? String(rawPan).toUpperCase().trim() : null;
         }
-        if ((input as any).aadhaar !== undefined) updateData.aadhaar = (input as any).aadhaar || null;
-        if ((input as any).uan !== undefined) updateData.uan = (input as any).uan || null;
+        if (cleanSensitiveInput.aadhaar !== undefined) updateData.aadhaar = cleanSensitiveInput.aadhaar || null;
+        if (cleanSensitiveInput.uan !== undefined) updateData.uan = cleanSensitiveInput.uan || null;
         if ((input as any).esiNumber !== undefined) updateData.esiNumber = (input as any).esiNumber || null;
         if ((input as any).pfNumber !== undefined) updateData.pfNumber = (input as any).pfNumber || null;
         if ((input as any).taxRegime !== undefined) updateData.taxRegime = (input as any).taxRegime === "old" ? "old" : "new";
@@ -1943,8 +2160,8 @@ export class EmployeeService {
       // Update User password, email (FIX-075 sync), and avatar if user exists
       if (existing.userId) {
         const userUpdateData: any = {};
-        if (input.password && input.password.trim().length > 0) {
-          userUpdateData.passwordHash = await hashPasswordQueued(input.password.trim());
+        if (preHashedNewPassword) {
+          userUpdateData.passwordHash = preHashedNewPassword;
         }
         if (updateData.email && updateData.email !== existing.user?.email?.toLowerCase().trim()) {
           const emailConflict = await tx.user.findUnique({
@@ -1963,6 +2180,10 @@ export class EmployeeService {
             where: { id: existing.userId },
             data: userUpdateData,
           });
+          // P4-HR01-008: Revoke all active sessions whenever an employee's password is updated
+          if (preHashedNewPassword) {
+            await revokeAllSessions(existing.userId, undefined, { dbClient: tx });
+          }
           invalidateAuthCache(existing.userId, tenantId);
         }
 
@@ -2165,13 +2386,18 @@ export class EmployeeService {
     actorId: string,
     employeeId: string,
     newPassword: string,
-    userContext: UserSecurityContext
+    userContext: UserSecurityContext,
+    currentPassword?: string
   ) {
     const db = getTenantDb();
 
-    // 1. Password policy validation (must be at least 6 characters)
-    if (!newPassword || typeof newPassword !== "string" || newPassword.trim().length < 6) {
-      const err: any = new Error("Password must be at least 6 characters long.");
+    // 1. Password policy validation (8+ chars with complexity matching employees.routes.ts)
+    if (
+      !newPassword ||
+      typeof newPassword !== "string" ||
+      !STRONG_PASSWORD_REGEX.test(newPassword)
+    ) {
+      const err: any = new Error(STRONG_PASSWORD_MESSAGE);
       err.statusCode = 400;
       throw err;
     }
@@ -2196,9 +2422,24 @@ export class EmployeeService {
     }
 
     // 3. Authorization check: caller must have administrative permissions or be the employee
-    const canManage = userContext.roles.some((r) =>
-      ["admin", "hr_admin", "super_admin", "Workspace Admin", "tenant_admin"].includes(r)
-    ) || (userContext.employeeId === employeeId);
+    const normalizedRoles = (userContext.roles || []).map((r) => String(r || "").toLowerCase().trim());
+    const isAdminCaller = normalizedRoles.some((r) =>
+      [
+        "admin",
+        "hr_admin",
+        "hr_manager",
+        "super_admin",
+        "workspace_admin",
+        "workspace admin",
+        "tenant_admin",
+        "company_admin",
+        "owner",
+      ].includes(r)
+    );
+    const isSelfChange =
+      userContext.employeeId === employeeId ||
+      (Boolean(employee.userId) && employee.userId === actorId);
+    const canManage = isAdminCaller || isSelfChange;
 
     if (!canManage) {
       const err: any = new Error("Forbidden: You do not have permission to change this employee's password.");
@@ -2206,8 +2447,29 @@ export class EmployeeService {
       throw err;
     }
 
+    // 3b. Require verifying currentPassword when an employee changes their own password
+    if (isSelfChange && !isAdminCaller) {
+      if (!currentPassword || typeof currentPassword !== "string") {
+        const err: any = new Error("Current password is required when changing your own password.");
+        err.statusCode = 400;
+        throw err;
+      }
+      const existingHash = employee.user?.passwordHash;
+      if (!existingHash) {
+        const err: any = new Error("Current password verification failed.");
+        err.statusCode = 400;
+        throw err;
+      }
+      const matches = await verifyPasswordQueued(currentPassword, existingHash);
+      if (!matches) {
+        const err: any = new Error("Current password is incorrect.");
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
     // 4. Protect super admins from non-super admins
-    const isCallerSuperAdmin = userContext.roles.includes("super_admin");
+    const isCallerSuperAdmin = normalizedRoles.includes("super_admin");
     if (employee.user?.roles?.some((r: any) => r.role === "super_admin") && !isCallerSuperAdmin) {
       const err: any = new Error("Forbidden: Cannot reset Super Administrator password.");
       err.statusCode = 403;
@@ -2218,6 +2480,7 @@ export class EmployeeService {
     const passwordHash = await hashPasswordQueued(newPassword.trim());
 
     // 6. Transactional update or provisioning
+    let resolvedTargetUserId: string | null = employee.userId || null;
     await db.$transaction(async (tx: any) => {
       let targetUserId = employee.userId;
 
@@ -2232,6 +2495,7 @@ export class EmployeeService {
           password: newPassword.trim(),
           employeeId: employee.id,
         });
+        resolvedTargetUserId = targetUserId;
 
         await tx.employee.update({
           where: { id: employeeId },
@@ -2239,6 +2503,7 @@ export class EmployeeService {
           select: { id: true, userId: true },
         });
       } else {
+        resolvedTargetUserId = targetUserId;
         const normalizedEmail = employee.email ? employee.email.toLowerCase().trim() : null;
         const userUpdateData: any = { passwordHash };
 
@@ -2298,6 +2563,14 @@ export class EmployeeService {
         });
       }
     });
+
+    // 6b. Immediately revoke all active sessions & invalidate auth cache on password change
+    if (resolvedTargetUserId) {
+      await revokeAllSessions(resolvedTargetUserId).catch((e: any) => {
+        console.warn("[EmployeeService.changeEmployeePassword] Session revocation warning:", e?.message);
+      });
+      invalidateAuthCache(resolvedTargetUserId, tenantId);
+    }
 
     // 7. Audit log (never log password or hash)
     await AuditService.logMutation({

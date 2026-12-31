@@ -10,6 +10,7 @@ import {
   formatShortDate,
   statusTone,
 } from '@/components/ess/helpers';
+import { LeaveDetailAndCancelModal } from '@/components/ess/attendance-break-leave-widgets';
 import { HrApprovalsPanel } from '@/components/hr/operations-panels';
 import { TalentoAvatar, TalentoBalanceHeroCard } from '@/components/talento/talento-primitives';
 import { AppButton } from '@/components/ui/app-button';
@@ -55,13 +56,13 @@ export default function PayrollAndRequestsTabScreen() {
   const user = useAppStore((s) => s.user);
   const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const setApprovalConfirm = useSheetStore((s) => s.setApprovalConfirm);
-  const setApplicationStatus = useSheetStore((s) => s.setApplicationStatus);
   const canAccessHr = isHrUser(user);
   const isHrMode = activeWorkspaceMode === 'hr' && canAccessHr;
 
   const [scope, setScope] = useState<'mine' | 'payslips' | 'team'>('mine');
   const [balanceHidden, setBalanceHidden] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedLeaveDetail, setSelectedLeaveDetail] = useState<Record<string, unknown> | null>(null);
   const inboxScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const setUnreadItems = usePeekGestureStore((s) => s.setUnreadItems);
   const openDraftComposer = usePeekGestureStore((s) => s.openDraftComposer);
@@ -403,40 +404,7 @@ export default function PayrollAndRequestsTabScreen() {
                         <AppBadge label={rawStatus} tone={statusTone(req.status)} />
                       }
                       showChevron
-                      onPress={() => {
-                        setApplicationStatus({
-                          state: visualState,
-                          title:
-                            visualState === 'approved'
-                              ? 'Application approved'
-                              : visualState === 'rejected'
-                                ? 'Application rejected'
-                                : 'Application pending',
-                          subtitle:
-                            visualState === 'approved'
-                              ? `${leaveName} (${dateRange}) has been approved.`
-                              : visualState === 'rejected'
-                                ? `${leaveName} (${dateRange}) could not be approved based on the provided details.`
-                                : `We are currently reviewing your ${leaveName.toLowerCase()} request (${dateRange}).`,
-                          requestType: leaveName,
-                          referenceId: asStr(req.id).slice(0, 8).toUpperCase() || undefined,
-                          helperNote:
-                            visualState === 'rejected'
-                              ? 'For any questions, please reach out to HR or your reporting manager.'
-                              : visualState === 'approved'
-                                ? 'Your leave balance and attendance calendar have been updated.'
-                                : 'You will be notified immediately once your manager responds.',
-                          ctaLabel:
-                            visualState === 'rejected'
-                              ? 'Open Help Center'
-                              : 'Done',
-                          onCtaPress:
-                            visualState === 'rejected'
-                              ? () => router.push('/apps/tickets' as Href)
-                              : undefined,
-                        });
-                        router.push('/sheets/application-status' as Href);
-                      }}
+                      onPress={() => setSelectedLeaveDetail(req)}
                       isLast={idx === arr.length - 1}
                     />
                     </View>
@@ -638,6 +606,10 @@ export default function PayrollAndRequestsTabScreen() {
         ) : null}
         </SwipeTabView>
       </LiquidScrollView>
+      <LeaveDetailAndCancelModal
+        leave={selectedLeaveDetail}
+        onClose={() => setSelectedLeaveDetail(null)}
+      />
       <LiquidGlassBackdrop />
     </View>
   );

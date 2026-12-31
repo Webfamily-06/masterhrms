@@ -760,9 +760,19 @@ export class DocumentService {
       const template = await this.getClient().documentTemplate.findFirst({
         where: { id: data.templateId, tenantId },
       });
-      if (template) {
-        rawTemplate = template.content;
+      if (!template) {
+        const err: any = new Error('Document template not found.');
+        err.status = 404;
+        err.code = 'TEMPLATE_NOT_FOUND';
+        throw err;
       }
+      if (template.isActive === false) {
+        const err: any = new Error('Cannot generate letter from an inactive or archived template.');
+        err.status = 409;
+        err.code = 'TEMPLATE_INACTIVE';
+        throw err;
+      }
+      rawTemplate = template.content;
     }
 
     if (!rawTemplate) {
@@ -785,8 +795,17 @@ export class DocumentService {
       `;
     }
 
-    // Safe Token Replacement
-    const tokens: Record<string, string> = {
+    // P4-HR06-003: HTML-escape all interpolated values, prevent customData from spoofing
+    // server-derived authoritative fields, and replace in a single linear pass (no dynamic RegExp / ReDoS / $-pattern corruption).
+    const escapeHtml = (value: unknown): string =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const authoritativeTokens: Record<string, string> = {
       employeeName: `${employee.firstName} ${employee.lastName}`.trim(),
       employeeCode: employee.employeeCode,
       designation: employee.designation?.name || 'Associate',
@@ -796,14 +815,22 @@ export class DocumentService {
       companyName: tenant?.name || 'Enterprise HRMS',
       letterType: data.letterType,
       title: data.title,
-      ...(data.customData || {}),
     };
 
-    let contentHtml = rawTemplate;
-    for (const [key, val] of Object.entries(tokens)) {
-      const regex = new RegExp(`{{\\s*${key}\\s*}}`, 'g');
-      contentHtml = contentHtml.replace(regex, String(val));
-    }
+    const safeCustomData: Record<string, unknown> =
+      data.customData && typeof data.customData === 'object' ? data.customData : {};
+    const tokens: Record<string, unknown> = {
+      ...safeCustomData,
+      ...authoritativeTokens,
+    };
+
+    const contentHtml = rawTemplate.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (match, rawKey) => {
+      const key = String(rawKey).trim();
+      if (Object.prototype.hasOwnProperty.call(tokens, key)) {
+        return escapeHtml(tokens[key]);
+      }
+      return match;
+    });
 
     return this.getClient().generatedLetter.create({
       data: {

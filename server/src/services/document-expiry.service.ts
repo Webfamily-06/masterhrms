@@ -76,10 +76,10 @@ export class DocumentExpiryService {
       };
     }
 
-    // Normalizing dates to midnight UTC for precise calendar-day arithmetic
+    // Normalizing dates to midnight UTC using UTC date components to prevent timezone boundary drift
     const expDate = new Date(document.expiryDate);
-    const expMidnight = Date.UTC(expDate.getFullYear(), expDate.getMonth(), expDate.getDate());
-    const refMidnight = Date.UTC(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate());
+    const expMidnight = Date.UTC(expDate.getUTCFullYear(), expDate.getUTCMonth(), expDate.getUTCDate());
+    const refMidnight = Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth(), referenceDate.getUTCDate());
 
     const diffDays = Math.round((expMidnight - refMidnight) / (1000 * 60 * 60 * 24));
 
@@ -161,24 +161,40 @@ export class DocumentExpiryService {
 
     const idempotencyKey = this.generateIdempotencyKey(document.id, document.expiryDate, stage);
 
-    // 1. Check for existing notification in the database with this idempotency key
-    const existingNotif = await db.notification.findFirst({
-      where: {
-        tenantId,
-        metadataJson: {
-          path: ["idempotencyKey"],
-          equals: idempotencyKey,
+    // 1. Check for existing notification OR outbox event with this canonical idempotency key
+    // (Prevents infinite duplicate alerts for company-wide documents or employees without linked userId)
+    const [existingNotif, existingOutbox] = await Promise.all([
+      db.notification.findFirst({
+        where: {
+          tenantId,
+          metadataJson: {
+            path: ["idempotencyKey"],
+            equals: idempotencyKey,
+          },
         },
-      },
-    });
+      }),
+      typeof db.outboxEvent?.findFirst === "function"
+        ? db.outboxEvent.findFirst({
+            where: {
+              tenantId,
+              entityType: "CompanyDocument",
+              entityId: document.id,
+              payload: {
+                path: ["idempotencyKey"],
+                equals: idempotencyKey,
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
 
-    if (existingNotif) {
+    if (existingNotif || existingOutbox) {
       return { dispatched: false, alreadyProcessed: true };
     }
 
     // 2. Resolve employee and associated user for in-app alert
     let targetUserId: string | null = null;
-    let employeeName = "Employee";
+    let employeeName = document.employeeId ? "Employee" : "Company Policy";
     if (document.employeeId) {
       const emp = await db.employee.findUnique({
         where: { id: document.employeeId },
@@ -197,17 +213,38 @@ export class DocumentExpiryService {
       expired: `EXPIRED DOCUMENT: Action Required for ${document.title}`,
     };
 
+    const expIsoDate = new Date(document.expiryDate).toISOString().slice(0, 10);
     const stageBodies: Record<string, string> = {
-      "30_days": `Your document "${document.title}" (${document.documentCode}) is scheduled to expire in 30 days on ${new Date(document.expiryDate).toLocaleDateString()}. Please initiate the renewal process soon.`,
-      "15_days": `Your document "${document.title}" (${document.documentCode}) will expire in 15 days on ${new Date(document.expiryDate).toLocaleDateString()}. Submit updated documents to maintain compliance.`,
-      "7_days": `URGENT: Your document "${document.title}" (${document.documentCode}) expires in 7 days! Please upload a valid replacement immediately.`,
-      expired: `Your document "${document.title}" (${document.documentCode}) expired on ${new Date(document.expiryDate).toLocaleDateString()}. Your compliance status is currently affected. Submit a renewal right away.`,
+      "30_days": `Document "${document.title}" (${document.documentCode}) is scheduled to expire in 30 days on ${expIsoDate}. Please initiate the renewal process soon.`,
+      "15_days": `Document "${document.title}" (${document.documentCode}) will expire in 15 days on ${expIsoDate}. Submit updated documents to maintain compliance.`,
+      "7_days": `URGENT: Document "${document.title}" (${document.documentCode}) expires in 7 days! Please upload a valid replacement immediately.`,
+      expired: `Document "${document.title}" (${document.documentCode}) expired on ${expIsoDate}. Compliance status is currently affected. Submit a renewal right away.`,
     };
 
     const title = stageTitles[stage] || `Document Expiry Notification: ${document.title}`;
     const body = stageBodies[stage] || `Document ${document.title} status update.`;
 
-    // 3. Dispatch in-app notification to employee if user exists
+    // Pre-fetch HR admins when needed (for unlinked/company-wide docs OR urgent stages)
+    let hrRoles: Array<{ userId: string }> = [];
+    if (!targetUserId || stage === "7_days" || stage === "expired") {
+      try {
+        hrRoles = await db.userRole.findMany({
+          where: {
+            tenantId,
+            role: { in: ["hr_admin", "super_admin", "tenant_admin", "workspace_admin"] },
+          },
+          select: { userId: true },
+          take: 5,
+        });
+      } catch (hrErr: any) {
+        console.warn("[DocumentExpiryService] HR role lookup warning:", hrErr.message);
+      }
+    }
+
+    const notifiedHrUserIds = new Set<string>();
+
+    // 3. Always write a canonical notification carrying the exact `idempotencyKey`
+    // (to employee userId when linked, else to first HR admin so company-wide & unlinked docs are strictly idempotent)
     if (targetUserId) {
       await NotificationService.createNotification({
         tenantId,
@@ -223,6 +260,27 @@ export class DocumentExpiryService {
           stage,
           daysRemaining,
           expiryDate: document.expiryDate,
+        },
+      });
+    } else if (hrRoles.length > 0) {
+      const primaryHr = hrRoles[0];
+      notifiedHrUserIds.add(primaryHr.userId);
+      await NotificationService.createNotification({
+        tenantId,
+        userId: primaryHr.userId,
+        title: `[HR Alert] ${employeeName}: ${title}`,
+        message: `${employeeName} document (${document.title}) ${stage === "expired" ? "has expired" : `expires in ${daysRemaining} days`}.`,
+        type: "HR_DOCUMENT_EXPIRY_ALERT",
+        actionUrl: "/hr/documents/compliance",
+        metadata: {
+          idempotencyKey,
+          documentId: document.id,
+          documentCode: document.documentCode,
+          employeeId: document.employeeId || null,
+          stage,
+          daysRemaining,
+          expiryDate: document.expiryDate,
+          companyWideOrUnlinked: true,
         },
       });
     }
@@ -252,19 +310,11 @@ export class DocumentExpiryService {
       },
     });
 
-    // 5. If urgent (7_days or expired), also notify tenant HR admins
+    // 5. If urgent (7_days or expired), also notify remaining tenant HR admins
     if (stage === "7_days" || stage === "expired") {
       try {
-        const hrRoles = await db.userRole.findMany({
-          where: {
-            tenantId,
-            role: { in: ["hr_admin", "super_admin"] },
-          },
-          select: { userId: true },
-          take: 5,
-        });
-
         for (const hr of hrRoles) {
+          if (notifiedHrUserIds.has(hr.userId)) continue;
           const hrIdempotencyKey = `${idempotencyKey}_hr_${hr.userId}`;
           await NotificationService.createNotification({
             tenantId,

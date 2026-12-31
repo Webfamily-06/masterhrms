@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { verifyToken } from "../lib/jwt";
 import { getJwtSecret } from "../lib/crypto-config";
 import {
@@ -90,37 +91,71 @@ invoicesRouter.get("/template-settings", requireAuth, async (req: AuthRequest, r
   }
 });
 
-// PUT /api/invoices/template-settings - Tenant Admin saves active invoice & receipt templates and dynamic options
+// PUT /api/invoices/template-settings - Workspace Admin or Finance Admin saves active invoice & receipt templates
 invoicesRouter.put("/template-settings", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = req.user?.tenantId;
     if (!tenantId) {
       return res.status(400).json({ error: "Tenant context required" });
     }
-    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
-    const isAdminLike =
-      roles.length === 0 ||
-      roles.some((r) =>
-        [
-          "superadmin",
-          "admin",
-          "tenantadmin",
-          "workspaceadmin",
-          "organizationadmin",
-          "owner",
-          "financeadmin",
-          "financemanager",
-          "accountant",
-          "hradmin",
-          "hrmanager",
-          "manager",
-        ].includes(r),
-      );
-    if (!isAdminLike) {
-      return res.status(403).json({ error: "Only workspace administrators can update invoice & receipt templates." });
+    const denied = Array.isArray(req.user?.deniedPermissions) ? req.user!.deniedPermissions : [];
+    if (
+      denied.length > 0 &&
+      (matchesPermissionCode("tenant.settings.manage", denied) ||
+        matchesPermissionCode("finance.invoices.manage", denied) ||
+        matchesPermissionCode("finance.invoices.edit", denied))
+    ) {
+      return res.status(403).json({
+        error: "Forbidden: Invoice template update permission is explicitly denied for your account.",
+        code: "RBAC_EXPLICIT_DENY",
+      });
     }
 
-    const result = await saveTenantTemplateSettings(tenantId, req.body || {}, req.user?.id || null);
+    const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase().replace(/[-_ ]/g, ""));
+    const wsRole = String((req.user as any)?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
+    const perms = (req.user?.permissions || []).map((p) => String(p).toLowerCase().trim());
+    const allowedRoles = [
+      "superadmin",
+      "admin",
+      "tenantadmin",
+      "workspaceadmin",
+      "organizationadmin",
+      "companyadmin",
+      "owner",
+      "administrator",
+      "financeadmin",
+      "financemanager",
+      "accountant",
+      "cfo",
+    ];
+    const isAuthorized =
+      roles.some((r) => allowedRoles.includes(r)) ||
+      (wsRole && allowedRoles.includes(wsRole)) ||
+      perms.includes("*") ||
+      perms.includes("tenant.settings.manage") ||
+      perms.includes("finance.invoices.manage") ||
+      perms.includes("finance.settings.manage");
+    if (!isAuthorized) {
+      return res.status(403).json({
+        error: "Forbidden: Only workspace administrators or finance administrators can update invoice & receipt templates.",
+        code: "FINANCE_OR_WORKSPACE_ADMIN_REQUIRED",
+      });
+    }
+
+    const previous = await getTenantTemplateSettings(tenantId).catch(() => null);
+    const result = await saveTenantTemplateSettings(tenantId, req.body || {}, req.user?.userId || req.user?.id || null);
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id || "SYSTEM",
+      actorEmail: req.user?.email || null,
+      action: "invoice.template_settings_updated",
+      entityType: "InvoiceTemplateSettings",
+      entityId: tenantId,
+      oldState: previous?.config || null,
+      newState: result.config,
+    }).catch(() => {});
+
     return res.json({
       success: true,
       message: "Invoice & receipt template settings updated across your workspace.",

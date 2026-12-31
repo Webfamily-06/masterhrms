@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { PageHeader } from "@/components/ui/page-header";
@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -23,6 +24,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  RefreshCw,
   Save,
   ShieldCheck,
   ShoppingCart,
@@ -72,8 +74,9 @@ const MODULE_ICONS: Record<string, any> = {
 export default function SuperCoreModulesPage() {
   const queryClient = useQueryClient();
   const [drafts, setDrafts] = useState<Record<string, DraftModuleConfig>>({});
+  const [confirmGlobalDisableOpen, setConfirmGlobalDisableOpen] = useState(false);
 
-  const { data, isLoading, error } = useQuery<{ modules: SuperCoreModuleItem[] }>({
+  const { data, isLoading, error, refetch } = useQuery<{ modules: SuperCoreModuleItem[] }>({
     queryKey: ["super-core-modules"],
     queryFn: async () => {
       const res: any = await api.get("/super/core-modules");
@@ -82,6 +85,35 @@ export default function SuperCoreModulesPage() {
   });
 
   const modules: SuperCoreModuleItem[] = data?.modules || [];
+
+  const isDirty = useMemo(() => {
+    if (!modules.length) return false;
+    return modules.some((m) => {
+      const d = drafts[m.key];
+      if (!d) return false;
+      return (
+        d.globallyAvailable !== m.globallyAvailable ||
+        d.defaultMode !== m.defaultMode ||
+        Number(d.monthlyPrice || 0) !== Number(m.monthlyPrice || 0) ||
+        Number(d.annualPrice || 0) !== Number(m.annualPrice || 0)
+      );
+    });
+  }, [modules, drafts]);
+
+  const newlyDisabledModules = useMemo(() => {
+    return modules.filter((m) => {
+      const d = drafts[m.key];
+      return Boolean(m.globallyAvailable && d && !d.globallyAvailable);
+    });
+  }, [modules, drafts]);
+
+  const handleSaveClick = () => {
+    if (newlyDisabledModules.length > 0) {
+      setConfirmGlobalDisableOpen(true);
+      return;
+    }
+    saveMutation.mutate();
+  };
 
   useEffect(() => {
     if (!modules.length) return;
@@ -152,19 +184,27 @@ export default function SuperCoreModulesPage() {
         title="Core Application Modules"
         description="Configure global availability, tenant default access, and standalone unlock pricing for all 6 Core ERP Suites. Layer-2 Add-ons & Integrations attach onto these Core Modules."
         actions={
-          <Button
-            variant="primary"
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending || !modules.length}
-            data-testid="btn-save-super-core-modules"
-          >
-            {saveMutation.isPending ? (
-              <Loader2 className="size-4 animate-spin mr-1.5" />
-            ) : (
-              <Save className="size-4 mr-1.5" />
+          <div className="flex items-center gap-2">
+            {isDirty && (
+              <Badge variant="warning" className="text-xs">
+                Unsaved Changes
+              </Badge>
             )}
-            Save Platform Policy
-          </Button>
+            <Button
+              variant="primary"
+              onClick={handleSaveClick}
+              disabled={saveMutation.isPending || !modules.length || !isDirty}
+              className="min-h-11"
+              data-testid="btn-save-super-core-modules"
+            >
+              {saveMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin mr-1.5" />
+              ) : (
+                <Save className="size-4 mr-1.5" />
+              )}
+              Save Platform Policy
+            </Button>
+          </div>
         }
       />
 
@@ -203,10 +243,13 @@ export default function SuperCoreModulesPage() {
       </Alert>
 
       {error && (
-        <Alert variant="danger">
+        <Alert variant="danger" className="flex items-center justify-between gap-4">
           <AlertDescription className="text-xs">
             {(error as any)?.message || "Unable to load platform Core Modules."}
           </AlertDescription>
+          <Button variant="outline" size="sm" onClick={() => refetch()} className="min-h-11 shrink-0 gap-1.5">
+            <RefreshCw className="size-3.5" /> Retry
+          </Button>
         </Alert>
       )}
 
@@ -350,6 +393,31 @@ export default function SuperCoreModulesPage() {
           })}
         </div>
       )}
+
+      <ConfirmationDialog
+        open={confirmGlobalDisableOpen}
+        onOpenChange={(open) => {
+          if (!open && !saveMutation.isPending) setConfirmGlobalDisableOpen(false);
+        }}
+        variant="destructive"
+        title="Confirm Global Core Module Disable"
+        description={
+          <>
+            You are globally disabling{" "}
+            <strong className="text-foreground">
+              {newlyDisabledModules.map((m) => m.name).join(", ")}
+            </strong>{" "}
+            across the platform. Tenants without an explicit per-tenant override will immediately lose access to these core suites.
+          </>
+        }
+        confirmLabel={saveMutation.isPending ? "Saving..." : "Confirm & Save Policy"}
+        isLoading={saveMutation.isPending}
+        onConfirm={() => {
+          saveMutation.mutate(undefined, {
+            onSettled: () => setConfirmGlobalDisableOpen(false),
+          });
+        }}
+      />
     </div>
   );
 }

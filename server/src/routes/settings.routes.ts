@@ -2,6 +2,7 @@ import { Router } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireWorkspaceAdminRoleGuard } from "../middleware/domain-rbac.middleware";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { SettingsService, normalizeScopeId } from "../services/settings/settings.service";
 import { SettingScopeType } from "../services/settings/settings-registry";
 import { RuntimeLifecycleService } from "../services/settings/runtime-lifecycle.service";
@@ -10,6 +11,8 @@ import { StorageFactory } from "../services/factories/storage.factory";
 import { SmsFactory } from "../services/factories/sms.factory";
 import { OAuthFactory } from "../services/factories/oauth.factory";
 import { extractSecretString, sendMetaWhatsAppTemplate } from "../services/whatsapp-platform.service";
+import { SsrfGuardService } from "../services/security/ssrf-guard.service";
+import { writeSuperAuditLog } from "../lib/super-audit";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 const prisma = proxiedPrisma;
 
@@ -31,10 +34,66 @@ const requireSettingsAdminGuard = requireWorkspaceAdminRoleGuard({
   deniedMessage: "Forbidden: Workspace Administrator privileges are required to view settings diagnostics or change history.",
 });
 
+const SENSITIVE_TENANT_SETTINGS_GROUPS = new Set([
+  "security",
+  "payments",
+  "storage",
+  "email",
+  "ai",
+  "integrations",
+  "sso",
+  "webhooks",
+]);
+
+const RESTRICTED_WRITE_TENANT_SETTINGS_GROUPS = new Set([
+  "security",
+  "payments",
+  "storage",
+  "email",
+  "ai",
+  "integrations",
+  "sso",
+  "webhooks",
+]);
+
+function isStrictWorkspaceAdminForSettings(req: AuthRequest): boolean {
+  const roles = (req.user?.roles || []).map((r: string) => String(r).toLowerCase().trim());
+  const wsRole = String(req.user?.workspaceRole || "").toLowerCase().trim();
+  const permissions = (req.user?.permissions || []).map((p: string) => String(p).toLowerCase().trim());
+  return (
+    roles.some((r: string) =>
+      [
+        "super_admin",
+        "admin",
+        "tenant_admin",
+        "workspace_admin",
+        "organization_admin",
+        "company_admin",
+        "owner",
+        "settings_admin",
+      ].includes(r)
+    ) ||
+    [
+      "owner",
+      "admin",
+      "workspace admin",
+      "tenant admin",
+      "organization admin",
+      "company admin",
+      "administrator",
+      "super admin",
+    ].includes(wsRole) ||
+    permissions.includes("settings.manage") ||
+    permissions.includes("tenant.settings.manage") ||
+    permissions.includes("*")
+  );
+}
+
 function resolveScopeAndId(
   req: AuthRequest,
   requestedScope: string,
-  isMutation = false
+  isMutation = false,
+  requestedGroups?: string | string[]
 ): {
   scope: SettingScopeType;
   scopeId: string | null;
@@ -45,6 +104,11 @@ function resolveScopeAndId(
   }
 
   const isSuper = req.user?.roles?.includes("super_admin");
+  const denied = Array.isArray(req.user?.deniedPermissions) ? req.user!.deniedPermissions : [];
+  const isSettingsExplicitlyDenied =
+    denied.length > 0 &&
+    (matchesPermissionCode("settings.manage", denied) ||
+      matchesPermissionCode("tenant.settings.manage", denied));
 
   if (normScope === "PLATFORM") {
     if (!isSuper) {
@@ -63,45 +127,62 @@ function resolveScopeAndId(
       throw err;
     }
 
-    if (isMutation) {
-      const roles = (req.user?.roles || []).map((r: string) => r.toLowerCase().trim());
-      const wsRole = req.user?.workspaceRole?.toLowerCase().trim();
-      const permissions = (req.user?.permissions || []).map((p: string) => String(p).toLowerCase().trim());
-      const isTenantAdmin =
-        isSuper ||
-        roles.some((r: string) =>
-          [
-            "admin",
-            "tenant_admin",
-            "workspace_admin",
-            "organization_admin",
-            "company_admin",
-            "hr_admin",
-            "owner",
-            "settings_admin",
-          ].includes(r)
-        ) ||
-        (wsRole
-          ? [
-              "owner",
-              "admin",
-              "workspace admin",
-              "tenant admin",
-              "organization admin",
-              "administrator",
-              "hr admin",
-              "hr_admin",
-              "hr manager",
-            ].includes(wsRole)
-          : false) ||
-        permissions.includes("settings.manage") ||
-        permissions.includes("tenant.settings.manage") ||
-        permissions.includes("*");
+    const groupList = (Array.isArray(requestedGroups) ? requestedGroups : requestedGroups ? [requestedGroups] : [])
+      .map((g) => String(g || "").trim().toLowerCase())
+      .filter(Boolean);
 
-      if (!isTenantAdmin) {
-        const err: any = new Error("Forbidden: Administrative privilege required to modify TENANT settings");
+    if (!isMutation) {
+      const includesSensitiveGroup = groupList.some((g) => SENSITIVE_TENANT_SETTINGS_GROUPS.has(g));
+      if (includesSensitiveGroup && !isSuper) {
+        if (isSettingsExplicitlyDenied) {
+          const err: any = new Error("Forbidden: Settings access is explicitly denied for your account.");
+          err.status = 403;
+          err.code = "RBAC_EXPLICIT_DENY";
+          throw err;
+        }
+        if (!isStrictWorkspaceAdminForSettings(req)) {
+          const err: any = new Error(
+            "Forbidden: Workspace Administrator privileges are required to view sensitive tenant configuration."
+          );
+          err.status = 403;
+          err.code = "SENSITIVE_SETTINGS_ADMIN_REQUIRED";
+          throw err;
+        }
+      }
+    }
+
+    if (isMutation) {
+      if (!isSuper && isSettingsExplicitlyDenied) {
+        const err: any = new Error("Forbidden: Settings modification permission is explicitly denied for your account.");
         err.status = 403;
+        err.code = "RBAC_EXPLICIT_DENY";
         throw err;
+      }
+
+      const touchesRestrictedGroup = groupList.some((g) => RESTRICTED_WRITE_TENANT_SETTINGS_GROUPS.has(g));
+      if (touchesRestrictedGroup) {
+        if (!isSuper && !isStrictWorkspaceAdminForSettings(req)) {
+          const err: any = new Error(
+            "Forbidden: Only Workspace Administrators can modify sensitive security, payment, storage, email, or AI settings."
+          );
+          err.status = 403;
+          err.code = "WORKSPACE_ADMIN_REQUIRED";
+          throw err;
+        }
+      } else {
+        const roles = (req.user?.roles || []).map((r: string) => r.toLowerCase().trim());
+        const wsRole = req.user?.workspaceRole?.toLowerCase().trim();
+        const isTenantAdmin =
+          isSuper ||
+          isStrictWorkspaceAdminForSettings(req) ||
+          roles.some((r: string) => ["hr_admin", "hr_manager"].includes(r)) ||
+          (wsRole ? ["hr admin", "hr_admin", "hr manager"].includes(wsRole) : false);
+
+        if (!isTenantAdmin) {
+          const err: any = new Error("Forbidden: Administrative privilege required to modify TENANT settings");
+          err.status = 403;
+          throw err;
+        }
       }
     }
 
@@ -263,17 +344,20 @@ settingsRouter.get("/system-health", requireAuth, requireSettingsAdminGuard, asy
  */
 settingsRouter.get("/:scope/batch", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
     const rawGroups = String(req.query.groups || "");
     const groupsList = rawGroups
       .split(",")
       .map((g) => g.trim())
       .filter(Boolean);
 
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, false, groupsList);
     const groups = await SettingsService.getGroupsBatch(scope, scopeId, groupsList);
     return res.json({ scope, groups });
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message || "Failed to fetch settings batch" });
+    return res.status(err.status || 400).json({
+      error: err.message || "Failed to fetch settings batch",
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -283,13 +367,16 @@ settingsRouter.get("/:scope/batch", requireAuth, async (req: AuthRequest, res) =
  */
 settingsRouter.get("/:scope/:group", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope);
     const group = req.params.group;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, false, group);
 
     const data = await SettingsService.getGroup(scope, scopeId, group);
     return res.json(data);
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message || "Failed to fetch settings" });
+    return res.status(err.status || 400).json({
+      error: err.message || "Failed to fetch settings",
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -300,8 +387,8 @@ settingsRouter.get("/:scope/:group", requireAuth, async (req: AuthRequest, res) 
  */
 settingsRouter.put("/:scope/:group", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
     const group = req.params.group;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true, group);
 
     const context = {
       userId: req.user?.userId,
@@ -312,7 +399,10 @@ settingsRouter.put("/:scope/:group", requireAuth, async (req: AuthRequest, res) 
     const result = await RuntimeLifecycleService.updateSettingsGroup(scope, scopeId, group, req.body, context);
     return res.json(result);
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message || "Failed to save settings" });
+    return res.status(err.status || 400).json({
+      error: err.message || "Failed to save settings",
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -333,6 +423,12 @@ settingsRouter.post("/:scope/:group/reveal", requireAuth, async (req: AuthReques
     }
     const emailGroup = await SettingsService.getGroup(scope, scopeId, group, { decryptSecrets: true });
     const rawValue = emailGroup?.values?.[key];
+    await writeSuperAuditLog(req, {
+      action: "platform_secret.reveal",
+      entityType: "SettingSecret",
+      entityId: `${group}.${key}`,
+      after: { group, key, hasValue: Boolean(rawValue) },
+    });
     res.set("Cache-Control", "private, no-cache, no-store");
     return res.json({
       key,
@@ -350,8 +446,8 @@ settingsRouter.post("/:scope/:group/reveal", requireAuth, async (req: AuthReques
 settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest, res) => {
   const startTime = Date.now();
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
     const group = req.params.group;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true, group);
 
     if (group === "email") {
       const provider = String(req.body?.provider || "smtp").toLowerCase();
@@ -545,6 +641,16 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       // SMTP verification (supports inline unsaved credentials + optional test email dispatch)
       const inlineHost = String(req.body?.host || req.body?.["email.smtp_host"] || "").trim();
       if (inlineHost) {
+        try {
+          await SsrfGuardService.assertSafeOutboundUrl(`https://${inlineHost}`, { allowHttpInDev: false });
+        } catch (ssrfErr: any) {
+          return res.status(400).json({
+            success: false,
+            code: "SSRF_HOST_BLOCKED",
+            error: ssrfErr?.message || "SMTP host rejected by outbound SSRF security policy.",
+            latencyMs: Date.now() - startTime,
+          });
+        }
         const emailGroup = await SettingsService.getGroup(scope, scopeId, "email", { decryptSecrets: true }).catch(() => null);
         const ev = emailGroup?.values || {};
         const port = Number(req.body?.port || req.body?.["email.smtp_port"] || ev["email.smtp_port"] || 587);
@@ -727,6 +833,18 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
             latencyMs: Date.now() - startTime,
           });
         }
+        if (endpoint) {
+          try {
+            await SsrfGuardService.assertSafeOutboundUrl(endpoint, { allowHttpInDev: false });
+          } catch (ssrfErr: any) {
+            return res.status(400).json({
+              success: false,
+              code: "SSRF_HOST_BLOCKED",
+              error: ssrfErr?.message || "R2 endpoint rejected by outbound SSRF security policy.",
+              latencyMs: Date.now() - startTime,
+            });
+          }
+        }
         const r2 = new R2StorageProvider({
           accountId,
           endpoint,
@@ -766,6 +884,18 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
             error: "AWS S3 Bucket Name, Access Key ID, and Secret Access Key are required to test.",
             latencyMs: Date.now() - startTime,
           });
+        }
+        if (endpoint) {
+          try {
+            await SsrfGuardService.assertSafeOutboundUrl(endpoint, { allowHttpInDev: false });
+          } catch (ssrfErr: any) {
+            return res.status(400).json({
+              success: false,
+              code: "SSRF_HOST_BLOCKED",
+              error: ssrfErr?.message || "S3 endpoint rejected by outbound SSRF security policy.",
+              latencyMs: Date.now() - startTime,
+            });
+          }
         }
         try {
           const { S3Client, HeadBucketCommand } = await import("@aws-sdk/client-s3");
@@ -1046,7 +1176,8 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
         }
         return res.json({
           success: true,
-          message: `Apple Sign-In configuration validated (${clientId} / Team ${teamId} / Key ${keyId}).`,
+          verificationMode: "syntax_only",
+          message: `Apple Sign-In configuration format validated (${clientId} / Team ${teamId} / Key ${keyId}). Note: syntax-only check; live Apple token exchange was not performed.`,
           provider: "apple",
           latencyMs: Date.now() - startTime,
         });
@@ -1087,7 +1218,8 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       const isValid = OAuthFactory.validateState(sampleState, provider);
       return res.json({
         success: isValid,
-        message: `OAuth provider [${provider.toUpperCase()}] credentials and CSRF state verified.`,
+        verificationMode: "syntax_only",
+        message: `OAuth provider [${provider.toUpperCase()}] credential format and CSRF state validated (syntax-only; complete interactive OAuth login to verify live provider consent).`,
         provider,
         clientIdPrefix: clientId.slice(0, 8) + "...",
         latencyMs: Date.now() - startTime,
@@ -1250,7 +1382,16 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
         if (rzpRes.status === 401 || rzpRes.status === 403) {
           return res.status(400).json({
             success: false,
-            error: "Razorpay rejected these credentials (HTTP 401 Unauthorized). Check Key ID and Key Secret.",
+            error: `Razorpay rejected these credentials (HTTP ${rzpRes.status}). Check Key ID and Key Secret.`,
+            mode: detectedMode,
+            latencyMs,
+          });
+        }
+        if (!rzpRes.ok) {
+          return res.status(502).json({
+            success: false,
+            error: `Razorpay API returned non-2xx status (HTTP ${rzpRes.status}). Connection could not be verified.`,
+            provider: "razorpay",
             mode: detectedMode,
             latencyMs,
           });
@@ -1366,7 +1507,8 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
 
       return res.json({
         success: true,
-        message: `Firebase configuration verified for project [${projectId}]`,
+        verificationMode: "syntax_only",
+        message: `Firebase configuration format validated for project [${projectId}] (syntax-only; live FCM push delivery was not performed).`,
         provider: "firebase",
         projectId,
         latencyMs: Date.now() - startTime,
@@ -1471,7 +1613,8 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
       const hasTurn = urls.some((u) => /^turns?:/i.test(u));
       return res.json({
         success: true,
-        message: `Validated ${urls.length} ICE server(s)${hasTurn ? " (TURN relay enabled)" : " (STUN only — add a TURN server for strict enterprise NATs)"}.`,
+        verificationMode: "syntax_only",
+        message: `Validated ${urls.length} ICE server URI(s) (syntax-only; live UDP/TCP TURN relay handshake not performed)${hasTurn ? " — TURN URI present" : " — STUN only"}.`,
         latencyMs: Date.now() - startTime,
       });
     }
@@ -1496,8 +1639,8 @@ settingsRouter.post("/:scope/:group/test", requireAuth, async (req: AuthRequest,
  */
 settingsRouter.delete("/:scope/:group/:key", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
     const { group, key } = req.params;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true, group);
 
     const context = {
       userId: req.user?.userId,
@@ -1508,7 +1651,10 @@ settingsRouter.delete("/:scope/:group/:key", requireAuth, async (req: AuthReques
     const result = await SettingsService.deleteSetting(scope, scopeId, group, key, context);
     return res.json(result);
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message || "Failed to delete setting override" });
+    return res.status(err.status || 400).json({
+      error: err.message || "Failed to delete setting override",
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -1518,8 +1664,8 @@ settingsRouter.delete("/:scope/:group/:key", requireAuth, async (req: AuthReques
  */
 settingsRouter.post("/:scope/:group/reset", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true);
     const group = req.params.group;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, true, group);
 
     const context = {
       userId: req.user?.userId,
@@ -1530,7 +1676,10 @@ settingsRouter.post("/:scope/:group/reset", requireAuth, async (req: AuthRequest
     const result = await SettingsService.resetGroup(scope, scopeId, group, context);
     return res.json(result);
   } catch (err: any) {
-    return res.status(err.status || 400).json({ error: err.message || "Failed to reset settings" });
+    return res.status(err.status || 400).json({
+      error: err.message || "Failed to reset settings",
+      ...(err.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -1541,8 +1690,8 @@ settingsRouter.post("/:scope/:group/reset", requireAuth, async (req: AuthRequest
 settingsRouter.get("/:scope/:group/history", requireAuth, async (req: AuthRequest, res) => {
   try {
     const requireAdmin = String(req.params.scope || "").toUpperCase() === "TENANT";
-    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, requireAdmin);
     const group = req.params.group;
+    const { scope, scopeId } = resolveScopeAndId(req, req.params.scope, requireAdmin, group);
 
     const normScopeId = normalizeScopeId(scope, scopeId);
     const audits = await prisma.settingAudit.findMany({

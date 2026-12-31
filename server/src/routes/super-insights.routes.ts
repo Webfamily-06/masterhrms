@@ -67,9 +67,11 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
     const rawPlansRange = String(req.query.plansRange || "month").toLowerCase();
     const plansRange: "month" | "year" = rawPlansRange === "year" ? "year" : "month";
 
-    const [tenants, totalUsers, totalEmployees, invoices, gatewayTxns, openTickets] = await Promise.all([
-      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (tenant) totals
+    const OVERVIEW_QUERY_CAP = 5000;
+    const [tenants, totalTenantsExact, totalUsers, totalEmployees, invoices, gatewayTxns, openTickets] = await Promise.all([
+      // @bounded-exception: dashboard-analytics-aggregation — Bounded to OVERVIEW_QUERY_CAP with exact count() alongside
       prisma.tenant.findMany({
+        take: OVERVIEW_QUERY_CAP,
         select: {
           id: true,
           name: true,
@@ -119,10 +121,12 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
         },
         orderBy: { createdAt: "desc" },
       }),
+      prisma.tenant.count(),
       prisma.user.count(),
       prisma.employee.count(),
-      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (billingInvoice) totals
+      // @bounded-exception: dashboard-analytics-aggregation — Bounded to OVERVIEW_QUERY_CAP for GET /overview (billingInvoice)
       prisma.billingInvoice.findMany({
+        take: OVERVIEW_QUERY_CAP,
         select: {
           id: true,
           invoiceNo: true,
@@ -154,8 +158,9 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
         },
         orderBy: { createdAt: "desc" },
       }),
-      // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /overview (paymentGatewayTransaction) totals
+      // @bounded-exception: dashboard-analytics-aggregation — Bounded to OVERVIEW_QUERY_CAP for GET /overview (paymentGatewayTransaction)
       prisma.paymentGatewayTransaction.findMany({
+        take: OVERVIEW_QUERY_CAP,
         select: {
           id: true,
           tenantId: true,
@@ -557,9 +562,20 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
       sparklineRevenue.push(Math.round(dayRev));
     }
 
+    // P2-SA01-006: Group paid earnings by currency so multi-currency totals are never silently conflated as INR.
+    const revenueByCurrencyMap = new Map<string, number>();
+    for (const tx of paidTransactions) {
+      const curr = String(tx.currency || "INR").trim().toUpperCase() || "INR";
+      revenueByCurrencyMap.set(curr, (revenueByCurrencyMap.get(curr) || 0) + (Number(tx.amount) || 0));
+    }
+    const revenueByCurrency = Array.from(revenueByCurrencyMap.entries())
+      .map(([currency, total]) => ({ currency, total: Math.round(total * 100) / 100 }))
+      .sort((a, b) => b.total - a.total);
+    const primaryCurrency = revenueByCurrency[0]?.currency || "INR";
+
     return res.json({
       totals: {
-        totalTenants: tenants.length,
+        totalTenants: totalTenantsExact,
         activeTenants,
         suspendedTenants,
         trialTenants,
@@ -571,10 +587,12 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
         totalUsers,
         totalEmployees,
         totalEarnings: Math.round(totalEarnings * 100) / 100,
+        truncated: tenants.length >= OVERVIEW_QUERY_CAP || invoices.length >= OVERVIEW_QUERY_CAP || gatewayTxns.length >= OVERVIEW_QUERY_CAP,
       },
       revenue: {
         year,
-        currency: "INR",
+        currency: primaryCurrency,
+        revenueByCurrency,
         thisMonth: Math.round(revenueThisMonth * 100) / 100,
         lastMonth: Math.round(revenueLastMonth * 100) / 100,
         deltaPercent: computeDeltaPercent(revenueThisMonth, revenueLastMonth),
@@ -617,7 +635,10 @@ superInsightsRouter.get("/overview", async (req: AuthRequest, res: Response) => 
 // POST /api/super/insights/tenants/:id/remind
 superInsightsRouter.post("/tenants/:id/remind", async (req: AuthRequest, res: Response) => {
   try {
-    const { id } = req.params;
+    const id = String(req.params.id || "").trim();
+    if (!id || id.length > 100 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+      return res.status(400).json({ error: "Invalid tenant identifier." });
+    }
 
     const tenant = await prisma.tenant.findUnique({
       where: { id },
@@ -701,11 +722,19 @@ superInsightsRouter.post("/tenants/:id/remind", async (req: AuthRequest, res: Re
 
     if (!result.success) {
       const isSmtpUnconfigured = Boolean(result.error && result.error.toLowerCase().includes("not configured"));
-      if (!isSmtpUnconfigured) {
-        return res.status(502).json({
-          error: result.error || "Failed to send subscription expiry reminder email.",
+      if (isSmtpUnconfigured) {
+        return res.status(503).json({
+          error: "Platform SMTP is not configured. Configure Email Settings before sending renewal reminders.",
+          code: "SMTP_NOT_CONFIGURED",
+          toEmail,
+          templateId,
+          smtpConfigured: false,
         });
       }
+      return res.status(502).json({
+        error: result.error || "Failed to send subscription expiry reminder email.",
+        smtpConfigured: true,
+      });
     }
 
     res.locals.superAudit = {
@@ -724,13 +753,11 @@ superInsightsRouter.post("/tenants/:id/remind", async (req: AuthRequest, res: Re
 
     return res.json({
       success: true,
-      message: result.success
-        ? `Subscription reminder email sent to ${toEmail}.`
-        : `Reminder queued for ${toEmail} (SMTP not configured on server; logged in development mode).`,
+      message: `Subscription reminder email sent to ${toEmail}.`,
       toEmail,
       templateId,
       messageId: result.messageId || null,
-      smtpConfigured: result.success,
+      smtpConfigured: true,
     });
   } catch (err: any) {
     console.error("[super-insights POST /tenants/:id/remind] error:", err);

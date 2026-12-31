@@ -2,9 +2,10 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { requireTenantAdmin } from "../lib/super-audit";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { getTenantDb } from "../context/tenant-context";
+import { isHrAdminActor, resolveActorEmployee } from "../middleware/domain-rbac.middleware";
+import { getTenantDb, tenantStorage } from "../context/tenant-context";
 import { NotificationService } from "../services/notification.service";
-import { WorkflowService } from "../services/workflow.service";
+import { WorkflowService, resolveCurrentStepDelegate } from "../services/workflow.service";
 import { AuditService } from "../services/audit.service";
 import { attachAllowedActions } from "../lib/allowed-actions";
 import { resolveUserSecurityContext } from "../lib/data-scope";
@@ -376,6 +377,17 @@ platformFoundationRouter.post(
       }
       const db = getTenantDb();
 
+      // P4-HR07-005: Compute max(version) + 1 per (tenantId, entityType) to avoid P2002 unique collision
+      let nextVersion = 1;
+      if (typeof db.workflowDefinition?.findFirst === "function") {
+        const latest = await db.workflowDefinition.findFirst({
+          where: { tenantId, entityType },
+          orderBy: { version: "desc" },
+          select: { version: true },
+        });
+        nextVersion = Number(latest?.version || 0) + 1;
+      }
+
       const created = await db.workflowDefinition.create({
         data: {
           tenantId,
@@ -383,6 +395,7 @@ platformFoundationRouter.post(
           entityType,
           name,
           description: description ?? null,
+          version: nextVersion,
           isActive: true,
           steps: {
             create: (Array.isArray(steps) ? steps : []).map((step: any, index: number) => ({
@@ -403,6 +416,9 @@ platformFoundationRouter.post(
 
       return res.status(201).json(created);
     } catch (err: any) {
+      if (err?.code === "P2002") {
+        return res.status(409).json({ error: "A workflow definition version conflict occurred. Please retry." });
+      }
       return res.status(500).json({ error: err.message });
     }
   }
@@ -568,6 +584,10 @@ platformFoundationRouter.get(
       }
 
       const toApprove = pendingCandidates.filter((r: any) => {
+        const delegatedTo = resolveCurrentStepDelegate(r);
+        if (delegatedTo) {
+          return delegatedTo === userId;
+        }
         const step = r.workflow?.steps?.find((s: any) => s.stepOrder === r.currentStep);
         if (!step) return false;
         const type = String(step.approverType || "").toUpperCase();
@@ -588,15 +608,37 @@ platformFoundationRouter.get(
   }
 );
 
-// Workflow Action: Approve
+function extractApprovalComment(body: any): string | undefined {
+  const raw = body?.comment ?? body?.comments ?? body?.remarks;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function collectActorRoles(req: AuthRequest): string[] {
+  const roles = Array.isArray(req.user?.roles) ? [...req.user!.roles] : [];
+  const wsRole = (req.user as any)?.workspaceRole;
+  if (typeof wsRole === "string" && wsRole.trim()) roles.push(wsRole.trim());
+  return roles;
+}
+
+function attachRequestActorRolesToContext(req: AuthRequest): void {
+  const store = tenantStorage.getStore() as any;
+  if (store) {
+    store.actorRoles = collectActorRoles(req);
+  }
+}
+
+// Workflow Action: Approve (supports both /shared/approvals/:id/approve & /me/approvals/:id/approve)
 platformFoundationRouter.post(
-  "/shared/approvals/:id/approve",
+  ["/shared/approvals/:id/approve", "/me/approvals/:id/approve"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
       const actorId = req.user?.userId!;
-      const { comment } = req.body;
+      const comment = extractApprovalComment(req.body);
+      attachRequestActorRolesToContext(req);
 
       const result = await WorkflowService.approveStep({
         tenantId,
@@ -607,20 +649,22 @@ platformFoundationRouter.post(
 
       return res.json({ success: true, request: result });
     } catch (err: any) {
-      return res.status(400).json({ error: err.message });
+      const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400;
+      return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
     }
   }
 );
 
-// Workflow Action: Reject
+// Workflow Action: Reject (supports both /shared/approvals/:id/reject & /me/approvals/:id/reject)
 platformFoundationRouter.post(
-  "/shared/approvals/:id/reject",
+  ["/shared/approvals/:id/reject", "/me/approvals/:id/reject"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
       const actorId = req.user?.userId!;
-      const { comment } = req.body;
+      const comment = extractApprovalComment(req.body);
+      attachRequestActorRolesToContext(req);
 
       const result = await WorkflowService.rejectStep({
         tenantId,
@@ -631,20 +675,22 @@ platformFoundationRouter.post(
 
       return res.json({ success: true, request: result });
     } catch (err: any) {
-      return res.status(400).json({ error: err.message });
+      const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400;
+      return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
     }
   }
 );
 
 // Workflow Action: Withdraw
 platformFoundationRouter.post(
-  "/shared/approvals/:id/withdraw",
+  ["/shared/approvals/:id/withdraw", "/me/approvals/:id/withdraw"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
       const actorId = req.user?.userId!;
-      const { comment } = req.body;
+      const comment = extractApprovalComment(req.body);
+      attachRequestActorRolesToContext(req);
 
       const result = await WorkflowService.withdrawRequest({
         tenantId,
@@ -655,24 +701,27 @@ platformFoundationRouter.post(
 
       return res.json({ success: true, request: result });
     } catch (err: any) {
-      return res.status(400).json({ error: err.message });
+      const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400;
+      return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
     }
   }
 );
 
 // Workflow Action: Delegate
 platformFoundationRouter.post(
-  "/shared/approvals/:id/delegate",
+  ["/shared/approvals/:id/delegate", "/me/approvals/:id/delegate"],
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
       const actorId = req.user?.userId!;
-      const { delegateToUserId, comment } = req.body;
+      const { delegateToUserId } = req.body;
+      const comment = extractApprovalComment(req.body);
 
       if (!delegateToUserId) {
         return res.status(400).json({ error: "delegateToUserId is required" });
       }
+      attachRequestActorRolesToContext(req);
 
       const result = await WorkflowService.delegateStep({
         tenantId,
@@ -684,23 +733,45 @@ platformFoundationRouter.post(
 
       return res.json(result);
     } catch (err: any) {
-      return res.status(400).json({ error: err.message });
+      const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 400;
+      return res.status(status).json({ error: err.message, ...(err?.code ? { code: err.code } : {}) });
     }
   }
 );
 
-// Entity Audit Trail
+// Entity Audit Trail (P3-CA09-001: Restricted to Workspace/HR Admin or tenant.audit-logs.view,
+// with strict self-owned Employee record fallback for regular employees)
 platformFoundationRouter.get(
   "/shared/audit-trail",
   requireAuth,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = req.user?.tenantId!;
-      const entityType = req.query.entityType as string;
-      const entityId = req.query.entityId as string;
+      const entityType = String(req.query.entityType || "").trim();
+      const entityId = String(req.query.entityId || "").trim();
 
       if (!entityType || !entityId) {
         return res.status(400).json({ error: "entityType and entityId are required" });
+      }
+
+      const isAuditAuthorized = isHrAdminActor(req, [
+        "tenant.audit-logs.view",
+        "tenant.audit.view",
+        "activity_logs.view",
+      ]);
+
+      if (!isAuditAuthorized) {
+        const normalizedEntity = entityType.toLowerCase();
+        const selfEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+        const isOwnEmployeeRecord =
+          normalizedEntity === "employee" && Boolean(selfEmp?.id && selfEmp.id === entityId);
+
+        if (!isOwnEmployeeRecord) {
+          return res.status(403).json({
+            error: "Forbidden: Workspace Admin, HR Admin, or audit log viewing privileges are required.",
+            code: "AUDIT_TRAIL_FORBIDDEN",
+          });
+        }
       }
 
       const trail = await AuditService.getEntityAuditTrail(tenantId, entityType, entityId);

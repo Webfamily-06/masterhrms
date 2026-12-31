@@ -88,6 +88,7 @@ export function GuideManagerStudio() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingGuide, setEditingGuide] = useState<ResourceGuide | null>(null);
   const [deletingGuide, setDeletingGuide] = useState<ResourceGuide | null>(null);
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
 
   const [form, setForm] = useState({
     title: '',
@@ -101,15 +102,11 @@ export function GuideManagerStudio() {
     isActive: true,
   });
 
-  const { data: guides = [], isLoading, refetch, isRefetching } = useQuery<ResourceGuide[]>({
+  const { data: guides = [], isLoading, isError, error, refetch, isRefetching } = useQuery<ResourceGuide[]>({
     queryKey: ['super-cms-guides'],
     queryFn: async () => {
-      try {
-        const res = await api.get('/cms/guides?all=true');
-        return Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res = await api.get('/cms/guides?all=true');
+      return Array.isArray(res) ? res : Array.isArray((res as any)?.data) ? (res as any).data : [];
     },
   });
 
@@ -185,12 +182,18 @@ export function GuideManagerStudio() {
     },
   });
 
+  const isFilterActive = search.trim().length > 0 || selectedCat !== 'all';
+
   const handleMove = (index: number, direction: 'up' | 'down') => {
+    if (isFilterActive) {
+      toast.info('Clear search and category filters before reordering guides.');
+      return;
+    }
     if (reorderMutation.isPending) return;
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= filtered.length) return;
+    if (targetIdx < 0 || targetIdx >= guides.length) return;
 
-    const copy = [...filtered];
+    const copy = [...guides];
     const temp = copy[index];
     copy[index] = copy[targetIdx];
     copy[targetIdx] = temp;
@@ -201,6 +204,7 @@ export function GuideManagerStudio() {
 
   const handleEdit = (guide: ResourceGuide) => {
     setEditingGuide(guide);
+    setSlugManuallyEdited(true);
     setForm({
       title: guide.title,
       slug: guide.slug,
@@ -217,6 +221,7 @@ export function GuideManagerStudio() {
 
   const handleCreate = () => {
     setEditingGuide(null);
+    setSlugManuallyEdited(false);
     setForm({
       title: '',
       slug: '',
@@ -297,6 +302,12 @@ export function GuideManagerStudio() {
       <Card className="border shadow-sm overflow-hidden">
         {isLoading ? (
           <div className="p-12 text-center text-xs text-muted-foreground">Loading resource guides...</div>
+        ) : isError ? (
+          <div className="p-10 text-center space-y-2 text-destructive">
+            <p className="text-sm font-semibold">Failed to load resource guides</p>
+            <p className="text-xs text-muted-foreground">{(error as any)?.message || 'Request failed'}</p>
+            <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="p-12 text-center space-y-3">
             <PdfIcon className="size-8 mx-auto opacity-60" />
@@ -368,9 +379,9 @@ export function GuideManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === 0 || reorderMutation.isPending}
+                          disabled={isFilterActive || idx === 0 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, 'up')}
-                          title="Move Up"
+                          title={isFilterActive ? 'Clear search/category filter to reorder' : 'Move Up'}
                         >
                           <ArrowUp className="size-3" />
                         </Button>
@@ -378,9 +389,9 @@ export function GuideManagerStudio() {
                           variant="ghost"
                           size="icon"
                           className="size-6"
-                          disabled={idx === filtered.length - 1 || reorderMutation.isPending}
+                          disabled={isFilterActive || idx === filtered.length - 1 || reorderMutation.isPending}
                           onClick={() => handleMove(idx, 'down')}
-                          title="Move Down"
+                          title={isFilterActive ? 'Clear search/category filter to reorder' : 'Move Down'}
                         >
                           <ArrowDown className="size-3" />
                         </Button>
@@ -440,7 +451,9 @@ export function GuideManagerStudio() {
                   setForm((prev) => ({
                     ...prev,
                     title: val,
-                    slug: prev.slug || val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+                    slug: slugManuallyEdited
+                      ? prev.slug
+                      : val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
                   }));
                 }}
                 className="h-9 text-xs"
@@ -453,7 +466,10 @@ export function GuideManagerStudio() {
                 <Input
                   placeholder="e.g. enterprise-compliance-checklist"
                   value={form.slug}
-                  onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
+                  onChange={(e) => {
+                    setSlugManuallyEdited(true);
+                    setForm((prev) => ({ ...prev, slug: e.target.value }));
+                  }}
                   className="h-9 text-xs"
                 />
               </div>

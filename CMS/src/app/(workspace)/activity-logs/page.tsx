@@ -52,7 +52,11 @@ interface ActivityLogItem {
   entityId?: string;
   ipAddress?: string;
   userAgent?: string;
+  beforeJson?: unknown;
+  afterJson?: unknown;
   details?: Record<string, any>;
+  metadata?: unknown;
+  metadataJson?: unknown;
 }
 
 function ActivityLogsPage() {
@@ -81,32 +85,29 @@ function ActivityLogsPage() {
   }, [yearFilter, monthFilter]);
 
   // 1. Fetch activity logs
-  const { data: logsResponse, isLoading, refetch } = useQuery<{
+  const { data: logsResponse, isLoading, isError, error, refetch } = useQuery<{
     logs: ActivityLogItem[];
     pagination: { total: number; page: number; limit: number; totalPages: number };
   }>({
     queryKey: ["tenant-activity-logs", page, pageSize, selectedEntityType, search, dateRange.dateFrom, dateRange.dateTo],
     queryFn: async () => {
-      try {
-        const params = new URLSearchParams({
-          page: String(page),
-          limit: String(pageSize),
-        });
-        if (selectedEntityType !== "all") params.append("entityType", selectedEntityType);
-        if (search.trim()) params.append("search", search.trim());
-        if (dateRange.dateFrom) params.append("dateFrom", dateRange.dateFrom);
-        if (dateRange.dateTo) params.append("dateTo", dateRange.dateTo);
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(pageSize),
+      });
+      if (selectedEntityType !== "all") params.append("entityType", selectedEntityType);
+      if (search.trim()) params.append("search", search.trim());
+      if (dateRange.dateFrom) params.append("dateFrom", dateRange.dateFrom);
+      if (dateRange.dateTo) params.append("dateTo", dateRange.dateTo);
 
-        const res = await api.get<{
-          logs: ActivityLogItem[];
-          pagination: { total: number; page: number; limit: number; totalPages: number };
-        }>(`/activity-logs?${params.toString()}`);
-        return res || { logs: [], pagination: { total: 0, page: 1, limit: pageSize, totalPages: 1 } };
-      } catch {
-        return { logs: [], pagination: { total: 0, page: 1, limit: pageSize, totalPages: 1 } };
-      }
+      const res = await api.get<{
+        logs: ActivityLogItem[];
+        pagination: { total: number; page: number; limit: number; totalPages: number };
+      }>(`/activity-logs?${params.toString()}`);
+      return res || { logs: [], pagination: { total: 0, page: 1, limit: pageSize, totalPages: 1 } };
     },
     staleTime: 5000,
+    retry: false,
   });
 
   const logs = logsResponse?.logs || (logsResponse as any)?.items || [];
@@ -240,6 +241,29 @@ function ActivityLogsPage() {
         </div>
       </div>
 
+      {/* Error Banner */}
+      {isError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="size-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">Unable to load activity logs</p>
+              <p className="text-destructive/90">
+                {(error as any)?.status === 403
+                  ? "Access denied (403): Administrator or audit-log permission is required to view workspace activity logs."
+                  : (error as any)?.message || "An unexpected error occurred while fetching activity logs."}
+              </p>
+            </div>
+          </div>
+          <Button size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Table Card */}
       <Card className="border shadow-xs overflow-hidden">
         {isLoading ? (
@@ -368,21 +392,48 @@ function ActivityLogsPage() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Payload & Redacted State
-                </span>
-                <pre className="p-3 rounded-xl border bg-card text-[11px] font-mono overflow-x-auto max-h-64 leading-relaxed">
-                  {JSON.stringify(
-                    selectedLogForDetails.details ??
-                      (selectedLogForDetails as any).metadata ??
-                      (selectedLogForDetails as any).metadataJson ??
-                      {},
-                    null,
-                    2
-                  )}
-                </pre>
-              </div>
+              {selectedLogForDetails.beforeJson !== undefined && selectedLogForDetails.beforeJson !== null && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Before State (beforeJson)
+                  </span>
+                  <pre className="p-3 rounded-xl border bg-card text-[11px] font-mono overflow-x-auto max-h-48 leading-relaxed">
+                    {JSON.stringify(selectedLogForDetails.beforeJson, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              {selectedLogForDetails.afterJson !== undefined && selectedLogForDetails.afterJson !== null && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    After State (afterJson)
+                  </span>
+                  <pre className="p-3 rounded-xl border bg-card text-[11px] font-mono overflow-x-auto max-h-56 leading-relaxed">
+                    {JSON.stringify(selectedLogForDetails.afterJson, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              {(selectedLogForDetails.details !== undefined ||
+                (selectedLogForDetails as any).metadata !== undefined ||
+                (selectedLogForDetails as any).metadataJson !== undefined ||
+                (selectedLogForDetails.beforeJson == null && selectedLogForDetails.afterJson == null)) && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Payload &amp; Redacted Metadata
+                  </span>
+                  <pre className="p-3 rounded-xl border bg-card text-[11px] font-mono overflow-x-auto max-h-64 leading-relaxed">
+                    {JSON.stringify(
+                      selectedLogForDetails.details ??
+                        (selectedLogForDetails as any).metadata ??
+                        (selectedLogForDetails as any).metadataJson ??
+                        {},
+                      null,
+                      2
+                    )}
+                  </pre>
+                </div>
+              )}
             </div>
           )}
 

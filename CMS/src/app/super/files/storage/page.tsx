@@ -108,6 +108,8 @@ export default function SuperStorageAdministrationPage() {
     data: overview,
     isLoading,
     isFetching,
+    isError: isOverviewError,
+    error: overviewError,
     refetch: refetchOverview,
   } = useQuery({
     queryKey: ['super-storage-overview', search, planFilter, utilizationFilter, page],
@@ -122,6 +124,17 @@ export default function SuperStorageAdministrationPage() {
       const res = await api.get(`/super/storage/overview?${params.toString()}`);
       return res?.data || res || {};
     },
+  });
+
+  // Full tenant dropdown options for Retention selector (avoids page-1 truncation bug)
+  const { data: allTenantsDropdown = [] } = useQuery({
+    queryKey: ['super-storage-retention-tenants-all'],
+    queryFn: async () => {
+      const res: any = await api.get('/super/storage/overview?page=1&limit=200');
+      const data = res?.data || res || {};
+      return Array.isArray(data?.tenants) ? data.tenants : [];
+    },
+    enabled: activeTab === 'retention',
   });
 
   // 2. Fleet Forecast (/super/storage/analytics/fleet)
@@ -704,6 +717,16 @@ export default function SuperStorageAdministrationPage() {
           </div>
 
           {/* Tenants Table */}
+          {isOverviewError && (
+            <Alert variant="ghost-danger" className="flex items-center justify-between gap-4">
+              <span className="text-xs">
+                Failed to load storage overview: {(overviewError as any)?.message || 'Request failed.'}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => refetchOverview()} className="min-h-11 shrink-0">
+                Retry
+              </Button>
+            </Alert>
+          )}
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -1197,7 +1220,7 @@ export default function SuperStorageAdministrationPage() {
                       <SelectValue placeholder="Choose a tenant workspace..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {tenantsList.map((t: any) => (
+                      {(allTenantsDropdown.length > 0 ? allTenantsDropdown : tenantsList).map((t: any) => (
                         <SelectItem key={t.id} value={t.id}>
                           {t.name} ({t.formattedUsed})
                         </SelectItem>

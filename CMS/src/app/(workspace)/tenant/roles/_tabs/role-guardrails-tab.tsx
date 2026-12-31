@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { ShieldAlert, Save } from "lucide-react";
+import { ShieldAlert, Save, AlertTriangle, RefreshCw } from "lucide-react";
 
 interface GuardrailsState {
   requireTwoApproversAbove: number;
@@ -40,17 +40,21 @@ export default function RoleGuardrailsTab() {
   const [form, setForm] = useState<GuardrailsState>(DEFAULT_GUARDRAILS);
   const [dirty, setDirty] = useState(false);
 
-  const { data, isLoading } = useQuery<any>({
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    isFetching,
+    refetch,
+  } = useQuery<any>({
     queryKey: ["paydesk-approval-guardrails"],
     queryFn: async () => {
-      try {
-        const res = await paydeskApi.getApprovalGuardrails();
-        return res?.data ?? res ?? {};
-      } catch {
-        return {};
-      }
+      const res = await paydeskApi.getApprovalGuardrails();
+      return res?.data ?? res ?? {};
     },
     staleTime: 30_000,
+    retry: 1,
   });
 
   useEffect(() => {
@@ -88,9 +92,45 @@ export default function RoleGuardrailsTab() {
 
   if (isLoading) {
     return (
-      <div className="rounded-xl border border-border/70 bg-card p-8 text-center text-xs text-muted-foreground">
+      <div className="rounded-xl border border-border/70 bg-card p-8 text-center text-sm text-muted-foreground">
         Loading workspace security guardrails...
       </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <Card className="border border-destructive/40 rounded-xl bg-card shadow-xs">
+        <CardContent className="p-6">
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-4 text-sm text-destructive"
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">Unable to load security guardrails from server</p>
+                <p className="text-xs text-muted-foreground">
+                  {(error as any)?.response?.data?.error ||
+                    (error as any)?.message ||
+                    "Guardrail policies cannot be modified until live workspace configuration loads."}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isFetching}
+              onClick={() => refetch()}
+              className="min-h-11 px-4 border-destructive/40 text-destructive hover:bg-destructive/10 text-xs font-semibold gap-1.5"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              Retry
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -109,9 +149,9 @@ export default function RoleGuardrailsTab() {
         <Button
           type="button"
           size="sm"
-          disabled={!dirty || saveMutation.isPending}
+          disabled={isLoading || isError || !dirty || saveMutation.isPending}
           onClick={() => saveMutation.mutate()}
-          className="text-xs gap-1.5"
+          className="min-h-11 px-4 text-xs gap-1.5"
         >
           <Save className="h-3.5 w-3.5" />
           {saveMutation.isPending ? "Saving..." : "Save Guardrails"}

@@ -62,9 +62,15 @@ export default function HrAttendanceRecordsPage() {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("all");
   const [selectedDepartmentId, setSelectedDepartmentId] = useState("all");
   const [selectedBranchId, setSelectedBranchId] = useState("all");
+  const [matrixPage, setMatrixPage] = useState(1);
+  const [matrixLimit, setMatrixLimit] = useState(50);
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [exportCycle, setExportCycle] = useState<"25_24" | "calendar">("25_24");
+
+  useEffect(() => {
+    setMatrixPage(1);
+  }, [selectedYear, selectedMonth, selectedEmployeeId, selectedDepartmentId, selectedBranchId, debouncedSearchTerm]);
 
   // Multi-Employee Selection & Dropdown State
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<Set<string>>(new Set());
@@ -134,15 +140,42 @@ export default function HrAttendanceRecordsPage() {
     },
   });
 
-  // 2. Fetch Attendance Matrix
+  // 2. Fetch Attendance Matrix (P4-HR02-014: includes pagination & branchId filter)
   const { data: matrixData, isLoading: loadingMatrix } = useQuery({
-    queryKey: ["hr-attendance-matrix", selectedYear, selectedMonth, selectedEmployeeId, selectedDepartmentId, debouncedSearchTerm],
+    queryKey: [
+      "hr-attendance-matrix",
+      selectedYear,
+      selectedMonth,
+      selectedEmployeeId,
+      selectedDepartmentId,
+      selectedBranchId,
+      debouncedSearchTerm,
+      matrixPage,
+      matrixLimit,
+    ],
     queryFn: async () => {
+      const params = new URLSearchParams({
+        year: selectedYear,
+        month: selectedMonth,
+        employeeId: selectedEmployeeId,
+        departmentId: selectedDepartmentId,
+        branchId: selectedBranchId,
+        search: debouncedSearchTerm,
+        page: String(matrixPage),
+        limit: String(matrixLimit),
+      });
       const res = await api.get<{
         year: number;
         month: number;
         daysInMonth: number;
         totalWorkingDays: number;
+        pagination?: {
+          page: number;
+          limit: number;
+          total: number;
+          totalPages: number;
+          hasMore: boolean;
+        };
         summary: {
           totalEmployees: number;
           totalPresentDays: number;
@@ -153,11 +186,7 @@ export default function HrAttendanceRecordsPage() {
           totalOvertimeHours: number;
         };
         matrix: any[];
-      }>(
-        `/api/v1/hr/attendance/matrix?year=${selectedYear}&month=${selectedMonth}&employeeId=${selectedEmployeeId}&departmentId=${selectedDepartmentId}&search=${encodeURIComponent(
-          debouncedSearchTerm
-        )}`
-      );
+      }>(`/api/v1/hr/attendance/matrix?${params.toString()}`);
       return res;
     },
   });
@@ -171,12 +200,24 @@ export default function HrAttendanceRecordsPage() {
     },
   });
 
-  // 4. Fetch Departments for filter modal
+  // 4. Fetch Departments & Branches for filter modal
   const { data: departmentsData } = useQuery({
     queryKey: ["hr-departments-lookup"],
     queryFn: async () => {
       const res = await api.get<any>("/api/v1/hr/attendance/departments");
       return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    },
+  });
+
+  const { data: branchesData } = useQuery({
+    queryKey: ["hr-branches-lookup"],
+    queryFn: async () => {
+      try {
+        const res = await api.get<any>("/api/branches");
+        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      } catch {
+        return [];
+      }
     },
   });
 
@@ -216,6 +257,10 @@ export default function HrAttendanceRecordsPage() {
       }
       if (payload.checkOut) {
         const localOut = new Date(`${payload.date}T${payload.checkOut}:00`);
+        // P4-HR02-014: Support overnight shifts (e.g. 22:00 -> 06:00 next day) cleanly
+        if (inTime && localOut.getTime() <= new Date(inTime).getTime()) {
+          localOut.setDate(localOut.getDate() + 1);
+        }
         outTime = localOut.toISOString();
       }
       if (inTime && outTime) {
@@ -317,8 +362,11 @@ export default function HrAttendanceRecordsPage() {
   const isLocked = !!lockStatus?.isLocked;
   const employees = employeesData || [];
   const departments = departmentsData || [];
+  const branches = branchesData || [];
   const matrix = matrixData?.matrix || [];
   const daysInMonth = matrixData?.daysInMonth || 30;
+  const matrixTotal = matrixData?.pagination?.total ?? matrixData?.summary?.totalEmployees ?? matrix.length;
+  const matrixTotalPages = matrixData?.pagination?.totalPages ?? Math.max(1, Math.ceil(matrixTotal / matrixLimit));
 
   const monthName = new Date(Number(selectedYear), Number(selectedMonth) - 1).toLocaleString("default", {
     month: "long",
@@ -873,6 +921,18 @@ export default function HrAttendanceRecordsPage() {
               </button>
             </span>
           )}
+          {selectedBranchId !== "all" && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
+              Branch: {branches.find((b: any) => b.id === selectedBranchId)?.name || selectedBranchId}
+              <button
+                type="button"
+                onClick={() => setSelectedBranchId("all")}
+                className="hover:text-rose-600 ml-0.5"
+              >
+                ×
+              </button>
+            </span>
+          )}
           {searchTerm && (
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
               &quot;{searchTerm}&quot;
@@ -1139,6 +1199,50 @@ export default function HrAttendanceRecordsPage() {
               )}
             </tbody>
           </table>
+        </div>
+        {/* P4-HR02-014: Matrix Pagination Controls so employees 51+ are reachable */}
+        <div className="px-4 py-3 border-t bg-muted/20 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+          <div>
+            Showing page <span className="font-semibold text-foreground">{matrixPage}</span> of{" "}
+            <span className="font-semibold text-foreground">{matrixTotalPages}</span> (
+            <span className="font-semibold text-foreground">{matrixTotal}</span> employees total)
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={String(matrixLimit)}
+              onChange={(e) => {
+                setMatrixLimit(Number(e.target.value));
+                setMatrixPage(1);
+              }}
+              aria-label="Rows per page"
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+            >
+              <option value="25">25 / page</option>
+              <option value="50">50 / page</option>
+              <option value="100">100 / page</option>
+              <option value="200">200 / page</option>
+            </select>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              disabled={matrixPage <= 1 || loadingMatrix}
+              onClick={() => setMatrixPage((p) => Math.max(1, p - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              disabled={matrixPage >= matrixTotalPages || loadingMatrix}
+              onClick={() => setMatrixPage((p) => Math.min(matrixTotalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
         </div>
       </div>
 
@@ -1770,6 +1874,22 @@ export default function HrAttendanceRecordsPage() {
                 ))}
               </select>
             </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-foreground mb-1">Branch</label>
+              <select
+                value={selectedBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+              >
+                <option value="all">All Branches</option>
+                {branches.map((branch: any) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <DialogFooter className="gap-2">
@@ -1779,7 +1899,9 @@ export default function HrAttendanceRecordsPage() {
               onClick={() => {
                 setSearchTerm("");
                 setSelectedDepartmentId("all");
+                setSelectedBranchId("all");
                 setSelectedEmployeeId("all");
+                setMatrixPage(1);
                 setFilterModalOpen(false);
               }}
             >

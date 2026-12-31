@@ -100,6 +100,8 @@ export default function HrExitIntelligencePage() {
       if (!linkedExit) throw new Error("Select a canonical exit case first.");
       return api.post("/hr/exit-intelligence/records", {
         employeeId: linkedExit.employeeId,
+        employeeExitId: linkedExit.id,
+        lastWorkingDay: linkedExit.lastWorkingDay || undefined,
         requiredNoticeDays: autoBuyout.reqNotice,
         servedNoticeDays: autoBuyout.servedNotice,
         monthlyBaseSalary: autoBuyout.monthlySalary,
@@ -451,7 +453,7 @@ export default function HrExitIntelligencePage() {
                 <select value={rehireElig} onChange={(e) => setRehireElig(e.target.value)} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm">
                   <option value="eligible">Rehire Eligible</option>
                   <option value="conditional">Conditional Rehire</option>
-                  <option value="not_eligible">Not Eligible</option>
+                  <option value="ineligible">Not Eligible</option>
                 </select>
               </div>
             </div>

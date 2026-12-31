@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 
 import { useMemo, useState } from "react";
@@ -101,11 +102,7 @@ function HelpdeskPage() {
   const { data: helpdeskTaxonomy } = useQuery<any>({
     queryKey: ["me-helpdesk-taxonomy", tenantId],
     queryFn: async () => {
-      try {
-        return await api.get("/helpdesk/taxonomy");
-      } catch {
-        return null;
-      }
+      return await api.get("/helpdesk/taxonomy");
     },
     staleTime: 10 * 60_000,
   });
@@ -122,17 +119,13 @@ function HelpdeskPage() {
   }, [helpdeskTaxonomy, ticketForm.category]);
 
   // Personal tickets query (server-scoped to authenticated employee on ESS)
-  const { data: tickets = [], isLoading: isTicketsLoading } = useQuery<any[]>({
+  const { data: tickets = [], isLoading: isTicketsLoading, isError: isTicketsErr, refetch: refetchTickets } = useQuery<any[]>({
     queryKey: ["me-helpdesk-tickets", tenantId, selectedCategoryFilter, selectedPriorityFilter, selectedStatusFilter, searchQuery],
     queryFn: async () => {
-      try {
-        let url = `/helpdesk/tickets?category=${encodeURIComponent(selectedCategoryFilter)}&priority=${encodeURIComponent(selectedPriorityFilter)}&status=${encodeURIComponent(selectedStatusFilter)}`;
-        if (searchQuery.trim()) url += `&search=${encodeURIComponent(searchQuery.trim())}`;
-        const res: any = await api.get(url);
-        return Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      let url = `/helpdesk/tickets?category=${encodeURIComponent(selectedCategoryFilter)}&priority=${encodeURIComponent(selectedPriorityFilter)}&status=${encodeURIComponent(selectedStatusFilter)}`;
+      if (searchQuery.trim()) url += `&search=${encodeURIComponent(searchQuery.trim())}`;
+      const res: any = await api.get(url);
+      return Array.isArray(res) ? res : [];
     },
   });
 
@@ -253,6 +246,7 @@ function HelpdeskPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isTicketsErr && <MeQueryErrorBanner message="Unable to load helpdesk tickets." onRetry={() => void refetchTickets()} />}
       <BreadcrumbNav className="mb-4" />
       <PageHeader
         title="Internal Helpdesk & Employee Support"

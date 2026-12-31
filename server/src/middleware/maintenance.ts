@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { verifyToken } from "../lib/jwt";
+import { isTokenRevokedInSecurityCache } from "../lib/security-cache";
 import { prefersHtmlErrorResponse, renderCompassOtterErrorHtml } from "../lib/compass-otter-error-page";
 import { getBaseDomain } from "../lib/workspace-host";
 import { SettingsService } from "../services/settings/settings.service";
@@ -164,7 +165,7 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
 
     const url = req.originalUrl || req.url;
 
-    // 1. Whitelisted Public Endpoints (Least Privilege)
+    // 1. Whitelisted Public & Auth Endpoints (Least Privilege)
     const isWhitelisted =
       url.startsWith("/api/health") ||
       url.startsWith("/api/system/maintenance-status") ||
@@ -176,11 +177,26 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
       url.startsWith("/api/cms/pages/system-platform-settings") ||
       url.startsWith("/api/cms/pages/footer") ||
       url.startsWith("/api/auth/login") ||
+      url.startsWith("/api/v1/auth/login") ||
+      url.startsWith("/api/auth/super-login") ||
+      url.startsWith("/api/v1/auth/super-login") ||
       url.startsWith("/api/auth/verify-2fa") ||
+      url.startsWith("/api/auth/2fa/verify-login") ||
+      url.startsWith("/api/v1/auth/2fa/verify-login") ||
+      url.startsWith("/api/auth/2fa/resend-email-otp") ||
+      url.startsWith("/api/v1/auth/2fa/resend-email-otp") ||
+      url.startsWith("/api/auth/turnstile-config") ||
+      url.startsWith("/api/v1/auth/turnstile-config") ||
       url.startsWith("/api/auth/logout") ||
+      url.startsWith("/api/v1/auth/logout") ||
       url.startsWith("/api/auth/me") ||
+      url.startsWith("/api/v1/auth/me") ||
       url.startsWith("/api/auth/oauth") ||
+      url.startsWith("/api/v1/auth/oauth") ||
       url.startsWith("/api/auth/check-domain") ||
+      url.startsWith("/api/v1/auth/check-domain") ||
+      url.startsWith("/api/super/leave-impersonation") ||
+      url.startsWith("/api/v1/super/leave-impersonation") ||
       // Specific payment webhook endpoints with signature validation
       url.startsWith("/api/payments/razorpay/webhook") ||
       url.startsWith("/api/webhooks/razorpay") ||
@@ -203,22 +219,65 @@ export async function maintenanceMiddleware(req: Request, res: Response, next: N
     }
 
     // 2. Privileged Access Check: Authorized Super Admin Bypass
-    // Only granted if caller presents a valid Bearer token belonging to an authentic Super Admin user
+    // Supports both Authorization Bearer header and HttpOnly hrms_auth_token cookie;
+    // strictly rejects MFA-pending tokens and revoked/expired DeviceSessions.
     const authHeader = req.headers.authorization;
+    let token: string | null = null;
     if (authHeader && authHeader.startsWith("Bearer ")) {
-      const token = authHeader.split(" ")[1];
+      token = authHeader.slice(7).trim();
+    } else if (typeof (req as any).cookies?.hrms_auth_token === "string" && (req as any).cookies.hrms_auth_token.trim()) {
+      token = (req as any).cookies.hrms_auth_token.trim();
+    } else if (typeof req.headers.cookie === "string") {
+      const match = req.headers.cookie.match(/(?:^|;\s*)hrms_auth_token=([^;]+)/);
+      if (match?.[1]) {
+        try {
+          token = decodeURIComponent(match[1].trim());
+        } catch {
+          token = match[1].trim();
+        }
+      }
+    }
+
+    if (token) {
       try {
         const decoded: any = verifyToken(token);
-        const userId = decoded.userId || decoded.id;
-        if (userId) {
-          const user = await (rawPrisma || prisma).user.findUnique({
-            where: { id: userId },
-            include: { roles: true },
-          });
-          const isSuperAdmin = user?.roles?.some((r: any) => r.role === "super_admin");
-          if (isSuperAdmin) {
-            // Authorized Super Admin can manage maintenance mode, view logs, and access Super routes
-            return next();
+        const userId = decoded?.userId || decoded?.id;
+        // Reject MFA-pending challenge tokens or impersonation tokens during maintenance
+        if (userId && !decoded?.mfaPending && !decoded?.isImpersonating) {
+          const sessionId = decoded?.sessionId;
+          let sessionValid = true;
+          if (sessionId) {
+            const revokedInCache = await isTokenRevokedInSecurityCache(sessionId, decoded?.tenantId).catch(() => false);
+            if (revokedInCache) {
+              sessionValid = false;
+            } else if (typeof ((rawPrisma || prisma) as any)?.deviceSession?.findUnique === "function") {
+              const dbSession = await (rawPrisma || prisma).deviceSession
+                .findUnique({
+                  where: { id: sessionId },
+                  select: { id: true, userId: true, revoked: true, expiresAt: true },
+                })
+                .catch(() => null);
+              if (
+                dbSession &&
+                (dbSession.revoked ||
+                  dbSession.userId !== userId ||
+                  (dbSession.expiresAt && dbSession.expiresAt < new Date()))
+              ) {
+                sessionValid = false;
+              }
+            }
+          }
+
+          if (sessionValid) {
+            const user = await (rawPrisma || prisma).user.findUnique({
+              where: { id: userId },
+              include: { roles: true },
+            });
+            const isSuperAdmin = user?.roles?.some((r: any) => r.role === "super_admin");
+            if (isSuperAdmin) {
+              // Authorized Super Admin with active non-revoked session can manage maintenance mode
+              return next();
+            }
           }
         }
       } catch {

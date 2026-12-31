@@ -21,39 +21,25 @@ export function useInvoiceTemplateSettings() {
   return useQuery<TenantTemplateSettingsResponse>({
     queryKey: ["tenant-invoice-template-settings"],
     staleTime: 60_000,
+    retry: 1,
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/invoices/template-settings");
-        const payload = res?.data || res || {};
-        return {
-          config: {
-            ...DEFAULT_TEMPLATE_CONFIG,
-            ...(payload.config || {}),
-          },
-          organization: payload.organization || {
-            name: "Master HRMS",
-            logoUrl: null,
-            address: "",
-            phone: "",
-            email: "",
-            gstin: "",
-            currency: "INR",
-          },
-        };
-      } catch {
-        return {
-          config: DEFAULT_TEMPLATE_CONFIG,
-          organization: {
-            name: "Master HRMS",
-            logoUrl: null,
-            address: "",
-            phone: "",
-            email: "",
-            gstin: "",
-            currency: "INR",
-          },
-        };
-      }
+      const res: any = await api.get("/invoices/template-settings");
+      const payload = res?.data || res || {};
+      return {
+        config: {
+          ...DEFAULT_TEMPLATE_CONFIG,
+          ...(payload.config || {}),
+        },
+        organization: payload.organization || {
+          name: "Master HRMS",
+          logoUrl: null,
+          address: "",
+          phone: "",
+          email: "",
+          gstin: "",
+          currency: "INR",
+        },
+      };
     },
   });
 }

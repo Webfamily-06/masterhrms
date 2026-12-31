@@ -332,6 +332,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   input: {
+    minHeight: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

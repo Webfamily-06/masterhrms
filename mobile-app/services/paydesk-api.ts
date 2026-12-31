@@ -137,7 +137,13 @@ export interface PayrollHomeResponse {
 export interface VariableInputsParams {
   month?: number;
   year?: number;
+  payrollRunId?: string;
+  inputType?: string;
+  status?: string;
+  search?: string;
+  /** @deprecated Use payrollRunId */
   runId?: string;
+  /** @deprecated Use inputType */
   type?: string;
 }
 
@@ -293,8 +299,10 @@ export const paydeskApi = {
     const qs = buildQuery({
       month: params?.month,
       year: params?.year,
-      runId: params?.runId,
-      type: params?.type,
+      payrollRunId: params?.payrollRunId ?? params?.runId,
+      inputType: params?.inputType ?? params?.type,
+      status: params?.status,
+      search: params?.search,
     });
     const res = await apiRequest<unknown>(`${SUITE}/variable-inputs${qs}`);
     return unwrapRecord(res);
@@ -729,8 +737,8 @@ export const paydeskApi = {
     return unwrapRecord(res);
   },
 
-  async getYearEndTaxTrueUp(fy?: string): Promise<Record<string, unknown>> {
-    const qs = buildQuery({ fy });
+  async getYearEndTaxTrueUp(financialYear?: string): Promise<Record<string, unknown>> {
+    const qs = buildQuery({ financialYear });
     const res = await apiRequest<unknown>(`${SUITE}/tax/year-end-true-up${qs}`);
     return unwrapRecord(res);
   },
@@ -811,8 +819,12 @@ export const paydeskApi = {
     return unwrapRecord(res);
   },
 
-  async getLaborCostReport(months = 12): Promise<Record<string, unknown>> {
-    const qs = buildQuery({ months });
+  async getLaborCostReport(year?: number): Promise<Record<string, unknown>> {
+    const resolvedYear =
+      typeof year === 'number' && Number.isFinite(year) && year >= 1900
+        ? Math.trunc(year)
+        : new Date().getFullYear();
+    const qs = buildQuery({ year: resolvedYear });
     const res = await apiRequest<unknown>(`${SUITE}/reports/labor-cost${qs}`);
     return unwrapRecord(res);
   },

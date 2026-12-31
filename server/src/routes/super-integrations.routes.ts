@@ -3,7 +3,9 @@ import { rawPrisma as prisma } from "../prisma";
 import { requireAuth, requireSuperAdmin, AuthRequest, invalidateAuthCache } from "../middleware/auth";
 import { invalidateCmsAddonsCache } from "./cms.routes";
 import { SettingsService, encryptSecret, decryptSecret } from "../services/settings/settings.service";
-import { writeSuperAuditLog } from "../lib/super-audit";
+import { writeSuperAuditLog, superAuditMiddleware } from "../lib/super-audit";
+import { SsrfGuardService } from "../services/security/ssrf-guard.service";
+import { stripSecretsFromPlatformCmsContent } from "../lib/platform-settings-sanitizer";
 import {
   getSanitizedDigitalWalletConfig,
   saveDigitalWalletConfig,
@@ -17,6 +19,7 @@ import {
 } from "../services/email/icloud-mail-config.service";
 
 export const superIntegrationsRouter = Router();
+superIntegrationsRouter.use(superAuditMiddleware("super-integrations"));
 
 const PLATFORM_INTEGRATIONS_SLUG = "system-platform-integrations";
 const PLATFORM_SETTINGS_SLUG = "system-platform-settings";
@@ -370,7 +373,7 @@ superIntegrationsRouter.put("/:appId", requireAuth, requireSuperAdmin, async (re
       keySecret,
       webhookUrl = "",
       events = [],
-      connected = true,
+      connected,
     } = rawBody;
 
     const cleanClientId = String(clientId ?? keyId ?? "").trim();
@@ -407,17 +410,23 @@ superIntegrationsRouter.put("/:appId", requireAuth, requireSuperAdmin, async (re
       encryptedSecret = JSON.stringify(encryptSecret(cleanSecret));
     }
 
+    const credentialsChanged = Boolean(
+      cleanClientId !== (existing?.clientId || "") ||
+      (cleanSecret && !cleanSecret.includes("••••")) ||
+      cleanWebhook !== (existing?.webhookUrl || "")
+    );
+    const resolvedConnected = typeof connected === "boolean" ? connected : Boolean(existing?.connected);
     const nowIso = new Date().toISOString();
     const updatedEntry: StoredIntegrationEntry = {
-      connected: Boolean(connected),
+      connected: resolvedConnected,
       environment: normalizedEnv,
       clientId: cleanClientId,
       encryptedSecret,
       webhookUrl: cleanWebhook,
       events: Array.isArray(events) ? events.map((e: any) => String(e)) : existing?.events || [],
-      lastSync: "Saved just now",
-      lastTestStatus: existing?.lastTestStatus || "idle",
-      lastTestMessage: existing?.lastTestMessage || "",
+      lastSync: credentialsChanged ? "Saved (verification pending)" : existing?.lastSync || "Saved (verification pending)",
+      lastTestStatus: credentialsChanged ? "idle" : existing?.lastTestStatus || "idle",
+      lastTestMessage: credentialsChanged ? "" : existing?.lastTestMessage || "",
       updatedAt: nowIso,
     };
 
@@ -443,27 +452,25 @@ superIntegrationsRouter.put("/:appId", requireAuth, requireSuperAdmin, async (re
 
         const psPage = await prisma.cmsPage.findUnique({ where: { slug: PLATFORM_SETTINGS_SLUG } });
         const psContent = ((psPage?.content as any) || {}) as Record<string, any>;
+        // P2-SA09-001: NEVER mirror plaintext razorpayKeySecret into CmsPage JSON; encrypted secrets live exclusively in SettingsService.
+        const sanitizedCmsContent = stripSecretsFromPlatformCmsContent(
+          {
+            razorpayEnabled: resolvedConnected,
+            ...(cleanClientId ? { razorpayKeyId: cleanClientId } : {}),
+            razorpayMode: normalizedEnv === "sandbox" ? "sandbox" : "live",
+          },
+          psContent
+        );
         await prisma.cmsPage.upsert({
           where: { slug: PLATFORM_SETTINGS_SLUG },
           update: {
-            content: {
-              ...psContent,
-              razorpayEnabled: Boolean(connected),
-              ...(cleanClientId ? { razorpayKeyId: cleanClientId } : {}),
-              razorpayMode: normalizedEnv === "sandbox" ? "sandbox" : "live",
-              ...(cleanSecret && !cleanSecret.includes("••••") ? { razorpayKeySecret: cleanSecret } : {}),
-            },
+            content: sanitizedCmsContent,
             updatedBy: req.user?.userId || "super-admin",
           },
           create: {
             slug: PLATFORM_SETTINGS_SLUG,
             title: "System Platform Settings",
-            content: {
-              razorpayEnabled: Boolean(connected),
-              razorpayKeyId: cleanClientId,
-              razorpayMode: normalizedEnv === "sandbox" ? "sandbox" : "live",
-              ...(cleanSecret && !cleanSecret.includes("••••") ? { razorpayKeySecret: cleanSecret } : {}),
-            },
+            content: sanitizedCmsContent,
             published: true,
             updatedBy: req.user?.userId || "super-admin",
           },
@@ -644,7 +651,7 @@ superIntegrationsRouter.post("/:appId/test", requireAuth, requireSuperAdmin, asy
           : `Slack auth.test failed: ${data?.error || `HTTP ${r.status}`}`;
       } else if (webhookUrl && webhookUrl.startsWith("https://hooks.slack.com/")) {
         ok = true;
-        message = "Slack Incoming Webhook URL format verified.";
+        message = "Slack Incoming Webhook URL format validated (syntax-only; no live message posted).";
       } else {
         return res.status(400).json({
           ok: false,
@@ -699,6 +706,15 @@ superIntegrationsRouter.post("/:appId/test", requireAuth, requireSuperAdmin, asy
         return res.status(400).json({ ok: false, message: "Webhook URL must use http or https protocol." });
       }
       try {
+        await SsrfGuardService.assertSafeOutboundUrl(webhookUrl, { allowHttpInDev: false });
+      } catch (ssrfErr: any) {
+        return res.status(400).json({
+          ok: false,
+          code: "SSRF_HOST_BLOCKED",
+          message: ssrfErr?.message || "Webhook endpoint blocked by outbound SSRF security policy.",
+        });
+      }
+      try {
         const r = await timedFetch(webhookUrl, { method: "HEAD" });
         ok = r.status < 500;
         message = `Webhook endpoint reachable (HTTP ${r.status}).`;
@@ -722,9 +738,10 @@ superIntegrationsRouter.post("/:appId/test", requireAuth, requireSuperAdmin, asy
         }
       }
       ok = true;
-      message = `${appId} configuration syntax and credentials verified (${environment} mode).`;
+      message = `${appId} configuration format validated (${environment} mode, syntax-only; live remote API handshake not performed).`;
     }
 
+    const isSyntaxOnly = /syntax-only/i.test(message);
     const latencyMs = Date.now() - startedAt;
 
     if (stored[appId]) {
@@ -732,7 +749,7 @@ superIntegrationsRouter.post("/:appId/test", requireAuth, requireSuperAdmin, asy
         ...stored[appId],
         lastTestStatus: ok ? "success" : "failed",
         lastTestMessage: `${message} (${latencyMs}ms)`,
-        lastSync: ok ? "Verified just now" : stored[appId].lastSync,
+        lastSync: ok ? (isSyntaxOnly ? "Syntax checked (unprobed)" : "Verified just now") : stored[appId].lastSync,
         updatedAt: new Date().toISOString(),
       };
       await saveStoredIntegrations(stored, req.user?.userId);
@@ -741,6 +758,7 @@ superIntegrationsRouter.post("/:appId/test", requireAuth, requireSuperAdmin, asy
     return res.status(ok ? 200 : 400).json({
       ok,
       success: ok,
+      verificationMode: isSyntaxOnly ? "syntax_only" : "live_probe",
       latencyMs,
       message: `${message} (${latencyMs}ms)`,
     });

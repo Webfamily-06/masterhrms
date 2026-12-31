@@ -65,6 +65,8 @@ export default function SuperBugReportsPage() {
   const [selected, setSelected] = React.useState<SuperBugReport | null>(null);
   const [nextStatus, setNextStatus] = React.useState<SuperBugReport["status"]>("triaged");
   const [notes, setNotes] = React.useState("");
+  const [currentPage, setCurrentPage] = React.useState(1);
+  const pageSize = 15;
 
   const query = useQuery<SuperBugReport[]>({
     queryKey: ["super-bug-reports"],
@@ -114,6 +116,13 @@ export default function SuperBugReportsPage() {
     }),
     [reports]
   );
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedReports = React.useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage]);
 
   const openInspector = (r: SuperBugReport) => {
     setSelected(r);
@@ -200,7 +209,18 @@ export default function SuperBugReportsPage() {
       </div>
 
       {/* Table */}
-      {filtered.length === 0 ? (
+      {query.isLoading ? (
+        <Card className="p-12 text-center text-xs text-muted-foreground">
+          <i className="ph ph-spinner-gap animate-spin text-2xl text-primary block mx-auto mb-2" />
+          Loading platform bug reports...
+        </Card>
+      ) : query.isError ? (
+        <Card className="p-10 text-center border-destructive/30 bg-destructive/5 space-y-2">
+          <p className="text-sm font-semibold text-destructive">Failed to load bug reports</p>
+          <p className="text-xs text-muted-foreground">{(query.error as any)?.message || "Request failed"}</p>
+          <Button size="sm" variant="outline" onClick={() => query.refetch()}>Retry</Button>
+        </Card>
+      ) : filtered.length === 0 ? (
         <EmptyState
           illustration="cases"
           title="No bug reports found"
@@ -219,7 +239,7 @@ export default function SuperBugReportsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
-              {filtered.map((r) => {
+              {paginatedReports.map((r) => {
                 const shot = resolveImg(r.screenshotUrl);
                 return (
                   <tr
@@ -296,6 +316,22 @@ export default function SuperBugReportsPage() {
               })}
             </tbody>
           </table>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between px-4 py-3 border-t border-border/60 bg-muted/20 text-xs text-muted-foreground">
+              <div>
+                Showing {(safePage - 1) * pageSize + 1} to {Math.min(safePage * pageSize, filtered.length)} of {filtered.length} bug reports
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.max(1, p - 1))} disabled={safePage <= 1}>
+                  Previous
+                </Button>
+                <span className="text-[11px] px-2 font-medium">Page {safePage} of {totalPages}</span>
+                <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))} disabled={safePage >= totalPages}>
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

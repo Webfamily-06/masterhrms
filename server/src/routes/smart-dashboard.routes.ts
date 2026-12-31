@@ -2,9 +2,22 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireEntitlement } from "../middleware/entitlements";
-import { SmartDashboardService } from "../services/smart-dashboard.service";
+import { SmartDashboardService, type DashboardCapabilities } from "../services/smart-dashboard.service";
 
 export const smartDashboardRouter = Router();
+
+function hasAnyAuthorizedDashboardSection(capabilities: DashboardCapabilities): boolean {
+  return Boolean(
+    capabilities.hrm ||
+      capabilities.financial ||
+      capabilities.sales ||
+      capabilities.crm ||
+      capabilities.pos ||
+      capabilities.inventory ||
+      capabilities.projects ||
+      capabilities.purchases
+  );
+}
 
 // Guard with Authentication, Tenant Context & Add-on Entitlement
 smartDashboardRouter.use(requireAuth, resolveTenantContext, requireEntitlement("smart-dashboard"));
@@ -26,6 +39,12 @@ smartDashboardRouter.get("/overview", async (req: AuthRequest, res: Response) =>
   try {
     const tenantId = req.user?.tenantId || (req as any).tenantId || "default";
     const capabilities = await SmartDashboardService.resolveWorkspaceCapabilities(tenantId, req.user);
+    if (!hasAnyAuthorizedDashboardSection(capabilities)) {
+      return res.status(403).json({
+        error: "Forbidden: You do not have executive dashboard access to any workspace modules.",
+        code: "DASHBOARD_ACCESS_DENIED",
+      });
+    }
     const data = await SmartDashboardService.getExecutiveOverview(tenantId, capabilities);
     return res.json({ success: true, capabilities, data });
   } catch (error: any) {
@@ -151,6 +170,12 @@ smartDashboardRouter.get("/export", async (req: AuthRequest, res: Response) => {
     } else if (section === "operational") {
       exportData = await SmartDashboardService.getOperationalAnalytics(tenantId, capabilities);
     } else {
+      if (!hasAnyAuthorizedDashboardSection(capabilities)) {
+        return res.status(403).json({
+          error: "Forbidden: Not authorized to export executive overview data.",
+          code: "DASHBOARD_ACCESS_DENIED",
+        });
+      }
       exportData = await SmartDashboardService.getExecutiveOverview(tenantId, capabilities);
     }
 

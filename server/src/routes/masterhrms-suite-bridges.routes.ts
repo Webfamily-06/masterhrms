@@ -49,20 +49,62 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
   if (!tenantId) return;
 
   try {
+    // P4-HR02-005: Enforce HR / Manager RBAC on suite attendance matrix (block plain employees; scope managers to direct reports)
+    const isHrAdmin = isHrAdminActor(req, ["hrm.attendance.manage", "hrm.attendance.view"]);
+    const isMgrRole = isManagerOrAboveActor(req, ["hrm.attendance.manage"]);
+    const callerEmpId = isHrAdmin ? null : await resolveCallerEmployeeId(tenantId, req);
+
+    let scopedManagerIds: string[] | null = null;
+    if (!isHrAdmin) {
+      const directReports = callerEmpId
+        ? await db.employee.findMany({
+            where: { tenantId, managerId: callerEmpId, status: "active" },
+            select: { id: true },
+            take: 500,
+          })
+        : [];
+      if (!isMgrRole && directReports.length === 0) {
+        return res.status(403).json({
+          error: "Forbidden: HR Administrator or Reporting Manager privileges are required to view the team attendance matrix.",
+          code: "FORBIDDEN",
+        });
+      }
+      scopedManagerIds = Array.from(
+        new Set([...(callerEmpId ? [callerEmpId] : []), ...directReports.map((d) => d.id)])
+      );
+      if (scopedManagerIds.length === 0) {
+        return res.json({
+          success: true,
+          month: String(req.query.month || ""),
+          year: new Date().getUTCFullYear(),
+          monthNumber: new Date().getUTCMonth() + 1,
+          daysInMonth: 30,
+          departments: [],
+          rows: [],
+        });
+      }
+    }
+
     const now = new Date();
     const monthParam = String(req.query.month || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
     const [yrStr, moStr] = monthParam.split("-");
     const year = Math.max(2020, Math.min(2099, parseInt(yrStr || "", 10) || now.getFullYear()));
     const monthIdx = Math.max(0, Math.min(11, (parseInt(moStr || "", 10) || now.getMonth() + 1) - 1));
-    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
     const startDate = new Date(Date.UTC(year, monthIdx, 1, 0, 0, 0));
     const endDate = new Date(Date.UTC(year, monthIdx, daysInMonth, 23, 59, 59));
 
     const deptId = req.query.departmentId && req.query.departmentId !== "all" ? String(req.query.departmentId) : undefined;
+    const empWhere: any = {
+      tenantId,
+      status: "active",
+      ...(deptId ? { departmentId: deptId } : {}),
+      ...(scopedManagerIds ? { id: { in: scopedManagerIds } } : {}),
+    };
 
     const [employees, attendances, leaves, holidays, departments, defaultPolicy] = await Promise.all([
       db.employee.findMany({
-        where: { tenantId, status: "active", ...(deptId ? { departmentId: deptId } : {}) },
+        where: empWhere,
         select: {
           id: true,
           employeeCode: true,
@@ -76,7 +118,11 @@ masterhrmsSuiteBridgesRouter.get("/attendance/matrix", async (req: AuthRequest, 
       }),
       // @bounded-exception: dashboard-analytics-aggregation — Full scoped aggregation required for accurate GET /attendance/matrix (attendance) totals
       db.attendance.findMany({
-        where: { tenantId, date: { gte: startDate, lte: endDate } },
+        where: {
+          tenantId,
+          date: { gte: startDate, lte: endDate },
+          ...(scopedManagerIds ? { employeeId: { in: scopedManagerIds } } : {}),
+        },
         select: {
           id: true,
           employeeId: true,
@@ -229,37 +275,95 @@ masterhrmsSuiteBridgesRouter.post(
     if (!tenantId) return;
 
     try {
-      const { employeeId, date, status } = req.body || {};
+      const { employeeId, date, status, allowLeaveOverride } = req.body || {};
       if (!employeeId || !date || !status) {
         return res.status(400).json({ error: "employeeId, date (YYYY-MM-DD), and status are required" });
       }
+
+      // P4-HR04-001: Verify target employee belongs to caller's tenant (and manager's scope if non-HR)
+      const targetEmp = await db.employee.findFirst({
+        where: { id: String(employeeId), tenantId },
+        select: { id: true, managerId: true },
+      });
+      if (!targetEmp) {
+        return res.status(404).json({ error: "Employee not found in this workspace.", code: "EMPLOYEE_NOT_FOUND" });
+      }
+      if (!isHrAdminActor(req, ["hrm.attendance.manage"])) {
+        const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+        if (!callerEmpId || targetEmp.managerId !== callerEmpId) {
+          return res.status(403).json({
+            error: "Forbidden: You can only edit attendance for your direct reports.",
+            code: "EMPLOYEE_SCOPE_FORBIDDEN",
+          });
+        }
+      }
+
       const targetDate = new Date(`${String(date).slice(0, 10)}T00:00:00.000Z`);
+      if (Number.isNaN(targetDate.getTime())) {
+        return res.status(400).json({ error: "Invalid date format (expected YYYY-MM-DD)." });
+      }
       // FIX-009: Enforce attendance month lock on manual matrix edits
       await AttendanceService.assertMonthUnlocked(tenantId, targetDate);
 
-      const validStatuses = ["present", "absent", "late", "half_day", "on_leave", "wfh"];
-      const normStatus = validStatuses.includes(String(status)) ? String(status) : "present";
+      // P4-HR02-010: Never pass invalid `"wfh"` string to Prisma AttendanceStatus enum!
+      const rawStatus = String(status).trim().toLowerCase();
+      const isWfh = rawStatus === "wfh";
+      const validPrismaStatuses = ["present", "absent", "late", "half_day", "on_leave"];
+      if (!isWfh && !validPrismaStatuses.includes(rawStatus)) {
+        return res.status(400).json({
+          error: `Invalid attendance status '${status}'. Allowed: present, absent, late, half_day, on_leave, wfh.`,
+          code: "INVALID_STATUS",
+        });
+      }
+      const normStatus = isWfh ? "present" : rawStatus;
 
       const existing = await db.attendance.findFirst({
-        where: { tenantId, employeeId: String(employeeId), date: targetDate },
+        where: { tenantId, employeeId: targetEmp.id, date: targetDate },
       });
 
+      // P4-HR02-010: Block overwriting approved full-day on_leave without explicit override
+      if (!allowLeaveOverride && normStatus !== "on_leave") {
+        const approvedFullLeave = await db.leaveRequest.findFirst({
+          where: {
+            tenantId,
+            employeeId: targetEmp.id,
+            status: "approved",
+            halfDay: false,
+            startDate: { lte: targetDate },
+            endDate: { gte: targetDate },
+          },
+          select: { id: true },
+        });
+        if (existing?.status === "on_leave" || approvedFullLeave) {
+          return res.status(409).json({
+            error: "Cannot overwrite an approved leave day without reversing the leave or passing allowLeaveOverride.",
+            code: "APPROVED_LEAVE_CONFLICT",
+          });
+        }
+      }
+
+      const wfhNote = isWfh ? "[WFH] Work From Home (Matrix)" : undefined;
       const record = existing
         ? await db.attendance.update({
           where: { id: existing.id },
-          data: { status: normStatus as any },
+          data: {
+            status: normStatus as any,
+            ...(wfhNote ? { notes: [existing.notes, wfhNote].filter(Boolean).join(" | ") } : {}),
+          },
         })
         : await db.attendance.create({
           data: {
             tenantId,
-            employeeId: String(employeeId),
+            employeeId: targetEmp.id,
             date: targetDate,
             status: normStatus as any,
-            checkIn: normStatus === "present" || normStatus === "late" || normStatus === "half_day" ? targetDate : null,
+            checkIn: null,
+            notes: wfhNote || "Updated via Attendance Matrix",
+            source: "MANUAL",
           },
         });
 
-      return res.json({ success: true, record });
+      return res.json({ success: true, record, ...(isWfh ? { workMode: "wfh" } : {}) });
     } catch (err: any) {
       if (err instanceof MonthLockedError || err?.name === "MonthLockedError" || err?.statusCode === 423) {
         return res.status(423).json({ error: err.message, code: "ATTENDANCE_MONTH_LOCKED" });
@@ -275,18 +379,77 @@ masterhrmsSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, 
   if (!tenantId) return;
 
   try {
-    let employeeId = req.query.employeeId ? String(req.query.employeeId) : undefined;
-    if (!employeeId && String(req.query.mine || "") === "1") {
-      employeeId = (await resolveCallerEmployeeId(tenantId, req)) || undefined;
+    // P4-HR02-005: Strict self-or-HR/manager RBAC on GET /attendance/breaks
+    const isHrAdmin = isHrAdminActor(req, ["hrm.attendance.manage", "hrm.attendance.view"]);
+    const isMgrRole = isManagerOrAboveActor(req, ["hrm.attendance.manage"]);
+    const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+    const requestedEmpId = req.query.employeeId ? String(req.query.employeeId).trim() : undefined;
+
+    let employeeFilter: any = undefined;
+    if (isHrAdmin) {
+      if (requestedEmpId) {
+        employeeFilter = requestedEmpId;
+      } else if (String(req.query.mine || "") === "1" && callerEmpId) {
+        employeeFilter = callerEmpId;
+      }
+    } else if (isMgrRole) {
+      const directReports = callerEmpId
+        ? await db.employee.findMany({
+            where: { tenantId, managerId: callerEmpId },
+            select: { id: true },
+            take: 500,
+          })
+        : [];
+      const allowedIds = Array.from(
+        new Set([...(callerEmpId ? [callerEmpId] : []), ...directReports.map((d) => d.id)])
+      );
+      if (requestedEmpId) {
+        if (!allowedIds.includes(requestedEmpId)) {
+          return res.status(403).json({
+            error: "Forbidden: Requested employee is outside your team scope.",
+            code: "FORBIDDEN",
+          });
+        }
+        employeeFilter = requestedEmpId;
+      } else if (String(req.query.mine || "") === "1") {
+        employeeFilter = callerEmpId || "__none__";
+      } else {
+        employeeFilter = allowedIds.length > 0 ? { in: allowedIds } : "__none__";
+      }
+    } else {
+      // Standard employee: strictly own breaks; reject cross-employee IDOR with 403
+      if (!callerEmpId) {
+        return res.json({
+          success: true,
+          breaks: [],
+          activeBreak: null,
+          onBreak: false,
+          totalMinutesToday: 0,
+          breakStartedAt: null,
+          totalBreakSeconds: 0,
+        });
+      }
+      if (requestedEmpId && requestedEmpId !== callerEmpId) {
+        return res.status(403).json({
+          error: "Forbidden: You can only view your own attendance breaks.",
+          code: "FORBIDDEN",
+        });
+      }
+      employeeFilter = callerEmpId;
     }
+
     const rows = await db.attendanceBreak.findMany({
-      where: { tenantId, ...(employeeId ? { employeeId } : {}) },
+      where: {
+        tenantId,
+        ...(employeeFilter !== undefined ? { employeeId: employeeFilter } : {}),
+      },
       orderBy: { startTime: "desc" },
       take: 100,
     });
     const activeBreak = rows.find((b) => !b.endTime) || null;
+    const todayKey = new Date().toISOString().slice(0, 10);
     const totalMinutesToday = rows
-      .filter((b) => new Date(b.startTime).toDateString() === new Date().toDateString())
+      .filter((b) => new Date(b.startTime).toISOString().slice(0, 10) === todayKey)
       .reduce((sum, b) => sum + Number(b.durationMinutes || 0), 0);
     return res.json({
       success: true,
@@ -294,6 +457,8 @@ masterhrmsSuiteBridgesRouter.get("/attendance/breaks", async (req: AuthRequest, 
       activeBreak,
       onBreak: Boolean(activeBreak),
       totalMinutesToday,
+      breakStartedAt: activeBreak?.startTime ?? null,
+      totalBreakSeconds: totalMinutesToday * 60,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to fetch breaks" });

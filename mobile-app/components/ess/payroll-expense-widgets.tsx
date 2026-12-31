@@ -16,7 +16,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { Radius } from '@/theme/tokens';
 import type { PickedProofAttachment } from '@/utils/attachment-picker';
-import { openSafeUrl } from '@/utils/external-links';
+import { openProtectedOrExternalUrl } from '@/utils/external-links';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { asNum, asStr, formatCurrency, formatShortDate, statusTone } from './helpers';
 
@@ -683,7 +683,19 @@ export function ExpenseClaimDetailModal({
               <AppButton
                 label="View Attached Receipt"
                 variant="outline"
-                onPress={() => void openSafeUrl(receiptUrl)}
+                onPress={async () => {
+                  const res = await openProtectedOrExternalUrl(
+                    receiptUrl,
+                    `${asStr(claim.claimCode, 'receipt')}-receipt`
+                  );
+                  if (!res.opened) {
+                    notifyError();
+                    showErrorToast(
+                      'Unable to open receipt',
+                      res.fallbackMessage || 'Could not load attached receipt.'
+                    );
+                  }
+                }}
               />
             ) : null}
           </ScrollView>
@@ -809,7 +821,19 @@ export function DocumentPreviewModal({
                 <AppButton
                   label="Open / Download"
                   variant="primary"
-                  onPress={() => void openSafeUrl(fileUrl)}
+                  onPress={async () => {
+                    const res = await openProtectedOrExternalUrl(
+                      fileUrl,
+                      asStr(doc.fileName || title)
+                    );
+                    if (!res.opened) {
+                      notifyError();
+                      showErrorToast(
+                        'Unable to open document',
+                        res.fallbackMessage || 'Could not download this document.'
+                      );
+                    }
+                  }}
                 />
               </View>
             ) : null}

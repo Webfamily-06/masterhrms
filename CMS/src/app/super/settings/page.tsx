@@ -94,6 +94,29 @@ import { CallingTurnCard } from "@/components/super/settings/CallingTurnCard";
 import { SeoAndProvisioningCard } from "@/components/super/settings/SeoAndProvisioningCard";
 import { EnterpriseOAuthProvidersCard } from "@/components/super/settings/EnterpriseOAuthProvidersCard";
 import { StripeAndBillingRulesCard } from "@/components/super/settings/StripeAndBillingRulesCard";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+
+const SETTINGS_CMS_SENSITIVE_KEYS = new Set([
+  "smtpPass",
+  "recaptchaSecretKey",
+  "googleClientSecret",
+  "applePrivateKey",
+  "linkedinClientSecret",
+  "facebookAppSecret",
+  "pusherSecret",
+  "firebaseServiceAccountJson",
+  "razorpayKeySecret",
+]);
+
+function stripSettingsSecretsForCms(data: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(data || {})) {
+    if (SETTINGS_CMS_SENSITIVE_KEYS.has(k)) continue;
+    if (typeof v === "string" && (v.includes("••••") || /^6Ld_(?:sec_)?x+$/i.test(v.trim()))) continue;
+    out[k] = v;
+  }
+  return out;
+}
 import { applyPlatformAppearanceToDom, applyThemeVariables } from "@/lib/useAppConfig";
 import { COUNTRY_OPTIONS, getCountryByCode } from "@/src/lib/constants/system-locale";
 import { cn } from "@/lib/utils";
@@ -353,10 +376,10 @@ const DEFAULT_SETTINGS: SuperSettings = {
   calendarStartDay: "monday",
 
   // reCAPTCHA Defaults
-  recaptchaEnabled: true,
+  recaptchaEnabled: false,
   recaptchaVersion: "v3",
-  recaptchaSiteKey: "6Ld_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-  recaptchaSecretKey: "6Ld_sec_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  recaptchaSiteKey: "",
+  recaptchaSecretKey: "",
 
   maintenanceMode: false,
   maintenanceScheduled: false,
@@ -368,7 +391,7 @@ const DEFAULT_SETTINGS: SuperSettings = {
   smtpHost: "smtp.mailgun.org",
   smtpPort: "587",
   smtpUser: `postmaster@${getPlatformBaseDomain()}`,
-  smtpPass: "••••••••••••",
+  smtpPass: "",
   smtpEncryption: "tls" as any,
   smtpFromName: "Master HRMS System",
   smtpFromEmail: `no-reply@${getPlatformBaseDomain()}`,
@@ -748,6 +771,9 @@ function SuperSettingsAdmin() {
     setTimeout(() => setCopiedKey(null), 2500);
   }
 
+  // Emergency Lockdown Confirmation State
+  const [confirmMaintenanceLockdownOpen, setConfirmMaintenanceLockdownOpen] = useState(false);
+
   // Test Email Modal State
   const [isTestEmailModalOpen, setIsTestEmailModalOpen] = useState(false);
   const [testRecipientEmail, setTestRecipientEmail] = useState("");
@@ -798,6 +824,8 @@ function SuperSettingsAdmin() {
   const {
     data: settingsData,
     isLoading,
+    isError: isSettingsError,
+    error: settingsError,
     refetch,
   } = useQuery({
     queryKey: ["realtime-platform-settings"],
@@ -964,8 +992,8 @@ function SuperSettingsAdmin() {
           }
         }
         return merged;
-      } catch {
-        return DEFAULT_SETTINGS;
+      } catch (err) {
+        throw err;
       }
     },
   });
@@ -1076,7 +1104,7 @@ function SuperSettingsAdmin() {
         meta_description:
           "Global master configuration for currency, language, branding, SMTP, Pusher, and maintenance.",
         content: {
-          ...updatedForm,
+          ...stripSettingsSecretsForCms(updatedForm as any),
           platformCountryCode: savedCountry.code,
           platformCountry: savedCountry.name,
           platformPostalCode: String(updatedForm.platformPostalCode || "").replace(/\D/g, ""),
@@ -1202,6 +1230,11 @@ function SuperSettingsAdmin() {
       }
       return;
     }
+    const enablingLockdown = Boolean(form.maintenanceMode && !settingsData?.maintenanceMode);
+    if (enablingLockdown) {
+      setConfirmMaintenanceLockdownOpen(true);
+      return;
+    }
     saveMutation.mutate(form);
   }
 
@@ -1245,7 +1278,7 @@ function SuperSettingsAdmin() {
         title: "System Platform Settings",
         meta_description:
           "Global master configuration for currency, language, branding, SMTP, Pusher, and maintenance.",
-        content: form,
+        content: stripSettingsSecretsForCms(form as any),
         published: true,
       });
 
@@ -1350,6 +1383,18 @@ function SuperSettingsAdmin() {
           </div>
         }
       />
+
+      {isSettingsError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 text-xs text-destructive">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span>Failed to load platform settings: {(settingsError as any)?.message || "Request failed."}</span>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => refetch()} className="min-h-11 shrink-0">
+            Retry
+          </Button>
+        </Card>
+      )}
 
       {isLoading ? (
         <div className="p-16 text-center text-muted-foreground text-xs">
@@ -3132,6 +3177,14 @@ function SuperSettingsAdmin() {
             {/* SECTION: SEO, DOMAINS, PROVISIONING & RETENTION */}
             <SeoAndProvisioningCard />
 
+            {/* SECTION: PLATFORM PROVIDER SETTINGS CARDS (Billing, Storage, Enterprise OAuth, Messaging) */}
+            <section id="settings-section-providers" className="scroll-mt-20 space-y-6">
+              <StripeAndBillingRulesCard />
+              <StorageSettingsCard />
+              <EnterpriseOAuthProvidersCard />
+              <SmsAndWhatsappCard />
+            </section>
+
             {/* SECTION: MAINTENANCE & SYSTEM SETTINGS */}
             <section id="settings-section-system" className="scroll-mt-20 space-y-4">
               <div className="flex items-start justify-between gap-4 border-b border-border/60 pb-3">
@@ -3309,6 +3362,24 @@ function SuperSettingsAdmin() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Emergency Maintenance Lockdown Confirmation Dialog */}
+      <ConfirmationDialog
+        open={confirmMaintenanceLockdownOpen}
+        onOpenChange={(open) => {
+          if (!open && !saveMutation.isPending) setConfirmMaintenanceLockdownOpen(false);
+        }}
+        variant="destructive"
+        title="Activate Emergency Maintenance Lockdown?"
+        description="Activating Emergency Maintenance Mode immediately blocks all tenant portals and non-Super-Admin API requests across the entire platform, redirecting users to /maintenance."
+        confirmLabel={saveMutation.isPending ? "Activating..." : "Confirm Lockdown & Save"}
+        isLoading={saveMutation.isPending}
+        onConfirm={() => {
+          saveMutation.mutate(form, {
+            onSettled: () => setConfirmMaintenanceLockdownOpen(false),
+          });
+        }}
+      />
 
       {/* Floating Unsaved Changes Bar */}
       <UnsavedChangesBar

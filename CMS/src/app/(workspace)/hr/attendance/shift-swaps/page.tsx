@@ -40,6 +40,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrShiftSwapsPage() {
@@ -56,18 +57,18 @@ export default function HrShiftSwapsPage() {
   const [shiftDate, setShiftDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [reason, setReason] = useState("");
 
-  // Fetch all shift swap requests
-  const { data: swapRequests = [], isLoading: swapsLoading } = useQuery({
-    queryKey: ["hr-shift-swap-requests", statusFilter],
+  // P4-HR04-001: Fetch unfiltered list so KPI cards stay accurate when filtering, and surface API errors honestly
+  const {
+    data: swapRequests = [],
+    isLoading: swapsLoading,
+    isError: swapsError,
+    error: swapsErrorObj,
+    refetch: refetchSwaps,
+  } = useQuery({
+    queryKey: ["hr-shift-swap-requests"],
     queryFn: async () => {
-      try {
-        const params = new URLSearchParams();
-        if (statusFilter !== "all") params.append("status", statusFilter);
-        const res: any = await api.get(`/shifts/swaps?${params.toString()}`);
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/shifts/swaps");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
 
@@ -136,6 +137,7 @@ export default function HrShiftSwapsPage() {
   };
 
   const filteredSwaps = swapRequests.filter((swap: any) => {
+    if (statusFilter !== "all" && swap.status !== statusFilter) return false;
     if (!searchTerm.trim()) return true;
     const s = searchTerm.toLowerCase();
     const reqName = `${swap.requesterEmployee?.firstName || ""} ${swap.requesterEmployee?.lastName || ""}`.toLowerCase();
@@ -174,6 +176,22 @@ export default function HrShiftSwapsPage() {
           </div>
         }
       />
+
+      {/* ── API Error Alert ── */}
+      {swapsError && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">
+              {(swapsErrorObj as any)?.response?.data?.error ||
+                (swapsErrorObj as any)?.message ||
+                "Failed to load shift swap requests."}
+            </span>
+            <Button type="button" size="xs" variant="outline" onClick={() => refetchSwaps()}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {/* ── KPI Metric Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -292,7 +310,7 @@ export default function HrShiftSwapsPage() {
                 filteredSwaps.map((swap: any) => (
                   <TableRow key={swap.id} className="hover:bg-muted/40 transition-colors text-xs">
                     <TableCell className="p-3 tabular-nums font-bold text-muted-foreground">
-                      {swap.requesterEmployee?.employeeCode || "EMP-001"}
+                      {swap.requesterEmployee?.employeeCode || "—"}
                     </TableCell>
 
                     <TableCell className="p-3">
@@ -368,15 +386,17 @@ export default function HrShiftSwapsPage() {
                             <Button
                               size="xs"
                               variant="success"
+                              disabled={managerActionMut.isPending}
                               onClick={() => managerActionMut.mutate({ id: swap.id, action: "approve" })}
                               className="gap-1 font-bold"
                             >
                               <i className="ph ph-check text-xs" />
-                              <span>Authorize</span>
+                              <span>{managerActionMut.isPending ? "Saving..." : "Authorize"}</span>
                             </Button>
                             <Button
                               size="xs"
                               variant="destructive"
+                              disabled={managerActionMut.isPending}
                               onClick={() => managerActionMut.mutate({ id: swap.id, action: "reject" })}
                               className="gap-1 font-bold"
                             >

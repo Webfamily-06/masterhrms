@@ -2,7 +2,11 @@ import { Router, Request, Response, NextFunction } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
-import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
+import {
+  requireHrAdminGuard,
+  isHrAdminActor,
+  resolveActorEmployee,
+} from "../middleware/domain-rbac.middleware";
 import crypto from "crypto";
 import { calculateAnnualTDS } from "../services/payroll-engine.service";
 import { getStatutoryFormData } from "../services/statutory-form-data.service";
@@ -720,10 +724,15 @@ formsRouter.use(
   requireAuth,
   resolveTenantContext,
   requireHrAdminGuard({
-    allowReads: true,
-    allowSelfService: [{ method: "POST", pattern: /^\/[^/]+\/submit\/?$/ }],
-    allowedPermissions: ["hrm.forms"],
-    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage forms and review submissions.",
+    allowReads: false,
+    allowSelfService: [
+      { method: "GET", pattern: /^\/?$/ },
+      { method: "GET", pattern: /^\/statutory-catalog\/?$/ },
+      { method: "GET", pattern: /^\/(?!statutory(?:\/|$)|summary(?:\/|$)|templates(?:\/|$))[^/]+\/?$/ },
+      { method: "POST", pattern: /^\/[^/]+\/submit\/?$/ },
+    ],
+    allowedPermissions: ["hrm.forms", "hrm.forms.manage", "hrm.compliance"],
+    deniedMessage: "Forbidden: HR or Workspace Administrator privileges are required to manage forms, view submissions, or inspect statutory archives.",
   })
 );
 /**
@@ -1116,19 +1125,20 @@ formsRouter.post("/:id/share-token", requireAuth, async (req: AuthRequest, res: 
 
 /**
  * POST /api/forms/:id/submit
- * Submit responses to form.
+ * Submit responses to form (accepts both `answers` and `responses`, derives employeeId from caller unless HR/Admin,
+ * and validates + sanitizes every answer via validateAndSanitizePublicAnswers).
  */
 formsRouter.post("/:id/submit", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
-    const { employeeId, answers } = req.body;
+    const rawAnswers = req.body?.answers ?? req.body?.responses;
 
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
-    const form = await prisma.customForm.findUnique({
-      where: { id },
-      include: { fields: true },
+    const form = await prisma.customForm.findFirst({
+      where: { id, tenantId },
+      include: { fields: { orderBy: { orderIndex: "asc" } } },
     });
 
     if (!form) return res.status(404).json({ error: "Form not found." });
@@ -1136,43 +1146,72 @@ formsRouter.post("/:id/submit", requireAuth, async (req: AuthRequest, res: Respo
       return res.status(400).json({ error: "This form is currently closed for new submissions." });
     }
 
+    // Derive employeeId strictly from authenticated caller unless HR/Admin explicitly specifies a tenant employee
+    const isAdmin = isHrAdminActor(req, ["hrm.forms", "hrm.forms.manage"]);
+    const actorEmp = await resolveActorEmployee(tenantId, req.user?.userId);
+    let resolvedEmployeeId: string | null = actorEmp?.id || null;
+
+    if (req.body?.employeeId) {
+      const requestedEmpId = String(req.body.employeeId).trim();
+      if (requestedEmpId !== resolvedEmployeeId) {
+        if (!isAdmin) {
+          return res.status(403).json({
+            error: "Forbidden: You cannot submit a form on behalf of another employee.",
+            code: "FORM_SUBMIT_SPOOF_FORBIDDEN",
+          });
+        }
+        const targetEmp = await prisma.employee.findFirst({
+          where: { id: requestedEmpId, tenantId },
+          select: { id: true },
+        });
+        if (!targetEmp) {
+          return res.status(404).json({ error: "Target employee not found in this workspace." });
+        }
+        resolvedEmployeeId = targetEmp.id;
+      }
+    }
+
+    // Validate & sanitize submitted answers against form field schema
+    const fieldsList = Array.isArray(form.fields) ? form.fields : [];
+    const validation = validateAndSanitizePublicAnswers(fieldsList, rawAnswers || {});
+    if (!validation.valid) {
+      return res.status(400).json({
+        error: "Form submission validation failed.",
+        code: "VALIDATION_ERROR",
+        details: validation.errors,
+      });
+    }
+
     // Check single submission constraint
-    if (!form.allowMultipleSubmissions && employeeId && !form.isAnonymous) {
+    if (!form.allowMultipleSubmissions && resolvedEmployeeId && !form.isAnonymous) {
       const existing = await prisma.formSubmission.findFirst({
-        where: { formId: id, employeeId },
+        where: { formId: id, tenantId, employeeId: resolvedEmployeeId },
       });
       if (existing) {
         return res.status(400).json({ error: "You have already submitted a response to this form." });
       }
     }
 
-    // Save submission and response values in atomic transaction
+    // Save submission and sanitized response values in atomic transaction
     const submission = await prisma.$transaction(async (tx: any) => {
       const sub = await tx.formSubmission.create({
         data: {
           formId: id,
           tenantId,
-          employeeId: form.isAnonymous ? null : employeeId || null,
+          employeeId: form.isAnonymous ? null : resolvedEmployeeId,
           status: "submitted",
         },
       });
 
-      if (answers && typeof answers === "object") {
-        const responseData = Object.entries(answers).map(([fieldId, val]) => {
-          const field = form.fields.find((f: any) => f.id === fieldId);
-          return {
+      if (validation.entries.length > 0) {
+        await tx.formResponseValue.createMany({
+          data: validation.entries.map((entry) => ({
             submissionId: sub.id,
-            fieldId,
-            fieldLabel: field?.label || "Answer",
-            value: Array.isArray(val) ? val.join(", ") : String(val ?? ""),
-          };
+            fieldId: entry.fieldId,
+            fieldLabel: entry.fieldLabel,
+            value: entry.value,
+          })),
         });
-
-        if (responseData.length > 0) {
-          await tx.formResponseValue.createMany({
-            data: responseData,
-          });
-        }
       }
 
       // Increment form response counter
@@ -1188,6 +1227,7 @@ formsRouter.post("/:id/submit", requireAuth, async (req: AuthRequest, res: Respo
       success: true,
       message: "Form response submitted successfully!",
       submission,
+      sanitizedAnswers: validation.sanitizedMap,
     });
   } catch (err: any) {
     console.error("[POST /api/forms/:id/submit] error:", err);
@@ -1197,14 +1237,25 @@ formsRouter.post("/:id/submit", requireAuth, async (req: AuthRequest, res: Respo
 
 /**
  * GET /api/forms/:id/submissions
- * List all submissions, responses, and score analytics for a form.
+ * List all submissions, responses, and score analytics for a form (HR/Admin only).
  */
 formsRouter.get("/:id/submissions", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isHrAdminActor(req, ["hrm.forms", "hrm.forms.manage"])) {
+      return res.status(403).json({
+        error: "Forbidden: HR or Workspace Administrator privileges are required to view form submissions.",
+        code: "HR_ADMIN_ROLE_REQUIRED",
+      });
+    }
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
+
     const { id } = req.params;
+    const form = await prisma.customForm.findFirst({ where: { id, tenantId }, select: { id: true } });
+    if (!form) return res.status(404).json({ error: "Form not found." });
 
     const submissions = await prisma.formSubmission.findMany({
-      where: { formId: id },
+      where: { formId: id, tenantId },
       include: {
         employee: {
           select: {
@@ -1854,9 +1905,15 @@ formsRouter.post("/statutory/save-immutable", requireAuth, async (req: AuthReque
   }
 });
 
-// 4. GET /api/forms/statutory/immutable-records (Audit Trail & Verification Explorer)
+// 4. GET /api/forms/statutory/immutable-records (Audit Trail & Verification Explorer — HR/Admin only)
 formsRouter.get("/statutory/immutable-records", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isHrAdminActor(req, ["hrm.forms", "hrm.compliance"])) {
+      return res.status(403).json({
+        error: "Forbidden: HR or Workspace Administrator privileges are required to view immutable statutory records.",
+        code: "HR_ADMIN_ROLE_REQUIRED",
+      });
+    }
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
@@ -1876,32 +1933,53 @@ formsRouter.get("/statutory/immutable-records", requireAuth, async (req: AuthReq
   }
 });
 
-// 5. GET /api/forms/statutory/immutable-records/:id/verify (Real-time cryptographic audit check)
+// 5. GET /api/forms/statutory/immutable-records/:id/verify (Real SHA-256 integrity recomputation — HR/Admin only)
 formsRouter.get("/statutory/immutable-records/:id/verify", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!isHrAdminActor(req, ["hrm.forms", "hrm.compliance"])) {
+      return res.status(403).json({
+        error: "Forbidden: HR or Workspace Administrator privileges are required to verify immutable statutory records.",
+        code: "HR_ADMIN_ROLE_REQUIRED",
+      });
+    }
     const tenantId = req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const record = await prisma.genericFormTemplate.findFirst({
-      where: { id: req.params.id, tenantId },
+      where: { id: req.params.id, tenantId, category: "immutable_statutory_archive" },
     });
 
     if (!record) return res.status(404).json({ error: "Archived statutory record not found." });
 
-    const layout = record.layoutJson as any;
-    const storedHash = layout?.sha256Fingerprint;
+    const layout = (record.layoutJson || {}) as any;
+    const storedHash = typeof layout?.sha256Fingerprint === "string" ? layout.sha256Fingerprint : null;
+
+    const payloadToHash = JSON.stringify({
+      tenantId: record.tenantId,
+      templateCode: layout?.templateCode,
+      employeeId: layout?.employeeId,
+      financialYear: layout?.financialYear,
+      formData: record.fieldsJson,
+      timestamp: layout?.generatedAt,
+    });
+    const recomputedHash = crypto.createHash("sha256").update(payloadToHash).digest("hex");
+    const verified = Boolean(storedHash && timingSafeEqualFormHex(storedHash, recomputedHash));
 
     return res.json({
-      verified: true,
+      verified,
+      tampered: !verified,
       recordId: record.id,
       sha256Fingerprint: storedHash,
+      recomputedHash,
       isTamperProofLocked: layout?.isTamperProofLocked ?? true,
       formNumber: layout?.formNumber,
       employeeName: layout?.employeeName,
       financialYear: layout?.financialYear,
       generatedAt: layout?.generatedAt || record.createdAt,
-      status: layout?.status || "verified",
-      verificationStatus: "VALID & IMMUTABLE (Integrity Verified against Blockchain & DB Hash)",
+      status: verified ? (layout?.status || "verified") : "tampered",
+      verificationStatus: verified
+        ? "VALID & IMMUTABLE (SHA-256 Digest Verified)"
+        : "INTEGRITY MISMATCH (Stored SHA-256 Fingerprint Does Not Match Record Payload)",
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to verify statutory record." });

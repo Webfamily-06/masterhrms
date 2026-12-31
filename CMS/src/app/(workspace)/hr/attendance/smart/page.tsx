@@ -43,9 +43,10 @@ export default function HrSmartAttendancePage() {
   const [requireSelfie, setRequireSelfie] = useState(true);
   const [allowOfflineQueue, setAllowOfflineQueue] = useState(true);
 
-  // HR Face Enrollment modal state
+  // HR Face Enrollment modal state (P4-HR02-003: real image upload/capture only — never synthetic tokens)
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [enrollEmpId, setEnrollEmpId] = useState("");
+  const [enrollPhotoDataUrl, setEnrollPhotoDataUrl] = useState("");
 
   const { data: overviewRes, isLoading, error, refetch } = useQuery<any>({
     queryKey: ["hr-smart-attendance-overview"],
@@ -133,17 +134,27 @@ export default function HrSmartAttendancePage() {
   });
 
   const enrollFaceMut = useMutation({
-    mutationFn: async () =>
-      api.post(`/hr/smart-attendance/employees/${enrollEmpId}/enroll-face`, {
-        selfiePhotoUrl: `face-baseline:${enrollEmpId}|enrolled`,
-      }),
+    mutationFn: async () => {
+      if (!enrollPhotoDataUrl || !enrollPhotoDataUrl.startsWith("data:image/")) {
+        throw new Error("Please capture or upload a real reference photo before enrolling.");
+      }
+      return api.post(`/hr/smart-attendance/employees/${enrollEmpId}/enroll-face`, {
+        selfiePhotoUrl: enrollPhotoDataUrl,
+      });
+    },
     onSuccess: () => {
-      toast.success("Employee baseline face profile enrolled (Sandbox Face v1).");
+      toast.success("Employee reference face profile enrolled.");
       setEnrollOpen(false);
       setEnrollEmpId("");
+      setEnrollPhotoDataUrl("");
       invalidate();
     },
-    onError: (err: any) => toast.error(err?.message || "Failed to enroll face profile."),
+    onError: (err: any) =>
+      toast.error(
+        err?.response?.data?.error ||
+          err?.message ||
+          "Failed to enroll face profile. Ensure the employee has granted active DPDP biometric consent."
+      ),
   });
 
   const handleKioskSubmit = (e: React.FormEvent) => {
@@ -165,7 +176,31 @@ export default function HrSmartAttendancePage() {
       toast.error("Please select an employee to enroll.");
       return;
     }
+    if (!enrollPhotoDataUrl || !enrollPhotoDataUrl.startsWith("data:image/")) {
+      toast.error("A real live camera snapshot or uploaded reference photo (JPEG/PNG/WebP) is required.");
+      return;
+    }
     enrollFaceMut.mutate();
+  };
+
+  const handleEnrollFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast.error("Only JPEG, PNG, or WebP face reference images are accepted.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error("Reference photo must be 2 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string" && reader.result.startsWith("data:image/")) {
+        setEnrollPhotoDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   return (
@@ -655,7 +690,13 @@ export default function HrSmartAttendancePage() {
       </Dialog>
 
       {/* HR Face Enrollment Modal */}
-      <Dialog open={enrollOpen} onOpenChange={setEnrollOpen}>
+      <Dialog
+        open={enrollOpen}
+        onOpenChange={(open) => {
+          setEnrollOpen(open);
+          if (!open) setEnrollPhotoDataUrl("");
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Enroll Employee Reference Face Profile</DialogTitle>
@@ -669,13 +710,45 @@ export default function HrSmartAttendancePage() {
                 placeholder="Select employee..."
               />
             </div>
-            <p className="text-xs text-muted-foreground">
-              Creates a deterministic baseline descriptor via <code>sandbox_face_v1</code> so selfie punches from web/mobile or shop-floor kiosks verify instantly.
-            </p>
+            <div>
+              <label className="text-xs font-medium block mb-1">Reference Selfie Image (JPEG / PNG / WebP) *</label>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleEnrollFileChange}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs"
+              />
+              {enrollPhotoDataUrl && (
+                <div className="mt-2 flex items-center gap-3">
+                  <img
+                    src={enrollPhotoDataUrl}
+                    alt="Face enrollment preview"
+                    className="h-14 w-14 rounded-lg object-cover border border-border"
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setEnrollPhotoDataUrl("")}
+                  >
+                    Remove Photo
+                  </Button>
+                </div>
+              )}
+            </div>
+            <Alert variant="ghost-info">
+              <p className="text-xs">
+                Requires active DPDP biometric consent from the employee and a live captured or uploaded reference photo. Synthetic tokens are rejected fail-closed in production.
+              </p>
+            </Alert>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEnrollOpen(false)}>Cancel</Button>
-              <Button type="submit" variant="primary" disabled={!enrollEmpId || enrollFaceMut.isPending}>
-                {enrollFaceMut.isPending ? "Enrolling..." : "Enroll Baseline"}
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={!enrollEmpId || !enrollPhotoDataUrl || enrollFaceMut.isPending}
+              >
+                {enrollFaceMut.isPending ? "Enrolling..." : "Enroll Reference Photo"}
               </Button>
             </DialogFooter>
           </form>

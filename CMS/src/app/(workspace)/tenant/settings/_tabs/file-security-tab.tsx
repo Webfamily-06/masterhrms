@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { API_URL, getAuthHeaders } from "@/lib/api";
+import { apiRequest } from "@/lib/api";
+import { toast } from "sonner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +34,8 @@ import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 
 export default function TenantFileSecurityPage() {
   const [activeTab, setActiveTab] = useState<"quarantine" | "dlp">("quarantine");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Quarantine State
   const [quarantinedFiles, setQuarantinedFiles] = useState<any[]>([]);
@@ -54,30 +57,42 @@ export default function TenantFileSecurityPage() {
   const [selectedFinding, setSelectedFinding] = useState<any>(null);
   const [reviewNotes, setReviewNotes] = useState("");
 
-  const loadData = () => {
+  const loadData = async () => {
     setLoading(true);
-    // 1. Quarantined files
-    fetch(`${API_URL}/v1/files/security/quarantine`, { headers: getAuthHeaders() })
-      .then((r) => r.json())
-      .then((d) => setQuarantinedFiles(d.files || []))
-      .catch((e) => console.warn(e));
-
-    // 2. DLP Policies
-    fetch(`${API_URL}/v1/files/security/dlp/policies`, { headers: getAuthHeaders() })
-      .then((r) => r.json())
-      .then((d) => setPolicies(d.policies || []))
-      .catch((e) => console.warn(e));
-
-    // 3. DLP Findings
-    fetch(`${API_URL}/v1/files/security/dlp/findings`, { headers: getAuthHeaders() })
-      .then((r) => r.json())
-      .then((d) => setFindings(d.findings || []))
-      .catch((e) => console.warn(e))
-      .finally(() => setLoading(false));
+    setLoadError(null);
+    try {
+      const [qData, pData, fData] = await Promise.all([
+        apiRequest<{ files?: any[] }>("/v1/files/security/quarantine", {
+          method: "GET",
+          credentials: "include",
+        }),
+        apiRequest<{ policies?: any[] }>("/v1/files/security/dlp/policies", {
+          method: "GET",
+          credentials: "include",
+        }),
+        apiRequest<{ findings?: any[] }>("/v1/files/security/dlp/findings", {
+          method: "GET",
+          credentials: "include",
+        }),
+      ]);
+      setQuarantinedFiles(Array.isArray(qData?.files) ? qData.files : []);
+      setPolicies(Array.isArray(pData?.policies) ? pData.policies : []);
+      setFindings(Array.isArray(fData?.findings) ? fData.findings : []);
+    } catch (err: any) {
+      const msg =
+        err?.message ||
+        "Unable to load file security & DLP telemetry. Verify your session and workspace administrator permissions.";
+      setLoadError(msg);
+      setQuarantinedFiles([]);
+      setPolicies([]);
+      setFindings([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
 
   // Handle Quarantine Release
@@ -85,21 +100,20 @@ export default function TenantFileSecurityPage() {
     if (!selectedFileForRelease) return;
     setIsReleasing(true);
     try {
-      const res = await fetch(
-        `${API_URL}/v1/files/security/quarantine/${selectedFileForRelease.id}/release`,
+      await apiRequest(
+        `/v1/files/security/quarantine/${encodeURIComponent(selectedFileForRelease.id)}/release`,
         {
           method: "POST",
-          headers: getAuthHeaders(),
+          credentials: "include",
           body: JSON.stringify({ reason: releaseReason.trim() }),
         }
       );
-      if (res.ok) {
-        setSelectedFileForRelease(null);
-        setReleaseReason("");
-        loadData();
-      }
-    } catch (err) {
-      console.error(err);
+      toast.success(`Released "${selectedFileForRelease.fileName}" from quarantine.`);
+      setSelectedFileForRelease(null);
+      setReleaseReason("");
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to release file from quarantine.");
     } finally {
       setIsReleasing(false);
     }
@@ -109,13 +123,14 @@ export default function TenantFileSecurityPage() {
   const handlePurge = async (fileId: string) => {
     if (!(await confirmAction("Are you sure you want to permanently purge this infected file?"))) return;
     try {
-      const res = await fetch(`${API_URL}/v1/files/security/quarantine/${fileId}/purge`, {
+      await apiRequest(`/v1/files/security/quarantine/${encodeURIComponent(fileId)}/purge`, {
         method: "DELETE",
-        headers: getAuthHeaders(),
+        credentials: "include",
       });
-      if (res.ok) loadData();
-    } catch (err) {
-      console.error(err);
+      toast.success("Quarantined file permanently purged.");
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to purge quarantined file.");
     }
   };
 
@@ -123,9 +138,9 @@ export default function TenantFileSecurityPage() {
   const handleCreatePolicy = async () => {
     if (!newPolicyName.trim()) return;
     try {
-      const res = await fetch(`${API_URL}/v1/files/security/dlp/policies`, {
+      await apiRequest("/v1/files/security/dlp/policies", {
         method: "POST",
-        headers: getAuthHeaders(),
+        credentials: "include",
         body: JSON.stringify({
           name: newPolicyName.trim(),
           policyType: newPolicyType,
@@ -134,14 +149,13 @@ export default function TenantFileSecurityPage() {
           action: newPolicyAction,
         }),
       });
-      if (res.ok) {
-        setIsCreatePolicyOpen(false);
-        setNewPolicyName("");
-        setNewPolicyPattern("");
-        loadData();
-      }
-    } catch (err) {
-      console.error(err);
+      toast.success(`DLP policy "${newPolicyName.trim()}" created.`);
+      setIsCreatePolicyOpen(false);
+      setNewPolicyName("");
+      setNewPolicyPattern("");
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to create DLP policy.");
     }
   };
 
@@ -149,21 +163,24 @@ export default function TenantFileSecurityPage() {
   const handleResolveFinding = async (status: "RESOLVED" | "FALSE_POSITIVE") => {
     if (!selectedFinding) return;
     try {
-      const res = await fetch(
-        `${API_URL}/v1/files/security/dlp/findings/${selectedFinding.id}/review`,
+      await apiRequest(
+        `/v1/files/security/dlp/findings/${encodeURIComponent(selectedFinding.id)}/review`,
         {
           method: "POST",
-          headers: getAuthHeaders(),
+          credentials: "include",
           body: JSON.stringify({ status, reviewNotes: reviewNotes.trim() }),
         }
       );
-      if (res.ok) {
-        setSelectedFinding(null);
-        setReviewNotes("");
-        loadData();
-      }
-    } catch (err) {
-      console.error(err);
+      toast.success(
+        status === "FALSE_POSITIVE"
+          ? "DLP finding marked as false positive."
+          : "DLP finding marked as resolved."
+      );
+      setSelectedFinding(null);
+      setReviewNotes("");
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update DLP finding status.");
     }
   };
 
@@ -182,6 +199,21 @@ export default function TenantFileSecurityPage() {
             </Button>
           )}
         </div></>} />
+
+      {loadError && (
+        <Alert variant="danger" role="alert">
+          <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+            <AlertDescription className="text-xs flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{loadError}</span>
+            </AlertDescription>
+            <Button variant="outline" size="sm" onClick={() => void loadData()} className="min-h-11 gap-1.5">
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {/* Tabs Switcher */}
       <div className="flex border-b">
@@ -225,7 +257,21 @@ export default function TenantFileSecurityPage() {
                 </tr>
               </thead>
               <tbody>
-                {quarantinedFiles.length === 0 ? (
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-muted-foreground text-sm">
+                      <RefreshCw className="w-6 h-6 animate-spin text-primary mx-auto mb-2" />
+                      Loading quarantine inspection queue...
+                    </td>
+                  </tr>
+                ) : loadError ? (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-destructive text-sm">
+                      <ShieldAlert className="w-8 h-8 text-destructive mx-auto mb-2" />
+                      Quarantine status unavailable due to an authorization or network error.
+                    </td>
+                  </tr>
+                ) : quarantinedFiles.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="p-8 text-center text-muted-foreground text-sm">
                       <ShieldCheck className="w-8 h-8 text-green-500 mx-auto mb-2" />

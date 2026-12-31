@@ -323,22 +323,35 @@ export default function TenantAddonPage() {
 
   function handleOpenBillingForSuite(suite: UnifiedSuiteItem) {
     if (typeof window !== "undefined") {
-      const nextUrl = `${window.location.pathname}?addon=${encodeURIComponent(suite.installableSlug || suite.slug)}`;
-      window.history.replaceState(null, "", nextUrl);
+      const params = new URLSearchParams(window.location.search);
+      params.set("tab", params.get("tab") || "addons");
+      params.set("addon", suite.installableSlug || suite.slug);
+      params.delete("view");
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
     }
     setViewMode("catalog");
   }
 
   function handleSwitchToSuitesView() {
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", window.location.pathname);
+      const params = new URLSearchParams(window.location.search);
+      params.delete("addon");
+      params.delete("view");
+      if (!params.get("tab")) {
+        params.set("tab", "addons");
+      }
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
     }
     setViewMode("suites");
   }
 
   function handleSwitchToCatalogView() {
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `${window.location.pathname}?view=catalog`);
+      const params = new URLSearchParams(window.location.search);
+      params.set("tab", params.get("tab") || "addons");
+      params.set("view", "catalog");
+      params.delete("addon");
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
     }
     setViewMode("catalog");
   }
@@ -418,7 +431,7 @@ export default function TenantAddonPage() {
                 <span>Individual SKUs &amp; Billing</span>
               </Button>
               <Button size="sm" variant="soft" asChild>
-                <Link to={"/subscription" as any}>
+                <Link to={"/tenant/billing?tab=subscription" as any}>
                   <i className="ph ph-credit-card text-sm" />
                   <span>Manage Subscription</span>
                 </Link>

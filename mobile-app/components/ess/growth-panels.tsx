@@ -386,7 +386,7 @@ export function EssLifecyclePanel() {
   const submitResignMutation = useMutation({
     mutationFn: () =>
       hrmsApi.submitMyResignation({
-        lastWorkingDate: resignDate.trim(),
+        requestedLastWorkingDay: resignDate.trim(),
         reason: resignReason.trim(),
       }),
     onSuccess: async () => {
@@ -632,7 +632,7 @@ export function EssLifecyclePanel() {
                 <GroupedRow
                   key={asStr(t.id) || String(idx)}
                   title={`${asStr(t.destination, 'Trip')} · ${asStr(t.purpose)}`}
-                  subtitle={`${formatShortDate(t.startDate)} → ${formatShortDate(t.endDate)}`}
+                  subtitle={`${formatShortDate(t.fromDate || t.startDate)} → ${formatShortDate(t.toDate || t.endDate)}`}
                   trailing={<AppBadge label={asStr(t.status, 'PENDING').toUpperCase()} tone={statusTone(t.status)} />}
                   isLast={idx === (tripsQuery.data || []).length - 1}
                 />
@@ -1097,6 +1097,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   input: {
+    minHeight: 44,
     borderRadius: Radius.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,

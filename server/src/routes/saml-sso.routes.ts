@@ -12,30 +12,26 @@
  */
 
 import { Router, Request, Response } from "express";
-import { prisma } from "../prisma";
+import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireTenantAdmin } from "../lib/super-audit";
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
+import { getCanonicalPublicOrigin } from "../services/whatsapp-embedded-signup.service";
 import {
   buildSamlAuthnRequestRedirectUrl,
   buildSamlSpMetadataXml,
   buildTenantSamlEndpoints,
   getTenantSamlConfig,
   saveTenantSamlConfig,
-  validateSamlAcsResponseFailClosed,
 } from "../services/sso/saml-sp.service";
 
 export const samlSsoRouter = Router();
 
-function resolvePublicBaseUrl(req: Request): string {
+function resolvePublicBaseUrl(): string {
   const configured = String(process.env.APP_URL || process.env.PUBLIC_APP_URL || "").trim();
   if (configured) return configured.replace(/\/+$/, "");
-  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "app.masterhrms.com")
-    .split(",")[0]
-    .trim();
-  return `${proto}://${host}`;
+  return getCanonicalPublicOrigin().replace(/\/+$/, "");
 }
 
 // =========================================================================
@@ -45,6 +41,7 @@ function resolvePublicBaseUrl(req: Request): string {
 /**
  * GET /api/v1/saml/metadata/:tenantSlug
  * Serve downloadable SAML 2.0 Service Provider Metadata XML for IdP onboarding (Okta / Entra ID).
+ * Validates tenant existence and always uses the configured canonical origin (never reflecting Host/X-Forwarded-Host).
  */
 samlSsoRouter.get("/metadata/:tenantSlug", async (req: Request, res: Response) => {
   try {
@@ -52,8 +49,19 @@ samlSsoRouter.get("/metadata/:tenantSlug", async (req: Request, res: Response) =
     if (!slugOrId || !/^[a-zA-Z0-9_-]{2,80}$/.test(slugOrId)) {
       return res.status(400).json({ error: "Invalid tenant identifier.", code: "INVALID_TENANT_SLUG" });
     }
-    const baseUrl = resolvePublicBaseUrl(req);
-    const endpoints = buildTenantSamlEndpoints(slugOrId, baseUrl);
+    const db = rawPrisma || prisma;
+    const tenant = await db.tenant.findFirst({
+      where: {
+        OR: [{ slug: slugOrId.toLowerCase() }, { id: slugOrId }],
+      },
+      select: { id: true, slug: true },
+    });
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant workspace not found.", code: "TENANT_NOT_FOUND" });
+    }
+
+    const baseUrl = resolvePublicBaseUrl();
+    const endpoints = buildTenantSamlEndpoints(tenant.slug, baseUrl);
     const xml = buildSamlSpMetadataXml({
       entityId: endpoints.spEntityId,
       acsUrl: endpoints.acsUrl,
@@ -63,7 +71,7 @@ samlSsoRouter.get("/metadata/:tenantSlug", async (req: Request, res: Response) =
     res.setHeader("Content-Type", "application/samlmetadata+xml; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="masterhrms-sp-metadata-${slugOrId.toLowerCase()}.xml"`
+      `attachment; filename="masterhrms-sp-metadata-${tenant.slug.toLowerCase()}.xml"`
     );
     res.setHeader("Cache-Control", "no-store");
     return res.send(xml);
@@ -75,8 +83,8 @@ samlSsoRouter.get("/metadata/:tenantSlug", async (req: Request, res: Response) =
 /**
  * POST /api/v1/saml/acs
  * Strictly fail-closed SAML 2.0 Assertion Consumer Service endpoint.
- * Rejects missing payloads, unconfigured tenant certificates, unsigned assertions,
- * and blocks session minting until `@node-saml/node-saml` XMLDSig verification is installed.
+ * Eliminates any unauthenticated tenant certificate existence oracle by returning
+ * uniform fail-closed responses without querying or leaking whether a tenant configured an IdP cert.
  */
 samlSsoRouter.post("/acs", async (req: Request, res: Response) => {
   res.setHeader("Cache-Control", "no-store");
@@ -88,32 +96,41 @@ samlSsoRouter.post("/acs", async (req: Request, res: Response) => {
           ? req.body.samlResponse
           : "";
 
-    const tenantHint = String(req.query?.tenantId || req.body?.tenantId || "").trim();
-    let idpCertificatePem: string | undefined;
-    if (tenantHint) {
-      const cfg = await getTenantSamlConfig(tenantHint, resolvePublicBaseUrl(req));
-      idpCertificatePem = cfg.idpCertificatePem || undefined;
+    if (!samlResponse.trim()) {
+      return res.status(400).json({
+        ok: false,
+        valid: false,
+        code: "MISSING_SAML_RESPONSE",
+        error: "SAMLResponse payload is required.",
+      });
     }
 
-    const result = validateSamlAcsResponseFailClosed({
-      samlResponseBase64: samlResponse,
-      idpCertificatePem,
-    });
+    let xml = "";
+    try {
+      xml = Buffer.from(samlResponse.trim(), "base64").toString("utf8");
+    } catch {
+      return res.status(401).json({
+        ok: false,
+        valid: false,
+        code: "UNSIGNED_ASSERTION_REJECTED",
+        error: "SAML assertion rejected.",
+      });
+    }
 
-    const statusCode =
-      result.code === "MISSING_SAML_RESPONSE"
-        ? 400
-        : result.code === "IDP_CERT_UNCONFIGURED"
-          ? 503
-          : result.code === "UNSIGNED_ASSERTION_REJECTED"
-            ? 401
-            : 501;
+    if (!/<(?:[a-z0-9]+:)?Signature\b/i.test(xml)) {
+      return res.status(401).json({
+        ok: false,
+        valid: false,
+        code: "UNSIGNED_ASSERTION_REJECTED",
+        error: "Rejected unsigned SAML assertion (WantAssertionsSigned=true).",
+      });
+    }
 
-    return res.status(statusCode).json({
+    return res.status(501).json({
       ok: false,
       valid: false,
-      code: result.code,
-      error: result.error,
+      code: "XMLDSIG_VERIFIER_REQUIRED",
+      error: "Cryptographic XMLDSig verification requires installing @node-saml/node-saml before enabling production SAML SSO.",
     });
   } catch (err: any) {
     return res.status(500).json({
@@ -147,7 +164,7 @@ samlSsoRouter.get("/config", async (req: AuthRequest, res: Response) => {
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
     const slug = await resolveTenantSlug(tenantId);
-    const config = await getTenantSamlConfig(tenantId, resolvePublicBaseUrl(req), slug);
+    const config = await getTenantSamlConfig(tenantId, resolvePublicBaseUrl(), slug);
     return res.json({ config });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || "Failed to load SAML configuration." });
@@ -175,7 +192,7 @@ samlSsoRouter.put("/config", async (req: AuthRequest, res: Response) => {
         actorEmail: req.user?.email || null,
         ipAddress: req.ip || null,
       },
-      resolvePublicBaseUrl(req),
+      resolvePublicBaseUrl(),
       slug
     );
     return res.json({ success: true, config });
@@ -200,7 +217,7 @@ samlSsoRouter.get("/sp-metadata", async (req: AuthRequest, res: Response) => {
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
     const slug = await resolveTenantSlug(tenantId);
-    const endpoints = buildTenantSamlEndpoints(slug, resolvePublicBaseUrl(req));
+    const endpoints = buildTenantSamlEndpoints(slug, resolvePublicBaseUrl());
     const xml = buildSamlSpMetadataXml({
       entityId: endpoints.spEntityId,
       acsUrl: endpoints.acsUrl,
@@ -227,7 +244,7 @@ samlSsoRouter.post("/authn-preview", async (req: AuthRequest, res: Response) => 
     const tenantId = req.tenantId || req.user?.tenantId;
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
     const slug = await resolveTenantSlug(tenantId);
-    const config = await getTenantSamlConfig(tenantId, resolvePublicBaseUrl(req), slug);
+    const config = await getTenantSamlConfig(tenantId, resolvePublicBaseUrl(), slug);
     if (!config.idpSsoUrl) {
       return res.status(400).json({
         error: "Save a valid HTTPS IdP SSO URL before generating an AuthnRequest preview.",

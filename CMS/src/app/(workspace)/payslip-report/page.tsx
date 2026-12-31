@@ -82,7 +82,13 @@ const MONTHS = [
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function triggerCsvDownload(filename: string, headers: string[], rows: Array<Array<string | number>>) {
-  const escapeCell = (val: string | number) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+  const escapeCell = (val: string | number) => {
+    let s = String(val ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const csv = [headers.map(escapeCell).join(","), ...rows.map((r) => r.map(escapeCell).join(","))].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -93,6 +99,98 @@ function triggerCsvDownload(filename: string, headers: string[], rows: Array<Arr
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function extractPayslipBreakdown(p: any) {
+  const rawBd = p?.breakdown;
+  let bd: any = {};
+  if (typeof rawBd === "string") {
+    try {
+      bd = JSON.parse(rawBd) || {};
+    } catch {
+      bd = {};
+    }
+  } else if (rawBd && typeof rawBd === "object") {
+    bd = rawBd;
+  }
+
+  const earnings = bd.earnings || {};
+  const deductions = bd.deductions || {};
+  const statutory = bd.statutory || {};
+  const empContrib = bd.employerContributions || {};
+
+  const gross = Number(p?.grossPay ?? p?.grossSalary ?? p?.grossAmount ?? bd.grossSalary ?? 0) || 0;
+  const net = Number(p?.netPay ?? p?.netSalary ?? p?.netAmount ?? bd.netSalary ?? 0) || 0;
+  const totalDeductions = Number(p?.totalDeductions ?? p?.deductions ?? bd.totalDeductions ?? 0) || 0;
+
+  const basic = Number(
+    p?.basicPay ??
+    earnings.basic ??
+    earnings.basicPay ??
+    bd.basic ??
+    bd.basicPay ??
+    bd.basicSalary ??
+    0
+  ) || 0;
+  const hra = Number(p?.hra ?? earnings.hra ?? bd.hra ?? 0) || 0;
+  const overtime = Number(p?.overtimePay ?? earnings.overtime ?? bd.overtimeAmount ?? bd.overtime ?? 0) || 0;
+  const allowances =
+    basic > 0
+      ? Math.max(0, gross - basic - overtime)
+      : Number(earnings.allowances ?? bd.allowances ?? hra ?? 0) || 0;
+
+  const pf = Number(
+    p?.pfAmount ??
+    deductions.pf ??
+    deductions.epf ??
+    statutory.pf ??
+    statutory.epf ??
+    bd.pf ??
+    bd.epf ??
+    0
+  ) || 0;
+  const esi = Number(
+    p?.esiAmount ??
+    deductions.esi ??
+    deductions.esic ??
+    statutory.esi ??
+    statutory.esic ??
+    bd.esi ??
+    bd.esic ??
+    0
+  ) || 0;
+  const tds = Number(
+    p?.tdsAmount ??
+    deductions.tds ??
+    deductions.incomeTax ??
+    statutory.tds ??
+    bd.tds ??
+    0
+  ) || 0;
+  const pt = Number(
+    p?.ptAmount ??
+    deductions.pt ??
+    deductions.professionalTax ??
+    statutory.pt ??
+    bd.pt ??
+    0
+  ) || 0;
+  const employerStatutory = Number(empContrib.totalEmployerCost ?? bd.employerStatutory ?? 0) || 0;
+
+  return {
+    gross,
+    net,
+    totalDeductions,
+    basic,
+    hra,
+    allowances,
+    overtime,
+    pf,
+    esi,
+    tds,
+    pt,
+    employerStatutory,
+  };
 }
 
 function PayslipReportPage() {
@@ -201,14 +299,8 @@ function PayslipReportPage() {
     }
 
     payslips.forEach((p: any) => {
-      const bd = (p.breakdown || {}) as any;
-      const gross = Number(p.grossPay ?? p.grossSalary ?? p.grossAmount ?? 0);
-      const net = Number(p.netPay ?? p.netSalary ?? p.netAmount ?? 0);
-      const ded = Number(p.totalDeductions ?? p.deductions ?? 0);
-      const ot = Number(p.overtimePay ?? bd.overtimeAmount ?? 0);
-      const basic = Number(p.basicPay ?? bd?.earnings?.basic ?? gross * 0.58);
-      const allow = Math.max(0, gross - basic - ot);
-      const empStat = Number(bd?.employerContributions?.totalEmployerCost ?? 0);
+      const parsed = extractPayslipBreakdown(p);
+      const { gross, net, totalDeductions: ded, overtime: ot, basic, allowances: allow, employerStatutory: empStat } = parsed;
 
       totalGross += gross;
       totalNet += net;
@@ -239,9 +331,14 @@ function PayslipReportPage() {
     };
   }, [payslips]);
 
-  // 12-Month Stacked Labor Cost series (combining laborReport.monthlyTrend with payslip breakdown)
+  // 12-Month Stacked Labor Cost series (P4-HR08-004: real data only — zero synthetic 62%/4%/34% splits)
   const stackedMonthly = useMemo(() => {
-    const apiMonths: any[] = Array.isArray(laborReport?.monthlyTrend) ? laborReport.monthlyTrend : [];
+    const reportYearMatches =
+      selectedYear === "all" ||
+      !laborReport?.year ||
+      String(laborReport.year) === String(selectedYear);
+    const apiMonths: any[] =
+      reportYearMatches && Array.isArray(laborReport?.monthlyTrend) ? laborReport.monthlyTrend : [];
     const byM = new Map<number, any>();
     for (const item of apiMonths) {
       byM.set(Number(item.month), item);
@@ -252,21 +349,28 @@ function PayslipReportPage() {
       const apiRow = byM.get(m);
       const slipRow = payslipAgg.perMonth[m];
 
-      const gross = Number(apiRow?.gross ?? slipRow?.gross ?? 0);
-      const employerStatutory = Number(apiRow?.employerStatutory ?? slipRow?.employerStatutory ?? 0);
+      const gross = Number(
+        slipRow && slipRow.gross > 0 ? slipRow.gross : apiRow?.gross ?? 0
+      );
+      const employerStatutory = Number(
+        slipRow && slipRow.employerStatutory > 0
+          ? slipRow.employerStatutory
+          : apiRow?.employerStatutory ?? 0
+      );
 
       let base = 0;
       let allowances = 0;
       let overtime = 0;
 
-      if (slipRow && slipRow.gross > 0 && Math.abs(slipRow.gross - gross) <= gross * 0.25 + 1) {
+      if (slipRow && (slipRow.base > 0 || slipRow.allowances > 0 || slipRow.overtime > 0)) {
         base = Math.round(slipRow.base);
         overtime = Math.round(slipRow.overtime);
-        allowances = Math.max(0, Math.round(gross - base - overtime));
+        allowances = Math.max(0, Math.round(slipRow.allowances));
       } else if (gross > 0) {
-        base = Math.round(gross * 0.62);
-        overtime = Math.round(gross * 0.04);
-        allowances = Math.max(0, Math.round(gross - base - overtime));
+        // Component split not available for this period — represent full gross honestly under Base rather than fabricating percentages
+        base = Math.round(gross);
+        overtime = 0;
+        allowances = 0;
       }
 
       const totalCost = Math.round(gross + employerStatutory);
@@ -291,11 +395,15 @@ function PayslipReportPage() {
     const avgLinePct = maxTotal > 0 ? Math.min(96, (avgMonthlyCost / maxTotal) * 100) : 0;
 
     return { rows, maxTotal, avgMonthlyCost, avgLinePct };
-  }, [laborReport, payslipAgg]);
+  }, [laborReport, payslipAgg, selectedYear]);
 
-  // Paydesk 14c Top 4 KPIs
+  // Paydesk 14c Top 4 KPIs (P4-HR08-004: only use real configured budget cap, never synthesize one)
   const laborKpis = useMemo(() => {
-    const summary = laborReport?.summary || {};
+    const reportYearMatches =
+      selectedYear === "all" ||
+      !laborReport?.year ||
+      String(laborReport.year) === String(selectedYear);
+    const summary = reportYearMatches ? (laborReport?.summary || {}) : {};
     const totalGross = Number(summary.totalGross || payslipAgg.totalGross || 0);
     const totalEmployerStatutory = Number(
       summary.totalEmployerStatutory || payslipAgg.totalEmployerStatutory || 0
@@ -303,7 +411,8 @@ function PayslipReportPage() {
     const totalLaborCost = Number(
       summary.totalLaborCost || totalGross + totalEmployerStatutory
     );
-    const activeEmployees = Number(summary.activeEmployees || 0);
+    const uniqueSlipEmployees = new Set(payslips.map((p: any) => p.employeeId).filter(Boolean)).size;
+    const activeEmployees = Number(summary.activeEmployees || uniqueSlipEmployees || 0);
     const avgCostPerEmployee = Number(
       summary.avgCostPerEmployee ||
         (activeEmployees > 0 ? totalLaborCost / activeEmployees : 0)
@@ -311,7 +420,9 @@ function PayslipReportPage() {
     const totalOvertime = stackedMonthly.rows.reduce((s, r) => s + r.overtime, 0);
     const overtimeSharePct = totalGross > 0 ? (totalOvertime / totalGross) * 100 : 0;
     const empStatPctOfGross = totalGross > 0 ? (totalEmployerStatutory / totalGross) * 100 : 0;
-    const annualBudgetCap = totalLaborCost > 0 ? Math.round(totalLaborCost * 1.08) : 0;
+    // Only use an explicit backend-configured annualBudgetCap; never invent one
+    const configuredBudgetCap = Number(summary.annualBudgetCap || 0);
+    const annualBudgetCap = configuredBudgetCap > 0 ? configuredBudgetCap : 0;
     const budgetPct = annualBudgetCap > 0 ? Math.min(100, (totalLaborCost / annualBudgetCap) * 100) : 0;
 
     return {
@@ -326,7 +437,7 @@ function PayslipReportPage() {
       budgetPct,
       departmentsCount: departments.length,
     };
-  }, [laborReport, payslipAgg, stackedMonthly, departments.length]);
+  }, [laborReport, payslipAgg, payslips, stackedMonthly, departments.length, selectedYear]);
 
   // Department share breakdown
   const departmentShares = useMemo(() => {
@@ -364,6 +475,7 @@ function PayslipReportPage() {
 
     const rows = filteredData.map((p: any) => {
       const emp = p.employee || {};
+      const parsed = extractPayslipBreakdown(p);
       return [
         p.id,
         emp.employeeCode || "N/A",
@@ -372,10 +484,10 @@ function PayslipReportPage() {
         emp.position || "Staff",
         MONTHS[Number(p.periodMonth || 1) - 1] || p.periodMonth,
         p.periodYear || new Date().getFullYear(),
-        p.basicPay || 0,
-        p.grossPay ?? p.grossSalary ?? 0,
-        p.totalDeductions ?? p.deductions ?? 0,
-        p.netPay ?? p.netSalary ?? 0,
+        parsed.basic,
+        parsed.gross,
+        parsed.totalDeductions,
+        parsed.net,
         p.paymentStatus || p.status || "Pending",
       ];
     });
@@ -486,23 +598,27 @@ function PayslipReportPage() {
         }
       />
 
-      {/* Paydesk 14c: Top 4 Labor Cost KPI Tiles vs Budget / Caps */}
+      {/* Paydesk 14c: Top 4 Labor Cost KPI Tiles */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <PaydeskKpiTile
           label="Total Labor Cost"
           value={formatCompactCurrency(laborKpis.totalLaborCost, currency)}
-          delta={laborKpis.budgetPct > 0 ? `${laborKpis.budgetPct.toFixed(0)}% of cap` : undefined}
+          delta={laborKpis.annualBudgetCap > 0 ? `${laborKpis.budgetPct.toFixed(0)}% of cap` : undefined}
           deltaTone={laborKpis.budgetPct > 95 ? "warning" : "success"}
           benchmark={
             laborKpis.annualBudgetCap > 0
               ? `Annual budget ${formatCompactCurrency(laborKpis.annualBudgetCap, currency)}`
-              : `Gross ${formatCompactCurrency(laborKpis.totalGross, currency)}`
+              : `Gross ${formatCompactCurrency(laborKpis.totalGross, currency)} · Employer Stat ${formatCompactCurrency(laborKpis.totalEmployerStatutory, currency)}`
           }
-          progress={{
-            percent: laborKpis.budgetPct,
-            tone: laborKpis.budgetPct > 95 ? "amber" : "primary",
-            height: "xs",
-          }}
+          progress={
+            laborKpis.annualBudgetCap > 0
+              ? {
+                  percent: laborKpis.budgetPct,
+                  tone: laborKpis.budgetPct > 95 ? "amber" : "primary",
+                  height: "xs",
+                }
+              : undefined
+          }
           icon="ph ph-currency-circle-dollar"
           isLoading={laborLoading}
         />
@@ -1027,7 +1143,9 @@ function PayslipReportPage() {
             </DialogTitle>
           </DialogHeader>
 
-          {selectedPayslip && (
+          {selectedPayslip && (() => {
+            const parsedSlip = extractPayslipBreakdown(selectedPayslip);
+            return (
             <div className="space-y-5 text-xs">
               <div className="bg-muted/40 p-3.5 rounded-lg border border-border/60 flex items-center justify-between">
                 <div>
@@ -1060,26 +1178,42 @@ function PayslipReportPage() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Basic Pay:</span>
                       <span className="font-medium tabular-nums">
-                        {formatCurrency(selectedPayslip.basicPay || 0, currency)}
+                        {formatCurrency(parsedSlip.basic, currency)}
                       </span>
                     </div>
+                    {parsedSlip.hra > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">HRA:</span>
+                        <span className="font-medium tabular-nums">
+                          {formatCurrency(parsedSlip.hra, currency)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between">
-                      <span className="text-muted-foreground">HRA / Allowances:</span>
+                      <span className="text-muted-foreground">
+                        {parsedSlip.hra > 0 ? "Other Allowances:" : "HRA / Allowances:"}
+                      </span>
                       <span className="font-medium tabular-nums">
                         {formatCurrency(
-                          Math.max(
-                            0,
-                            Number(selectedPayslip.grossPay ?? selectedPayslip.grossSalary ?? 0) -
-                              Number(selectedPayslip.basicPay || 0)
-                          ),
+                          parsedSlip.hra > 0
+                            ? Math.max(0, parsedSlip.allowances - parsedSlip.hra)
+                            : parsedSlip.allowances,
                           currency
                         )}
                       </span>
                     </div>
+                    {parsedSlip.overtime > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Overtime:</span>
+                        <span className="font-medium tabular-nums">
+                          {formatCurrency(parsedSlip.overtime, currency)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between font-bold border-t pt-1.5 text-foreground">
                       <span>Total Gross Pay:</span>
                       <span className="tabular-nums">
-                        {formatCurrency(selectedPayslip.grossPay ?? selectedPayslip.grossSalary ?? 0, currency)}
+                        {formatCurrency(parsedSlip.gross, currency)}
                       </span>
                     </div>
                   </div>
@@ -1093,25 +1227,33 @@ function PayslipReportPage() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{statutory.pension}:</span>
                       <span className="font-medium tabular-nums">
-                        {formatCurrency(selectedPayslip.pfAmount || 0, currency)}
+                        {formatCurrency(parsedSlip.pf, currency)}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{statutory.healthInsurance}:</span>
                       <span className="font-medium tabular-nums">
-                        {formatCurrency(selectedPayslip.esiAmount || 0, currency)}
+                        {formatCurrency(parsedSlip.esi, currency)}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">{statutory.incomeTax}:</span>
                       <span className="font-medium tabular-nums">
-                        {formatCurrency(selectedPayslip.tdsAmount || 0, currency)}
+                        {formatCurrency(parsedSlip.tds, currency)}
                       </span>
                     </div>
+                    {parsedSlip.pt > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Professional Tax:</span>
+                        <span className="font-medium tabular-nums">
+                          {formatCurrency(parsedSlip.pt, currency)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between font-bold border-t pt-1.5 text-rose-500">
                       <span>Total Deductions:</span>
                       <span className="tabular-nums">
-                        -{formatCurrency(selectedPayslip.totalDeductions ?? selectedPayslip.deductions ?? 0, currency)}
+                        -{formatCurrency(parsedSlip.totalDeductions, currency)}
                       </span>
                     </div>
                   </div>
@@ -1124,7 +1266,7 @@ function PayslipReportPage() {
                     Net Remuneration Disbursed
                   </span>
                   <span className="text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {formatCurrency(selectedPayslip.netPay ?? selectedPayslip.netSalary ?? 0, currency)}
+                    {formatCurrency(parsedSlip.net, currency)}
                   </span>
                 </div>
                 <div className="text-right text-[11px] text-muted-foreground">
@@ -1135,7 +1277,8 @@ function PayslipReportPage() {
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           <DialogFooter className="mt-4 border-t pt-3 flex items-center justify-between sm:justify-between">
             <Button

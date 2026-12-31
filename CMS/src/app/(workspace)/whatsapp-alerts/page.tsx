@@ -1,6 +1,6 @@
 'use client';
 import {  createFileRoute  } from "@/src/lib/router-compat";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { getCanonicalPublicOrigin } from "@/lib/platform-domain";
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Dialog,
   DialogContent,
@@ -133,7 +134,7 @@ function WhatsAppAlertsPage() {
   const qc = useQueryClient();
   const { user } = useSession();
   const { data: profile } = useCurrentProfile();
-  const tenantId = profile?.tenant_id || "default";
+  const tenantId = profile?.tenant_id || "";
   const SLUG = `system-whatsapp-alerts-${tenantId}`;
 
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
@@ -141,6 +142,7 @@ function WhatsAppAlertsPage() {
   const [editingTemplate, setEditingTemplate] = useState<WaTemplate | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [apiPhone, setApiPhone] = useState("");
+  const [credsHydrated, setCredsHydrated] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const [isSendingTest, setIsSendingTest] = useState(false);
 
@@ -164,8 +166,14 @@ function WhatsAppAlertsPage() {
     enabled: true,
   });
 
-  const { data: storeData } = useQuery({
+  const {
+    data: storeData,
+    isError: isStoreError,
+    error: storeError,
+    refetch: refetchStore,
+  } = useQuery({
     queryKey: ["whatsapp-alerts", tenantId],
+    enabled: Boolean(profile?.tenant_id),
     queryFn: async () => {
       try {
         const page = await api.get(`/cms/pages/${SLUG}`);
@@ -184,13 +192,16 @@ function WhatsAppAlertsPage() {
           logs: [] as WaDeliveryLog[],
           config: {},
         };
-      } catch {
-        return {
-          templates: [] as WaTemplate[],
-          botRules: DEFAULT_BOT_RULES,
-          logs: [] as WaDeliveryLog[],
-          config: {},
-        };
+      } catch (err: any) {
+        if (err?.status === 404) {
+          return {
+            templates: [] as WaTemplate[],
+            botRules: DEFAULT_BOT_RULES,
+            logs: [] as WaDeliveryLog[],
+            config: {},
+          };
+        }
+        throw err;
       }
     },
   });
@@ -199,6 +210,19 @@ function WhatsAppAlertsPage() {
   const botRules = storeData?.botRules ?? DEFAULT_BOT_RULES;
   const logs = storeData?.logs ?? [];
   const config = storeData?.config ?? {};
+  const hasSavedApiKey = Boolean(
+    config?.hasApiKey ||
+      config?.hasApiToken ||
+      config?.apiKey === "[REDACTED]" ||
+      (typeof config?.apiKey === "string" && config.apiKey.trim().length > 0)
+  );
+
+  useEffect(() => {
+    if (!storeData || credsHydrated) return;
+    const savedPhone = String(storeData.config?.apiPhone || storeData.config?.phoneNumberId || "").trim();
+    if (savedPhone) setApiPhone(savedPhone);
+    setCredsHydrated(true);
+  }, [storeData, credsHydrated]);
 
   const persist = useMutation({
     mutationFn: async (payload: any) => {
@@ -209,8 +233,50 @@ function WhatsAppAlertsPage() {
       });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["whatsapp-alerts", tenantId] }),
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(e.message || "Failed to save WhatsApp configuration."),
   });
+
+  function saveTemplate() {
+    if (!templateForm.name.trim() || !templateForm.body.trim()) {
+      return toast.error("Template name and message body are required.");
+    }
+    const nextTemplate: WaTemplate = editingTemplate
+      ? {
+          ...editingTemplate,
+          name: templateForm.name.trim(),
+          body: templateForm.body.trim(),
+          trigger: templateForm.trigger || TRIGGERS[0],
+        }
+      : {
+          id: `tpl-${Date.now()}`,
+          name: templateForm.name.trim(),
+          body: templateForm.body.trim(),
+          trigger: templateForm.trigger || TRIGGERS[0],
+          enabled: true,
+          createdAt: new Date().toISOString(),
+        };
+
+    const updated = editingTemplate
+      ? templates.map((t) => (t.id === editingTemplate.id ? nextTemplate : t))
+      : [nextTemplate, ...templates];
+
+    persist.mutate(
+      { templates: updated, botRules, logs, config },
+      {
+        onSuccess: () => {
+          setIsTemplateModalOpen(false);
+          setEditingTemplate(null);
+          setTemplateForm({ name: "", body: "", trigger: TRIGGERS[0] });
+          toast.success(
+            editingTemplate
+              ? `Template "${nextTemplate.name}" updated!`
+              : `Template "${nextTemplate.name}" created!`
+          );
+        },
+      }
+    );
+  }
+
   function saveBotRule() {
     if (!botForm.keyword.trim() || !botForm.replyText.trim())
       return toast.error("Keyword and reply text are required");
@@ -220,26 +286,66 @@ function WhatsAppAlertsPage() {
       keyword: botForm.keyword.trim().toUpperCase(),
     };
     const updated = [newRule, ...botRules.filter((r) => r.id !== newRule.id)];
-    persist.mutate({ templates, botRules: updated, logs, config });
-    setIsBotModalOpen(false);
-    setBotForm({ id: "", keyword: "", replyText: "", action: "reply_text", enabled: true });
-    toast.success(`WhatsApp Bot Keyword "${newRule.keyword}" saved!`);
+    persist.mutate(
+      { templates, botRules: updated, logs, config },
+      {
+        onSuccess: () => {
+          setIsBotModalOpen(false);
+          setBotForm({ id: "", keyword: "", replyText: "", action: "reply_text", enabled: true });
+          toast.success(`WhatsApp Bot Keyword "${newRule.keyword}" saved!`);
+        },
+      }
+    );
   }
 
   function toggleTemplate(id: string, val: boolean) {
     const updated = templates.map((t) => (t.id === id ? { ...t, enabled: val } : t));
-    persist.mutate({ templates: updated, botRules, logs, config });
+    persist.mutate(
+      { templates: updated, botRules, logs, config },
+      {
+        onSuccess: () => toast.success(val ? "Template enabled." : "Template paused."),
+      }
+    );
   }
 
   function deleteTemplate(id: string) {
-    persist.mutate({ templates: templates.filter((t) => t.id !== id), botRules, logs, config });
-    toast.success("Template deleted.");
+    persist.mutate(
+      { templates: templates.filter((t) => t.id !== id), botRules, logs, config },
+      {
+        onSuccess: () => toast.success("Template deleted."),
+      }
+    );
   }
 
   function deleteBotRule(id: string) {
     const updated = botRules.filter((r) => r.id !== id);
-    persist.mutate({ templates, botRules: updated, logs, config });
-    toast.success("Bot keyword rule deleted.");
+    persist.mutate(
+      { templates, botRules: updated, logs, config },
+      {
+        onSuccess: () => toast.success("Bot keyword rule deleted."),
+      }
+    );
+  }
+
+  function saveCredentials() {
+    const nextConfig: Record<string, any> = {
+      ...config,
+      apiPhone: apiPhone.trim() || config?.apiPhone || "",
+    };
+    if (apiKey.trim()) {
+      nextConfig.apiKey = apiKey.trim();
+    } else {
+      delete nextConfig.apiKey;
+    }
+    persist.mutate(
+      { templates, botRules, logs, config: nextConfig },
+      {
+        onSuccess: () => {
+          setApiKey("");
+          toast.success("WhatsApp API credentials saved!");
+        },
+      }
+    );
   }
 
   async function sendTestMessage() {
@@ -305,6 +411,19 @@ function WhatsAppAlertsPage() {
     <PlanGuard moduleName="WhatsApp Alerts & Reminders" requiredPlan="starter">
       <div className="w-full min-w-0 space-y-5 page-enter">
         <PageHeader title="WhatsApp Alerts & Bot Engine" description="Automated outbound alerts & interactive inbound WhatsApp bot auto-responder." actions={<><Badge className="bg-emerald-600 text-white font-mono text-xs">Addon Active</Badge></>} />
+
+        {isStoreError && (
+          <Alert variant="danger" role="alert">
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+              <AlertDescription className="text-xs">
+                {(storeError as any)?.message || "Failed to load WhatsApp Alerts configuration."}
+              </AlertDescription>
+              <Button size="sm" variant="outline" onClick={() => refetchStore()} className="min-h-11">
+                Retry
+              </Button>
+            </div>
+          </Alert>
+        )}
 
         <Tabs defaultValue="bot">
           <TabsList className="w-full sm:w-auto flex-wrap">
@@ -624,7 +743,11 @@ function WhatsAppAlertsPage() {
                     type="password"
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="EAAGxxxxxxxx"
+                    placeholder={
+                      hasSavedApiKey
+                        ? "•••••••••••••••• (saved — leave blank to keep existing key)"
+                        : "EAAGxxxxxxxx"
+                    }
                     className="text-xs font-mono"
                   />
                 </div>
@@ -638,13 +761,11 @@ function WhatsAppAlertsPage() {
                   />
                 </div>
                 <Button
-                  onClick={() => {
-                    persist.mutate({ templates, botRules, logs, config: { apiKey, apiPhone } });
-                    toast.success("WhatsApp API credentials saved!");
-                  }}
-                  className="font-bold text-xs"
+                  disabled={persist.isPending || isStoreError}
+                  onClick={saveCredentials}
+                  className="font-bold text-xs min-h-11"
                 >
-                  Save Credentials
+                  {persist.isPending ? "Saving..." : "Save Credentials"}
                 </Button>
               </div>
             </Card>
@@ -679,6 +800,84 @@ function WhatsAppAlertsPage() {
             </div>
           </TabsContent>
         </Tabs>
+
+        {/* Create / Edit Template Modal */}
+        <Dialog
+          open={isTemplateModalOpen}
+          onOpenChange={(open) => {
+            setIsTemplateModalOpen(open);
+            if (!open) {
+              setEditingTemplate(null);
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-[480px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <FileText className="size-5 text-emerald-600" />
+                {editingTemplate ? "Edit WhatsApp Alert Template" : "Create WhatsApp Alert Template"}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2 text-xs">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Template Name *</Label>
+                <Input
+                  value={templateForm.name}
+                  onChange={(e) => setTemplateForm((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="e.g. Monthly Payslip Ready Alert"
+                  className="text-sm"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Trigger Event</Label>
+                <Select
+                  value={templateForm.trigger}
+                  onValueChange={(val) => setTemplateForm((prev) => ({ ...prev, trigger: val }))}
+                >
+                  <SelectTrigger className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TRIGGERS.map((trg) => (
+                      <SelectItem key={trg} value={trg}>
+                        {trg}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Message Body *</Label>
+                <Textarea
+                  rows={4}
+                  value={templateForm.body}
+                  onChange={(e) => setTemplateForm((prev) => ({ ...prev, body: e.target.value }))}
+                  placeholder="Hi {{employee_name}}, your payslip for {{month}} is ready in MasterHRMS."
+                  className="text-sm font-mono"
+                />
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setIsTemplateModalOpen(false);
+                  setEditingTemplate(null);
+                }}
+                className="min-h-11"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={saveTemplate}
+                disabled={persist.isPending || !templateForm.name.trim() || !templateForm.body.trim()}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold min-h-11"
+              >
+                {persist.isPending ? "Saving..." : editingTemplate ? "Save Template" : "Create Template"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Add Bot Rule Modal */}
         <Dialog open={isBotModalOpen} onOpenChange={setIsBotModalOpen}>

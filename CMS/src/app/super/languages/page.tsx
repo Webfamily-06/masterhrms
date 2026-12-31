@@ -42,6 +42,8 @@ import {
 
 
 import { PageHeader } from "@/components/ui/page-header";
+import { Alert } from "@/components/ui/alert";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { confirmAction } from "@/components/providers/GlobalConfirmDialogHost";
 
 export type LanguagePackMeta = {
@@ -76,9 +78,16 @@ function LanguageEditorPage() {
   const [newLangCode, setNewLangCode] = useState("");
   const [newLangName, setNewLangName] = useState("");
   const [newLangCountry, setNewLangCountry] = useState("US");
+  const [pendingToggleLang, setPendingToggleLang] = useState<LanguagePackMeta | null>(null);
 
   // 1. Fetch available language packs from real backend
-  const { data: languages = [], isLoading: isLanguagesLoading } = useQuery<LanguagePackMeta[]>({
+  const {
+    data: languages = [],
+    isLoading: isLanguagesLoading,
+    isError: isLanguagesError,
+    error: languagesError,
+    refetch: refetchLanguages,
+  } = useQuery<LanguagePackMeta[]>({
     queryKey: ["super-languages-list"],
     queryFn: async () => {
       const res = await api.get("/super/languages");
@@ -90,6 +99,8 @@ function LanguageEditorPage() {
   const {
     data: phrasesData,
     isLoading: isPhrasesLoading,
+    isError: isPhrasesError,
+    error: phrasesError,
     refetch: refetchPhrases,
   } = useQuery<{ code: string; phrases: PhraseDictionary }>({
     queryKey: ["super-language-phrases", selectedLangCode],
@@ -134,10 +145,18 @@ function LanguageEditorPage() {
   // 4. Create Language Mutation
   const createLangMutation = useMutation({
     mutationFn: async () => {
+      const cleanCode = newLangCode.trim().toLowerCase();
+      const cleanCountry = newLangCountry.trim().toUpperCase();
+      if (!/^[a-z]{2}(?:-[a-z]{2})?$/.test(cleanCode)) {
+        throw new Error("Language code must be a valid ISO 639-1 code (e.g. en, ta, hi, pt-br).");
+      }
+      if (!/^[A-Z]{2}$/.test(cleanCountry)) {
+        throw new Error("Country code must be a 2-letter ISO code (e.g. IN, US, GB).");
+      }
       const res = await api.post("/super/languages", {
-        code: newLangCode.trim().toLowerCase(),
+        code: cleanCode,
         name: newLangName.trim(),
-        countryCode: newLangCountry.trim().toUpperCase(),
+        countryCode: cleanCountry,
       });
       return (res as any)?.data ?? res;
     },
@@ -188,6 +207,25 @@ function LanguageEditorPage() {
   function handlePhraseChange(key: string, value: string) {
     setLocalPhrases((prev) => ({ ...prev, [key]: value }));
     setHasUnsavedChanges(true);
+  }
+
+  function handleDeletePhrase(key: string) {
+    setLocalPhrases((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setHasUnsavedChanges(true);
+    toast.info(`Removed phrase '${key}' from draft. Click Save Changes to persist.`);
+  }
+
+  async function handleSelectLanguage(nextCode: string) {
+    if (nextCode === selectedLangCode) return;
+    if (hasUnsavedChanges) {
+      const ok = await confirmAction("You have unsaved translation edits. Discard them and switch languages?");
+      if (!ok) return;
+    }
+    setSelectedLangCode(nextCode);
   }
 
   function handleAddNewPhrase() {
@@ -273,7 +311,7 @@ function LanguageEditorPage() {
               <Label className="text-xs font-semibold text-muted-foreground whitespace-nowrap">
                 Select Language:
               </Label>
-              <Select value={selectedLangCode} onValueChange={(val) => setSelectedLangCode(val)}>
+              <Select value={selectedLangCode} onValueChange={(val) => void handleSelectLanguage(val)}>
                 <SelectTrigger className="w-[200px] h-9 text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -293,7 +331,13 @@ function LanguageEditorPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => toggleLangMutation.mutate(currentLang.code)}
+                  onClick={() => {
+                    if (currentLang.enabled !== false) {
+                      setPendingToggleLang(currentLang);
+                    } else {
+                      toggleLangMutation.mutate(currentLang.code);
+                    }
+                  }}
                   disabled={toggleLangMutation.isPending}
                   className="h-9 text-xs gap-1.5"
                   title="Toggle enabled status"
@@ -331,6 +375,44 @@ function LanguageEditorPage() {
         </div>
       </Card>
 
+      {(isLanguagesError || isPhrasesError) && (
+        <Alert variant="destructive" className="flex items-center justify-between gap-4">
+          <span className="text-xs">
+            Failed to load localization data: {((phrasesError || languagesError) as any)?.message || "Request failed."}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              refetchLanguages();
+              refetchPhrases();
+            }}
+            className="min-h-11 shrink-0"
+          >
+            Retry
+          </Button>
+        </Alert>
+      )}
+
+      <ConfirmationDialog
+        open={Boolean(pendingToggleLang)}
+        onOpenChange={(open) => {
+          if (!open && !toggleLangMutation.isPending) setPendingToggleLang(null);
+        }}
+        variant="destructive"
+        title={`Disable Language "${pendingToggleLang?.name}"?`}
+        description="Disabling this language hides it from workspace language pickers until re-enabled."
+        confirmLabel={toggleLangMutation.isPending ? "Disabling..." : "Disable Language"}
+        isLoading={toggleLangMutation.isPending}
+        onConfirm={() => {
+          if (pendingToggleLang) {
+            toggleLangMutation.mutate(pendingToggleLang.code, {
+              onSettled: () => setPendingToggleLang(null),
+            });
+          }
+        }}
+      />
+
       {/* Phrase Table */}
       {isLanguagesLoading || isPhrasesLoading ? (
         <div className="py-24 grid place-items-center">
@@ -348,12 +430,13 @@ function LanguageEditorPage() {
                 <th className="p-3 w-2/3">
                   Translation in <span className="text-primary font-bold">{currentLang?.name || selectedLangCode}</span>
                 </th>
+                <th className="p-3 pr-4 text-right w-14">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40">
               {paginatedSlice.length === 0 ? (
                 <tr>
-                  <td colSpan={2} className="p-12 text-center text-muted-foreground">
+                  <td colSpan={3} className="p-12 text-center text-muted-foreground">
                     No phrases found matching "{searchQuery}". Click "Add Phrase Key" above to create one.
                   </td>
                 </tr>
@@ -363,13 +446,26 @@ function LanguageEditorPage() {
                     <td className="p-3 pl-4 tabular-nums font-medium text-foreground align-top">
                       <div className="break-all">{key}</div>
                     </td>
-                    <td className="p-2.5 pr-4 align-top">
+                    <td className="p-2.5 align-top">
                       <Input
                         value={val || ""}
                         onChange={(e) => handlePhraseChange(key, e.target.value)}
                         className="h-8 text-xs font-sans bg-background"
                         placeholder={`Translation for ${key}...`}
                       />
+                    </td>
+                    <td className="p-2.5 pr-4 text-right align-top">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDeletePhrase(key)}
+                        aria-label={`Delete phrase ${key}`}
+                        title={`Remove phrase ${key}`}
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
                     </td>
                   </tr>
                 ))

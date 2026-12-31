@@ -250,7 +250,12 @@ export default function AttendanceRostersTab() {
                         {weekDays.map((day) => {
                           const entry = rosterByDate.get(day.ymd);
                           const shift = entry?.shift;
-                          const colorClass = shift
+                          const isWeeklyOff =
+                            String(entry?.status || "").toLowerCase() === "weekly_off" ||
+                            String(shift?.code || "").toUpperCase() === "OFF";
+                          const colorClass = isWeeklyOff
+                            ? "bg-muted/60 text-muted-foreground border-border hover:border-primary/50"
+                            : shift
                             ? SHIFT_COLOR_MAP[shift.color || "blue"] || SHIFT_COLOR_MAP.blue
                             : "bg-muted/30 text-muted-foreground border-dashed border-border/70 hover:border-primary/50";
                           return (
@@ -262,13 +267,15 @@ export default function AttendanceRostersTab() {
                                     employeeId: emp.id,
                                     employeeName: empName,
                                     rosterDate: day.ymd,
-                                    currentShiftId: entry?.shiftId || "",
+                                    currentShiftId: isWeeklyOff ? "off" : entry?.shiftId || "",
                                   });
-                                  setSelectedShiftId(entry?.shiftId || shifts[0]?.id || "");
+                                  setSelectedShiftId(isWeeklyOff ? "off" : entry?.shiftId || shifts[0]?.id || "");
                                 }}
                                 className={`w-full rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${colorClass}`}
                               >
-                                {shift ? (
+                                {isWeeklyOff ? (
+                                  <div className="font-semibold text-[10px]">Weekly Off</div>
+                                ) : shift ? (
                                   <div>
                                     <div className="font-bold truncate">{shift.code || shift.name}</div>
                                     <div className="text-[10px] opacity-80">

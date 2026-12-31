@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { format, differenceInCalendarDays } from "date-fns";
+import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/system-states/empty-state";
 
 export default function HrWorkFromHomePage() {
@@ -62,19 +63,18 @@ export default function HrWorkFromHomePage() {
     reason: "",
   });
 
-  // Queries
-  const { data: wfhData, isLoading } = useQuery({
-    queryKey: ["hr-wfh-requests", statusFilter, search],
+  // P4-HR02-014: Fetch unfiltered list so KPIs remain accurate when filtering, and surface errors honestly
+  const {
+    data: wfhData,
+    isLoading,
+    isError: wfhError,
+    error: wfhErrorObj,
+    refetch: refetchWfh,
+  } = useQuery({
+    queryKey: ["hr-wfh-requests"],
     queryFn: async () => {
-      try {
-        const p = new URLSearchParams();
-        if (statusFilter !== "all") p.append("status", statusFilter);
-        if (search) p.append("search", search);
-        const res: any = await api.get(`/wfh?${p.toString()}`);
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/wfh?limit=200");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
   const records: any[] = Array.isArray(wfhData) ? wfhData : [];
@@ -135,13 +135,15 @@ export default function HrWorkFromHomePage() {
 
   const days = (from: string, to: string) => {
     try {
-      return differenceInCalendarDays(new Date(to), new Date(from)) + 1;
+      const diff = differenceInCalendarDays(new Date(to), new Date(from)) + 1;
+      return diff > 0 ? diff : 1;
     } catch {
       return "-";
     }
   };
 
   const filtered = records.filter((r: any) => {
+    if (statusFilter !== "all" && r.status !== statusFilter) return false;
     if (!search.trim()) return true;
     const s = search.toLowerCase();
     const name = `${r.employee?.firstName || ""} ${r.employee?.lastName || ""}`.toLowerCase();
@@ -176,6 +178,22 @@ export default function HrWorkFromHomePage() {
           </div>
         }
       />
+
+      {/* ── API Error Alert ── */}
+      {wfhError && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">
+              {(wfhErrorObj as any)?.response?.data?.error ||
+                (wfhErrorObj as any)?.message ||
+                "Failed to load Work From Home requests."}
+            </span>
+            <Button type="button" size="xs" variant="outline" onClick={() => refetchWfh()}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {/* ── KPI Metric Cards ── */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -318,7 +336,7 @@ export default function HrWorkFromHomePage() {
                   return (
                     <TableRow key={record.id} className="hover:bg-muted/40 transition-colors text-xs">
                       <TableCell className="p-3 tabular-nums font-bold text-muted-foreground">
-                        {emp?.employeeCode ?? "EMP-001"}
+                        {emp?.employeeCode ?? "—"}
                       </TableCell>
 
                       <TableCell className="p-3">
@@ -430,6 +448,10 @@ export default function HrWorkFromHomePage() {
               e.preventDefault();
               if (!form.employeeId || !form.fromDate || !form.toDate || !form.reason) {
                 toast.error("Please fill in all required fields.");
+                return;
+              }
+              if (form.toDate < form.fromDate) {
+                toast.error("To Date must be on or after From Date.");
                 return;
               }
               createMut.mutate(form);

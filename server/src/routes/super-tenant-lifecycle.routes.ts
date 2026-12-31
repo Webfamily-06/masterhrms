@@ -1,7 +1,10 @@
 import { Router, Response } from "express";
 import { z } from "zod";
 import { rawPrisma } from "../prisma";
-import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
+import { requireAuth, requireSuperAdmin, invalidateAuthCache, AuthRequest } from "../middleware/auth";
+import { invalidateSubscriptionCache } from "../middleware/subscription";
+import { invalidateWorkspacePolicyCache } from "../services/workspace-policy.service";
+import { revokeAllTenantSessions } from "../services/device-session.service";
 import { superAuditMiddleware, writeSuperAuditLog } from "../lib/super-audit";
 import { getIO } from "../socket";
 
@@ -429,12 +432,18 @@ superTenantLifecycleRouter.post(
         });
       }
 
-      // Immediately disconnect all active tenant sockets
+      // Immediately disconnect all active tenant sockets, revoke sessions, and invalidate caches (P2-SA02-002)
       try {
         getIO()?.in(`tenant:${id}`).disconnectSockets(true);
       } catch (sockErr: any) {
         console.warn("[super-lifecycle/offboard] Socket disconnect warning:", sockErr?.message);
       }
+      await revokeAllTenantSessions(id).catch((revErr: any) => {
+        console.warn("[super-lifecycle/offboard] Session revocation warning:", revErr?.message);
+      });
+      invalidateAuthCache(undefined, id);
+      invalidateSubscriptionCache(id);
+      invalidateWorkspacePolicyCache(id);
 
       const record: TenantOffboardingRecord = {
         tenantId: tenant.id,
@@ -493,10 +502,12 @@ superTenantLifecycleRouter.post(
 
       return res.status(200).json({
         success: true,
-        message: `Offboarding scheduled for "${tenant.name}" with a ${graceDays}-day grace period. Active sessions have been disconnected.`,
+        message: `Offboarding scheduled for "${tenant.name}" with a ${graceDays}-day grace period. Active sessions have been revoked. Permanent purge requires manual Super Admin review after the grace window.`,
         offboarding: {
           ...record,
           daysRemaining: graceDays,
+          purgeMode: "manual_super_admin_review",
+          automatedPurgeEnabled: false,
         },
       });
     } catch (err: any) {
@@ -555,6 +566,11 @@ superTenantLifecycleRouter.post(
           },
         });
       }
+
+      // P2-SA02-002: Flush auth, subscription & workspace policy caches immediately on offboard cancellation
+      invalidateAuthCache(undefined, id);
+      invalidateSubscriptionCache(id);
+      invalidateWorkspacePolicyCache(id);
 
       const now = new Date().toISOString();
       const updatedRecord: TenantOffboardingRecord = {
@@ -656,11 +672,15 @@ superTenantLifecycleRouter.get(
           subscriptionStatus: liveTenant?.subscription?.status || null,
           daysRemaining,
           isPurgeEligible: record.status === "pending" && diffMs <= 0,
+          purgeMode: "manual_super_admin_review",
+          automatedPurgeEnabled: false,
         };
       });
 
       return res.json({
         success: true,
+        purgeMode: "manual_super_admin_review",
+        automatedPurgeEnabled: false,
         count: items.length,
         items,
       });

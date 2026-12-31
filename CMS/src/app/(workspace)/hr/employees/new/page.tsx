@@ -163,7 +163,7 @@ function NewEmployeeWizardPage() {
   const { currency: workspaceCurrency } = useWorkspaceSettings();
   const currency = String(workspaceCurrency?.defaultCurrency || "INR").toUpperCase();
   const statutory = useMemo(() => getStatutoryLabels("IN"), []);
-  const [salaryBasis, setSalaryBasis] = useState<"annual" | "monthly">("annual");
+  const [salaryBasis, setSalaryBasis] = useState<"annual" | "monthly">("monthly");
 
   const {
     state: formData,
@@ -662,7 +662,12 @@ function NewEmployeeWizardPage() {
       confirmBankAccount: formData.confirmBankAccount.trim() || undefined,
       bankIfsc: formData.bankIfsc.trim() || undefined,
       bankBranch: formData.bankBranch.trim() || undefined,
-      salary: formData.salary ? Number(formData.salary) : undefined,
+      salary:
+        formData.salary && Number(formData.salary) > 0
+          ? salaryBasis === "annual"
+            ? Math.round(Number(formData.salary) / 12)
+            : Number(formData.salary)
+          : undefined,
       taxRegime: formData.taxRegime,
       pan: formData.pan.trim() || undefined,
       aadhaar: formData.aadhaar.trim() || undefined,
@@ -1670,19 +1675,21 @@ function NewEmployeeWizardPage() {
 
                   <div className="space-y-1.5">
                     <Label htmlFor="emp-salary" className="text-xs font-semibold text-foreground">
-                      Monthly Gross Salary (₹)
+                      {salaryBasis === "annual" ? "Annual CTC (₹ / year)" : "Monthly Gross Salary (₹ / month)"}
                     </Label>
                     <Input
                       id="emp-salary"
                       inputMode="decimal"
                       value={formData.salary}
                       onChange={(e) => updateField("salary", e.target.value.replace(/[^\d.]/g, ""))}
-                      placeholder="e.g. 100000"
-                      className={cn("h-10 text-sm", errors.salary && "border-rose-500")}
+                      placeholder={salaryBasis === "annual" ? "e.g. 1200000" : "e.g. 100000"}
+                      className={cn("h-11 text-base", errors.salary && "border-rose-500")}
                     />
                     {Number(formData.salary) > 0 && (
                       <p className="text-xs text-muted-foreground">
-                        Annualized CTC: ₹{(Number(formData.salary) * 12).toLocaleString("en-IN")} / yr (stored as monthly base for payroll)
+                        {salaryBasis === "annual"
+                          ? `Monthly base saved to payroll: ₹${Math.round(Number(formData.salary) / 12).toLocaleString("en-IN")} / mo`
+                          : `Annualized CTC: ₹${(Number(formData.salary) * 12).toLocaleString("en-IN")} / yr (saved as monthly base for payroll)`}
                       </p>
                     )}
                     {errors.salary && <p className="text-xs text-rose-600">{errors.salary}</p>}

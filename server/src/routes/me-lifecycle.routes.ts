@@ -362,10 +362,10 @@ meLifecycleRouter.post("/resignation", requireAuth, async (req: AuthRequest, res
     const body = req.body || {};
     const exit = await LifecycleService.submitResignation(tenantId, employee.id, {
       resignationDate: body.resignationDate,
-      requestedLastWorkingDay: body.requestedLastWorkingDay ?? body.lastWorkingDay,
-      lastWorkingDay: body.lastWorkingDay,
+      requestedLastWorkingDay: body.requestedLastWorkingDay ?? body.lastWorkingDay ?? body.lastWorkingDate,
+      lastWorkingDay: body.lastWorkingDay ?? body.lastWorkingDate,
       reason: body.reason,
-      description: body.description,
+      description: body.description ?? body.comments,
       noticePeriodDays: body.noticePeriodDays,
       noticePeriodLabel: body.noticePeriodLabel,
       documentUrl: body.documentUrl,

@@ -49,7 +49,7 @@ import { usePeekGestureStore } from '@/store/peek-gesture-store';
 import { concentricRadius, LayoutGrid, Radius, TalentoStatusColors } from '@/theme/tokens';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { extractAvatarUrl } from '@/utils/media-url';
-import { canAccessHrModule, isCoreModuleEnabled } from '@/utils/permissions';
+import { canAccessHrModule, hasAnyPermission, isCoreModuleEnabled, isWorkspaceAdmin } from '@/utils/permissions';
 import { isHrUser } from '@/utils/roles';
 
 export default function HomeTabScreen() {
@@ -80,6 +80,18 @@ export default function HomeTabScreen() {
   const financeEnabled = isCoreModuleEnabled(user, 'finance');
   const salesCrmEnabled =
     isCoreModuleEnabled(user, 'crm') || isCoreModuleEnabled(user, 'commerce');
+  const canViewHrDashboard =
+    isHrMode &&
+    Boolean(user?.authContextHydrated) &&
+    (isWorkspaceAdmin(user) ||
+      hasAnyPermission(user, [
+        'hrm.dashboard.view',
+        'hrm.dashboard.manage',
+        'hrm.dashboard',
+        'hrm.analytics.view',
+        'hrm.reports.view',
+        'hrm.manage',
+      ]));
 
   // Tier-1 Queries (strictly gated by active workspace mode — zero eager directory fetch!)
   const meDashQuery = useQuery({
@@ -88,16 +100,40 @@ export default function HomeTabScreen() {
     enabled: !isHrMode,
   });
 
+  const attendanceStatusQuery = useQuery({
+    queryKey: ['me-attendance-status'],
+    queryFn: () => hrmsApi.getAttendanceStatus(),
+    enabled: !isHrMode,
+  });
+
+  // P4-HR09-011: Keep shiftState strictly hydrated from authoritative /me/attendance/status
+  useEffect(() => {
+    if (isHrMode || !attendanceStatusQuery.data || typeof attendanceStatusQuery.data.isCheckedIn !== 'boolean') {
+      return;
+    }
+    setShiftState({
+      checkedIn: attendanceStatusQuery.data.isCheckedIn,
+      checkInTime:
+        typeof attendanceStatusQuery.data.checkInTime === 'string'
+          ? attendanceStatusQuery.data.checkInTime
+          : null,
+      checkOutTime:
+        typeof attendanceStatusQuery.data.checkOutTime === 'string'
+          ? attendanceStatusQuery.data.checkOutTime
+          : null,
+    });
+  }, [attendanceStatusQuery.data, isHrMode, setShiftState]);
+
   const hrDashQuery = useQuery({
     queryKey: ['hr-dashboard'],
     queryFn: () => hrmsApi.getHrDashboard(),
-    enabled: isHrMode,
+    enabled: canViewHrDashboard,
   });
 
   const hrLiveQuery = useQuery({
     queryKey: ['hr-att-live'],
     queryFn: () => hrmsApi.getHrLiveAttendance(),
-    enabled: isHrMode && canAccessHrModule(user, 'attendance'),
+    enabled: isHrMode && Boolean(user?.authContextHydrated) && canAccessHrModule(user, 'attendance'),
   });
 
   const punchMutation = useMutation({
@@ -120,6 +156,7 @@ export default function HomeTabScreen() {
         queryClient.invalidateQueries({ queryKey: ['me-dashboard'] }),
         queryClient.invalidateQueries({ queryKey: ['me-masterhrms-widgets'] }),
         queryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
+        queryClient.invalidateQueries({ queryKey: ['me-attendance-status'] }),
       ]);
     },
     onError: () => {
@@ -133,8 +170,11 @@ export default function HomeTabScreen() {
   });
 
   const isCheckedIn =
-    Boolean(meDashQuery.data?.attendanceToday?.checkIn && !meDashQuery.data?.attendanceToday?.checkOut) ||
-    shiftState.checkedIn;
+    attendanceStatusQuery.data && typeof attendanceStatusQuery.data.isCheckedIn === 'boolean'
+      ? attendanceStatusQuery.data.isCheckedIn
+      : meDashQuery.data?.attendanceToday
+        ? Boolean(meDashQuery.data.attendanceToday.checkIn && !meDashQuery.data.attendanceToday.checkOut)
+        : shiftState.checkedIn;
 
   const myAvatarUrl = useMemo(
     () =>
@@ -145,11 +185,13 @@ export default function HomeTabScreen() {
 
   // Build real HR live attendance buckets strictly from /api/v1/hr/attendance/live (zero synthetic fallbacks)
   const hrStatusBuckets = useMemo(() => {
-    const liveRecords = Array.isArray(hrLiveQuery.data?.records)
-      ? (hrLiveQuery.data?.records as Record<string, unknown>[])
-      : Array.isArray(hrLiveQuery.data?.employees)
-        ? (hrLiveQuery.data?.employees as Record<string, unknown>[])
-        : [];
+    const liveRecords = Array.isArray(hrLiveQuery.data?.todayPunches)
+      ? (hrLiveQuery.data?.todayPunches as Record<string, unknown>[])
+      : Array.isArray(hrLiveQuery.data?.records)
+        ? (hrLiveQuery.data?.records as Record<string, unknown>[])
+        : Array.isArray(hrLiveQuery.data?.employees)
+          ? (hrLiveQuery.data?.employees as Record<string, unknown>[])
+          : [];
     const buckets: Record<string, TalentoPersonMini[]> = {
       not_clocked_in: [],
       clock_in: [],
@@ -250,10 +292,10 @@ export default function HomeTabScreen() {
           onScroll={(e) => setHomeScrollY(e.nativeEvent.contentOffset.y)}
           refreshControl={
             <RefreshControl
-              refreshing={hrDashQuery.isRefetching || hrLiveQuery.isRefetching}
+              refreshing={(canViewHrDashboard && hrDashQuery.isRefetching) || hrLiveQuery.isRefetching}
               onRefresh={() => {
-                void hrDashQuery.refetch();
-                void hrLiveQuery.refetch();
+                if (canViewHrDashboard) void hrDashQuery.refetch();
+                if (canAccessHrModule(user, 'attendance')) void hrLiveQuery.refetch();
                 void queryClient.invalidateQueries({ queryKey: ['hr-masterhrms-widgets'] });
               }}
             />
@@ -262,8 +304,8 @@ export default function HomeTabScreen() {
           <OfflineBanner />
           <WorkspaceModeSwitcher />
 
-          <SkeletonCrossfade isLoading={hrDashQuery.isLoading} skeleton={<DashboardKpiSkeleton />}>
-            {hrDashQuery.isError ? (
+          <SkeletonCrossfade isLoading={canViewHrDashboard && hrDashQuery.isLoading} skeleton={<DashboardKpiSkeleton />}>
+            {canViewHrDashboard && hrDashQuery.isError ? (
               <ErrorState
                 message="Unable to load HR Dashboard metrics."
                 onRetry={() => void hrDashQuery.refetch()}
@@ -291,7 +333,8 @@ export default function HomeTabScreen() {
                   </View>
                 </StaggerReveal>
 
-                {/* 2×2 Editorial KPI Stat Grid with RollingNumber */}
+                {/* 2×2 Editorial KPI Stat Grid with RollingNumber (only when user has HR Dashboard access) */}
+                {canViewHrDashboard ? (
                 <View style={styles.kpiGrid2x2}>
                   {(
                     [
@@ -347,25 +390,34 @@ export default function HomeTabScreen() {
                     </StaggerReveal>
                   ))}
                 </View>
+                ) : null}
 
                 {/* 4-Tile Quick Action Bar (Reference UI Strip) */}
                 <View style={styles.quickStrip}>
                   {(
                     [
-                      {
-                        label: 'Approvals',
-                        icon: 'checkmark.circle' as AppSymbolName,
-                        bg: theme.bgSuccessSoft,
-                        fg: theme.success,
-                        onPress: () => router.navigate('/(tabs)/requests' as never),
-                      },
-                      {
-                        label: 'Directory',
-                        icon: 'person.2' as AppSymbolName,
-                        bg: theme.bgInfoSoft,
-                        fg: theme.accentInfo,
-                        onPress: () => router.navigate('/(tabs)/attendance' as never),
-                      },
+                      ...(canAccessHrModule(user, 'approvals')
+                        ? [
+                            {
+                              label: 'Approvals',
+                              icon: 'checkmark.circle' as AppSymbolName,
+                              bg: theme.bgSuccessSoft,
+                              fg: theme.success,
+                              onPress: () => router.navigate('/(tabs)/requests' as never),
+                            },
+                          ]
+                        : []),
+                      ...(canAccessHrModule(user, 'attendance')
+                        ? [
+                            {
+                              label: 'Directory',
+                              icon: 'person.2' as AppSymbolName,
+                              bg: theme.bgInfoSoft,
+                              fg: theme.accentInfo,
+                              onPress: () => router.navigate('/(tabs)/attendance' as never),
+                            },
+                          ]
+                        : []),
                       {
                         label: 'Schedule',
                         icon: 'calendar' as AppSymbolName,
@@ -373,13 +425,17 @@ export default function HomeTabScreen() {
                         fg: theme.accentViolet,
                         onPress: () => router.push('/sheets/calendar-event-form'),
                       },
-                      {
-                        label: 'Broadcast',
-                        icon: 'megaphone' as AppSymbolName,
-                        bg: theme.bgWarningSoft,
-                        fg: theme.warning,
-                        onPress: () => router.push('/sheets/hr-announcement'),
-                      },
+                      ...(canAccessHrModule(user, 'organization')
+                        ? [
+                            {
+                              label: 'Broadcast',
+                              icon: 'megaphone' as AppSymbolName,
+                              bg: theme.bgWarningSoft,
+                              fg: theme.warning,
+                              onPress: () => router.push('/sheets/hr-announcement'),
+                            },
+                          ]
+                        : []),
                     ] as const
                   ).map((act, idx) => (
                     <StaggerReveal key={act.label} index={idx + 2} style={styles.flex}>

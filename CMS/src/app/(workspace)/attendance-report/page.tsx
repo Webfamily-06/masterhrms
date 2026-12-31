@@ -43,6 +43,37 @@ import { ExcelIcon } from "@/components/ui/document-export-icons";
 
 
 
+function toSafeCsvCell(val: unknown): string {
+  let str = val === null || val === undefined ? "" : String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function resolveWorkHours(record: any): number | null {
+  const raw = record?.hours ?? record?.workHours;
+  if (raw === null || raw === undefined || raw === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function countWeekdaysInMonth(ym: string): number {
+  const [yStr, mStr] = String(ym || "").split("-");
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  if (!Number.isFinite(year) || !Number.isFinite(monthIdx) || monthIdx < 0 || monthIdx > 11) {
+    return 0;
+  }
+  const daysInMonth = new Date(Date.UTC(year, monthIdx + 1, 0)).getUTCDate();
+  let weekdays = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(Date.UTC(year, monthIdx, d)).getUTCDay();
+    if (dow !== 0 && dow !== 6) weekdays++;
+  }
+  return weekdays;
+}
+
 function AttendanceReportPage() {
   const { user } = useSession();
   const { data: profile } = useCurrentProfile(user);
@@ -54,6 +85,8 @@ function AttendanceReportPage() {
   const [selectedDept, setSelectedDept] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const pageSize = 100;
 
   // Query Departments
   const { data: departments = [] } = useQuery({
@@ -81,24 +114,33 @@ function AttendanceReportPage() {
     },
   });
 
-  // Query Attendance records
-  const { data: attendanceData, isLoading } = useQuery({
-    queryKey: ["attendance-report", tenantId, selectedMonth, selectedStatus],
+  // Query Attendance records (paginated with server total & lowercase Prisma enum status)
+  const { data: attendancePage, isLoading } = useQuery({
+    queryKey: ["attendance-report", tenantId, selectedMonth, selectedStatus, page],
     queryFn: async () => {
       try {
         const params = new URLSearchParams();
         if (selectedMonth) params.append("month", selectedMonth);
-        if (selectedStatus !== "all") params.append("status", selectedStatus);
-        params.append("limit", "100");
+        if (selectedStatus !== "all") params.append("status", selectedStatus.toLowerCase());
+        params.append("page", String(page));
+        params.append("limit", String(pageSize));
         const res: any = await api.get(`/attendance?${params.toString()}`);
-        return Array.isArray(res) ? res : (res?.data || []);
+        if (Array.isArray(res)) {
+          return { data: res, total: res.length, totalPages: 1 };
+        }
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        const total = typeof res?.total === "number" ? res.total : rows.length;
+        const totalPages = typeof res?.totalPages === "number" ? Math.max(1, res.totalPages) : Math.max(1, Math.ceil(total / pageSize));
+        return { data: rows, total, totalPages };
       } catch {
-        return [];
+        return { data: [], total: 0, totalPages: 1 };
       }
     },
   });
 
-  const records: any[] = Array.isArray(attendanceData) ? attendanceData : [];
+  const records: any[] = Array.isArray(attendancePage?.data) ? attendancePage.data : [];
+  const totalServerRecords = attendancePage?.total ?? records.length;
+  const totalPages = attendancePage?.totalPages ?? 1;
 
   // Filter records locally by department & search
   const filtered = records.filter((r) => {
@@ -115,9 +157,14 @@ function AttendanceReportPage() {
     return matchSearch && matchDept;
   });
 
-  // KPIs (FIX-045: case-insensitive status match & honest "—" when zero logs, never fake "96.4%")
+  // KPIs (P4-HR08-002: real working days, case-insensitive status match, real hours & honest "—")
   const statusOf = (r: any) => String(r?.status || "").toUpperCase();
-  const totalEmployees = employees.length || 1;
+  const workingDaysInMonth = countWeekdaysInMonth(selectedMonth);
+  const distinctLoggedDays = new Set(
+    filtered
+      .map((r) => (r.date ? new Date(r.date).toISOString().slice(0, 10) : ""))
+      .filter(Boolean)
+  ).size;
   const presentCount = filtered.filter((r) => statusOf(r) === "PRESENT").length;
   const lateCount = filtered.filter((r) => statusOf(r) === "LATE").length;
   const halfDayCount = filtered.filter((r) => statusOf(r) === "HALF_DAY").length;
@@ -140,19 +187,20 @@ function AttendanceReportPage() {
     ];
     const rows = filtered.map((r) => {
       const emp = r.employee || {};
+      const hours = resolveWorkHours(r);
       return [
-        `"${emp.employeeCode || emp.employee_code || ""}"`,
-        `"${emp.firstName || emp.first_name || ""} ${emp.lastName || emp.last_name || ""}"`,
-        `"${emp.department?.name || "General"}"`,
-        r.date ? new Date(r.date).toISOString().slice(0, 10) : "",
-        r.checkIn ? new Date(r.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—",
-        r.checkOut ? new Date(r.checkOut).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—",
-        r.workHours || "8.0",
-        r.status,
+        toSafeCsvCell(emp.employeeCode || emp.employee_code || ""),
+        toSafeCsvCell(`${emp.firstName || emp.first_name || ""} ${emp.lastName || emp.last_name || ""}`.trim()),
+        toSafeCsvCell(emp.department?.name || "General"),
+        toSafeCsvCell(r.date ? new Date(r.date).toISOString().slice(0, 10) : ""),
+        toSafeCsvCell(r.checkIn ? new Date(r.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"),
+        toSafeCsvCell(r.checkOut ? new Date(r.checkOut).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"),
+        toSafeCsvCell(hours !== null ? hours.toFixed(1) : ""),
+        toSafeCsvCell(r.status || ""),
       ];
     });
 
-    const csvContent = [headers.join(","), ...rows.map((row) => row.join(","))].join("\n");
+    const csvContent = [headers.map(toSafeCsvCell).join(","), ...rows.map((row) => row.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -161,6 +209,7 @@ function AttendanceReportPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success("Attendance report exported successfully!");
   }
 
@@ -190,17 +239,17 @@ function AttendanceReportPage() {
       {/* ── KPI Visual Progress Cards ───────────────────────────────────── */}
       <StatsOverviewGrid columns={4}>
         <StatCard
-          label="Total Working Days"
-          value="25 Days"
+          label="Working Weekdays"
+          value={`${workingDaysInMonth} Days`}
           icon={<Calendar className="size-5" />}
-          description="+20.01% from last month"
+          description={`${distinctLoggedDays} day(s) with logs in ${selectedMonth}`}
           variant="primary"
         />
         <StatCard
           label="Present Days"
           value={`${presentCount} Logs`}
           icon={<CheckCircle2 className="size-5" />}
-          description={`On-time rate: ${attendanceRate}%`}
+          description={lateCount > 0 ? `Plus ${lateCount} late arrival(s)` : `On-time rate: ${attendanceRate === "—" ? "—" : `${attendanceRate}%`}`}
           variant="success"
         />
         <StatCard
@@ -212,9 +261,9 @@ function AttendanceReportPage() {
         />
         <StatCard
           label="Attendance Rate"
-          value={`${attendanceRate}%`}
+          value={attendanceRate === "—" ? "—" : `${attendanceRate}%`}
           icon={<Clock className="size-5" />}
-          description={`${totalLogs} total records processed`}
+          description={`${totalServerRecords} total period record(s) (${totalLogs} shown)`}
           variant="warning"
         />
       </StatsOverviewGrid>
@@ -232,7 +281,10 @@ function AttendanceReportPage() {
               <Input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => {
+                  setSelectedMonth(e.target.value);
+                  setPage(1);
+                }}
                 className="text-xs h-9 font-mono"
               />
             </div>
@@ -251,16 +303,23 @@ function AttendanceReportPage() {
               </SelectContent>
             </Select>
 
-            <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+            <Select
+              value={selectedStatus}
+              onValueChange={(val) => {
+                setSelectedStatus(val);
+                setPage(1);
+              }}
+            >
               <SelectTrigger className="w-[130px] text-xs h-9">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="PRESENT">Present</SelectItem>
-                <SelectItem value="LATE">Late</SelectItem>
-                <SelectItem value="HALF_DAY">Half Day</SelectItem>
-                <SelectItem value="ABSENT">Absent</SelectItem>
+                <SelectItem value="present">Present</SelectItem>
+                <SelectItem value="late">Late</SelectItem>
+                <SelectItem value="half_day">Half Day</SelectItem>
+                <SelectItem value="absent">Absent</SelectItem>
+                <SelectItem value="on_leave">On Leave</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -343,12 +402,18 @@ function AttendanceReportPage() {
                       label: "ABSENT",
                       className: "bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300",
                     },
+                    ON_LEAVE: {
+                      label: "ON LEAVE",
+                      className: "bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300",
+                    },
                   };
 
-                  const currentStatusCfg = statusConfig[r.status] || {
-                    label: r.status,
+                  const normalizedStatus = String(r.status || "").toUpperCase();
+                  const currentStatusCfg = statusConfig[normalizedStatus] || {
+                    label: normalizedStatus || "—",
                     className: "bg-muted text-muted-foreground",
                   };
+                  const resolvedHours = resolveWorkHours(r);
 
                   return (
                     <TableRow key={r.id} className="hover:bg-muted/30 transition-colors">
@@ -384,7 +449,7 @@ function AttendanceReportPage() {
                         {checkOutTime}
                       </TableCell>
                       <TableCell className="font-mono text-xs font-bold text-primary">
-                        {r.workHours ? `${r.workHours} hrs` : "8.0 hrs"}
+                        {resolvedHours !== null ? `${resolvedHours.toFixed(1)} hrs` : "—"}
                       </TableCell>
                       <TableCell>
                         <Badge className={`text-[10px] font-bold border-0 ${currentStatusCfg.className}`}>
@@ -398,6 +463,33 @@ function AttendanceReportPage() {
             </TableBody>
           </Table>
         </div>
+        {totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
+            <span>
+              Page {page} of {totalPages} • {totalServerRecords} total attendance record(s)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={page <= 1 || isLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11"
+                disabled={page >= totalPages || isLoading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   );

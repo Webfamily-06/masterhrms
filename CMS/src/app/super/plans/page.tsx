@@ -152,8 +152,8 @@ function SuperAdminPlansPage() {
     currency: "INR",
     priceMonthly: 199,
     priceMonthlyOriginal: 249 as number | null,
-    priceQuarterly: 549,
-    priceSemiAnnual: 999,
+    priceQuarterly: 0,
+    priceSemiAnnual: 0,
     priceAnnual: 1899,
     priceAnnualOriginal: 2399 as number | null,
     pricePerUser: 100 as number | null,
@@ -176,6 +176,8 @@ function SuperAdminPlansPage() {
     data: plans = [],
     isLoading,
     isFetching,
+    isError: isPlansError,
+    error: plansError,
     refetch,
   } = useQuery<SubscriptionPlanRecord[]>({
     queryKey: ["super-admin-subscription-plans"],
@@ -330,15 +332,15 @@ function SuperAdminPlansPage() {
       currency: "INR",
       priceMonthly: 199,
       priceMonthlyOriginal: 249,
-      priceQuarterly: 549,
-      priceSemiAnnual: 999,
+      priceQuarterly: 0,
+      priceSemiAnnual: 0,
       priceAnnual: 1899,
       priceAnnualOriginal: 2399,
       pricePerUser: 100,
       pricePerUserOriginal: 125,
       billableUsers: 25,
       isTrial: false,
-      trialDays: 3,
+      trialDays: 14,
       combinedUserLimit: 50,
       storageLimitGb: 10,
       featuresText:
@@ -438,9 +440,9 @@ function SuperAdminPlansPage() {
 
     const durationPrices: Record<string, number> = {
       "1_month": Number(formData.priceMonthly) || 0,
-      "3_months": Number(formData.priceQuarterly) || 0,
-      "6_months": Number(formData.priceSemiAnnual) || 0,
       "1_year": Number(formData.priceAnnual) || 0,
+      ...(Number(formData.priceQuarterly) > 0 ? { "3_months": Number(formData.priceQuarterly) } : {}),
+      ...(Number(formData.priceSemiAnnual) > 0 ? { "6_months": Number(formData.priceSemiAnnual) } : {}),
     };
 
     const features = formData.featuresText
@@ -468,7 +470,7 @@ function SuperAdminPlansPage() {
       billableUsers: Number(formData.billableUsers) || 1,
       durationPrices,
       isTrial: formData.isTrial,
-      trialDays: Number(formData.trialDays) || 3,
+      trialDays: Number.isFinite(Number(formData.trialDays)) ? Math.max(0, Math.round(Number(formData.trialDays))) : 0,
       maxUsers: userLimit,
       maxEmployees: userLimit,
       storageLimitGb: formData.storageLimitGb ? Number(formData.storageLimitGb) : null,

@@ -298,7 +298,7 @@ function CustomDomainDocumentationPage() {
                         <span className="text-muted-foreground block text-[10px] uppercase">Target / Value:</span>
                         <span className="font-bold text-primary">{baseDomain}</span>
                       </div>
-                      <Button aria-label="Confirm"
+                      <Button aria-label="Copy DNS value"
                         size="icon"
                         variant="ghost"
                         className="size-7"
@@ -332,11 +332,11 @@ function CustomDomainDocumentationPage() {
                         <span className="text-muted-foreground block text-[10px] uppercase">Value / Token:</span>
                         <span className="font-bold text-purple-600 dark:text-purple-400">mhrms-verify-[crypto-token]</span>
                       </div>
-                      <Button aria-label="Confirm"
+                      <Button aria-label="Copy DNS value"
                         size="icon"
                         variant="ghost"
                         className="size-7"
-                        onClick={() => copyToClipboard(`_masterhrms-challenge.${baseDomain}`, "txt")}
+                        onClick={() => copyToClipboard("mhrms-verify-[crypto-token]", "txt")}
                       >
                         {copiedKey === "txt" ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
                       </Button>
@@ -472,9 +472,9 @@ function CustomDomainDocumentationPage() {
                   <span>The Fundamental Super Admin Security Invariant</span>
                 </div>
                 <p className="text-rose-800/90 dark:text-rose-300/90 leading-relaxed">
-                  {baseDomain}/Super → ONLY Super Admin Login Console<br />
-                  acme.{baseDomain}/Super → STRICT 404 NOT FOUND<br />
-                  acme.com/Super → STRICT 404 NOT FOUND
+                  {baseDomain}/super06 → ONLY Super Admin Login Console<br />
+                  acme.{baseDomain}/super06 → STRICT 404 NOT FOUND<br />
+                  acme.com/super → STRICT 404 NOT FOUND
                 </p>
                 <p className="text-[11px] text-muted-foreground mt-1">
                   On tenant workspace hosts and custom domains, the entire /super tree throws a hard 404 error with zero administrative UI, zero forms, and zero network leakage.

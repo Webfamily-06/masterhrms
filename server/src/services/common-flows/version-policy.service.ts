@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readPlatformSettingJson, upsertPlatformSettingJson } from "../../lib/platform-setting-store";
 import { rawPrisma as prisma } from "../../prisma";
 
 export type ClientPlatform = "android" | "ios" | "web";
@@ -155,11 +156,9 @@ export class VersionPolicyService {
   public static async getAllPolicies(): Promise<Record<ClientPlatform, PlatformVersionPolicy>> {
     const defaults = getDefaultPolicies();
     try {
-      const row = await prisma.setting.findFirst({
-        where: { scope: "PLATFORM", scopeId: null, key: SETTING_KEY },
-      });
-      if (row?.valueJson && typeof row.valueJson === "object") {
-        const stored = row.valueJson as Partial<Record<ClientPlatform, Partial<PlatformVersionPolicy>>>;
+      const row = await readPlatformSettingJson<Partial<Record<ClientPlatform, Partial<PlatformVersionPolicy>>>>(SETTING_KEY, SETTING_GROUP);
+      if (row?.value && typeof row.value === "object") {
+        const stored = row.value;
         return {
           android: { ...defaults.android, ...(stored.android || {}), platform: "android" },
           ios: { ...defaults.ios, ...(stored.ios || {}), platform: "ios" },
@@ -192,27 +191,13 @@ export class VersionPolicyService {
       [input.platform]: updated,
     };
 
-    const existing = await prisma.setting.findFirst({
-      where: { scope: "PLATFORM", scopeId: null, key: SETTING_KEY },
+    await upsertPlatformSettingJson({
+      group: SETTING_GROUP,
+      key: SETTING_KEY,
+      value: nextAll,
+      valueType: "JSON",
+      isSecret: false,
     });
-    if (existing) {
-      await prisma.setting.update({
-        where: { id: existing.id },
-        data: { valueJson: nextAll as any, updatedAt: new Date() },
-      });
-    } else {
-      await prisma.setting.create({
-        data: {
-          scope: "PLATFORM",
-          scopeId: null,
-          group: SETTING_GROUP,
-          key: SETTING_KEY,
-          valueJson: nextAll as any,
-          valueType: "JSON",
-          isSecret: false,
-        },
-      });
-    }
     return updated;
   }
 

@@ -1,5 +1,6 @@
 'use client';
-import { useState } from "react";
+
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrapData } from "@/lib/api";
 import { formatLeaveDays } from "@/lib/leave-helpers";
@@ -17,10 +18,13 @@ import {
   Users,
   CalendarCheck,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
 
 export default function MeLeaveTeamCalendarPage() {
   const [selectedDate, setSelectedDate] = useState(new Date());
+  const [scope, setScope] = useState<"direct_reports" | "team">("team");
+  const [scopeInitialized, setScopeInitialized] = useState(false);
 
   const month = selectedDate.getUTCMonth() + 1;
   const year = selectedDate.getUTCFullYear();
@@ -29,16 +33,30 @@ export default function MeLeaveTeamCalendarPage() {
     data: calendarPayload,
     isLoading,
     isFetching,
+    isError,
+    error,
     refetch,
   } = useQuery({
-    queryKey: ["me-leave-team-calendar", month, year],
+    queryKey: ["me-leave-team-calendar", month, year, scope],
     queryFn: async () => {
       const res = await api.get("/api/v1/me/leave/team-calendar", {
-        params: { month, year, includeMeta: "true" },
+        params: { month, year, includeMeta: "true", scope },
       });
       return unwrapData<any>(res);
     },
   });
+
+  const isManager = Boolean(calendarPayload?.isManager);
+
+  // Default reporting managers to Direct Reports view on first load if desired, while allowing instant toggle
+  useEffect(() => {
+    if (!scopeInitialized && calendarPayload && typeof calendarPayload.isManager === "boolean") {
+      setScopeInitialized(true);
+      if (calendarPayload.isManager) {
+        setScope("direct_reports");
+      }
+    }
+  }, [calendarPayload, scopeInitialized]);
 
   const teamLeaves: any[] = Array.isArray(calendarPayload?.leaves)
     ? calendarPayload.leaves
@@ -68,22 +86,81 @@ export default function MeLeaveTeamCalendarPage() {
     <div className="w-full min-w-0 space-y-6 overflow-x-hidden page-enter">
       <PageHeader
         title="Team Absence Calendar"
-        description="Review approved absences across your team and company holidays."
+        description="Review approved absences across your direct reports or full team alongside branch-applicable holidays."
       >
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => refetch()}
-          disabled={isFetching}
-        >
-          <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-1 gap-1"
+            role="group"
+            aria-label="Absence calendar scope"
+          >
+            <Button
+              type="button"
+              variant={scope === "direct_reports" ? "primary" : "ghost"}
+              size="sm"
+              className="min-h-11 px-4 text-sm font-semibold"
+              onClick={() => {
+                setScopeInitialized(true);
+                setScope("direct_reports");
+              }}
+            >
+              Direct Reports
+            </Button>
+            <Button
+              type="button"
+              variant={scope === "team" ? "primary" : "ghost"}
+              size="sm"
+              className="min-h-11 px-4 text-sm font-semibold"
+              onClick={() => {
+                setScopeInitialized(true);
+                setScope("team");
+              }}
+            >
+              Full Team
+            </Button>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 px-4 text-sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+          >
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
       </PageHeader>
+
+      {isError && (
+        <Card className="border-destructive/50 bg-destructive/5">
+          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm text-destructive">
+              <AlertTriangle className="size-5 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Failed to load team absence calendar</p>
+                <p className="text-xs opacity-90">
+                  {error instanceof Error ? error.message : "Please retry in a moment."}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 px-4 gap-1.5 shrink-0"
+              onClick={() => refetch()}
+              disabled={isFetching}
+            >
+              <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} />
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard
-          label="Team Leaves This Month"
+          label={scope === "direct_reports" ? "Direct Report Leaves" : "Team Leaves This Month"}
           value={teamLeaves.length}
           icon={<CalendarDays className="w-5 h-5 text-blue-500" />}
         />
@@ -102,12 +179,12 @@ export default function MeLeaveTeamCalendarPage() {
 
       {holidays.length > 0 && (
         <Card>
-          <CardContent className="p-4 flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-muted-foreground mr-1">
+          <CardContent className="p-4 flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-semibold text-foreground/80 mr-1">
               Holidays in {monthName}:
             </span>
             {holidays.map((h: any) => (
-              <Badge key={h.id} variant="secondary" className="font-normal">
+              <Badge key={h.id} variant="secondary" className="font-normal text-xs">
                 {String(h.date).slice(0, 10)} — {h.name}
               </Badge>
             ))}
@@ -119,14 +196,15 @@ export default function MeLeaveTeamCalendarPage() {
         <CardHeader className="pb-3 border-b">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle className="text-base font-semibold">
-              Department Schedule — {monthName} {year}
+              {scope === "direct_reports" ? "Direct Reports Schedule" : "Department Schedule"} — {monthName} {year}
+              {isManager && scope === "direct_reports" ? " (Manager Scope)" : ""}
             </CardTitle>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={prevMonth}>
+              <Button variant="outline" size="sm" className="min-h-11 px-4 text-sm" onClick={prevMonth}>
                 <ChevronLeft className="w-4 h-4 mr-1" />
                 Previous
               </Button>
-              <Button variant="outline" size="sm" onClick={nextMonth}>
+              <Button variant="outline" size="sm" className="min-h-11 px-4 text-sm" onClick={nextMonth}>
                 Next
                 <ChevronRight className="w-4 h-4 ml-1" />
               </Button>
@@ -135,19 +213,19 @@ export default function MeLeaveTeamCalendarPage() {
         </CardHeader>
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <div className="py-12 flex items-center justify-center gap-2 text-base text-muted-foreground">
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading team schedule...
             </div>
-          ) : teamLeaves.length === 0 ? (
-            <div className="py-12 px-4 text-center text-sm text-muted-foreground">
-              No team members scheduled on leave for {monthName} {year}.
+          ) : !isError && teamLeaves.length === 0 ? (
+            <div className="py-12 px-4 text-center text-base text-muted-foreground">
+              No {scope === "direct_reports" ? "direct reports" : "team members"} scheduled on leave for {monthName} {year}.
             </div>
           ) : (
             <>
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs font-medium text-muted-foreground border-b">
+                  <thead className="bg-muted/40 text-xs font-semibold text-foreground/80 border-b">
                     <tr>
                       <th className="py-3 px-4 text-left">Colleague</th>
                       <th className="py-3 px-4 text-left">Department</th>
@@ -159,19 +237,19 @@ export default function MeLeaveTeamCalendarPage() {
                   <tbody className="divide-y divide-border">
                     {teamLeaves.map((l: any) => (
                       <tr key={l.id} className="hover:bg-muted/30">
-                        <td className="py-3 px-4 font-medium">
+                        <td className="py-3 px-4 font-medium text-foreground">
                           {l.employee?.firstName} {l.employee?.lastName}
                         </td>
-                        <td className="py-3 px-4 text-xs text-muted-foreground">
+                        <td className="py-3 px-4 text-sm text-foreground/80">
                           {l.employee?.department?.name || "Team"}
                         </td>
                         <td className="py-3 px-4">
                           <Badge variant="outline">{l.leaveType?.name || "Leave"}</Badge>
                         </td>
-                        <td className="py-3 px-4 tabular-nums text-xs whitespace-nowrap">
+                        <td className="py-3 px-4 tabular-nums text-sm whitespace-nowrap">
                           {String(l.startDate).slice(0, 10)} → {String(l.endDate).slice(0, 10)}
                         </td>
-                        <td className="py-3 px-4 tabular-nums text-xs font-semibold">
+                        <td className="py-3 px-4 tabular-nums text-sm font-semibold">
                           {formatLeaveDays(l.days)} day(s)
                         </td>
                       </tr>
@@ -182,14 +260,14 @@ export default function MeLeaveTeamCalendarPage() {
 
               <div className="md:hidden divide-y divide-border">
                 {teamLeaves.map((l: any) => (
-                  <div key={l.id} className="p-4 space-y-1.5 text-xs">
+                  <div key={l.id} className="p-4 space-y-1.5 text-sm">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-sm">
+                      <span className="font-semibold text-base">
                         {l.employee?.firstName} {l.employee?.lastName}
                       </span>
                       <Badge variant="outline">{l.leaveType?.name || "Leave"}</Badge>
                     </div>
-                    <div className="flex items-center justify-between text-muted-foreground tabular-nums">
+                    <div className="flex items-center justify-between text-foreground/80 tabular-nums">
                       <span>
                         {String(l.startDate).slice(0, 10)} → {String(l.endDate).slice(0, 10)}
                       </span>

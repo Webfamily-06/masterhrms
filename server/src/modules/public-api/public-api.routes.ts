@@ -8,6 +8,7 @@ import {
 } from "./public-api.service";
 import { AuditService } from "../../services/audit.service";
 import { requireAuth, AuthRequest } from "../../middleware/auth";
+import { resolveTenantContext } from "../../middleware/tenant-context.middleware";
 import { requireTenantAdmin } from "../../lib/super-audit";
 import { requireEntitlement } from "../../middleware/entitlements";
 import { sensitiveEndpointLimiter } from "../../middleware/security-hardening.middleware";
@@ -102,7 +103,7 @@ export function authenticateApiKey(requiredScope: string) {
         const status =
           verified.error === "RATE_LIMIT_EXCEEDED"
             ? 429
-            : verified.error === "INSUFFICIENT_SCOPE"
+            : verified.error === "INSUFFICIENT_SCOPE" || verified.error === "API_KEYS_DISABLED"
             ? 403
             : 401;
         return res.status(status).json({ error: verified.error || "Unauthorized", code: verified.error || "INVALID_KEY" });
@@ -567,8 +568,13 @@ publicApiRouter.post("/leave", authenticateApiKey("leave:write"), async (req: Pu
   }
 });
 
-// --- Management Endpoints (Require User Authentication, Tenant Admin & Public API entitlement) ---
-publicApiRouter.use(requireAuth as any, requireTenantAdmin as any, requireEntitlement("public-api") as any);
+// --- Management Endpoints (Require User Authentication, Tenant Context, Tenant Admin & Public API entitlement) ---
+publicApiRouter.use(
+  requireAuth as any,
+  resolveTenantContext as any,
+  requireTenantAdmin as any,
+  requireEntitlement("public-api") as any
+);
 
 // 3. List tenant API keys
 publicApiRouter.get("/keys", async (req: AuthRequest, res: Response) => {
@@ -604,7 +610,11 @@ publicApiRouter.post("/keys", async (req: AuthRequest, res: Response) => {
 
     res.status(201).json(result);
   } catch (err: any) {
-    res.status(400).json({ error: err.message || "Failed to create API key" });
+    const statusCode = err?.statusCode || err?.status || 400;
+    res.status(statusCode).json({
+      error: err.message || "Failed to create API key",
+      ...(err?.code ? { code: err.code } : {}),
+    });
   }
 });
 
@@ -676,6 +686,12 @@ publicApiRouter.post("/keys/:id/rotate", async (req: AuthRequest, res: Response)
       revokedKey: revoked,
     });
   } catch (err: any) {
+    if (err?.code === "API_KEYS_DISABLED" || err?.statusCode === 403) {
+      return res.status(403).json({
+        error: err.message || "API keys are disabled by workspace security guardrails.",
+        code: err.code || "API_KEYS_DISABLED",
+      });
+    }
     return handleZeroTrustRouteError(res, err, "Failed to rotate API key");
   }
 });

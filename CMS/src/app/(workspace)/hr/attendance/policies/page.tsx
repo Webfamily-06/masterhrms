@@ -4,6 +4,7 @@ import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@/lib/router-compat";
 import { api, unwrapArray } from "@/lib/api";
+import { useWorkspaceSettings } from "@/src/context/workspace-settings-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,6 +51,17 @@ interface PolicyItem {
   name: string;
   code?: string;
   description?: string | null;
+  workingDays?: string;
+  saturdayPolicy?: string;
+  halfDayHours?: number;
+  fullDayHours?: number;
+  enforcementMode?: string;
+  geofenceRequired?: boolean;
+  ipRestrictionRequired?: boolean;
+  qrRequired?: boolean;
+  isDefault?: boolean;
+  branchId?: string | null;
+  departmentId?: string | null;
   graceMinutes: number;
   lateArrivalGrace: number;
   earlyDepartureGrace: number;
@@ -60,6 +72,7 @@ interface PolicyItem {
 export default function HrAttendancePoliciesPage() {
   const currentPath = useRouterState({ select: (r) => r.location.pathname });
   const isEmployeePortal = currentPath.startsWith("/me");
+  const { formatCurrency, currency } = useWorkspaceSettings();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
@@ -75,10 +88,47 @@ export default function HrAttendancePoliciesPage() {
   const [form, setForm] = useState({
     name: "",
     description: "",
+    workingDays: "Mon,Tue,Wed,Thu,Fri",
+    saturdayPolicy: "all_working",
+    halfDayHours: "4",
+    fullDayHours: "8",
+    enforcementMode: "WARN",
+    geofenceRequired: false,
+    ipRestrictionRequired: false,
+    qrRequired: false,
+    isDefault: false,
+    branchId: "",
+    departmentId: "",
     lateArrivalGrace: "15",
     earlyDepartureGrace: "15",
     overtimeRatePerHour: "150",
     status: "active" as "active" | "inactive",
+  });
+
+  const { data: branches = [] } = useQuery<any[]>({
+    queryKey: ["hr-policy-branches"],
+    enabled: !isEmployeePortal,
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/api/branches");
+        return Array.isArray(res?.data) ? res.data : unwrapArray(res);
+      } catch {
+        return [];
+      }
+    },
+  });
+
+  const { data: departments = [] } = useQuery<any[]>({
+    queryKey: ["hr-policy-departments"],
+    enabled: !isEmployeePortal,
+    queryFn: async () => {
+      try {
+        const res: any = await api.get("/v1/hr/attendance/departments");
+        return Array.isArray(res?.data) ? res.data : unwrapArray(res);
+      } catch {
+        return [];
+      }
+    },
   });
 
   const { data: policies = [], isLoading } = useQuery<PolicyItem[]>({
@@ -169,6 +219,17 @@ export default function HrAttendancePoliciesPage() {
       const payload = {
         name: form.name.trim(),
         description: form.description.trim(),
+        workingDays: form.workingDays || "Mon,Tue,Wed,Thu,Fri",
+        saturdayPolicy: form.saturdayPolicy || "all_working",
+        halfDayHours: Number(form.halfDayHours) || 4,
+        fullDayHours: Number(form.fullDayHours) || 8,
+        enforcementMode: form.enforcementMode || "WARN",
+        geofenceRequired: Boolean(form.geofenceRequired),
+        ipRestrictionRequired: Boolean(form.ipRestrictionRequired),
+        qrRequired: Boolean(form.qrRequired),
+        isDefault: Boolean(form.isDefault),
+        branchId: form.branchId || null,
+        departmentId: form.departmentId || null,
         lateArrivalGrace: Number(form.lateArrivalGrace) || 0,
         graceMinutes: Number(form.lateArrivalGrace) || 0,
         earlyDepartureGrace: Number(form.earlyDepartureGrace) || 0,
@@ -224,6 +285,17 @@ export default function HrAttendancePoliciesPage() {
     setForm({
       name: "",
       description: "",
+      workingDays: "Mon,Tue,Wed,Thu,Fri",
+      saturdayPolicy: "all_working",
+      halfDayHours: "4",
+      fullDayHours: "8",
+      enforcementMode: "WARN",
+      geofenceRequired: false,
+      ipRestrictionRequired: false,
+      qrRequired: false,
+      isDefault: false,
+      branchId: "",
+      departmentId: "",
       lateArrivalGrace: "15",
       earlyDepartureGrace: "15",
       overtimeRatePerHour: "150",
@@ -237,6 +309,17 @@ export default function HrAttendancePoliciesPage() {
     setForm({
       name: p.name || "",
       description: p.description || "",
+      workingDays: p.workingDays || "Mon,Tue,Wed,Thu,Fri",
+      saturdayPolicy: p.saturdayPolicy || "all_working",
+      halfDayHours: String(p.halfDayHours ?? 4),
+      fullDayHours: String(p.fullDayHours ?? 8),
+      enforcementMode: p.enforcementMode || "WARN",
+      geofenceRequired: Boolean(p.geofenceRequired),
+      ipRestrictionRequired: Boolean(p.ipRestrictionRequired),
+      qrRequired: Boolean(p.qrRequired),
+      isDefault: Boolean(p.isDefault),
+      branchId: p.branchId || "",
+      departmentId: p.departmentId || "",
       lateArrivalGrace: String(p.lateArrivalGrace ?? p.graceMinutes ?? 15),
       earlyDepartureGrace: String(p.earlyDepartureGrace ?? p.graceMinutes ?? 15),
       overtimeRatePerHour: String(p.overtimeRatePerHour ?? 150),
@@ -304,7 +387,7 @@ export default function HrAttendancePoliciesPage() {
         <div className="rounded-xl border border-border/80 bg-card p-4 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-muted-foreground">Avg Overtime Rate</p>
-            <p className="text-2xl font-bold text-foreground mt-1">₹{avgOvertimeRate.toFixed(2)}</p>
+            <p className="text-2xl font-bold text-foreground mt-1">{formatCurrency(avgOvertimeRate)}</p>
             <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">Per hour</p>
           </div>
           <div className="h-11 w-11 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
@@ -484,7 +567,7 @@ export default function HrAttendancePoliciesPage() {
                     <DollarSign className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
                     <div>
                       <p className="font-bold text-foreground">
-                        ₹{Number(policy.overtimeRatePerHour ?? 150).toFixed(2)}/hr
+                        {formatCurrency(Number(policy.overtimeRatePerHour ?? 150))}/hr
                       </p>
                       <p className="text-[11px] text-muted-foreground">Overtime Rate</p>
                     </div>
@@ -659,13 +742,13 @@ export default function HrAttendancePoliciesPage() {
         </div>
       )}
       <Dialog open={formOpen} onOpenChange={(o) => !o && setFormOpen(false)}>
-        <DialogContent className="sm:max-w-md p-6">
+        <DialogContent className="sm:max-w-lg max-h-[88vh] overflow-y-auto p-6">
           <DialogHeader>
             <DialogTitle>
               {editingPolicy ? "Edit Attendance Policy" : "Add New Attendance Policy"}
             </DialogTitle>
             <DialogDescription>
-              Configure late arrival grace, early departure grace, and overtime rate rules.
+              Configure working days, Saturday rules, shift hour thresholds, enforcement mode, and overtime rules.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -697,7 +780,7 @@ export default function HrAttendancePoliciesPage() {
               <Label htmlFor="pol-desc" className="text-xs font-semibold">Description</Label>
               <Textarea
                 id="pol-desc"
-                rows={3}
+                rows={2}
                 value={form.description}
                 onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                 placeholder="e.g. Default attendance policy for all employees..."
@@ -705,58 +788,207 @@ export default function HrAttendancePoliciesPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="pol-late-grace" className="text-xs font-semibold">
-                Late Arrival Grace (minutes) <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                id="pol-late-grace"
-                inputMode="numeric"
-                value={form.lateArrivalGrace}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, lateArrivalGrace: e.target.value.replace(/\D/g, "") }))
-                }
-                placeholder="15"
-                className="h-10 text-sm"
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-working-days" className="text-xs font-semibold">Working Days</Label>
+                <Input
+                  id="pol-working-days"
+                  value={form.workingDays}
+                  onChange={(e) => setForm((p) => ({ ...p, workingDays: e.target.value }))}
+                  placeholder="Mon,Tue,Wed,Thu,Fri"
+                  className="h-10 text-sm"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Saturday Policy</Label>
+                <Select
+                  value={form.saturdayPolicy}
+                  onValueChange={(v) => setForm((p) => ({ ...p, saturdayPolicy: v }))}
+                >
+                  <SelectTrigger className="h-10 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all_working">All Saturdays Working</SelectItem>
+                    <SelectItem value="all_off">All Saturdays Off</SelectItem>
+                    <SelectItem value="second_fourth_off">2nd &amp; 4th Saturday Off</SelectItem>
+                    <SelectItem value="first_third_off">1st &amp; 3rd Saturday Off</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="pol-early-grace" className="text-xs font-semibold">
-                Early Departure Grace (minutes) <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                id="pol-early-grace"
-                inputMode="numeric"
-                value={form.earlyDepartureGrace}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, earlyDepartureGrace: e.target.value.replace(/\D/g, "") }))
-                }
-                placeholder="15"
-                className="h-10 text-sm"
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-half-day" className="text-xs font-semibold">Half-Day Hours</Label>
+                <Input
+                  id="pol-half-day"
+                  inputMode="decimal"
+                  value={form.halfDayHours}
+                  onChange={(e) => setForm((p) => ({ ...p, halfDayHours: e.target.value.replace(/[^\d.]/g, "") }))}
+                  className="h-10 text-sm"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-full-day" className="text-xs font-semibold">Full-Day Hours</Label>
+                <Input
+                  id="pol-full-day"
+                  inputMode="decimal"
+                  value={form.fullDayHours}
+                  onChange={(e) => setForm((p) => ({ ...p, fullDayHours: e.target.value.replace(/[^\d.]/g, "") }))}
+                  className="h-10 text-sm"
+                />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="pol-ot-rate" className="text-xs font-semibold">
-                Overtime Rate Per Hour <span className="text-rose-500">*</span>
-              </Label>
-              <Input
-                id="pol-ot-rate"
-                inputMode="decimal"
-                value={form.overtimeRatePerHour}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    overtimeRatePerHour: e.target.value.replace(/[^\d.]/g, ""),
-                  }))
-                }
-                placeholder="150"
-                className="h-10 text-sm"
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-late-grace" className="text-xs font-semibold">
+                  Late Arrival Grace (minutes) <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  id="pol-late-grace"
+                  inputMode="numeric"
+                  value={form.lateArrivalGrace}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, lateArrivalGrace: e.target.value.replace(/\D/g, "") }))
+                  }
+                  placeholder="15"
+                  className="h-10 text-sm"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-early-grace" className="text-xs font-semibold">
+                  Early Departure Grace (minutes) <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  id="pol-early-grace"
+                  inputMode="numeric"
+                  value={form.earlyDepartureGrace}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, earlyDepartureGrace: e.target.value.replace(/\D/g, "") }))
+                  }
+                  placeholder="15"
+                  className="h-10 text-sm"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pol-ot-rate" className="text-xs font-semibold">
+                  Overtime Rate Per Hour ({currency.symbol}) <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  id="pol-ot-rate"
+                  inputMode="decimal"
+                  value={form.overtimeRatePerHour}
+                  onChange={(e) =>
+                    setForm((p) => ({
+                      ...p,
+                      overtimeRatePerHour: e.target.value.replace(/[^\d.]/g, ""),
+                    }))
+                  }
+                  placeholder="150"
+                  className="h-10 text-sm"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Enforcement Mode</Label>
+                <Select
+                  value={form.enforcementMode}
+                  onValueChange={(v) => setForm((p) => ({ ...p, enforcementMode: v }))}
+                >
+                  <SelectTrigger className="h-10 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="OFF">OFF (Disabled)</SelectItem>
+                    <SelectItem value="WARN">WARN (Flag Only)</SelectItem>
+                    <SelectItem value="BLOCK">BLOCK (Enforce Hard Stop)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Branch Scope</Label>
+                <Select
+                  value={form.branchId || "__all__"}
+                  onValueChange={(v) => setForm((p) => ({ ...p, branchId: v === "__all__" ? "" : v }))}
+                >
+                  <SelectTrigger className="h-10 text-sm">
+                    <SelectValue placeholder="All Branches" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">All Branches</SelectItem>
+                    {branches.map((b: any) => (
+                      <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Department Scope</Label>
+                <Select
+                  value={form.departmentId || "__all__"}
+                  onValueChange={(v) => setForm((p) => ({ ...p, departmentId: v === "__all__" ? "" : v }))}
+                >
+                  <SelectTrigger className="h-10 text-sm">
+                    <SelectValue placeholder="All Departments" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">All Departments</SelectItem>
+                    {departments.map((d: any) => (
+                      <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border/80 bg-muted/20 p-3 space-y-2 text-xs">
+              <p className="font-semibold text-foreground">Verification Requirements &amp; Default</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.geofenceRequired}
+                    onChange={(e) => setForm((p) => ({ ...p, geofenceRequired: e.target.checked }))}
+                  />
+                  <span>Require Geofence</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.ipRestrictionRequired}
+                    onChange={(e) => setForm((p) => ({ ...p, ipRestrictionRequired: e.target.checked }))}
+                  />
+                  <span>Require Office IP</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.qrRequired}
+                    onChange={(e) => setForm((p) => ({ ...p, qrRequired: e.target.checked }))}
+                  />
+                  <span>Require Live QR Scan</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.isDefault}
+                    onChange={(e) => setForm((p) => ({ ...p, isDefault: e.target.checked }))}
+                  />
+                  <span>Tenant Default Policy</span>
+                </label>
+              </div>
             </div>
 
             <div className="space-y-1.5">

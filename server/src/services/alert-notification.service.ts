@@ -1,4 +1,16 @@
 import { SsrfGuardService } from "./security/ssrf-guard.service";
+import { encryptSecret, decryptSecret } from "./settings/settings.service";
+import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+
+const ALERT_CONFIG_SETTING_GROUP = "alert_notifications";
+const ALERT_CONFIG_SETTING_KEY = "alerts.channels.config";
+
+interface EncryptedPayload {
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  keyVersion?: number;
+}
 
 export interface AlertConfig {
   slack: {
@@ -49,9 +61,115 @@ function createDefaultAlertConfig(): AlertConfig {
   };
 }
 
-// Strictly tenant-isolated in-memory stores (never shared across tenants, zero mock POS records)
+// Strictly tenant-isolated cache backed by persistent Tenant Setting storage (never shared across tenants)
 const tenantAlertConfigs = new Map<string, AlertConfig>();
+const tenantAlertConfigsLoaded = new Set<string>();
 const tenantAlertHistories = new Map<string, AlertLog[]>();
+
+function isMaskedAlertSecret(val: unknown): boolean {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return trimmed.includes("••••") || trimmed === "[REDACTED]";
+}
+
+function tryDecryptField(enc: EncryptedPayload | null | undefined, legacyPlain?: unknown): string {
+  if (enc && typeof enc === "object" && enc.ciphertext && enc.iv && enc.authTag) {
+    try {
+      return decryptSecret(enc.ciphertext, enc.iv, enc.authTag);
+    } catch {
+      return "";
+    }
+  }
+  return typeof legacyPlain === "string" ? legacyPlain : "";
+}
+
+function tryEncryptField(plaintext: string): EncryptedPayload | null {
+  const clean = String(plaintext || "").trim();
+  if (!clean) return null;
+  try {
+    return encryptSecret(clean);
+  } catch {
+    return null;
+  }
+}
+
+export function maskAlertConfig(config: AlertConfig): AlertConfig & {
+  slack: AlertConfig["slack"] & { hasWebhookUrl: boolean };
+  telegram: AlertConfig["telegram"] & { hasBotToken: boolean };
+} {
+  const hasWebhookUrl = Boolean(config.slack.webhookUrl && config.slack.webhookUrl.trim().length > 0);
+  const hasBotToken = Boolean(config.telegram.botToken && config.telegram.botToken.trim().length > 0);
+  return {
+    slack: {
+      ...config.slack,
+      webhookUrl: hasWebhookUrl ? "••••••••••••••••" : "",
+      hasWebhookUrl,
+    },
+    telegram: {
+      ...config.telegram,
+      botToken: hasBotToken ? "••••••••••••••••" : "",
+      hasBotToken,
+    },
+  };
+}
+
+export async function loadAlertConfig(tenantId: string, forceReload = false): Promise<AlertConfig> {
+  const scope = requireScopeTenantId(tenantId);
+  if (!forceReload && tenantAlertConfigsLoaded.has(scope) && tenantAlertConfigs.has(scope)) {
+    const cached = tenantAlertConfigs.get(scope)!;
+    return { slack: { ...cached.slack }, telegram: { ...cached.telegram } };
+  }
+
+  const db = rawPrisma || proxiedPrisma;
+  try {
+    if (db?.setting && typeof db.setting.findFirst === "function") {
+      const row = await db.setting.findFirst({
+        where: {
+          scope: "TENANT",
+          scopeId: scope,
+          group: ALERT_CONFIG_SETTING_GROUP,
+          key: ALERT_CONFIG_SETTING_KEY,
+        },
+      });
+      if (row?.valueJson && typeof row.valueJson === "object") {
+        const stored = row.valueJson as any;
+        const defaults = createDefaultAlertConfig();
+        const slackStored = stored.slack || {};
+        const telegramStored = stored.telegram || {};
+        const hydrated: AlertConfig = {
+          slack: {
+            enabled: Boolean(slackStored.enabled),
+            webhookUrl: tryDecryptField(slackStored.webhookUrlEnc, slackStored.webhookUrl),
+            channelName: String(slackStored.channelName || defaults.slack.channelName),
+            highValueThreshold: Number(slackStored.highValueThreshold ?? defaults.slack.highValueThreshold),
+            alertOnLowStock: slackStored.alertOnLowStock !== undefined ? Boolean(slackStored.alertOnLowStock) : defaults.slack.alertOnLowStock,
+            alertOnRegisterClose: slackStored.alertOnRegisterClose !== undefined ? Boolean(slackStored.alertOnRegisterClose) : defaults.slack.alertOnRegisterClose,
+          },
+          telegram: {
+            enabled: Boolean(telegramStored.enabled),
+            botToken: tryDecryptField(telegramStored.botTokenEnc, telegramStored.botToken),
+            chatId: String(telegramStored.chatId || defaults.telegram.chatId),
+            highValueThreshold: Number(telegramStored.highValueThreshold ?? defaults.telegram.highValueThreshold),
+            alertOnLowStock: telegramStored.alertOnLowStock !== undefined ? Boolean(telegramStored.alertOnLowStock) : defaults.telegram.alertOnLowStock,
+          },
+        };
+        tenantAlertConfigs.set(scope, hydrated);
+        tenantAlertConfigsLoaded.add(scope);
+        return { slack: { ...hydrated.slack }, telegram: { ...hydrated.telegram } };
+      }
+    }
+  } catch (err) {
+    console.warn("[AlertNotification] Could not load persisted alert config:", (err as any)?.message || err);
+  }
+
+  const existing = tenantAlertConfigs.get(scope);
+  if (existing) {
+    return { slack: { ...existing.slack }, telegram: { ...existing.telegram } };
+  }
+  const fresh = createDefaultAlertConfig();
+  tenantAlertConfigs.set(scope, fresh);
+  return { slack: { ...fresh.slack }, telegram: { ...fresh.telegram } };
+}
 
 function requireScopeTenantId(tenantId: string): string {
   const cleaned = String(tenantId || "").trim();
@@ -71,7 +189,7 @@ function appendTenantAlertLog(tenantId: string, entry: AlertLog) {
 
 export async function dispatchSlackNotification(tenantId: string, text: string, blocks?: any[]) {
   const scope = requireScopeTenantId(tenantId);
-  const config = getAlertConfig(scope);
+  const config = await loadAlertConfig(scope);
   if (!config.slack.enabled) return;
   try {
     const isSimulated = !config.slack.webhookUrl || config.slack.webhookUrl.includes("XXXXXX");
@@ -122,7 +240,7 @@ export async function dispatchSlackNotification(tenantId: string, text: string, 
 
 export async function dispatchTelegramNotification(tenantId: string, text: string) {
   const scope = requireScopeTenantId(tenantId);
-  const config = getAlertConfig(scope);
+  const config = await loadAlertConfig(scope);
   if (!config.telegram.enabled) return;
   try {
     const isSimulated = !config.telegram.botToken || config.telegram.botToken.includes("...");
@@ -185,7 +303,7 @@ export async function notifySaleCompleted(
   }
 ) {
   const scope = requireScopeTenantId(tenantId);
-  const config = getAlertConfig(scope);
+  const config = await loadAlertConfig(scope);
   const isHighValue = sale.total >= config.slack.highValueThreshold;
   const msg = ` <b>POS SALE COMPLETED</b>: Receipt <code>#${sale.receiptNo}</code>
 Total: <b>₹${sale.total.toLocaleString("en-IN")}</b> | Mode: ${sale.paymentMode || "Cash"}
@@ -228,12 +346,19 @@ export function getAlertConfig(tenantId: string): AlertConfig {
   };
 }
 
-export async function updateAlertConfig(tenantId: string, update: Partial<AlertConfig>): Promise<AlertConfig> {
+export async function updateAlertConfig(
+  tenantId: string,
+  update: Partial<AlertConfig>,
+  actorId?: string | null
+): Promise<AlertConfig> {
   const scope = requireScopeTenantId(tenantId);
-  const current = tenantAlertConfigs.get(scope) || createDefaultAlertConfig();
+  const current = tenantAlertConfigs.has(scope)
+    ? tenantAlertConfigs.get(scope)!
+    : await loadAlertConfig(scope);
+
   const rawWebhook = update?.slack?.webhookUrl;
   let validatedWebhookUrl = current.slack.webhookUrl;
-  if (rawWebhook !== undefined) {
+  if (rawWebhook !== undefined && !isMaskedAlertSecret(rawWebhook)) {
     const trimmed = String(rawWebhook || "").trim();
     if (!trimmed) {
       validatedWebhookUrl = "";
@@ -244,15 +369,100 @@ export async function updateAlertConfig(tenantId: string, update: Partial<AlertC
       validatedWebhookUrl = safe.url;
     }
   }
+
+  const rawBotToken = update?.telegram?.botToken;
+  let nextBotToken = current.telegram.botToken;
+  if (rawBotToken !== undefined && !isMaskedAlertSecret(rawBotToken)) {
+    nextBotToken = String(rawBotToken || "").trim();
+  }
+
   const next: AlertConfig = {
-    slack: { ...current.slack, ...(update?.slack || {}), webhookUrl: validatedWebhookUrl },
-    telegram: { ...current.telegram, ...(update?.telegram || {}) },
+    slack: {
+      ...current.slack,
+      ...(update?.slack || {}),
+      webhookUrl: validatedWebhookUrl,
+    },
+    telegram: {
+      ...current.telegram,
+      ...(update?.telegram || {}),
+      botToken: nextBotToken,
+    },
   };
+
+  // Persist to Tenant Setting with AES-256-GCM encrypted webhookUrl & botToken (never plaintext secrets in DB)
+  const db = rawPrisma || proxiedPrisma;
+  try {
+    if (db?.setting && typeof db.setting.findFirst === "function") {
+      const persistedPayload = {
+        slack: {
+          enabled: next.slack.enabled,
+          channelName: next.slack.channelName,
+          highValueThreshold: next.slack.highValueThreshold,
+          alertOnLowStock: next.slack.alertOnLowStock,
+          alertOnRegisterClose: next.slack.alertOnRegisterClose,
+          webhookUrlEnc: tryEncryptField(next.slack.webhookUrl),
+        },
+        telegram: {
+          enabled: next.telegram.enabled,
+          chatId: next.telegram.chatId,
+          highValueThreshold: next.telegram.highValueThreshold,
+          alertOnLowStock: next.telegram.alertOnLowStock,
+          botTokenEnc: tryEncryptField(next.telegram.botToken),
+        },
+      };
+
+      const existingRow = await db.setting.findFirst({
+        where: {
+          scope: "TENANT",
+          scopeId: scope,
+          group: ALERT_CONFIG_SETTING_GROUP,
+          key: ALERT_CONFIG_SETTING_KEY,
+        },
+      });
+      if (existingRow && typeof db.setting.update === "function") {
+        await db.setting.update({
+          where: { id: existingRow.id },
+          data: {
+            valueJson: persistedPayload as any,
+            updatedBy: actorId || null,
+          },
+        });
+      } else if (typeof db.setting.create === "function") {
+        await db.setting.create({
+          data: {
+            scope: "TENANT",
+            scopeId: scope,
+            group: ALERT_CONFIG_SETTING_GROUP,
+            key: ALERT_CONFIG_SETTING_KEY,
+            valueJson: persistedPayload as any,
+            valueType: "json",
+            isSecret: true,
+            version: 1,
+            updatedBy: actorId || null,
+          },
+        });
+      }
+    }
+  } catch (persistErr) {
+    console.warn("[AlertNotification] Could not persist alert config to Setting:", (persistErr as any)?.message || persistErr);
+  }
+
   tenantAlertConfigs.set(scope, next);
+  tenantAlertConfigsLoaded.add(scope);
   return {
     slack: { ...next.slack },
     telegram: { ...next.telegram },
   };
+}
+
+export function clearAlertConfigCacheForTest(tenantId?: string) {
+  if (tenantId) {
+    tenantAlertConfigs.delete(tenantId);
+    tenantAlertConfigsLoaded.delete(tenantId);
+  } else {
+    tenantAlertConfigs.clear();
+    tenantAlertConfigsLoaded.clear();
+  }
 }
 
 export function getAlertHistory(tenantId: string): AlertLog[] {

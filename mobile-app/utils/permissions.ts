@@ -341,6 +341,8 @@ export function isWorkspaceAdmin(user?: UserSession | null): boolean {
     wsName === 'workspaceadmin' ||
     wsName === 'tenantadmin' ||
     wsName === 'organizationadmin' ||
+    wsName === 'companyadmin' ||
+    wsName === 'administrator' ||
     wsName === 'admin' ||
     wsName === 'owner'
   );

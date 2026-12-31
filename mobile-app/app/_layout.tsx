@@ -51,7 +51,9 @@ import { useChatStore } from '@/store/chat-store';
 import { useDynamicIslandStore } from '@/store/dynamic-island-store';
 import { DarkTheme, FontFamily, LightTheme } from '@/theme/tokens';
 import { resolveCalendarDeepLink } from '@/utils/calendar';
-import { isHrUser } from '@/utils/roles';
+import { reconcileOfflinePunchSyncWithCurrentQueue } from '@/utils/offline-punch-queue';
+import { canAccessHrModule, hasAnyPermission, isWorkspaceAdmin } from '@/utils/permissions';
+import { isHrUser, isSuperAdminUser } from '@/utils/roles';
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   return (
@@ -110,7 +112,8 @@ export default function RootLayout() {
   const mergeAuthMe = useAppStore((s) => s.mergeAuthMe);
   const setSystemStatus = useAppStore((s) => s.setSystemStatus);
   const systemStatus = useAppStore((s) => s.systemStatus);
-  const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
+  const setOfflineQueue = useAppStore((s) => s.setOfflineQueue);
+  const offlineSyncInFlightRef = useRef(false);
   const activeWorkspaceMode = useAppStore((s) => s.activeWorkspaceMode);
   const isLocked = useAppStore((s) => s.isLocked);
   const pendingDeepLink = useAppStore((s) => s.pendingDeepLink);
@@ -177,15 +180,57 @@ export default function RootLayout() {
 
     if (!user?.authContextHydrated) return;
 
+    const cleanPath = String(pathname || '').split('?')[0].replace(/\/+$/, '') || '/';
+    let routeAllowed = true;
+
     if (
-      pathname.startsWith('/hr') ||
-      pathname.startsWith('/ess') ||
-      pathname.startsWith('/apps')
+      cleanPath.startsWith('/hr') ||
+      cleanPath.startsWith('/ess') ||
+      cleanPath.startsWith('/apps')
     ) {
-      const verdict = evaluateMobileRouteAccess(pathname, user, mobileBootstrap);
-      if (!verdict.allowed) {
-        router.replace('/(tabs)/home');
+      routeAllowed = evaluateMobileRouteAccess(cleanPath, user, mobileBootstrap).allowed;
+    } else if (
+      cleanPath === '/sheets/company-setup' ||
+      cleanPath === '/sheets/add-employee' ||
+      cleanPath === '/sheets/bank-top-up' ||
+      cleanPath === '/sheets/hr-announcement' ||
+      cleanPath === '/talento/attendance-status'
+    ) {
+      const baseVerdict = evaluateMobileRouteAccess(cleanPath, user, mobileBootstrap);
+      if (!baseVerdict.allowed || isSuperAdminUser(user)) {
+        routeAllowed = false;
+      } else if (cleanPath === '/sheets/company-setup') {
+        routeAllowed =
+          isWorkspaceAdmin(user) ||
+          canAccessHrModule(user, 'payroll') ||
+          hasAnyPermission(user, ['company.manage', 'hrm.settings.manage']);
+      } else if (cleanPath === '/sheets/add-employee') {
+        routeAllowed =
+          canAccessHrModule(user, 'employees') &&
+          hasAnyPermission(user, [
+            'hrm.employees.create',
+            'hrm.employees.edit',
+            'hrm.employees.manage',
+            'hrm.manage',
+          ]);
+      } else if (cleanPath === '/sheets/bank-top-up') {
+        routeAllowed =
+          canAccessHrModule(user, 'payroll') &&
+          hasAnyPermission(user, [
+            'hrm.payroll.manage',
+            'hrm.payroll.approve',
+            'hrm.payroll.run',
+            'hrm.manage',
+          ]);
+      } else if (cleanPath === '/sheets/hr-announcement') {
+        routeAllowed = isHrUser(user) && canAccessHrModule(user, 'organization');
+      } else if (cleanPath === '/talento/attendance-status') {
+        routeAllowed = isHrUser(user) && canAccessHrModule(user, 'attendance');
       }
+    }
+
+    if (!routeAllowed) {
+      router.replace('/(tabs)/home');
     }
   }, [hydrated, token, user, mobileBootstrap, pathname, router, setPendingDeepLink]);
 
@@ -303,19 +348,37 @@ export default function RootLayout() {
       if (typeof state.isConnected === 'boolean') {
         setOnline(state.isConnected);
         if (state.isConnected) {
-          const pending = useAppStore.getState().offlineQueue;
-          if (pending.length > 0 && useAppStore.getState().token) {
-            void hrmsApi
-              .syncOfflinePunchesV2(pending)
-              .catch(() => hrmsApi.syncOfflinePunches(pending))
-              .then(() => clearOfflineQueue())
-              .catch(() => {});
+          const snapshot = useAppStore.getState();
+          const pendingSnapshot = snapshot.offlineQueue;
+          if (pendingSnapshot.length > 0 && snapshot.token && !offlineSyncInFlightRef.current) {
+            offlineSyncInFlightRef.current = true;
+            void (async () => {
+              try {
+                const v2Result = await hrmsApi.syncOfflinePunchesV2(pendingSnapshot);
+                const latestQueue = useAppStore.getState().offlineQueue;
+                const reconciled = reconcileOfflinePunchSyncWithCurrentQueue(
+                  latestQueue,
+                  pendingSnapshot,
+                  v2Result
+                );
+                await setOfflineQueue(reconciled.remainingQueue);
+                await Promise.all([
+                  appQueryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
+                  appQueryClient.invalidateQueries({ queryKey: ['me-attendance-status'] }),
+                  appQueryClient.invalidateQueries({ queryKey: ['me-dashboard'] }),
+                ]);
+              } catch {
+                // Keep queued punches intact for the next reconnect / manual sync retry
+              } finally {
+                offlineSyncInFlightRef.current = false;
+              }
+            })();
           }
         }
       }
     });
     return () => unsub();
-  }, [setOnline, clearOfflineQueue]);
+  }, [setOnline, setOfflineQueue]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') {

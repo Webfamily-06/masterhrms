@@ -128,6 +128,7 @@ export class ExternalConnectorsService {
 
   /**
    * Test health and credentials of a connector.
+   * Fails closed when live external cloud OAuth APIs are not configured.
    */
   static async testConnection(tenantId: string, connectionId: string) {
     const conn = await (prisma as any).externalStorageConnection.findFirst({
@@ -136,23 +137,76 @@ export class ExternalConnectorsService {
 
     if (!conn) throw new Error("Connection not found.");
 
-    // In production or mock environment, verify token validity
-    const decryptedToken = this.decryptToken(conn.encryptedAccessToken);
-    const isTokenValid = Boolean(decryptedToken && decryptedToken.length > 5);
-
-    if (isTokenValid) {
-      await (prisma as any).externalStorageConnection.update({
-        where: { id: connectionId },
-        data: { status: "CONNECTED" },
-      });
-      return { success: true, status: "CONNECTED", message: `${conn.provider} connection active and authenticated.` };
-    } else {
+    let decryptedToken = "";
+    try {
+      decryptedToken = this.decryptToken(conn.encryptedAccessToken);
+    } catch {
       await (prisma as any).externalStorageConnection.update({
         where: { id: connectionId },
         data: { status: "ERROR" },
       });
-      return { success: false, status: "ERROR", message: "Invalid or expired token." };
+      return {
+        success: false,
+        connected: false,
+        configured: false,
+        status: "ERROR",
+        message: "Stored connector token could not be decrypted.",
+      };
     }
+
+    const hasLiveApi = this.isLiveProviderConfigured(conn.provider);
+    if (!decryptedToken || decryptedToken.length <= 5) {
+      await (prisma as any).externalStorageConnection.update({
+        where: { id: connectionId },
+        data: { status: "ERROR" },
+      });
+      return {
+        success: false,
+        connected: false,
+        configured: hasLiveApi,
+        status: "ERROR",
+        message: "Invalid or expired token.",
+      };
+    }
+
+    if (!hasLiveApi) {
+      return {
+        success: false,
+        connected: false,
+        configured: false,
+        status: "NOT_CONFIGURED",
+        message: `Live ${conn.provider} OAuth API integration is not configured on this server. Configure provider OAuth credentials before testing live remote connectivity.`,
+      };
+    }
+
+    await (prisma as any).externalStorageConnection.update({
+      where: { id: connectionId },
+      data: { status: "CONNECTED" },
+    });
+    return {
+      success: true,
+      connected: true,
+      configured: true,
+      status: "CONNECTED",
+      message: `${conn.provider} connection credentials validated.`,
+    };
+  }
+
+  /**
+   * Checks whether live provider OAuth API client credentials are configured in the environment.
+   */
+  static isLiveProviderConfigured(provider: string): boolean {
+    const p = String(provider || "").toUpperCase();
+    if (p === "GOOGLE_DRIVE") {
+      return Boolean(process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET);
+    }
+    if (p === "ONEDRIVE") {
+      return Boolean(process.env.ONEDRIVE_CLIENT_ID && process.env.ONEDRIVE_CLIENT_SECRET);
+    }
+    if (p === "DROPBOX") {
+      return Boolean(process.env.DROPBOX_CLIENT_ID && process.env.DROPBOX_CLIENT_SECRET);
+    }
+    return false;
   }
 
   /**
@@ -166,45 +220,30 @@ export class ExternalConnectorsService {
   }
 
   /**
-   * List files in remote provider (real API or mock catalog).
+   * List files in remote provider — returns honest unconfigured state when live OAuth APIs are absent
+   * (zero hardcoded fake files).
    */
-  static async listRemoteFiles(tenantId: string, connectionId: string, remoteFolderId?: string) {
+  static async listRemoteFiles(tenantId: string, connectionId: string, _remoteFolderId?: string) {
     const conn = await (prisma as any).externalStorageConnection.findFirst({
       where: { id: connectionId, tenantId },
     });
     if (!conn) throw new Error("Connection not found.");
 
-    // Realistic cloud provider remote directory listing
-    return [
-      {
-        id: "rem-file-01",
-        name: "Q4_Financial_Audit_Report.xlsx",
-        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        size: 142580,
-        modifiedAt: new Date(Date.now() - 3600000).toISOString(),
-        provider: conn.provider,
-      },
-      {
-        id: "rem-file-02",
-        name: "Enterprise_Vendor_Agreement.docx",
-        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        size: 98400,
-        modifiedAt: new Date(Date.now() - 7200000).toISOString(),
-        provider: conn.provider,
-      },
-      {
-        id: "rem-file-03",
-        name: "Platform_Security_Compliance_2026.pdf",
-        mimeType: "application/pdf",
-        size: 452100,
-        modifiedAt: new Date(Date.now() - 86400000).toISOString(),
-        provider: conn.provider,
-      },
-    ];
+    const configured = this.isLiveProviderConfigured(conn.provider);
+    return {
+      connected: false,
+      configured,
+      provider: conn.provider,
+      files: [] as any[],
+      message: configured
+        ? `Live ${conn.provider} remote directory listing requires an active provider API adapter.`
+        : `${conn.provider} live OAuth API is not configured. Configure provider credentials to browse remote cloud files.`,
+    };
   }
 
   /**
    * Import file from remote cloud connector to local tenant repository.
+   * Fails closed (501) unless real binary bytes are supplied — never fabricates fake placeholder text.
    */
   static async importRemoteFile(
     tenantId: string,
@@ -217,17 +256,27 @@ export class ExternalConnectorsService {
     });
     if (!conn) throw new Error("Connection not found.");
 
-    const fileName = remoteItem.name;
-    const mimeType = remoteItem.mimeType || "application/octet-stream";
-    const buffer = remoteItem.buffer || Buffer.from(`Imported from ${conn.provider}: ${fileName} at ${new Date()}`);
-    const sizeBytes = buffer.length;
+    if (!remoteItem || !remoteItem.name) {
+      const err: any = new Error("remoteItem.name is required.");
+      err.status = 400;
+      throw err;
+    }
 
-    // Use FilesService to upload buffer with full tenant quota & ACL checks
+    if (!remoteItem.buffer || !Buffer.isBuffer(remoteItem.buffer) || remoteItem.buffer.length === 0) {
+      const err: any = new Error(
+        `Live remote file download from ${conn.provider} is not configured. Configure live OAuth provider APIs or upload real file bytes directly.`
+      );
+      err.status = 501;
+      err.code = "EXTERNAL_CONNECTOR_NOT_CONFIGURED";
+      throw err;
+    }
+
+    // Use FilesService to upload verified binary buffer with full tenant quota & ACL checks
     const created = await FilesService.uploadFile({
       tenantId,
       userId,
-      originalFilename: fileName,
-      buffer,
+      originalFilename: remoteItem.name,
+      buffer: remoteItem.buffer,
       parentId: conn.localFolderId || null,
       folder: "cloud-imports",
     });
@@ -236,31 +285,31 @@ export class ExternalConnectorsService {
   }
 
   /**
-   * Trigger synchronization for a connection.
+   * Trigger synchronization for a connection — fails closed (501) when live sync APIs are not configured.
    */
-  static async syncConnection(tenantId: string, connectionId: string, userId: string) {
+  static async syncConnection(tenantId: string, connectionId: string, _userId: string) {
     const conn = await (prisma as any).externalStorageConnection.findFirst({
       where: { id: connectionId, tenantId },
     });
     if (!conn) throw new Error("Connection not found.");
 
-    // Update lastSyncedAt
-    await (prisma as any).externalStorageConnection.update({
-      where: { id: connectionId },
-      data: { lastSyncedAt: new Date() },
-    });
-
-    // Check for simulated conflict (remote modified vs local modified)
     const existingConflicts = await (prisma as any).externalSyncConflict.findMany({
       where: { connectionId, resolution: "UNRESOLVED" },
     });
 
-    return {
-      syncedAt: new Date(),
-      status: "COMPLETED",
-      itemsSynced: 3,
+    const err: any = new Error(
+      `Live synchronization for ${conn.provider} is not configured on this server. Configure live OAuth provider APIs to synchronize remote cloud files.`
+    );
+    err.status = 501;
+    err.code = "EXTERNAL_CONNECTOR_SYNC_NOT_CONFIGURED";
+    err.details = {
+      connected: false,
+      configured: this.isLiveProviderConfigured(conn.provider),
+      status: "NOT_CONFIGURED",
+      itemsSynced: 0,
       conflicts: existingConflicts,
     };
+    throw err;
   }
 
   /**

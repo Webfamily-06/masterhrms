@@ -79,11 +79,20 @@ function OkrPerformancePage() {
     useAddon("okr-performance");
 
   const { data: profile } = useCurrentProfile();
-  const isEmployeeOnly = Boolean(
-    profile?.roles?.includes("employee") &&
-    !profile?.roles?.includes("admin") &&
-    !profile?.roles?.includes("superadmin")
+  const normalizedRoles = (profile?.roles || []).map((r: string) => String(r || "").toLowerCase().trim());
+  const isOkrAdmin = normalizedRoles.some((r: string) =>
+    [
+      "super_admin",
+      "admin",
+      "tenant_admin",
+      "workspace_admin",
+      "company_admin",
+      "owner",
+      "hr_admin",
+      "hr_manager",
+    ].includes(r)
   );
+  const isEmployeeOnly = Boolean(normalizedRoles.includes("employee") && !isOkrAdmin);
 
   const { data: myOkrsData = [] } = useQuery({
     queryKey: ["my-okrs-portal"],

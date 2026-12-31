@@ -61,6 +61,13 @@ export const createShiftSchema = z
         message: "allowance must be a non-negative number",
       })
       .default(0),
+    gracePeriodMinutes: z
+      .union([z.number(), z.string()])
+      .transform((val) => Number(val))
+      .refine((num) => !isNaN(num) && num >= 0 && num <= 180, {
+        message: "gracePeriodMinutes must be a number between 0 and 180",
+      })
+      .optional(),
     isOvertimeEligible: z.boolean().optional().default(true),
     color: z.string().trim().max(50).optional().default("blue"),
   })
@@ -111,7 +118,29 @@ export const updateShiftSchema = z
         message: "allowance must be a non-negative number",
       })
       .optional(),
+    gracePeriodMinutes: z
+      .union([z.number(), z.string()])
+      .transform((val) => Number(val))
+      .refine((num) => !isNaN(num) && num >= 0 && num <= 180, {
+        message: "gracePeriodMinutes must be a number between 0 and 180",
+      })
+      .optional(),
     isOvertimeEligible: z.boolean().optional(),
     color: z.string().trim().max(50).optional(),
-  });
+  })
+  .refine(
+    (data) => {
+      if (data.startTime && data.endTime && data.breakMinutes !== undefined) {
+        const duration = calculateShiftDurationMinutes(data.startTime, data.endTime);
+        if (duration > 0 && data.breakMinutes >= duration) {
+          return false;
+        }
+      }
+      return true;
+    },
+    {
+      message: "breakMinutes must be strictly less than total shift duration",
+      path: ["breakMinutes"],
+    }
+  );
 

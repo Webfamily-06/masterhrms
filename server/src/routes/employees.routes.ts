@@ -18,6 +18,33 @@ import { WhatsAppTemplateService } from "../services/whatsapp-template.service";
 import { getWorkspaceUrl } from "../lib/workspace-host";
 import { buildEmployeePiiDualWriteData } from "../lib/pii-encryption";
 import { hasAnyMappedPermission } from "../lib/permission-matcher";
+import { EmployeeSystemIdService } from "../services/employee-system-id.service";
+import {
+  isAuthorizedToAssignElevatedRoles,
+  isElevatedRoleAssignmentRequested,
+} from "../services/employee.service";
+
+function classifyEmployeeUniqueConflict(err: any): { error: string; code: string } {
+  const targetStr = Array.isArray(err?.meta?.target)
+    ? err.meta.target.join(",").toLowerCase()
+    : `${String(err?.meta?.target || "")} ${String(err?.message || "")}`.toLowerCase();
+  if (targetStr.includes("employee_code") || targetStr.includes("employeecode")) {
+    return {
+      error: "An employee with this employee code already exists in this workspace.",
+      code: "DUPLICATE_EMPLOYEE_CODE",
+    };
+  }
+  if (targetStr.includes("email")) {
+    return {
+      error: "An employee with this email address already exists in this workspace.",
+      code: "DUPLICATE_EMPLOYEE_EMAIL",
+    };
+  }
+  return {
+    error: "This user account is already assigned to another employee in this workspace.",
+    code: "EMPLOYEE_USER_CONFLICT",
+  };
+}
 
 export const employeesRouter = Router();
 
@@ -168,12 +195,12 @@ employeesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
 
     if (pagination.search) {
       where.OR = [
-        { firstName: { contains: pagination.search } },
-        { lastName: { contains: pagination.search } },
-        { email: { contains: pagination.search } },
-        { employeeCode: { contains: pagination.search } },
-        { phone: { contains: pagination.search } },
-        { position: { contains: pagination.search } },
+        { firstName: { contains: pagination.search, mode: "insensitive" } },
+        { lastName: { contains: pagination.search, mode: "insensitive" } },
+        { email: { contains: pagination.search, mode: "insensitive" } },
+        { employeeCode: { contains: pagination.search, mode: "insensitive" } },
+        { phone: { contains: pagination.search, mode: "insensitive" } },
+        { position: { contains: pagination.search, mode: "insensitive" } },
       ];
     }
 
@@ -227,7 +254,7 @@ employeesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
           },
         },
         orderBy: { [sortField]: pagination.sortType },
-        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : {}),
+        ...(pagination.isPaginated ? { skip: pagination.skip, take: pagination.limit } : { take: resolveSafeTake(req) }),
       }),
       prisma.employee.count({ where: baseCountWhere }),
       prisma.employee.count({ where: { ...baseCountWhere, status: "active" } }),
@@ -266,8 +293,14 @@ employeesRouter.get("/", requireAuth, async (req: AuthRequest, res: Response) =>
   }
 });
 
-// POST /api/employees
-employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create"), requireWithinLimit("seats"), async (req: AuthRequest, res: Response) => {
+// POST /api/employees (P4-HR01-004: strict schema validation, role-escalation guard, EmployeeSystemIdService)
+employeesRouter.post(
+  "/",
+  requireAuth,
+  requirePermission("hrm.employees.create"),
+  requireWithinLimit("seats"),
+  validateBody(createEmployeeSchema),
+  async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = await getTenantId(req);
 
@@ -312,11 +345,24 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
       tdsEligible,
     } = req.body;
 
+    // P4-HR01-001 / P4-HR01-004: Block unauthorized privilege escalation via role fields
+    const canAssignRoles = isAuthorizedToAssignElevatedRoles({
+      roles: req.user?.roles || [],
+      permissions: req.user?.permissions || [],
+      workspaceRole: (req.user as any)?.workspaceRole || null,
+    });
+    if (isElevatedRoleAssignmentRequested({ userRole, workspaceRole, roleId }) && !canAssignRoles) {
+      return res.status(403).json({
+        error: "Forbidden: Only workspace administrators may assign administrative or custom roles during employee creation.",
+        code: "ROLE_ESCALATION_FORBIDDEN",
+      });
+    }
+
     const shouldCreateLogin = createLoginAccount !== false;
-    if (shouldCreateLogin && (!password || String(password).trim().length < 6)) {
+    if (shouldCreateLogin && (!password || !STRONG_PASSWORD_REGEX.test(String(password).trim()))) {
       return res.status(400).json({
-        error: "An initial login password of at least 6 characters is required when login account creation is enabled.",
-        code: "PASSWORD_REQUIRED",
+        error: STRONG_PASSWORD_MESSAGE,
+        code: "WEAK_PASSWORD",
       });
     }
 
@@ -341,9 +387,9 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
         phone,
         avatarUrl,
         password: String(password).trim(),
-        userRole: userRole || null,
-        workspaceRole: workspaceRole || null,
-        roleId: roleId || null,
+        userRole: canAssignRoles ? userRole || null : "employee",
+        workspaceRole: canAssignRoles ? workspaceRole || null : null,
+        roleId: canAssignRoles ? roleId || null : null,
       });
     }
 
@@ -356,6 +402,11 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
       if (desig?.name) resolvedPosition = desig.name;
     }
 
+    const resolvedEmployeeCode =
+      employeeCode && String(employeeCode).trim()
+        ? String(employeeCode).trim()
+        : await EmployeeSystemIdService.generateSystemId(tenantId, branchId || null, tx);
+
     const created = await tx.employee.create({
       data: {
         tenantId,
@@ -365,7 +416,7 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
         email: email.toLowerCase().trim(),
         phone,
         position: resolvedPosition,
-        employeeCode: employeeCode || `EMP-${Date.now().toString().slice(-4)}`,
+        employeeCode: resolvedEmployeeCode,
         branchId: branchId || null,
         departmentId: departmentId || null,
         designationId: designationId || null,
@@ -475,10 +526,8 @@ employeesRouter.post("/", requireAuth, requirePermission("hrm.employees.create")
     return res.status(201).json(employee);
   } catch (err: any) {
     if (err.code === "P2002" || err.message?.includes("uq_employees_tenant_user_id")) {
-      return res.status(409).json({
-        error: "This user account is already assigned to another employee in this workspace.",
-        code: "EMPLOYEE_USER_CONFLICT",
-      });
+      const conflict = classifyEmployeeUniqueConflict(err);
+      return res.status(409).json(conflict);
     }
     return res.status(err.status || 500).json({
       error: err.message || "Internal server error",
@@ -540,7 +589,11 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
       return res.status(404).json({ error: "Employee not found." });
     }
 
-    const isHrOrAdmin = req.user?.roles?.some((r: string) => ["admin", "super_admin", "hr_manager", "hr_admin"].includes(r));
+    const isHrOrAdmin = callerHasStatutoryPIIAccess(req);
+    const hasSensitiveWritePerm =
+      isHrOrAdmin ||
+      hasAnyMappedPermission(["hr:employee:sensitive:write", "hrm.sensitive.edit"], (req.user as any)?.permissions || []);
+
     if (salary !== undefined && !isHrOrAdmin) {
       return res.status(403).json({
         error: "FORBIDDEN: Insufficient permissions to modify employee compensation",
@@ -553,11 +606,44 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
         code: "INSUFFICIENT_STATUS_PRIVILEGE",
       });
     }
+    // P4-HR01-004: Enforce sensitive banking/statutory RBAC on legacy PUT /api/employees/:id
+    const touchesSensitiveBankingOrStatutory =
+      bankName !== undefined ||
+      bankAccount !== undefined ||
+      bankIfsc !== undefined ||
+      bankBranch !== undefined ||
+      pan !== undefined ||
+      aadhaar !== undefined ||
+      uan !== undefined ||
+      esiNumber !== undefined;
+    if (touchesSensitiveBankingOrStatutory && !hasSensitiveWritePerm) {
+      return res.status(403).json({
+        error: "FORBIDDEN: Insufficient permissions to modify sensitive banking or statutory identifiers.",
+        code: "INSUFFICIENT_SENSITIVE_PRIVILEGE",
+      });
+    }
 
     if (managerId !== undefined && managerId !== existingEmp.managerId) {
       const hierarchyCheck = await validateReportingHierarchy(existingEmp.tenantId, id, managerId, prisma);
       if (!hierarchyCheck.valid) {
         return res.status(400).json({ error: hierarchyCheck.error });
+      }
+    }
+
+    // P4-HR01-004: Pre-validate email conflict BEFORE mutating Employee so User.email never silently desyncs
+    const normalizedEmail = email ? email.toLowerCase().trim() : undefined;
+    const shouldSyncUserEmail = Boolean(
+      existingEmp.userId &&
+        normalizedEmail &&
+        existingEmp.user?.email?.toLowerCase().trim() !== normalizedEmail
+    );
+    if (shouldSyncUserEmail && normalizedEmail) {
+      const emailOwner = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+      if (emailOwner && emailOwner.id !== existingEmp.userId) {
+        return res.status(409).json({
+          error: `Login email '${normalizedEmail}' is already associated with another user account.`,
+          code: "EMAIL_CONFLICT",
+        });
       }
     }
 
@@ -574,28 +660,84 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
     const newStatus = status ? parseEmployeeStatus(status) : existingEmp.status;
     const isReactivation = existingEmp.status === "terminated" && newStatus === "active";
 
-    // WAVE 2 — REACTIVATION CAPACITY ENFORCEMENT
-    // When reactivating a terminated employee, enforce subscription seat limits
-    // atomically using a pessimistic row lock on the tenant row.
+    // Build partial update payload safely (P4-HR01-004: NEVER wipe departmentId/managerId when omitted!)
+    const employeeUpdateData: any = {
+      ...(firstName !== undefined ? { firstName } : {}),
+      ...(lastName !== undefined ? { lastName } : {}),
+      ...(normalizedEmail ? { email: normalizedEmail } : {}),
+      ...(phone !== undefined ? { phone } : {}),
+      ...(position !== undefined ? { position } : {}),
+      ...(employeeCode !== undefined ? { employeeCode } : {}),
+      ...(branchId !== undefined ? { branchId: branchId || null } : {}),
+      ...(departmentId !== undefined ? { departmentId: departmentId || null } : {}),
+      ...(designationId !== undefined ? { designationId: designationId || null } : {}),
+      ...(managerId !== undefined ? { managerId: managerId || null } : {}),
+      ...(employmentType ? { employmentType: parseEmploymentType(employmentType) } : {}),
+      ...(contractEndDate !== undefined ? { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null } : {}),
+      ...(appointmentLetterIssuedAt !== undefined ? { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null } : {}),
+      ...(appointmentLetterNumber !== undefined ? { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null } : {}),
+      status: newStatus,
+      ...(salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? { salary: Number(salary) } : {}),
+      ...(joinedAt && !isNaN(Date.parse(joinedAt)) ? { joinedAt: new Date(joinedAt) } : {}),
+      ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+      ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+      ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+      ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+      ...(bankName !== undefined ? { bankName: bankName ? String(bankName).trim() : null } : {}),
+      ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+      ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+      ...(bankBranch !== undefined ? { bankBranch: bankBranch ? String(bankBranch).trim() : null } : {}),
+      ...buildEmployeePiiDualWriteData(existingEmp.tenantId, {
+        ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
+        ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
+        ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
+        ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
+        ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
+        ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
+      }),
+      ...(dateOfBirth !== undefined ? { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null } : {}),
+      ...(gender !== undefined ? { gender: gender ? String(gender).trim() : null } : {}),
+      ...(taxRegime !== undefined ? { taxRegime: taxRegime === "old" ? "old" : "new" } : {}),
+      ...(state !== undefined ? { state: state ? String(state).trim() : null } : {}),
+      ...(pfEligible !== undefined ? { pfEligible: Boolean(pfEligible) } : {}),
+      ...(esiEligible !== undefined ? { esiEligible: Boolean(esiEligible) } : {}),
+      ...(ptEligible !== undefined ? { ptEligible: Boolean(ptEligible) } : {}),
+      ...(tdsEligible !== undefined ? { tdsEligible: Boolean(tdsEligible) } : {}),
+    };
+
+    // WAVE 2 — REACTIVATION CAPACITY ENFORCEMENT + EMAIL SYNC
     if (isReactivation && tenantId) {
       const employee = await prisma.$transaction(async (tx) => {
-        // This executes SELECT ... FOR UPDATE on the tenant row and checks maxEmployees
         await lockWorkspaceCapacity(tx, tenantId, "employees", 1);
 
-        // Perform the avatar update inside the same transaction if required
-        if (avatarUrl && existingEmp.userId) {
+        if (shouldSyncUserEmail && existingEmp.userId && normalizedEmail) {
+          const emailOwnerTx = await tx.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+          if (emailOwnerTx && emailOwnerTx.id !== existingEmp.userId) {
+            throw Object.assign(
+              new Error(`Login email '${normalizedEmail}' is already associated with another user account.`),
+              { status: 409, code: "EMAIL_CONFLICT" }
+            );
+          }
+          await tx.user.update({
+            where: { id: existingEmp.userId },
+            data: { email: normalizedEmail },
+          });
+        }
+
+        if (existingEmp.userId && (avatarUrl || normalizedEmail || firstName || lastName)) {
           await tx.profile.upsert({
             where: { userId: existingEmp.userId },
             create: {
               userId: existingEmp.userId,
-              fullName: `${firstName || ""} ${lastName || ""}`.trim() || email,
-              email: email ? email.toLowerCase().trim() : existingEmp.email,
-              avatarUrl,
+              fullName: `${firstName || existingEmp.firstName || ""} ${lastName || existingEmp.lastName || ""}`.trim() || normalizedEmail || existingEmp.email,
+              email: normalizedEmail || existingEmp.email,
+              avatarUrl: avatarUrl || null,
               tenantId: existingEmp.tenantId,
             },
             update: {
-              avatarUrl,
-              fullName: `${firstName || ""} ${lastName || ""}`.trim() || email,
+              ...(avatarUrl ? { avatarUrl } : {}),
+              ...(normalizedEmail ? { email: normalizedEmail } : {}),
+              fullName: `${firstName || existingEmp.firstName || ""} ${lastName || existingEmp.lastName || ""}`.trim() || normalizedEmail || existingEmp.email,
             },
           });
         }
@@ -603,31 +745,7 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
         return tx.employee.update({
           where: { id },
           data: {
-            firstName,
-            lastName,
-            email: email ? email.toLowerCase().trim() : undefined,
-            phone,
-            position,
-            employeeCode,
-            ...(branchId !== undefined && { branchId: branchId || null }),
-            departmentId: departmentId || null,
-            ...(designationId !== undefined && { designationId: designationId || null }),
-            managerId: managerId || null,
-            employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
-            ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
-            ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
-            ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
-            status: newStatus,
-            salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
-            joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,
-            ...(pan !== undefined && { pan: pan ? String(pan).toUpperCase().trim() : null }),
-            ...(aadhaar !== undefined && { aadhaar: aadhaar ? String(aadhaar).trim() : null }),
-            ...(uan !== undefined && { uan: uan ? String(uan).trim() : null }),
-            ...(esiNumber !== undefined && { esiNumber: esiNumber ? String(esiNumber).trim() : null }),
-            ...(bankName !== undefined && { bankName: bankName ? String(bankName).trim() : null }),
-            ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
-            ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
-            ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
+            ...employeeUpdateData,
             ...buildEmployeePiiDualWriteData(existingEmp.tenantId, {
               ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
               ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
@@ -636,14 +754,6 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
               ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
               ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
             }),
-            ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
-            ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
-            ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
-            ...(state !== undefined && { state: state ? String(state).trim() : null }),
-            ...(pfEligible !== undefined && { pfEligible: Boolean(pfEligible) }),
-            ...(esiEligible !== undefined && { esiEligible: Boolean(esiEligible) }),
-            ...(ptEligible !== undefined && { ptEligible: Boolean(ptEligible) }),
-            ...(tdsEligible !== undefined && { tdsEligible: Boolean(tdsEligible) }),
           },
           include: {
             department: true,
@@ -657,19 +767,19 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
           },
         });
       }, { timeout: 30000, maxWait: 10000 });
+      if (shouldSyncUserEmail && existingEmp.userId) {
+        invalidateAuthCache(existingEmp.userId, existingEmp.tenantId);
+      }
       return res.json(employee);
     }
 
-    // --- Non-reactivation update path (no capacity check needed) ---
-    const normalizedEmail = email ? email.toLowerCase().trim() : undefined;
-    if (existingEmp.userId && normalizedEmail && existingEmp.user?.email?.toLowerCase().trim() !== normalizedEmail) {
-      const emailOwner = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
-      if (!emailOwner || emailOwner.id === existingEmp.userId) {
-        await prisma.user.update({
-          where: { id: existingEmp.userId },
-          data: { email: normalizedEmail },
-        });
-      }
+    // --- Non-reactivation update path ---
+    if (shouldSyncUserEmail && existingEmp.userId && normalizedEmail) {
+      await prisma.user.update({
+        where: { id: existingEmp.userId },
+        data: { email: normalizedEmail },
+      });
+      invalidateAuthCache(existingEmp.userId, existingEmp.tenantId);
     }
 
     if (existingEmp.userId && (avatarUrl || normalizedEmail || firstName || lastName)) {
@@ -693,49 +803,7 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
     const previousStatus = existingEmp.status;
     const employee = await prisma.employee.update({
       where: { id },
-      data: {
-        firstName,
-        lastName,
-        email: email ? email.toLowerCase().trim() : undefined,
-        phone,
-        position,
-        employeeCode,
-        ...(branchId !== undefined && { branchId: branchId || null }),
-        departmentId: departmentId || null,
-        ...(designationId !== undefined && { designationId: designationId || null }),
-        managerId: managerId || null,
-        employmentType: employmentType ? parseEmploymentType(employmentType) : undefined,
-        ...(contractEndDate !== undefined && { contractEndDate: contractEndDate && !isNaN(Date.parse(contractEndDate)) ? new Date(contractEndDate) : null }),
-        ...(appointmentLetterIssuedAt !== undefined && { appointmentLetterIssuedAt: appointmentLetterIssuedAt && !isNaN(Date.parse(appointmentLetterIssuedAt)) ? new Date(appointmentLetterIssuedAt) : null }),
-        ...(appointmentLetterNumber !== undefined && { appointmentLetterNumber: appointmentLetterNumber ? String(appointmentLetterNumber).trim() : null }),
-        status: newStatus,
-        salary: salary !== undefined && salary !== "" && !isNaN(Number(salary)) ? Number(salary) : undefined,
-        joinedAt: joinedAt && !isNaN(Date.parse(joinedAt)) ? new Date(joinedAt) : undefined,
-        ...(pan !== undefined && { pan: pan ? String(pan).toUpperCase().trim() : null }),
-        ...(aadhaar !== undefined && { aadhaar: aadhaar ? String(aadhaar).trim() : null }),
-        ...(uan !== undefined && { uan: uan ? String(uan).trim() : null }),
-        ...(esiNumber !== undefined && { esiNumber: esiNumber ? String(esiNumber).trim() : null }),
-        ...(bankName !== undefined && { bankName: bankName ? String(bankName).trim() : null }),
-        ...(bankAccount !== undefined && { bankAccount: bankAccount ? String(bankAccount).trim() : null }),
-        ...(bankIfsc !== undefined && { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null }),
-        ...(bankBranch !== undefined && { bankBranch: bankBranch ? String(bankBranch).trim() : null }),
-        ...buildEmployeePiiDualWriteData(existingEmp.tenantId, {
-          ...(pan !== undefined ? { pan: pan ? String(pan).toUpperCase().trim() : null } : {}),
-          ...(aadhaar !== undefined ? { aadhaar: aadhaar ? String(aadhaar).trim() : null } : {}),
-          ...(uan !== undefined ? { uan: uan ? String(uan).trim() : null } : {}),
-          ...(esiNumber !== undefined ? { esiNumber: esiNumber ? String(esiNumber).trim() : null } : {}),
-          ...(bankAccount !== undefined ? { bankAccount: bankAccount ? String(bankAccount).trim() : null } : {}),
-          ...(bankIfsc !== undefined ? { bankIfsc: bankIfsc ? String(bankIfsc).toUpperCase().trim() : null } : {}),
-        }),
-        ...(dateOfBirth !== undefined && { dateOfBirth: dateOfBirth && !isNaN(Date.parse(dateOfBirth)) ? new Date(dateOfBirth) : null }),
-        ...(gender !== undefined && { gender: gender ? String(gender).trim() : null }),
-        ...(taxRegime !== undefined && { taxRegime: taxRegime === "old" ? "old" : "new" }),
-        ...(state !== undefined && { state: state ? String(state).trim() : null }),
-        ...(pfEligible !== undefined && { pfEligible: Boolean(pfEligible) }),
-        ...(esiEligible !== undefined && { esiEligible: Boolean(esiEligible) }),
-        ...(ptEligible !== undefined && { ptEligible: Boolean(ptEligible) }),
-        ...(tdsEligible !== undefined && { tdsEligible: Boolean(tdsEligible) }),
-      },
+      data: employeeUpdateData,
       include: {
         department: true,
         user: {
@@ -757,10 +825,8 @@ employeesRouter.put("/:id", requireAuth, requirePermission("hrm.employees.edit")
     return res.json(employee);
   } catch (err: any) {
     if (err.code === "P2002" || err.message?.includes("uq_employees_tenant_user_id")) {
-      return res.status(409).json({
-        error: "This user account is already assigned to another employee in this workspace.",
-        code: "EMPLOYEE_USER_CONFLICT",
-      });
+      const conflict = classifyEmployeeUniqueConflict(err);
+      return res.status(409).json(conflict);
     }
     return res.status(err.status || 500).json({
       error: err.message || "Internal server error",

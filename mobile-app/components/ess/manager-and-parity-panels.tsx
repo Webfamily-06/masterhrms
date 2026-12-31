@@ -11,6 +11,8 @@ import {
 } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
 import { AppCard } from '@/components/ui/app-card';
+import { AppInput } from '@/components/ui/app-input';
+import { isHrUser } from '@/utils/roles';
 import { AppSymbol } from '@/components/ui/app-symbol';
 import { AppText } from '@/components/ui/app-text';
 import { AppBadge } from '@/components/ui/badge';
@@ -19,7 +21,7 @@ import { SegmentedControl } from '@/components/ui/segmented-control';
 import { ApprovalCardSkeleton, DashboardKpiSkeleton } from '@/components/ui/skeletons';
 import { EmptyState, ErrorState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
-import { hrmsApi } from '@/services/hrms-api';
+import { hrmsApi, type TeamApprovalKind } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { useSheetStore } from '@/store/sheet-store';
 import { Radius } from '@/theme/tokens';
@@ -31,8 +33,17 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'approvals' | 'team'>(
-    initialTab === 'team' ? 'team' : 'approvals'
+  const activeUser = useAppStore((s) => s.user);
+  const canOpenHrTimesheets = isHrUser(activeUser);
+
+  const [tab, setTab] = useState<'approvals' | 'attendance' | 'team' | 'history'>(
+    initialTab === 'team'
+      ? 'team'
+      : initialTab === 'attendance'
+        ? 'attendance'
+        : initialTab === 'history'
+          ? 'history'
+          : 'approvals'
   );
   const [teamQuery, setTeamQuery] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -42,9 +53,20 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
     queryFn: () => hrmsApi.getMyTeamMembers(),
   });
 
+  const dashboardQ = useQuery({
+    queryKey: ['ess-manager-dashboard'],
+    queryFn: () => hrmsApi.getMyTeamDashboard(),
+  });
+
   const approvalsQ = useQuery({
-    queryKey: ['ess-manager-approvals'],
-    queryFn: () => hrmsApi.getTeamApprovals(),
+    queryKey: ['ess-manager-approvals-bundle'],
+    queryFn: () => hrmsApi.getTeamApprovalsBundle(),
+  });
+
+  const attendanceQ = useQuery({
+    queryKey: ['ess-manager-attendance'],
+    queryFn: () => hrmsApi.getMyTeamAttendance(),
+    enabled: tab === 'attendance',
   });
 
   const platformApprovalsQ = useQuery({
@@ -54,20 +76,39 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
 
   const teamActionMutation = useMutation({
     mutationFn: (vars: {
-      kind: 'leave' | 'regularization' | 'profile_change' | 'shared';
+      kind: TeamApprovalKind | 'shared';
       id: string;
       decision: 'approve' | 'reject';
       remarks?: string;
-    }) =>
-      vars.kind === 'shared'
-        ? hrmsApi.actSharedApproval(vars.id, vars.decision, vars.remarks)
-        : hrmsApi.actionTeamApproval(vars.id, vars.decision, vars.kind, vars.remarks),
+    }) => {
+      if (vars.kind === 'shared') {
+        return hrmsApi.actSharedApproval(vars.id, vars.decision, vars.remarks);
+      }
+      if (vars.kind === 'shift_swap') {
+        return hrmsApi.actionTeamShiftSwap(vars.id, vars.decision, vars.remarks);
+      }
+      if (vars.kind === 'wfh') {
+        return hrmsApi.actionTeamWfh(vars.id, vars.decision, vars.remarks);
+      }
+      if (vars.kind === 'overtime') {
+        return hrmsApi.actionTeamOvertime(vars.id, vars.decision, vars.remarks);
+      }
+      if (vars.kind === 'expense') {
+        return hrmsApi.actionTeamExpense(vars.id, vars.decision, vars.remarks);
+      }
+      if (vars.kind === 'encashment') {
+        return hrmsApi.actionTeamApproval(vars.id, vars.decision, 'leave', vars.remarks);
+      }
+      return hrmsApi.actionTeamApproval(vars.id, vars.decision, vars.kind, vars.remarks);
+    },
     onSuccess: async () => {
       void notifySuccess();
       setFeedback('Decision recorded.');
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['ess-manager-approvals'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-manager-approvals-bundle'] }),
         queryClient.invalidateQueries({ queryKey: ['ess-platform-approvals'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-manager-dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['ess-manager-attendance'] }),
       ]);
     },
     onError: (err: unknown) => {
@@ -96,8 +137,10 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
         : [];
   }, [platformApprovalsQ.data]);
 
-  const teamPending = approvalsQ.data || [];
+  const teamPending = approvalsQ.data?.items || [];
+  const decisionHistory = approvalsQ.data?.history || [];
   const totalPending = teamPending.length + sharedPending.length;
+  const presentToday = asNum(dashboardQ.data?.presentToday, 0);
 
   return (
     <View style={styles.stack}>
@@ -105,10 +148,14 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
         <View style={styles.kpiRow}>
           <View style={styles.kpiBox}>
             <AppText variant="caption" color={theme.textSecondary}>Direct Reports</AppText>
-            <AppText variant="h3">{String(teamQ.data?.length ?? 0)}</AppText>
+            <AppText variant="h3">{String(dashboardQ.data?.headcount ?? teamQ.data?.length ?? 0)}</AppText>
           </View>
           <View style={styles.kpiBox}>
-            <AppText variant="caption" color={theme.textSecondary}>Pending Approvals</AppText>
+            <AppText variant="caption" color={theme.textSecondary}>Present Today</AppText>
+            <AppText variant="h3" color={theme.success}>{String(presentToday)}</AppText>
+          </View>
+          <View style={styles.kpiBox}>
+            <AppText variant="caption" color={theme.textSecondary}>Pending</AppText>
             <AppText variant="h3" color={totalPending > 0 ? theme.warning : theme.success}>
               {String(totalPending)}
             </AppText>
@@ -116,10 +163,16 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
         </View>
         <View style={styles.rowGap}>
           <AppButton
-            label="Team Timesheets"
+            label={canOpenHrTimesheets ? 'Team Timesheets' : 'Team Attendance'}
             variant="outline"
             style={styles.flex1}
-            onPress={() => router.push('/hr/timesheets')}
+            onPress={() => {
+              if (canOpenHrTimesheets) {
+                router.push('/hr/timesheets');
+              } else {
+                setTab('attendance');
+              }
+            }}
           />
           <AppButton
             label="Team Projects"
@@ -133,10 +186,12 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
       <SegmentedControl
         options={[
           { key: 'approvals', label: `Approvals (${totalPending})` },
-          { key: 'team', label: `My Team (${teamQ.data?.length ?? 0})` },
+          { key: 'attendance', label: 'Attendance' },
+          { key: 'team', label: `Team (${teamQ.data?.length ?? 0})` },
+          { key: 'history', label: 'History' },
         ]}
         value={tab}
-        onChange={(k) => setTab(k as 'approvals' | 'team')}
+        onChange={(k) => setTab(k as 'approvals' | 'attendance' | 'team' | 'history')}
       />
 
       {feedback ? (
@@ -148,25 +203,38 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
       {tab === 'approvals' ? (
         approvalsQ.isLoading && platformApprovalsQ.isLoading ? (
           <ApprovalCardSkeleton />
-        ) : approvalsQ.isError ? (
-          <ErrorState message="Unable to load team approvals." onRetry={() => void approvalsQ.refetch()} />
+        ) : approvalsQ.isError || platformApprovalsQ.isError ? (
+          <ErrorState
+            message="Unable to load one or more approval queues."
+            onRetry={() => {
+              void approvalsQ.refetch();
+              void platformApprovalsQ.refetch();
+            }}
+          />
         ) : totalPending === 0 ? (
-          <EmptyState title="Inbox Clear" message="No pending leave, attendance, or workflow approvals from your team." />
+          <EmptyState title="Inbox Clear" message="No pending leave, attendance, shift, WFH, OT, or expense approvals." />
         ) : (
           <View style={styles.stack}>
             {teamPending.map((item, idx) => {
               const id = asStr(item.id, `appr-${idx}`);
-              const kind = (item.requestKind as 'leave' | 'regularization' | 'profile_change') || 'leave';
+              const kind: TeamApprovalKind = item.requestKind || 'leave';
+              const summaryText =
+                kind === 'profile_change'
+                  ? `${asStr(item.fieldLabel || item.fieldCategory, 'Profile change')}${item.newValueSummary ? ` · ${asStr(item.newValueSummary)}` : ''}`
+                  : asStr(item.title || item.reason || item.fieldCategory, 'Approval Request');
               return (
                 <AppCard key={`${kind}-${id}`} style={styles.itemCard}>
                   <View style={styles.rowBetween}>
                     <AppText variant="bodySemiBold" style={styles.flex1}>
                       {employeeDisplayName(item)}
                     </AppText>
-                    <AppBadge label={kind.replace(/_/g, ' ').toUpperCase()} tone="warning" />
+                    <AppBadge
+                      label={item.sensitiveMasked ? 'MASKED PII' : kind.replace(/_/g, ' ').toUpperCase()}
+                      tone={item.sensitiveMasked ? 'info' : 'warning'}
+                    />
                   </View>
                   <AppText variant="caption" color={theme.textSecondary}>
-                    {asStr(item.title || item.reason || item.fieldCategory, 'Approval Request')}
+                    {summaryText}
                   </AppText>
                   <View style={styles.rowGap}>
                     <AppButton
@@ -179,7 +247,7 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
                           title: `Approve ${kind.replace(/_/g, ' ')} Request`,
                           requesterName: employeeDisplayName(item),
                           requestType: kind.replace(/_/g, ' ').toUpperCase(),
-                          summary: asStr(item.title || item.reason || item.fieldCategory, 'Approval Request'),
+                          summary: summaryText,
                           action: 'approve',
                           onConfirm: async (remarks) => {
                             await teamActionMutation.mutateAsync({ kind, id, decision: 'approve', remarks });
@@ -198,7 +266,7 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
                           title: `Reject ${kind.replace(/_/g, ' ')} Request`,
                           requesterName: employeeDisplayName(item),
                           requestType: kind.replace(/_/g, ' ').toUpperCase(),
-                          summary: asStr(item.title || item.reason || item.fieldCategory, 'Approval Request'),
+                          summary: summaryText,
                           action: 'reject',
                           requireRemarksOnReject: true,
                           onConfirm: async (remarks) => {
@@ -268,18 +336,60 @@ export function EssManagerHubPanel({ initialTab }: { initialTab?: string }) {
             })}
           </View>
         )
+      ) : tab === 'attendance' ? (
+        attendanceQ.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : attendanceQ.isError ? (
+          <ErrorState message="Unable to load team attendance." onRetry={() => void attendanceQ.refetch()} />
+        ) : (attendanceQ.data || []).length === 0 ? (
+          <EmptyState title="No Attendance Logs" message="No direct-report attendance records found for the last 14 days." />
+        ) : (
+          <GroupedSection header={`Team Attendance (${(attendanceQ.data || []).length})`}>
+            {(attendanceQ.data || []).map((row, idx, arr) => (
+              <GroupedRow
+                key={asStr(row.id, `att-${idx}`)}
+                icon="clock"
+                iconBg={theme.bgBrandSoft}
+                iconColor={theme.brandPrimary}
+                title={employeeDisplayName(row)}
+                subtitle={`${formatShortDate(row.date)} · ${asStr(row.status, 'present').toUpperCase()} · ${asNum(row.hours, 0).toFixed(1)}h`}
+                isLast={idx === arr.length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
+      ) : tab === 'history' ? (
+        approvalsQ.isLoading ? (
+          <ApprovalCardSkeleton />
+        ) : approvalsQ.isError ? (
+          <ErrorState message="Unable to load decision history." onRetry={() => void approvalsQ.refetch()} />
+        ) : decisionHistory.length === 0 ? (
+          <EmptyState title="No Decisions Yet" message="Approved and rejected team requests will appear here." />
+        ) : (
+          <GroupedSection header={`Decision History (${decisionHistory.length})`}>
+            {decisionHistory.map((h, idx) => (
+              <GroupedRow
+                key={asStr(h.id, `hist-${idx}`)}
+                icon="checkmark.circle"
+                iconBg={theme.bgBrandSoft}
+                iconColor={theme.brandPrimary}
+                title={`${asStr(h.employeeName, 'Team Member')} · ${asStr(h.status, '').toUpperCase()}`}
+                subtitle={`${asStr(h.type, 'Request')} — ${asStr(h.summary, '')}`}
+                isLast={idx === decisionHistory.length - 1}
+              />
+            ))}
+          </GroupedSection>
+        )
       ) : teamQ.isLoading ? (
         <ApprovalCardSkeleton />
       ) : teamQ.isError ? (
         <ErrorState message="Unable to load direct reports." onRetry={() => void teamQ.refetch()} />
       ) : (
         <View style={styles.stack}>
-          <TextInput
+          <AppInput
             value={teamQuery}
             onChangeText={setTeamQuery}
             placeholder="Filter team members..."
-            placeholderTextColor={theme.textMuted}
-            style={[styles.input, { borderColor: theme.border, color: theme.textPrimary, backgroundColor: theme.bgSurface }]}
           />
           {directReports.length === 0 ? (
             <EmptyState title="No Direct Reports" message="No team members matched your search." />

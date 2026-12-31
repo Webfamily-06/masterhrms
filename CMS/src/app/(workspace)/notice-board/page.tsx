@@ -53,21 +53,58 @@ interface NoticeItem {
   id: string;
   title: string;
   content: string;
-  priority: "INFO" | "WARNING" | "URGENT";
+  priority: "INFO" | "WARNING" | "URGENT" | string;
+  priorityLevel?: "INFO" | "WARNING" | "URGENT";
   category: string;
-  targetDepartment?: string | null;
-  requiresAcknowledgement: boolean;
+  targetDepartment?: string | { id: string; name: string } | null;
+  targetDepartmentId?: string | null;
+  targetDepartmentName?: string | null;
+  requiresAcknowledgement?: boolean;
+  acknowledgementRequired?: boolean;
   expiresAt?: string | null;
   createdAt: string;
   acknowledgedByMe?: boolean;
   acknowledgementsCount?: number;
 }
 
+const NOTICE_ADMIN_ROLES = new Set([
+  "admin",
+  "super_admin",
+  "tenant_admin",
+  "workspace_admin",
+  "owner",
+  "company_admin",
+  "hr_admin",
+  "hr_manager",
+  "manager",
+]);
+
+function normalizeNoticePriority(priority?: string | null, priorityLevel?: string | null): "INFO" | "WARNING" | "URGENT" {
+  const raw = String(priorityLevel || priority || "INFO").trim().toUpperCase();
+  if (raw === "URGENT" || raw === "CRITICAL") return "URGENT";
+  if (raw === "WARNING" || raw === "HIGH") return "WARNING";
+  return "INFO";
+}
+
+function resolveTargetDepartmentLabel(notice: NoticeItem): string | null {
+  if (notice.targetDepartmentName) return notice.targetDepartmentName;
+  if (typeof notice.targetDepartment === "string") return notice.targetDepartment;
+  if (notice.targetDepartment && typeof notice.targetDepartment === "object" && "name" in notice.targetDepartment) {
+    return notice.targetDepartment.name || null;
+  }
+  return null;
+}
+
 function NoticeBoardPage() {
   const qc = useQueryClient();
   const { data: profile } = useCurrentProfile();
-  const userRoles = profile?.roles || [];
-  const isAdmin = userRoles.some((r) => ["admin", "super_admin", "tenant_admin", "hr_admin"].includes(r));
+  const userRoles = (profile?.roles || []).map((r) => String(r).toLowerCase());
+  const wsRoleName = String(profile?.workspaceRole?.name || "").toLowerCase();
+  const isAdmin =
+    userRoles.some((r) => NOTICE_ADMIN_ROLES.has(r)) ||
+    wsRoleName.includes("admin") ||
+    wsRoleName.includes("owner") ||
+    wsRoleName.includes("manager");
 
   const [search, setSearch] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("ALL");
@@ -83,17 +120,15 @@ function NoticeBoardPage() {
   const [formRequiresAck, setFormRequiresAck] = useState(false);
 
   // 1. Fetch Notices
-  const { data: notices = [], isLoading, refetch } = useQuery<NoticeItem[]>({
+  const { data: notices = [], isLoading, isError, error, refetch } = useQuery<NoticeItem[]>({
     queryKey: ["tenant-notices"],
     queryFn: async () => {
-      try {
-        const res = await api.get<{ notices: NoticeItem[] }>("/notice-board/notices");
-        return res?.notices || [];
-      } catch {
-        return [];
-      }
+      const res = await api.get<{ notices?: NoticeItem[] }>("/notice-board/notices");
+      if (Array.isArray(res)) return res;
+      return Array.isArray(res?.notices) ? res.notices : [];
     },
     staleTime: 5000,
+    retry: false,
   });
 
   // 2. Create Mutation
@@ -183,23 +218,24 @@ function NoticeBoardPage() {
     setEditingNotice(n);
     setFormTitle(n.title);
     setFormContent(n.content);
-    setFormPriority(n.priority);
-    setFormCategory(n.category);
-    setFormDepartment(n.targetDepartment || "all");
-    setFormRequiresAck(n.requiresAcknowledgement);
+    setFormPriority(normalizeNoticePriority(n.priority, n.priorityLevel));
+    setFormCategory(n.category || "Company Announcement");
+    setFormDepartment(resolveTargetDepartmentLabel(n) || "all");
+    setFormRequiresAck(Boolean(n.requiresAcknowledgement ?? n.acknowledgementRequired));
   };
 
   const filtered = notices.filter((n) => {
+    const normalizedPriority = normalizeNoticePriority(n.priority, n.priorityLevel);
     const matchesSearch =
       search === "" ||
       n.title.toLowerCase().includes(search.toLowerCase()) ||
       n.content.toLowerCase().includes(search.toLowerCase());
-    const matchesPriority = priorityFilter === "ALL" || n.priority === priorityFilter;
+    const matchesPriority = priorityFilter === "ALL" || normalizedPriority === priorityFilter;
     return matchesSearch && matchesPriority;
   });
 
-  const getPriorityBadge = (p: NoticeItem["priority"]) => {
-    switch (p) {
+  const getPriorityBadge = (p: string, level?: string) => {
+    switch (normalizeNoticePriority(p, level)) {
       case "URGENT":
         return <Badge className="bg-red-500/10 text-red-600 border-red-500/20 font-bold text-[10px] gap-1"><AlertTriangle className="size-3" /> URGENT</Badge>;
       case "WARNING":
@@ -255,6 +291,27 @@ function NoticeBoardPage() {
         </div>
       </div>
 
+      {/* Error Alert Banner */}
+      {isError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-destructive flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Failed to load notice board</p>
+              <p className="text-destructive/90">
+                {(error as any)?.message || "Unable to fetch workspace announcements right now."}
+              </p>
+            </div>
+          </div>
+          <Button size="sm" variant="outline" className="min-h-11 shrink-0" onClick={() => refetch()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Notices Grid */}
       {isLoading ? (
         <Card className="p-16 text-center">
@@ -271,18 +328,23 @@ function NoticeBoardPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {filtered.map((notice) => (
+          {filtered.map((notice) => {
+            const deptLabel = resolveTargetDepartmentLabel(notice);
+            const requiresAck = Boolean(notice.requiresAcknowledgement ?? notice.acknowledgementRequired);
+            return (
             <Card key={notice.id} className="p-5 border shadow-xs space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {getPriorityBadge(notice.priority)}
+                  {getPriorityBadge(notice.priority, notice.priorityLevel)}
                   <h3 className="font-bold text-base text-foreground">{notice.title}</h3>
-                  <Badge variant="secondary" className="text-[10px] font-semibold">
-                    {notice.category}
-                  </Badge>
-                  {notice.targetDepartment && (
+                  {notice.category && (
+                    <Badge variant="secondary" className="text-[10px] font-semibold">
+                      {notice.category}
+                    </Badge>
+                  )}
+                  {deptLabel && (
                     <Badge variant="outline" className="text-[10px] gap-1 font-mono">
-                      <Users className="size-3" /> {notice.targetDepartment}
+                      <Users className="size-3" /> {deptLabel}
                     </Badge>
                   )}
                 </div>
@@ -298,7 +360,7 @@ function NoticeBoardPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
                 <div className="flex items-center gap-3">
-                  {notice.requiresAcknowledgement && (
+                  {requiresAck && (
                     <div className="flex items-center gap-2">
                       {notice.acknowledgedByMe ? (
                         <Badge className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs gap-1 font-bold">
@@ -307,7 +369,7 @@ function NoticeBoardPage() {
                       ) : (
                         <Button
                           size="sm"
-                          className="h-8 text-xs font-bold gap-1.5 bg-primary"
+                          className="min-h-11 text-xs font-bold gap-1.5 bg-primary"
                           onClick={() => ackMutation.mutate(notice.id)}
                           disabled={ackMutation.isPending}
                         >
@@ -329,7 +391,7 @@ function NoticeBoardPage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground"
+                      className="min-h-11 text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground"
                       onClick={() => handleOpenEdit(notice)}
                     >
                       <Pencil className="size-3" /> Edit
@@ -337,7 +399,7 @@ function NoticeBoardPage() {
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-7 text-xs font-semibold gap-1 text-destructive hover:bg-destructive/10"
+                      className="min-h-11 text-xs font-semibold gap-1 text-destructive hover:bg-destructive/10"
                       onClick={async () => {
                         if (await confirmAction(`Delete notice "${notice.title}"?`)) {
                           deleteMutation.mutate(notice.id);
@@ -350,7 +412,8 @@ function NoticeBoardPage() {
                 )}
               </div>
             </Card>
-          ))}
+            );
+          })}
         </div>
       )}
 

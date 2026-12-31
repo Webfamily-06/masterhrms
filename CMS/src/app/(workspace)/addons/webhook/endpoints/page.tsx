@@ -131,7 +131,6 @@ function WebhookEndpointsPage() {
         url: quickUrl.trim(),
         timeoutMs: 5000,
         maxRetries: 3,
-        allowLocalhostForTest: true,
       });
     },
     onSuccess: (res: any) => {
@@ -188,7 +187,7 @@ function WebhookEndpointsPage() {
   // Test Mutation
   const testMutation = useMutation({
     mutationFn: async (id: string) => {
-      return await api.post(`/addons/webhook/endpoints/${id}/test`, { allowLocalhostForTest: true });
+      return await api.post(`/addons/webhook/endpoints/${id}/test`, {});
     },
     onSuccess: (data: any) => {
       const delivery = data?.delivery;

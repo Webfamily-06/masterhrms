@@ -28,13 +28,13 @@ import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessHrModule } from '@/utils/permissions';
 import { isManagerUser } from '@/utils/roles';
 
-type TimesheetFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
+type TimesheetFilter = 'pending' | 'approved' | 'rejected' | 'all';
 
 const FILTER_OPTS: readonly MorphSegmentOption<TimesheetFilter>[] = [
-  { value: 'PENDING', label: 'Pending', icon: 'clock' },
-  { value: 'APPROVED', label: 'Approved', icon: 'checkmark.circle' },
-  { value: 'REJECTED', label: 'Rejected', icon: 'xmark.circle' },
-  { value: 'ALL', label: 'All', icon: 'list.bullet' },
+  { value: 'pending', label: 'Pending', icon: 'clock' },
+  { value: 'approved', label: 'Approved', icon: 'checkmark.circle' },
+  { value: 'rejected', label: 'Rejected', icon: 'xmark.circle' },
+  { value: 'all', label: 'All', icon: 'list.bullet' },
 ];
 
 export default function HrTimesheetsApprovalScreen() {
@@ -44,14 +44,16 @@ export default function HrTimesheetsApprovalScreen() {
   const canLockPeriod = canAccessHrModule(user, 'timesheets');
   const allowed = isManagerUser(user) || canLockPeriod;
 
-  const [filter, setFilter] = useState<TimesheetFilter>('PENDING');
+  const [filter, setFilter] = useState<TimesheetFilter>('pending');
   const [feedback, setFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
   const [lockState, setLockState] = useState<MorphButtonState>('idle');
 
   const tsQuery = useQuery({
     queryKey: ['hr-team-timesheets', filter],
     queryFn: () =>
-      hrmsApi.getTeamTimesheets(filter === 'ALL' ? undefined : { status: filter }),
+      hrmsApi.getTeamTimesheets(
+        filter === 'all' ? undefined : { status: filter.toLowerCase() }
+      ),
     enabled: allowed,
   });
 

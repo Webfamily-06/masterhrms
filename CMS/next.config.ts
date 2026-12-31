@@ -88,6 +88,11 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       {
+        source: '/addons/webhook',
+        destination: '/addons/webhook/endpoints',
+        permanent: false,
+      },
+      {
         source: '/addons/projects',
         destination: '/projects',
         permanent: false,
@@ -497,7 +502,7 @@ const nextConfig: NextConfig = {
 
       // ─── Phase 2 Zero-Break Employee Portal (/me/* -> 22 Hubs) ?tab= Redirects (307) ───
       { source: '/me', destination: '/me/dashboard', permanent: false },
-      { source: '/me/team/hub', destination: '/me/team', permanent: false },
+      // NOTE (P5-MGR01-001): /me/team/hub is the live canonical Manager Command Hub — do NOT redirect it to /me/team!
       { source: '/me/projects/settings/notifications', destination: '/me/projects?tab=settings', permanent: false },
       // ESS Organization Hub (keeps /me/employees direct!)
       { source: '/me/organization/announcements', destination: '/me/organization?tab=announcements', permanent: false },

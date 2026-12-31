@@ -21,7 +21,7 @@ import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi, type MobileSupportTicket } from '@/services/hrms-api';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { openSafeUrl } from '@/utils/external-links';
+import { openProtectedOrExternalUrl } from '@/utils/external-links';
 import { notifyError, notifySuccess } from '@/utils/haptics';
 import { canAccessSuperAppModule } from '@/utils/permissions';
 
@@ -268,7 +268,16 @@ export default function TicketDetailScreen() {
                     title={fileName}
                     subtitle="Tap to open or download securely"
                     leading={<CanonicalFileIcon kind={kind} size={22} />}
-                    onPress={() => void openSafeUrl(url)}
+                    onPress={async () => {
+                      const res = await openProtectedOrExternalUrl(url, fileName);
+                      if (!res.opened) {
+                        void notifyError();
+                        showErrorToast(
+                          'Unable to open attachment',
+                          res.fallbackMessage || 'Could not download ticket attachment.'
+                        );
+                      }
+                    }}
                     showChevron
                     isLast={idx === parsedMeta.attachments.length - 1}
                   />

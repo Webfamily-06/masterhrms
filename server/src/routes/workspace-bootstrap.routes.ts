@@ -1,5 +1,6 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { WorkspaceHostRequest } from "../middleware/workspace-host.middleware";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 import { resolveAuthMePayload } from "./auth.routes";
@@ -560,7 +561,19 @@ export const workspaceBootstrapRouter = Router();
  * `/addons/entitlements`, `/workspace/subscription`, `/workspace/system-settings/public`) into
  * a single parallel, 20s per-(userId, tenantId) LRU-cached call with slimmed entitlements.
  */
-workspaceBootstrapRouter.get("/", requireAuth, async (req: AuthRequest & WorkspaceHostRequest, res: Response) => {
+workspaceBootstrapRouter.get(
+  "/",
+  requireAuth,
+  (req: AuthRequest, res: Response, next) => {
+    const isPlatformSuper = Boolean(
+      req.user?.roles?.includes("super_admin") && !(req.user as any)?.isImpersonating
+    );
+    if (isPlatformSuper && !req.user?.tenantId && !req.query?.tenantId) {
+      return next();
+    }
+    return resolveTenantContext(req as any, res, next);
+  },
+  async (req: AuthRequest & WorkspaceHostRequest, res: Response) => {
   try {
     const userId = req.user!.userId;
     const rawHost = getEffectiveRequestHost(req.headers);

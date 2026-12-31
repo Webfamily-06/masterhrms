@@ -1,10 +1,12 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth.js";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware.js";
 import { getTenantDb } from "../context/tenant-context.js";
 import { AssetService } from "../services/asset.service.js";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 
 export const meAssetsRouter = Router();
+meAssetsRouter.use(requireAuth, resolveTenantContext);
 
 async function resolveEmployee(req: AuthRequest) {
   const tenantId = req.user?.tenantId!;

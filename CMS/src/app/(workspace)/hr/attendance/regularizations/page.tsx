@@ -159,6 +159,16 @@ function renderStatusPill(status: string) {
       </Badge>
     );
   }
+  if (s === "WITHDRAWN" || s === "CANCELLED") {
+    return (
+      <Badge
+        variant="outline"
+        className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-muted text-muted-foreground border-border"
+      >
+        Withdrawn
+      </Badge>
+    );
+  }
   return (
     <Badge
       variant="outline"
@@ -177,13 +187,15 @@ export default function HrAttendanceRegularizationsPage() {
   const [employeeFilter, setEmployeeFilter] = useState("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "PENDING" | "APPROVED" | "REJECTED">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "PENDING" | "APPROVED" | "REJECTED" | "WITHDRAWN">("all");
 
   // Modals
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<RegularizationItem | null>(null);
   const [viewItem, setViewItem] = useState<RegularizationItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegularizationItem | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<RegularizationItem | null>(null);
+  const [rejectComments, setRejectComments] = useState("");
 
   const [form, setForm] = useState({
     employeeId: "",
@@ -237,17 +249,28 @@ export default function HrAttendanceRegularizationsPage() {
     },
   });
 
-  // Counts (treat any non-approved/non-rejected status as Pending to match badge display)
+  // P4-HR02-014: Count statuses accurately without misclassifying WITHDRAWN as Pending
   const totalCount = regularizations.length;
   const approvedCount = regularizations.filter((r) => (r.status || "").toUpperCase() === "APPROVED").length;
   const rejectedCount = regularizations.filter((r) => (r.status || "").toUpperCase() === "REJECTED").length;
-  const pendingCount = totalCount - approvedCount - rejectedCount;
+  const withdrawnCount = regularizations.filter((r) => {
+    const u = (r.status || "").toUpperCase();
+    return u === "WITHDRAWN" || u === "CANCELLED";
+  }).length;
+  const pendingCount = regularizations.filter((r) => (r.status || "PENDING").toUpperCase() === "PENDING").length;
   const approvalRate = totalCount > 0 ? ((approvedCount / totalCount) * 100).toFixed(1) : "0.0";
 
   const filtered = useMemo(() => {
     return regularizations.filter((r) => {
       const s = (r.status || "PENDING").toUpperCase();
-      const normalizedStatus = s === "APPROVED" ? "APPROVED" : s === "REJECTED" ? "REJECTED" : "PENDING";
+      const normalizedStatus =
+        s === "APPROVED"
+          ? "APPROVED"
+          : s === "REJECTED"
+          ? "REJECTED"
+          : s === "WITHDRAWN" || s === "CANCELLED"
+          ? "WITHDRAWN"
+          : "PENDING";
       if (statusFilter !== "all" && normalizedStatus !== statusFilter) return false;
       if (employeeFilter !== "all" && r.employeeId !== employeeFilter) return false;
       const targetYmd = formatYmd(r.attendanceDate);
@@ -296,11 +319,16 @@ export default function HrAttendanceRegularizationsPage() {
   });
 
   const actionMutation = useMutation({
-    mutationFn: async ({ id, action }: { id: string; action: "approve" | "reject" }) => {
-      return await api.post(`/v1/hr/attendance/regularizations/${id}/action`, { action });
+    mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) => {
+      return await api.post(`/v1/hr/attendance/regularizations/${id}/action`, {
+        action,
+        ...(comments ? { comments } : {}),
+      });
     },
     onSuccess: (_res, vars) => {
       toast.success(`Request ${vars.action === "approve" ? "approved & attendance updated" : "rejected"}.`);
+      setRejectTarget(null);
+      setRejectComments("");
       queryClient.invalidateQueries({ queryKey: ["hr-attendance-regularizations"] });
       queryClient.invalidateQueries({ queryKey: ["hr-attendance-matrix"] });
       queryClient.invalidateQueries({ queryKey: ["hr-attendance-records"] });
@@ -479,6 +507,7 @@ export default function HrAttendanceRegularizationsPage() {
             { id: "PENDING", label: "Pending", count: pendingCount, icon: Clock },
             { id: "APPROVED", label: "Approved", count: approvedCount, icon: CheckCircle2 },
             { id: "REJECTED", label: "Rejected", count: rejectedCount, icon: XCircle },
+            ...(withdrawnCount > 0 ? [{ id: "WITHDRAWN", label: "Withdrawn", count: withdrawnCount, icon: AlertCircle }] : []),
           ].map((tab) => {
             const Icon = tab.icon;
             const active = statusFilter === tab.id;
@@ -617,30 +646,37 @@ export default function HrAttendanceRegularizationsPage() {
                   </div>
                 </div>
 
-                {/* Card Footer: 5 Action Icons matching Screenshot 5 */}
+                {/* Card Footer: Hide Approve/Reject/Edit/Delete on decided (APPROVED/REJECTED/WITHDRAWN) items */}
                 <div className="px-4 py-2.5 border-t border-border/60 flex items-center justify-end gap-1">
-                  <Button aria-label="Approve Request"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
-                    title="Approve Request"
-                    disabled={actionMutation.isPending}
-                    onClick={() => actionMutation.mutate({ id: item.id, action: "approve" })}
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                  </Button>
-                  <Button aria-label="Reject Request"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-amber-600 hover:bg-amber-500/10"
-                    title="Reject Request"
-                    disabled={actionMutation.isPending}
-                    onClick={() => actionMutation.mutate({ id: item.id, action: "reject" })}
-                  >
-                    <XCircle className="h-4 w-4" />
-                  </Button>
+                  {(item.status || "PENDING").toUpperCase() === "PENDING" && (
+                    <>
+                      <Button aria-label="Approve Request"
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-emerald-600 hover:bg-emerald-500/10"
+                        title="Approve Request"
+                        disabled={actionMutation.isPending}
+                        onClick={() => actionMutation.mutate({ id: item.id, action: "approve" })}
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                      </Button>
+                      <Button aria-label="Reject Request"
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-amber-600 hover:bg-amber-500/10"
+                        title="Reject Request"
+                        disabled={actionMutation.isPending}
+                        onClick={() => {
+                          setRejectTarget(item);
+                          setRejectComments("");
+                        }}
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
                   <Button aria-label="View Details"
                     type="button"
                     variant="ghost"
@@ -651,26 +687,30 @@ export default function HrAttendanceRegularizationsPage() {
                   >
                     <Eye className="h-4 w-4" />
                   </Button>
-                  <Button aria-label="Edit Request"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
-                    title="Edit Request"
-                    onClick={() => openEditModal(item)}
-                  >
-                    <Edit className="h-4 w-4" />
-                  </Button>
-                  <Button aria-label="Delete Request"
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
-                    title="Delete Request"
-                    onClick={() => setDeleteTarget(item)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {(item.status || "PENDING").toUpperCase() === "PENDING" && (
+                    <>
+                      <Button aria-label="Edit Request"
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted"
+                        title="Edit Request"
+                        onClick={() => openEditModal(item)}
+                      >
+                        <Edit className="h-4 w-4" />
+                      </Button>
+                      <Button aria-label="Delete Request"
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10"
+                        title="Delete Request"
+                        onClick={() => setDeleteTarget(item)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -848,6 +888,53 @@ export default function HrAttendanceRegularizationsPage() {
           <DialogFooter className="pt-2">
             <Button variant="outline" size="sm" onClick={() => setViewItem(null)}>
               Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Reject Reason Dialog (P4-HR02-014) ── */}
+      <Dialog open={Boolean(rejectTarget)} onOpenChange={(o) => !o && setRejectTarget(null)}>
+        <DialogContent className="sm:max-w-md p-6">
+          <DialogHeader>
+            <DialogTitle>Reject Regularization Request</DialogTitle>
+            <DialogDescription>
+              Provide a clear rejection reason for {rejectTarget?.employee?.firstName}{" "}
+              {rejectTarget?.employee?.lastName} ({formatYmd(rejectTarget?.attendanceDate)}).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="reg-reject-comments" className="text-xs font-semibold">
+              Rejection Comments <span className="text-rose-500">*</span>
+            </Label>
+            <Textarea
+              id="reg-reject-comments"
+              rows={3}
+              value={rejectComments}
+              onChange={(e) => setRejectComments(e.target.value)}
+              placeholder="Explain why this attendance correction is rejected..."
+              className="text-sm"
+            />
+          </div>
+          <DialogFooter className="pt-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRejectTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={!rejectComments.trim() || actionMutation.isPending}
+              onClick={() =>
+                rejectTarget &&
+                actionMutation.mutate({
+                  id: rejectTarget.id,
+                  action: "reject",
+                  comments: rejectComments.trim(),
+                })
+              }
+            >
+              {actionMutation.isPending ? "Rejecting..." : "Confirm Rejection"}
             </Button>
           </DialogFooter>
         </DialogContent>

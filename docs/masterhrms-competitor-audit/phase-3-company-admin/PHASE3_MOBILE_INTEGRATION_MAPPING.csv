@@ -1,0 +1,125 @@
+S_No,Mobile_Screen,Scope_Category,Module_Mapping,Super_Admin_Excluded,Status
+1,mobile-app/app/(tabs)/apps/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+2,mobile-app/app/(tabs)/apps/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+3,mobile-app/app/(tabs)/attendance/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+4,mobile-app/app/(tabs)/attendance/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+5,mobile-app/app/(tabs)/copilot/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+6,mobile-app/app/(tabs)/copilot/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+7,mobile-app/app/(tabs)/home/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+8,mobile-app/app/(tabs)/home/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+9,mobile-app/app/(tabs)/pay/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+10,mobile-app/app/(tabs)/pay/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+11,mobile-app/app/(tabs)/profile/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+12,mobile-app/app/(tabs)/profile/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+13,mobile-app/app/(tabs)/requests/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+14,mobile-app/app/(tabs)/requests/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+15,mobile-app/app/(tabs)/saved/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+16,mobile-app/app/(tabs)/saved/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+17,mobile-app/app/(tabs)/search/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+18,mobile-app/app/(tabs)/search/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+19,mobile-app/app/(tabs)/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+20,mobile-app/app/+html.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+21,mobile-app/app/+not-found.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+22,mobile-app/app/alumni.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+23,mobile-app/app/apps/calendar.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+24,mobile-app/app/apps/chat.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+25,mobile-app/app/apps/leads.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+26,mobile-app/app/apps/mail.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+27,mobile-app/app/apps/projects/[id].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+28,mobile-app/app/apps/projects.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+29,mobile-app/app/apps/reminders.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+30,mobile-app/app/apps/sales.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+31,mobile-app/app/apps/tasks.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+32,mobile-app/app/apps/ticket-detail.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+33,mobile-app/app/apps/tickets.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+34,mobile-app/app/apps/todo.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+35,mobile-app/app/auth/biometric-unlock.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+36,mobile-app/app/auth/forgot-password.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+37,mobile-app/app/auth/login.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+38,mobile-app/app/auth/otp.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+39,mobile-app/app/book/[tenantId]/[slug].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+40,mobile-app/app/chat/attachment-viewer.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+41,mobile-app/app/chat/create-group.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+42,mobile-app/app/chat/forward.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+43,mobile-app/app/chat/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+44,mobile-app/app/chat/info/[threadId].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+45,mobile-app/app/chat/location-picker.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+46,mobile-app/app/chat/media-preview.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+47,mobile-app/app/chat/new-chat.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+48,mobile-app/app/chat/power-tools.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+49,mobile-app/app/chat/pre-call.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+50,mobile-app/app/chat/preferences.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+51,mobile-app/app/chat/[threadId].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+52,mobile-app/app/ess/payslip/[id].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+53,mobile-app/app/ess/[module].tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+54,mobile-app/app/hr/employees/[id].tsx,Company Admin / Employees,CA-14 / CA-22,YES_FAIL_CLOSED,MAPPED
+55,mobile-app/app/hr/index.tsx,Company Admin / HR Hub,CA-01 / CA-22,YES_FAIL_CLOSED,MAPPED
+56,mobile-app/app/hr/organization/org-chart.tsx,Company Admin / Org,CA-13 / CA-22,YES_FAIL_CLOSED,MAPPED
+57,mobile-app/app/hr/payroll/accounting.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+58,mobile-app/app/hr/payroll/approvals.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+59,mobile-app/app/hr/payroll/autopilot.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+60,mobile-app/app/hr/payroll/calendar.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+61,mobile-app/app/hr/payroll/contractors.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+62,mobile-app/app/hr/payroll/cost-allocation.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+63,mobile-app/app/hr/payroll/disbursements/index.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+64,mobile-app/app/hr/payroll/disbursements/routing.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+65,mobile-app/app/hr/payroll/disbursements/[id].tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+66,mobile-app/app/hr/payroll/final-pay.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+67,mobile-app/app/hr/payroll/off-cycle.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+68,mobile-app/app/hr/payroll/payslips/index.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+69,mobile-app/app/hr/payroll/payslips/insights.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+70,mobile-app/app/hr/payroll/payslips/template.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+71,mobile-app/app/hr/payroll/runs/index.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+72,mobile-app/app/hr/payroll/runs/[id]/bridge.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+73,mobile-app/app/hr/payroll/runs/[id]/index.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+74,mobile-app/app/hr/payroll/shift-rules.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+75,mobile-app/app/hr/payroll/simulator.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+76,mobile-app/app/hr/payroll/statutory.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+77,mobile-app/app/hr/payroll/treasury.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+78,mobile-app/app/hr/payroll/variable-inputs.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+79,mobile-app/app/hr/settings/roles.tsx,Company Admin / Roles,CA-04 / CA-22,YES_FAIL_CLOSED,MAPPED
+80,mobile-app/app/hr/timesheets.tsx,Company Admin / Attendance,CA-15 / CA-22,YES_FAIL_CLOSED,MAPPED
+81,mobile-app/app/hr/[module].tsx,Company Admin / HR Hub,CA-01 / CA-22,YES_FAIL_CLOSED,MAPPED
+82,mobile-app/app/hr/_layout.tsx,Company Admin / HR Hub,CA-01 / CA-22,YES_FAIL_CLOSED,MAPPED
+83,mobile-app/app/index.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+84,mobile-app/app/learning-plans.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+85,mobile-app/app/loading.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+86,mobile-app/app/modal.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+87,mobile-app/app/offline.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+88,mobile-app/app/onboarding.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+89,mobile-app/app/one-on-ones.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+90,mobile-app/app/paywall.tsx,Company Admin / Billing,CA-05 / CA-22,YES_FAIL_CLOSED,MAPPED
+91,mobile-app/app/permissions.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+92,mobile-app/app/sheets/active-sessions.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+93,mobile-app/app/sheets/add-employee.tsx,Company Admin / Employees,CA-14 / CA-22,YES_FAIL_CLOSED,MAPPED
+94,mobile-app/app/sheets/application-status.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+95,mobile-app/app/sheets/apply-leave.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+96,mobile-app/app/sheets/approval-confirm.tsx,Company Admin / Approvals,CA-11 / CA-22,YES_FAIL_CLOSED,MAPPED
+97,mobile-app/app/sheets/bank-top-up.tsx,Company Admin / Payroll,CA-17 / CA-22,YES_FAIL_CLOSED,MAPPED
+98,mobile-app/app/sheets/broadcast-popup.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+99,mobile-app/app/sheets/bug-report.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+100,mobile-app/app/sheets/calendar-event-detail.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+101,mobile-app/app/sheets/calendar-event-form.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+102,mobile-app/app/sheets/change-password.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+103,mobile-app/app/sheets/company-setup.tsx,Company Admin / Setup,CA-02 / CA-22,YES_FAIL_CLOSED,MAPPED
+104,mobile-app/app/sheets/confirm-action.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+105,mobile-app/app/sheets/create-lead.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+106,mobile-app/app/sheets/create-order.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+107,mobile-app/app/sheets/create-project.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+108,mobile-app/app/sheets/create-task.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+109,mobile-app/app/sheets/create-ticket.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+110,mobile-app/app/sheets/date-picker.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+111,mobile-app/app/sheets/hr-announcement.tsx,Company Admin / Comms,CA-12 / CA-22,YES_FAIL_CLOSED,MAPPED
+112,mobile-app/app/sheets/my-profile.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+113,mobile-app/app/sheets/profile-change-request.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+114,mobile-app/app/sheets/qr-badge.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+115,mobile-app/app/sheets/submit-claim.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+116,mobile-app/app/sheets/submit-regularization.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+117,mobile-app/app/sheets/task-detail.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+118,mobile-app/app/sheets/time-picker.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+119,mobile-app/app/sheets/two-factor-auth.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+120,mobile-app/app/sheets/workspace-config.tsx,Company Admin / Setup,CA-02 / CA-22,YES_FAIL_CLOSED,MAPPED
+121,mobile-app/app/system-status.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED
+122,mobile-app/app/talento/attendance-status.tsx,Company Admin / Quick Ops,CA-02 / CA-15 / CA-22,YES_FAIL_CLOSED,MAPPED
+123,mobile-app/app/talento/[section].tsx,Company Admin / Quick Ops,CA-02 / CA-15 / CA-22,YES_FAIL_CLOSED,MAPPED
+124,mobile-app/app/_layout.tsx,ESS / General,CA-22,YES_FAIL_CLOSED,MAPPED

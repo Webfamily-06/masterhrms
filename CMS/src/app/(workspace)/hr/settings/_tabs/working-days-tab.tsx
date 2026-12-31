@@ -15,16 +15,16 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { CalendarDays, Clock, Globe, Loader2, Save } from "lucide-react";
+import { AlertCircle, CalendarDays, Clock, Globe, Loader2, RotateCcw, Save } from "lucide-react";
 
 const WEEK_DAYS = [
-  { key: "mon", label: "Mon" },
-  { key: "tue", label: "Tue" },
-  { key: "wed", label: "Wed" },
-  { key: "thu", label: "Thu" },
-  { key: "fri", label: "Fri" },
-  { key: "sat", label: "Sat" },
-  { key: "sun", label: "Sun" },
+  { key: "mon", fullKey: "monday", label: "Mon" },
+  { key: "tue", fullKey: "tuesday", label: "Tue" },
+  { key: "wed", fullKey: "wednesday", label: "Wed" },
+  { key: "thu", fullKey: "thursday", label: "Thu" },
+  { key: "fri", fullKey: "friday", label: "Fri" },
+  { key: "sat", fullKey: "saturday", label: "Sat" },
+  { key: "sun", fullKey: "sunday", label: "Sun" },
 ] as const;
 
 type DayStatus = "full" | "half" | "off";
@@ -38,6 +38,40 @@ const DEFAULT_WEEK_SCHEDULE: Record<string, DayStatus> = {
   sat: "off",
   sun: "off",
 };
+
+function deriveWeekScheduleFromRecord(wd: Record<string, any>): Record<string, DayStatus> {
+  const next: Record<string, DayStatus> = { ...DEFAULT_WEEK_SCHEDULE };
+  const hasBooleans = WEEK_DAYS.some((d) => typeof wd[d.fullKey] === "boolean");
+  const ws = wd.weekSchedule && typeof wd.weekSchedule === "object" ? wd.weekSchedule : null;
+
+  for (const d of WEEK_DAYS) {
+    if (ws && (ws[d.key] === "full" || ws[d.key] === "half" || ws[d.key] === "off")) {
+      if (hasBooleans && typeof wd[d.fullKey] === "boolean") {
+        // Reconcile if HR Policies toggled a day boolean on/off
+        if (wd[d.fullKey] === false) {
+          next[d.key] = "off";
+        } else if (ws[d.key] === "off") {
+          next[d.key] = "full";
+        } else {
+          next[d.key] = ws[d.key];
+        }
+      } else {
+        next[d.key] = ws[d.key];
+      }
+    } else if (hasBooleans && typeof wd[d.fullKey] === "boolean") {
+      next[d.key] = wd[d.fullKey] ? "full" : "off";
+    }
+  }
+  return next;
+}
+
+function toWorkingDayBooleans(schedule: Record<string, DayStatus>): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  for (const d of WEEK_DAYS) {
+    result[d.fullKey] = schedule[d.key] !== "off";
+  }
+  return result;
+}
 
 function computeGraceEndHm(startHm: string, graceMins: number): string {
   const parts = String(startHm || "09:30").split(":").map(Number);
@@ -59,28 +93,30 @@ export default function HrSettingsWorkingDaysTab() {
     "Asia/Kolkata"
   );
 
-  const { data: shifts = [] } = useQuery<any[]>({
+  const {
+    data: shifts = [],
+    isError: shiftsError,
+    error: shiftsErrorObj,
+    refetch: refetchShifts,
+  } = useQuery<any[]>({
     queryKey: ["hr-settings-shifts"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/shifts");
-        return Array.isArray(res) ? res : res?.data || [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/shifts");
+      return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
-  const { data: savedWorkingDays } = useQuery<any>({
+  const {
+    data: savedWorkingDays,
+    isError: workingDaysError,
+    error: workingDaysErrorObj,
+    refetch: refetchWorkingDays,
+  } = useQuery<any>({
     queryKey: ["hr-settings-working-days", tenantId],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/workspace/system-settings");
-        const wd = res?.data?.settings?.working_days;
-        return wd && typeof wd === "object" ? wd : null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/workspace/system-settings");
+      const wd = res?.data?.settings?.working_days;
+      return wd && typeof wd === "object" ? wd : null;
     },
   });
 
@@ -104,9 +140,7 @@ export default function HrSettingsWorkingDaysTab() {
 
   useEffect(() => {
     if (savedWorkingDays) {
-      if (savedWorkingDays.weekSchedule) {
-        setWeekSchedule({ ...DEFAULT_WEEK_SCHEDULE, ...savedWorkingDays.weekSchedule });
-      }
+      setWeekSchedule(deriveWeekScheduleFromRecord(savedWorkingDays));
       if (Number.isFinite(Number(savedWorkingDays.graceMinutes))) {
         setGraceMinutes(Number(savedWorkingDays.graceMinutes));
       }
@@ -142,8 +176,10 @@ export default function HrSettingsWorkingDaysTab() {
         });
       }
 
+      // P4-HR09-002: Persist converged dual schema (both weekSchedule AND monday..sunday booleans)
       await api.put("/workspace/system-settings/working_days", {
         ...(savedWorkingDays && typeof savedWorkingDays === "object" ? savedWorkingDays : {}),
+        ...toWorkingDayBooleans(weekSchedule),
         weekSchedule,
         graceMinutes,
         shiftStartTime,
@@ -153,16 +189,15 @@ export default function HrSettingsWorkingDaysTab() {
         updatedAt: new Date().toISOString(),
       });
 
-      await api
-        .put("/auth/tenant", {
-          timezone: resolveIanaTimezone(timezone),
-        })
-        .catch(() => null);
+      await api.put("/auth/tenant", {
+        timezone: resolveIanaTimezone(timezone),
+      });
     },
     onSuccess: () => {
       toast.success("Working days, office timings & timezone saved.");
       qc.invalidateQueries({ queryKey: ["hr-settings-shifts"] });
       qc.invalidateQueries({ queryKey: ["hr-settings-working-days", tenantId] });
+      qc.invalidateQueries({ queryKey: ["tenant-system-settings"] });
       qc.invalidateQueries({ queryKey: ["workspace-settings"] });
     },
     onError: (err: any) => toast.error(err?.message || "Failed to save working days configuration"),
@@ -175,6 +210,30 @@ export default function HrSettingsWorkingDaysTab() {
 
   return (
     <div className="space-y-6">
+      {(shiftsError || workingDaysError) && (
+        <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm text-destructive">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>
+              {(workingDaysErrorObj as any)?.message ||
+                (shiftsErrorObj as any)?.message ||
+                "Failed to load saved working days or shift configuration."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 gap-1.5"
+            onClick={() => {
+              refetchShifts();
+              refetchWorkingDays();
+            }}
+          >
+            <RotateCcw className="size-4" /> Retry
+          </Button>
+        </div>
+      )}
       <Card className="border-border/80 rounded-xl shadow-xs">
         <CardHeader className="pb-4 border-b border-border/60">
           <div className="flex flex-wrap items-center justify-between gap-2">

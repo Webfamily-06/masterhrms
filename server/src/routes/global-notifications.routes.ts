@@ -22,6 +22,7 @@ import {
   updateGlobalNotificationSchema,
 } from "../services/global-notifications/types";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { createBoundedSecurityCache } from "../lib/security-cache";
 
 export const superGlobalNotificationsRouter = Router();
 export const platformGlobalNotificationsRouter = Router();
@@ -43,15 +44,15 @@ const attachmentUpload = multer({
   limits: { fileSize: 8 * 1024 * 1024 },
 });
 
-// Simple per-superadmin write rate guard (prevents accidental double-fire global storms)
-const publishRateBuckets = new Map<string, number[]>();
+// Bounded per-superadmin write rate guard (prevents accidental double-fire storms without unbounded Map growth)
+const publishRateCache = createBoundedSecurityCache<number[]>({ namespace: "global-notifications:publish", maxKeys: 500, defaultTtlMs: 60_000 });
 function checkPublishRateLimit(actorId: string, limitPerMin = 20): boolean {
   const now = Date.now();
   const windowMs = 60_000;
-  const recent = (publishRateBuckets.get(actorId) || []).filter((t) => now - t < windowMs);
+  const recent = (publishRateCache.get(actorId) || []).filter((t) => now - t < windowMs);
   if (recent.length >= limitPerMin) return false;
   recent.push(now);
-  publishRateBuckets.set(actorId, recent);
+  publishRateCache.set(actorId, recent, windowMs);
   return true;
 }
 

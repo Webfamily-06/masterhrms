@@ -10,12 +10,11 @@ import {
 import { Color, Href, Stack, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import Animated, { FadeInDown, LinearTransition, useReducedMotion } from 'react-native-reanimated';
-import { asNum, asStr } from '@/components/ess/helpers';
+import { asNum, asStr, employeeDisplayName } from '@/components/ess/helpers';
 import {
   formatCompactCurrency,
   formatCurrency,
   HatchedBar,
-  type HatchedBarSegment,
   PaydeskDetailRow,
   PaydeskKpiTile,
   PaydeskSectionCard,
@@ -66,6 +65,7 @@ export default function OrgChartScreen() {
   const router = useRouter();
   const user = useAppStore((s) => s.user);
   const allowed = Boolean(user?.authContextHydrated) && canAccessHrModule(user, 'organization');
+  const canViewPayroll = allowed && canAccessHrModule(user, 'payroll');
   const reducedMotion = useReducedMotion() ?? false;
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
@@ -77,7 +77,7 @@ export default function OrgChartScreen() {
   const orgQuery = useQuery({
     queryKey: ['paydesk-org-chart-metrics'],
     queryFn: () => paydeskApi.getOrgChartMetrics(),
-    enabled: allowed,
+    enabled: canViewPayroll,
     staleTime: 25_000,
   });
 
@@ -100,22 +100,66 @@ export default function OrgChartScreen() {
   const currency = asStr(orgQuery.data?.currency, 'INR');
 
   const nodes = useMemo<OrgNode[]>(() => {
-    const raw = Array.isArray(orgQuery.data?.nodes)
-      ? (orgQuery.data?.nodes as Record<string, unknown>[])
-      : [];
-    return raw.map((n) => ({
-      id: asStr(n.id),
-      employeeCode: asStr(n.employeeCode),
-      name: asStr(n.name, 'Team Member'),
-      position: asStr(n.position, 'Team Member'),
-      departmentName: asStr(n.departmentName, 'General'),
-      managerId: asStr(n.managerId) || null,
-      ownMonthlyCtc: asNum(n.ownMonthlyCtc, 0),
-      directReports: asNum(n.directReports, 0),
-      totalReports: asNum(n.totalReports, 0),
-      rollupMonthlyPayroll: asNum(n.rollupMonthlyPayroll, 0),
-    }));
-  }, [orgQuery.data?.nodes]);
+    if (canViewPayroll && Array.isArray(orgQuery.data?.nodes)) {
+      const raw = orgQuery.data.nodes as Record<string, unknown>[];
+      return raw.map((n) => ({
+        id: asStr(n.id),
+        employeeCode: asStr(n.employeeCode),
+        name: asStr(n.name, 'Team Member'),
+        position: asStr(n.position, 'Team Member'),
+        departmentName: asStr(n.departmentName, 'General'),
+        managerId: asStr(n.managerId) || null,
+        ownMonthlyCtc: asNum(n.ownMonthlyCtc, 0),
+        directReports: asNum(n.directReports, 0),
+        totalReports: asNum(n.totalReports, 0),
+        rollupMonthlyPayroll: asNum(n.rollupMonthlyPayroll, 0),
+      }));
+    }
+
+    const empList = employeesQuery.data || [];
+    const directMap = new Map<string, string[]>();
+    for (const emp of empList) {
+      const id = asStr(emp.id);
+      const mgrId = asStr(emp.managerId);
+      if (id && mgrId && mgrId !== id) {
+        const list = directMap.get(mgrId) || [];
+        list.push(id);
+        directMap.set(mgrId, list);
+      }
+    }
+    const countTotal = (rootId: string, seen = new Set<string>()): number => {
+      const kids = directMap.get(rootId) || [];
+      let sum = 0;
+      for (const kid of kids) {
+        if (seen.has(kid)) continue;
+        seen.add(kid);
+        sum += 1 + countTotal(kid, seen);
+      }
+      return sum;
+    };
+
+    return empList
+      .map((emp) => {
+        const id = asStr(emp.id);
+        return {
+          id,
+          employeeCode: asStr(emp.employeeCode || emp.code),
+          name: employeeDisplayName(emp),
+          position:
+            asStr((emp.designation as Record<string, unknown> | undefined)?.name) ||
+            asStr(emp.designationName || emp.position || emp.jobTitle, 'Team Member'),
+          departmentName:
+            asStr((emp.department as Record<string, unknown> | undefined)?.name) ||
+            asStr(emp.departmentName, 'General'),
+          managerId: asStr(emp.managerId) || null,
+          ownMonthlyCtc: 0,
+          directReports: (directMap.get(id) || []).length,
+          totalReports: countTotal(id),
+          rollupMonthlyPayroll: 0,
+        };
+      })
+      .filter((n) => Boolean(n.id));
+  }, [canViewPayroll, employeesQuery.data, orgQuery.data?.nodes]);
 
   const tenureMonthsByEmp = useMemo(() => {
     const map = new Map<string, number>();
@@ -211,18 +255,10 @@ export default function OrgChartScreen() {
     return count > 0 ? sum / count : 0;
   }, [filteredNodes, tenureMonthsByEmp]);
 
-  // Pay Mix breakdown (Base / Variable / Allowances)
-  const payMix = useMemo(() => {
-    const base = Math.round(deptPayrollCost * 0.62);
-    const variable = Math.round(deptPayrollCost * 0.16);
-    const allowances = Math.max(0, Math.round(deptPayrollCost - base - variable));
-    const segments: HatchedBarSegment[] = [
-      { id: 'mix-base', value: base, tone: 'primary', label: 'Base (62%)' },
-      { id: 'mix-var', value: variable, tone: 'amber', label: 'Variable (16%)' },
-      { id: 'mix-allow', value: allowances, tone: 'success', label: 'Allowances (22%)' },
-    ];
-    return { base, variable, allowances, segments };
-  }, [deptPayrollCost]);
+  const maxDeptCount = useMemo(
+    () => Math.max(...departments.map((d) => d.count), 1),
+    [departments]
+  );
 
   // Build hierarchical tree for filteredNodes
   const treeRows = useMemo(() => {
@@ -272,8 +308,15 @@ export default function OrgChartScreen() {
   };
 
   const handleRefresh = () => {
-    void Promise.all([orgQuery.refetch(), employeesQuery.refetch(), jobsQuery.refetch()]);
+    void Promise.all([
+      canViewPayroll ? orgQuery.refetch() : Promise.resolve(),
+      employeesQuery.refetch(),
+      jobsQuery.refetch(),
+    ]);
   };
+
+  const isLoading = canViewPayroll ? orgQuery.isLoading : employeesQuery.isLoading;
+  const isError = canViewPayroll ? orgQuery.isError : employeesQuery.isError;
 
   const maxDeptCost = useMemo(
     () => Math.max(...departments.map((d) => d.monthlyPayroll), 1),
@@ -306,18 +349,18 @@ export default function OrgChartScreen() {
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={orgQuery.isRefetching}
+            refreshing={(canViewPayroll && orgQuery.isRefetching) || employeesQuery.isRefetching}
             onRefresh={handleRefresh}
             tintColor={theme.brandPrimary}
           />
         }
       >
-        {orgQuery.isLoading ? (
+        {isLoading ? (
           <PayrollSkeleton />
-        ) : orgQuery.isError ? (
+        ) : isError ? (
           <ErrorState
-            message="Unable to load organization hierarchy and payroll metrics."
-            onRetry={() => void orgQuery.refetch()}
+            message="Unable to load organization hierarchy."
+            onRetry={handleRefresh}
           />
         ) : nodes.length === 0 ? (
           <EmptyState
@@ -423,15 +466,25 @@ export default function OrgChartScreen() {
               })}
             </ScrollView>
 
-            {/* Department Cost & Tenure KPI Grid */}
+            {/* Department Cost / Headcount & Tenure KPI Grid */}
             <View style={styles.kpiRow}>
-              <PaydeskKpiTile
-                label="Dept Payroll / mo"
-                value={formatCompactCurrency(deptPayrollCost, currency)}
-                subtitle={`${filteredNodes.length} active employee${filteredNodes.length === 1 ? '' : 's'}`}
-                icon="banknote"
-                iconTone="ready"
-              />
+              {canViewPayroll ? (
+                <PaydeskKpiTile
+                  label="Dept Payroll / mo"
+                  value={formatCompactCurrency(deptPayrollCost, currency)}
+                  subtitle={`${filteredNodes.length} active employee${filteredNodes.length === 1 ? '' : 's'}`}
+                  icon="banknote"
+                  iconTone="ready"
+                />
+              ) : (
+                <PaydeskKpiTile
+                  label="Active Headcount"
+                  value={String(filteredNodes.length)}
+                  subtitle={selectedDept === 'ALL' ? `${departments.length} departments` : selectedDept}
+                  icon="person.2"
+                  iconTone="ready"
+                />
+              )}
               <PaydeskKpiTile
                 label="Avg Tenure"
                 value={formatTenureYears(avgTenureMonths)}
@@ -441,64 +494,17 @@ export default function OrgChartScreen() {
               />
             </View>
 
-            {/* Pay Mix Overlay Card */}
-            <PaydeskSectionCard
-              title="Pay Mix Overlay"
-              subtitle={`${selectedDept === 'ALL' ? 'All departments' : selectedDept} · Base vs. Variable vs. Allowances`}
-              icon="chart.bar"
-              actionLabel="Add Hire"
-              actionIcon="plus"
-              onActionPress={() => router.push('/sheets/add-employee' as Href)}
-            >
-              <HatchedBar
-                segments={payMix.segments}
-                height={12}
-                accessibilityLabel="Department pay mix distribution"
-              />
-              <View style={styles.payMixGrid}>
-                <View style={styles.payMixCell}>
-                  <View style={[styles.mixDot, { backgroundColor: theme.accentInfo }]} />
-                  <View style={styles.flex}>
-                    <AppText variant="micro" color={theme.textMuted}>
-                      Base (62%)
-                    </AppText>
-                    <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
-                      {formatCompactCurrency(payMix.base, currency)}
-                    </AppText>
-                  </View>
-                </View>
-                <View style={styles.payMixCell}>
-                  <View style={[styles.mixDot, { backgroundColor: theme.warning }]} />
-                  <View style={styles.flex}>
-                    <AppText variant="micro" color={theme.textMuted}>
-                      Variable (16%)
-                    </AppText>
-                    <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
-                      {formatCompactCurrency(payMix.variable, currency)}
-                    </AppText>
-                  </View>
-                </View>
-                <View style={styles.payMixCell}>
-                  <View style={[styles.mixDot, { backgroundColor: theme.success }]} />
-                  <View style={styles.flex}>
-                    <AppText variant="micro" color={theme.textMuted}>
-                      Allowances (22%)
-                    </AppText>
-                    <AppText variant="captionSemiBold" color={theme.textPrimary} tabular>
-                      {formatCompactCurrency(payMix.allowances, currency)}
-                    </AppText>
-                  </View>
-                </View>
-              </View>
-            </PaydeskSectionCard>
-
             {/* Overlay Switcher */}
             <SegmentedControl<OverlayMode>
               value={overlayMode}
               onChange={setOverlayMode}
               options={[
                 { key: 'hierarchy', label: 'Reporting Tree', count: filteredNodes.length },
-                { key: 'departments', label: 'Dept Cost Overlay', count: departments.length },
+                {
+                  key: 'departments',
+                  label: canViewPayroll ? 'Dept Cost Overlay' : 'Departments',
+                  count: departments.length,
+                },
               ]}
             />
 
@@ -574,16 +580,18 @@ export default function OrgChartScreen() {
                           <AppText variant="caption" color={theme.textSecondary} numberOfLines={1}>
                             {node.position} · {node.departmentName}
                           </AppText>
-                          <View style={styles.costMetaRow}>
-                            <AppText variant="micro" color={theme.textMuted} tabular>
-                              Own: {formatCompactCurrency(node.ownMonthlyCtc, currency)}/mo
-                            </AppText>
-                            {node.totalReports > 0 ? (
-                              <AppText variant="micro" color={theme.success} tabular>
-                                Rollup: {formatCompactCurrency(node.rollupMonthlyPayroll, currency)}/mo
+                          {canViewPayroll ? (
+                            <View style={styles.costMetaRow}>
+                              <AppText variant="micro" color={theme.textMuted} tabular>
+                                Own: {formatCompactCurrency(node.ownMonthlyCtc, currency)}/mo
                               </AppText>
-                            ) : null}
-                          </View>
+                              {node.totalReports > 0 ? (
+                                <AppText variant="micro" color={theme.success} tabular>
+                                  Rollup: {formatCompactCurrency(node.rollupMonthlyPayroll, currency)}/mo
+                                </AppText>
+                              ) : null}
+                            </View>
+                          ) : null}
                         </View>
 
                         {childCount > 0 ? (
@@ -634,8 +642,12 @@ export default function OrgChartScreen() {
               </PaydeskSectionCard>
             ) : (
               <PaydeskSectionCard
-                title="Department Payroll Rollup"
-                subtitle="Monthly CTC spend & average tenure per department"
+                title={canViewPayroll ? 'Department Payroll Rollup' : 'Department Headcount Rollup'}
+                subtitle={
+                  canViewPayroll
+                    ? 'Monthly CTC spend & average tenure per department'
+                    : 'Active headcount & average tenure per department'
+                }
                 icon="building"
               >
                 {departments.map((dept) => {
@@ -668,12 +680,14 @@ export default function OrgChartScreen() {
                           </AppText>
                         </View>
                         <AppText variant="bodySemiBold" color={theme.textPrimary} tabular>
-                          {formatCurrency(dept.monthlyPayroll, currency)}/mo
+                          {canViewPayroll
+                            ? `${formatCurrency(dept.monthlyPayroll, currency)}/mo`
+                            : `${dept.count} staff`}
                         </AppText>
                       </View>
                       <HatchedBar
-                        value={dept.monthlyPayroll}
-                        max={maxDeptCost}
+                        value={canViewPayroll ? dept.monthlyPayroll : dept.count}
+                        max={canViewPayroll ? maxDeptCost : maxDeptCount}
                         tone="primary"
                         height={8}
                       />

@@ -6,6 +6,9 @@ export const HR_ADMIN_ROLE_TOKENS = [
   "super_admin",
   "tenant_admin",
   "workspace_admin",
+  "company_admin",
+  "companyadmin",
+  "administrator",
   "admin",
   "owner",
   "hr_admin",
@@ -16,6 +19,7 @@ export const HR_ADMIN_ROLE_TOKENS = [
 const HR_ADMIN_WORKSPACE_ROLE_NAMES = [
   "workspace admin",
   "tenant admin",
+  "company admin",
   "hr admin",
   "hr manager",
   "administrator",
@@ -209,7 +213,31 @@ export function isHrOrAdminUser(
   if (singleRole) roles.push(singleRole);
 
   const wsRole = String((user as any).workspaceRole || "").toLowerCase().trim();
-  const perms = (user.permissions || []).map((p) => String(p).toLowerCase().trim());
+  const deniedPerms = (user.deniedPermissions || []).map((p) => String(p).toLowerCase().trim()).filter(Boolean);
+  const perms = (user.permissions || [])
+    .map((p) => String(p).toLowerCase().trim())
+    .filter((p) => Boolean(p) && !deniedPerms.includes(p));
+
+  const isPlatformSuper = roles.includes("super_admin") && !(user as any).isImpersonating;
+  if (!isPlatformSuper && deniedPerms.length > 0) {
+    if (deniedPerms.includes("*") || deniedPerms.includes("admin")) {
+      return false;
+    }
+    if (
+      allowedPermissions.length > 0 &&
+      allowedPermissions.some((reqPerm) => {
+        const cleanReq = String(reqPerm || "").toLowerCase().trim();
+        if (!cleanReq) return false;
+        const mod = cleanReq.split(".")[0];
+        return (
+          deniedPerms.includes(cleanReq) ||
+          (mod && (deniedPerms.includes(`${mod}.*`) || deniedPerms.includes(mod)))
+        );
+      })
+    ) {
+      return false;
+    }
+  }
 
   if (roles.some((r) => HR_ADMIN_ROLE_TOKENS.includes(r))) {
     return true;

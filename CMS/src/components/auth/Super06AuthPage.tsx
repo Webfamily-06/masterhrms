@@ -53,6 +53,12 @@ function Super06AuthContent() {
   const searchMode = searchParams.get('mode') as 'signin' | 'forgot' | 'reset' | null;
   const searchToken = searchParams.get('token') || undefined;
   const searchEmail = searchParams.get('email') || undefined;
+  const rawRedirect = searchParams.get('redirect') || '';
+  // P2-SA01-004: Only allow relative /super deep links (prevent open redirect).
+  const safeRedirectPath =
+    rawRedirect.startsWith('/super') && !rawRedirect.startsWith('//') && !rawRedirect.includes('://')
+      ? rawRedirect
+      : '/super';
 
   const [mode, setMode] = useState<'signin' | 'forgot' | 'reset'>(
     searchToken ? 'reset' : searchMode ?? 'signin'
@@ -121,14 +127,18 @@ function Super06AuthContent() {
         const token = getAuthToken();
         const tokenClaims = extractRolesFromToken(token);
         const impersonationFlag =
-          typeof window !== 'undefined' && localStorage.getItem('hrms_impersonation_active') === 'true';
+          typeof window !== 'undefined' &&
+          (sessionStorage.getItem('hrms_impersonation_active') === 'super' ||
+            sessionStorage.getItem('hrms_impersonation_active') === 'true' ||
+            localStorage.getItem('hrms_impersonation_active') === 'true');
 
         if (tokenClaims.isImpersonating || impersonationFlag) {
           try {
             const res = await api.post('/super/leave-impersonation');
-            const restored = res?.token || res?.data?.token || localStorage.getItem('hrms_super_admin_backup_token');
+            const restored = res?.token || res?.data?.token;
             if (restored) {
               setToken(restored);
+              sessionStorage.removeItem('hrms_impersonation_active');
               localStorage.removeItem('hrms_impersonation_active');
               localStorage.removeItem('hrms_impersonated_tenant_name');
               localStorage.removeItem('hrms_impersonated_tenant_slug');
@@ -136,30 +146,18 @@ function Super06AuthContent() {
               localStorage.removeItem('hrms_super_admin_return_origin');
               localStorage.removeItem('hrms_super_admin_return_path');
               qc.clear();
-              router.replace('/super/tenants');
+              router.replace(safeRedirectPath === '/super' ? '/super/tenants' : safeRedirectPath);
               return;
             }
           } catch {
-            const backup = localStorage.getItem('hrms_super_admin_backup_token');
-            if (backup) {
-              setToken(backup);
-              localStorage.removeItem('hrms_impersonation_active');
-              localStorage.removeItem('hrms_impersonated_tenant_name');
-              localStorage.removeItem('hrms_impersonated_tenant_slug');
-              localStorage.removeItem('hrms_super_admin_backup_token');
-              localStorage.removeItem('hrms_super_admin_return_origin');
-              localStorage.removeItem('hrms_super_admin_return_path');
-              qc.clear();
-              router.replace('/super/tenants');
-              return;
-            }
+            // Backup session could not be restored via HttpOnly cookie — allow fresh sign-in
           }
         }
 
         try {
           const user = await api.get('/auth/me');
           if (user?.roles?.includes('super_admin')) {
-            router.replace('/super');
+            router.replace(safeRedirectPath);
             return;
           }
         } catch {
@@ -168,7 +166,7 @@ function Super06AuthContent() {
       }
       setChecking(false);
     })();
-  }, [router, qc]);
+  }, [router, qc, safeRedirectPath]);
 
   const handleTurnstileSuccess = useCallback((t: string) => {
     setTurnstileToken(t);
@@ -197,9 +195,11 @@ function Super06AuthContent() {
       return;
     }
 
-    // In production, wait for Turnstile unless widget errored (backend enforces fail-closed)
-    if (!isLocalDev && !turnstileToken && !turnstileError) {
-      const msg = 'Please wait for browser security verification to complete.';
+    // P2-SA01-004: Fail closed in production when Turnstile is unavailable or incomplete.
+    if (!isLocalDev && (!turnstileToken || turnstileError)) {
+      const msg = turnstileError
+        ? 'Security verification failed to load. Please retry before signing in.'
+        : 'Please wait for browser security verification to complete.';
       setFormError(msg);
       toast.error(msg);
       return;
@@ -252,7 +252,7 @@ function Super06AuthContent() {
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
       qc.invalidateQueries({ queryKey: ['current-profile'] });
       toast.success('Signed in to Master HRMS Super Admin Console.');
-      window.location.href = '/super';
+      window.location.href = safeRedirectPath;
     } catch (err: any) {
       clearToken();
       const msg =
@@ -305,8 +305,9 @@ function Super06AuthContent() {
 
       setToken(res.token, res.pqcProof);
       qc.invalidateQueries({ queryKey: ['current-session-user'] });
+      qc.invalidateQueries({ queryKey: ['current-profile'] });
       toast.success('Super Administrator identity verified.');
-      window.location.href = '/super';
+      window.location.href = safeRedirectPath;
     } catch (err: any) {
       const msg = err?.response?.data?.error || err?.message || 'Verification code rejected.';
       setFormError(msg);
@@ -473,7 +474,7 @@ function Super06AuthContent() {
               Back to sign in
             </button>
 
-            {mfaDevOtp && (
+            {isLocalDev && mfaDevOtp && (
               <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-300 flex items-center justify-between">
                 <span>Dev Verification Code:</span>
                 <button
@@ -539,9 +540,10 @@ function Super06AuthContent() {
                     }
                     setToken(res.token, res.pqcProof);
                     qc.invalidateQueries({ queryKey: ['current-session-user'] });
+                    qc.invalidateQueries({ queryKey: ['current-profile'] });
                     toast.success('Super Administrator identity verified.');
                     window.setTimeout(() => {
-                      window.location.href = '/super';
+                      window.location.href = safeRedirectPath;
                     }, 1200);
                     return { ok: true };
                   } catch (err: any) {
@@ -796,8 +798,8 @@ function Super06AuthContent() {
 
             <Button
               type="submit"
-              disabled={loading || (!isLocalDev && !turnstileReady && !turnstileError)}
-              className="w-full h-10 font-semibold gap-2"
+              disabled={loading || (!isLocalDev && (!turnstileReady || turnstileError))}
+              className="w-full min-h-11 font-semibold gap-2"
             >
               {loading ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
               Access Super Admin Portal

@@ -15,9 +15,10 @@ import { CompassOtterStage } from '@/components/ui/compass-otter-error-view';
 import { MasterHrmsAssetIcon } from '@/components/ui/masterhrms-asset-icon';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
+import { appQueryClient } from '@/services/query-client';
 import { useAppStore } from '@/store/app-store';
 import { Radius } from '@/theme/tokens';
-import { reconcileOfflinePunchSyncV2 } from '@/utils/offline-punch-queue';
+import { reconcileOfflinePunchSyncWithCurrentQueue } from '@/utils/offline-punch-queue';
 
 export default function OfflineScreen() {
   const theme = useAppTheme();
@@ -25,7 +26,6 @@ export default function OfflineScreen() {
   const offlineQueue = useAppStore((s) => s.offlineQueue);
   const queueOfflinePunch = useAppStore((s) => s.queueOfflinePunch);
   const setOfflineQueue = useAppStore((s) => s.setOfflineQueue);
-  const clearOfflineQueue = useAppStore((s) => s.clearOfflineQueue);
   const setOnline = useAppStore((s) => s.setOnline);
   const shiftState = useAppStore((s) => s.shiftState);
   const setShiftState = useAppStore((s) => s.setShiftState);
@@ -78,20 +78,25 @@ export default function OfflineScreen() {
       const online = state.isConnected !== false;
       setOnline(online);
       if (online) {
-        if (offlineQueue.length > 0) {
-          try {
-            const v2Result = await hrmsApi.syncOfflinePunchesV2(offlineQueue);
-            const reconciled = reconcileOfflinePunchSyncV2(offlineQueue, v2Result);
-            await setOfflineQueue(reconciled.remainingQueue);
-            if (reconciled.remainingQueue.length > 0) {
-              setStatusMsg(
-                `${reconciled.syncedUuids.length + reconciled.duplicateUuids.length} punch(es) synced. ${reconciled.remainingQueue.length} pending retry.`
-              );
-              return;
-            }
-          } catch {
-            await hrmsApi.syncOfflinePunches(offlineQueue);
-            await clearOfflineQueue();
+        const snapshotQueue = useAppStore.getState().offlineQueue;
+        if (snapshotQueue.length > 0) {
+          const v2Result = await hrmsApi.syncOfflinePunchesV2(snapshotQueue);
+          const reconciled = reconcileOfflinePunchSyncWithCurrentQueue(
+            useAppStore.getState().offlineQueue,
+            snapshotQueue,
+            v2Result
+          );
+          await setOfflineQueue(reconciled.remainingQueue);
+          await Promise.all([
+            appQueryClient.invalidateQueries({ queryKey: ['me-attendance-records'] }),
+            appQueryClient.invalidateQueries({ queryKey: ['me-attendance-status'] }),
+            appQueryClient.invalidateQueries({ queryKey: ['me-dashboard'] }),
+          ]);
+          if (reconciled.remainingQueue.length > 0) {
+            setStatusMsg(
+              `${reconciled.syncedUuids.length + reconciled.duplicateUuids.length} punch(es) synced. ${reconciled.remainingQueue.length} pending retry.`
+            );
+            return;
           }
         }
         router.replace('/(tabs)/home');

@@ -2,8 +2,10 @@ import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireCoreModule } from "../middleware/entitlements";
+import { requireHrAdminGuard } from "../middleware/domain-rbac.middleware";
 import { resolveTenantId } from "../lib/tenant";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
+import { AuditService } from "../services/audit.service";
 import {
   KnowledgeBaseService,
   ArticleStatus,
@@ -17,6 +19,14 @@ import {
 export const knowledgeBaseRouter = Router();
 
 knowledgeBaseRouter.use(requireAuth, resolveTenantContext, requireCoreModule("support"));
+
+const requireKbEditor = requireHrAdminGuard({
+  allowReads: false,
+  allowedRoles: ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin", "hr_manager"],
+  allowedPermissions: ["support.faq.manage", "support.tickets.manage", "knowledge_base.manage"],
+  deniedMessage: "Forbidden: Administrator, HR, or Support Editor privileges are required to modify Knowledge Base content.",
+  code: "KB_EDITOR_REQUIRED",
+});
 
 async function loadTenantArticles(
   tenantId: string
@@ -71,7 +81,7 @@ knowledgeBaseRouter.get("/categories", async (req: AuthRequest, res: Response) =
 });
 
 // POST /api/knowledge-base/categories
-knowledgeBaseRouter.post("/categories", async (req: AuthRequest, res: Response) => {
+knowledgeBaseRouter.post("/categories", requireKbEditor, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -88,6 +98,17 @@ knowledgeBaseRouter.post("/categories", async (req: AuthRequest, res: Response) 
       icon,
       sortOrder,
     });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id || null,
+      actorEmail: req.user?.email || null,
+      action: "kb.category.created",
+      entityType: "KnowledgeBaseCategory",
+      entityId: String(category.id || slug || name),
+      newState: { name: category.name, slug: category.slug },
+    }).catch(() => {});
+
     return res.status(201).json({ success: true, category });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -135,7 +156,7 @@ knowledgeBaseRouter.get("/articles/:idOrSlug", async (req: AuthRequest, res: Res
 });
 
 // POST /api/knowledge-base/articles
-knowledgeBaseRouter.post("/articles", async (req: AuthRequest, res: Response) => {
+knowledgeBaseRouter.post("/articles", requireKbEditor, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -178,6 +199,16 @@ knowledgeBaseRouter.post("/articles", async (req: AuthRequest, res: Response) =>
       editedBy: userName || userId,
     });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId,
+      actorEmail: req.user?.email || null,
+      action: "kb.article.created",
+      entityType: "KnowledgeBaseArticle",
+      entityId: article.id,
+      newState: { title: article.title, categoryId: article.categoryId, status: article.status },
+    }).catch(() => {});
+
     return res.status(201).json({ success: true, article, revision });
   } catch (err: any) {
     if (err instanceof CloudDriveVaultError) {
@@ -188,7 +219,7 @@ knowledgeBaseRouter.post("/articles", async (req: AuthRequest, res: Response) =>
 });
 
 // PUT /api/knowledge-base/articles/:id
-knowledgeBaseRouter.put("/articles/:id", async (req: AuthRequest, res: Response) => {
+knowledgeBaseRouter.put("/articles/:id", requireKbEditor, async (req: AuthRequest, res: Response) => {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
@@ -202,6 +233,7 @@ knowledgeBaseRouter.put("/articles/:id", async (req: AuthRequest, res: Response)
       return res.status(404).json({ success: false, error: "Article not found" });
     }
 
+    const oldSnapshot = { title: article.title, status: article.status, categoryId: article.categoryId };
     const { categoryId, title, slug, summary, content, tags, status, changeNote } = req.body || {};
     const nowIso = new Date().toISOString();
 
@@ -244,6 +276,17 @@ knowledgeBaseRouter.put("/articles/:id", async (req: AuthRequest, res: Response)
       editedBy: userName || userId,
     });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: userId,
+      actorEmail: req.user?.email || null,
+      action: "kb.article.updated",
+      entityType: "KnowledgeBaseArticle",
+      entityId: article.id,
+      oldState: oldSnapshot,
+      newState: { title: article.title, status: article.status, categoryId: article.categoryId },
+    }).catch(() => {});
+
     return res.json({ success: true, article, revision });
   } catch (err: any) {
     if (err instanceof CloudDriveVaultError) {
@@ -277,6 +320,7 @@ knowledgeBaseRouter.get("/articles/:id/revisions", async (req: AuthRequest, res:
 // POST /api/knowledge-base/articles/:id/revisions/:revisionId/rollback
 knowledgeBaseRouter.post(
   "/articles/:id/revisions/:revisionId/rollback",
+  requireKbEditor,
   async (req: AuthRequest, res: Response) => {
     try {
       const tenantId = resolveTenantId(req, res);
@@ -291,6 +335,7 @@ knowledgeBaseRouter.post(
         return res.status(404).json({ success: false, error: "Article not found" });
       }
 
+      const oldTitle = article.title;
       const rollback = await KbRevisionService.getRevisionForRollback(
         tenantId,
         article.id,
@@ -309,6 +354,17 @@ knowledgeBaseRouter.post(
       article.updatedAt = new Date().toISOString();
 
       await saveTenantArticles(tenantId, settingId, items);
+
+      await AuditService.logMutation({
+        tenantId,
+        actorId: userId,
+        actorEmail: req.user?.email || null,
+        action: "kb.article.rolled_back",
+        entityType: "KnowledgeBaseArticle",
+        entityId: article.id,
+        oldState: { title: oldTitle },
+        newState: { title: article.title, restoredRevisionId: req.params.revisionId },
+      }).catch(() => {});
 
       return res.json({
         success: true,

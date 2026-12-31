@@ -274,7 +274,6 @@ function formatExpiryDate(dateStr: string | null | undefined, emptyLabel = "No e
 
 function CompaniesManagementPage() {
   const qc = useQueryClient();
-  const navigate = useNavigate();
 
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
     if (typeof window === "undefined") return "list";
@@ -289,9 +288,15 @@ function CompaniesManagementPage() {
     }
   };
 
-  // Search & Filter state
-  const [searchTerm, setSearchTerm] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  // Search & Filter state (supports deep-link ?search= from Super Admin Dashboard)
+  const [searchTerm, setSearchTerm] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("search") || "";
+  });
+  const [debouncedSearch, setDebouncedSearch] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("search") || "";
+  });
   const [selectedPlan, setSelectedPlan] = useState<string>("All Plans");
   const [selectedStatus, setSelectedStatus] = useState<string>("All Status");
   const [dateRange, setDateRange] = useState<string>("all");
@@ -313,6 +318,8 @@ function CompaniesManagementPage() {
 
   // Confirmations
   const [statusToggleTarget, setStatusToggleTarget] = useState<TenantItem | null>(null);
+  const [impersonateConfirmTarget, setImpersonateConfirmTarget] = useState<TenantItem | null>(null);
+  const [resendInviteConfirmTarget, setResendInviteConfirmTarget] = useState<TenantItem | null>(null);
   const [bulkActionConfirm, setBulkActionConfirm] = useState<"suspend" | "reactivate" | null>(null);
   const [isBulkExecuting, setIsBulkExecuting] = useState(false);
 
@@ -981,8 +988,22 @@ function CompaniesManagementPage() {
               onClick={() => {
                 setFormName("");
                 setFormSlug("");
+                setFormOwnerName("");
                 setFormEmail("");
                 setFormOwnerPassword("");
+                setFormPhoneCountryCode("IN");
+                setFormPhoneDigits("");
+                setFormBillingLegalName("");
+                setFormBillingEmail("");
+                setFormGstin("");
+                setFormCountryCode("IN");
+                setFormState("");
+                setFormCity("");
+                setFormPincode("");
+                setFormAddress("");
+                setFormBillingCycle("monthly");
+                setFormSendWelcome(true);
+                setAddFormErrors({});
                 setFormLogo("");
                 setFormLogoMediaId(null);
                 setShowManualLogoUrl(false);
@@ -1509,7 +1530,7 @@ function CompaniesManagementPage() {
                             <Button
                               size="xs"
                               variant="soft"
-                              onClick={() => handleLoginAsTenant(tenant)}
+                              onClick={() => setImpersonateConfirmTarget(tenant)}
                               disabled={loggingInTenantId === tenant.id}
                               className="gap-1 text-xs"
                             >
@@ -1566,7 +1587,7 @@ function CompaniesManagementPage() {
                                     tenant.onboarding_summary.status === "INVITED" ||
                                     tenant.onboarding_summary.status === "ACTIVATED") && (
                                     <DropdownMenuItem
-                                      onClick={() => handleResendInvitation(tenant)}
+                                      onClick={() => setResendInviteConfirmTarget(tenant)}
                                       disabled={resendingTenantId === tenant.id}
                                       className="cursor-pointer gap-2 text-primary font-medium"
                                     >
@@ -1621,6 +1642,13 @@ function CompaniesManagementPage() {
                 {[...Array(8)].map((_, i) => (
                   <Skeleton key={i} className="h-56 rounded-xl" />
                 ))}
+              </div>
+            ) : tableError ? (
+              <div className="py-16 text-center text-rose-600 text-xs space-y-2">
+                <p className="font-semibold">Failed to load companies: {(tableError as Error)?.message || "Unexpected error"}</p>
+                <Button size="sm" variant="outline" onClick={() => refetchTenants()}>
+                  Retry
+                </Button>
               </div>
             ) : tenants.length === 0 ? (
               <div className="py-16 text-center text-muted-foreground">
@@ -1710,7 +1738,7 @@ function CompaniesManagementPage() {
                         </Button>
                         <Button
                           size="xs"
-                          onClick={() => handleLoginAsTenant(tenant)}
+                          onClick={() => setImpersonateConfirmTarget(tenant)}
                           disabled={loggingInTenantId === tenant.id}
                           className="flex-1 gap-1"
                         >
@@ -1833,7 +1861,7 @@ function CompaniesManagementPage() {
               </div>
 
               <div className="pt-2 flex flex-col gap-2">
-                <Button onClick={() => handleLoginAsTenant(detailTenant)} className="w-full gap-1.5 text-xs">
+                <Button onClick={() => setImpersonateConfirmTarget(detailTenant)} className="w-full gap-1.5 text-xs">
                   <LogIn className="size-3.5" />
                   Enter Workspace as Super Admin
                 </Button>
@@ -1997,7 +2025,9 @@ function CompaniesManagementPage() {
                       const val = e.target.value;
                       setFormName(val);
                       setFormSlug(val.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""));
-                      if (!formBillingLegalName) setFormBillingLegalName(val);
+                      if (!formBillingLegalName || formBillingLegalName === formName) {
+                        setFormBillingLegalName(val);
+                      }
                       setAddFormErrors((p) => ({ ...p, name: "" }));
                     }}
                     className="h-9 text-xs bg-background"
@@ -2036,7 +2066,7 @@ function CompaniesManagementPage() {
                     <option value="">Unassigned (No Initial Plan)</option>
                     {availablePlans.map((plan) => (
                       <option key={plan.id} value={plan.id}>
-                        {plan.name} {plan.priceMonthly ? `(₹${plan.priceMonthly}/mo)` : ""}
+                        {plan.name} {plan.priceMonthly ? `(${(plan as any).currency || "INR"} ${plan.priceMonthly}/mo)` : ""}
                       </option>
                     ))}
                   </select>
@@ -2463,6 +2493,29 @@ function CompaniesManagementPage() {
                   <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Administrator Email</span>
                   <span className="font-mono font-semibold text-foreground select-all">{provisionedCreds.email}</span>
                 </div>
+                {provisionedCreds.temporaryPassword && (
+                  <div className="pt-1.5 border-t border-border/60">
+                    <span className="text-[10px] uppercase tracking-wider font-semibold text-amber-700 dark:text-amber-400 block mb-0.5">
+                      One-Time Provisioned Password (Copy Now)
+                    </span>
+                    <div className="flex items-center justify-between gap-2 bg-background p-2 rounded border border-border">
+                      <span className="font-mono text-xs font-bold text-foreground select-all">
+                        {provisionedCreds.temporaryPassword}
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(provisionedCreds.temporaryPassword || "");
+                          toast.success("Temporary password copied to clipboard");
+                        }}
+                      >
+                        Copy
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {provisionedCreds.invitationExpiresAt && (
                   <div>
                     <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Invitation Expires</span>
@@ -2698,6 +2751,40 @@ function CompaniesManagementPage() {
         }}
       />
 
+      {/* ─── IMPERSONATION CONFIRMATION ─── */}
+      <ConfirmationDialog
+        open={Boolean(impersonateConfirmTarget)}
+        onOpenChange={(open) => !open && setImpersonateConfirmTarget(null)}
+        title={`Enter "${impersonateConfirmTarget?.name || "tenant"}" as Super Admin?`}
+        description="This creates a logged, session-scoped impersonation token without Super Admin privileges. Your root session is preserved via an HttpOnly backup cookie and restored when you exit impersonation."
+        confirmLabel="Confirm & Enter Workspace"
+        variant="default"
+        isLoading={Boolean(loggingInTenantId)}
+        onConfirm={() => {
+          if (!impersonateConfirmTarget) return;
+          const target = impersonateConfirmTarget;
+          setImpersonateConfirmTarget(null);
+          void handleLoginAsTenant(target);
+        }}
+      />
+
+      {/* ─── RESEND ACTIVATION INVITATION CONFIRMATION ─── */}
+      <ConfirmationDialog
+        open={Boolean(resendInviteConfirmTarget)}
+        onOpenChange={(open) => !open && setResendInviteConfirmTarget(null)}
+        title={`Resend activation invitation to "${resendInviteConfirmTarget?.name || "tenant"}"?`}
+        description="A fresh 72-hour activation link will be generated and dispatched via email and WhatsApp to the workspace owner."
+        confirmLabel="Resend Invitation"
+        variant="default"
+        isLoading={Boolean(resendingTenantId)}
+        onConfirm={() => {
+          if (!resendInviteConfirmTarget) return;
+          const target = resendInviteConfirmTarget;
+          setResendInviteConfirmTarget(null);
+          void handleResendInvitation(target);
+        }}
+      />
+
       {/* ─── BULK SUSPEND / REACTIVATE CONFIRMATION ─── */}
       <ConfirmationDialog
         open={Boolean(bulkActionConfirm)}
@@ -2757,6 +2844,17 @@ function TenantGovernanceDialog({
   const [policyStatus, setPolicyStatus] = useState<"active" | "suspended">(
     tenant.status === "suspended" ? "suspended" : "active"
   );
+  const [confirmPolicySuspend, setConfirmPolicySuspend] = useState(false);
+  const [pendingCoreModuleOverride, setPendingCoreModuleOverride] = useState<{
+    moduleKey: string;
+    moduleName: string;
+    superAdminOverride: "inherit" | "force_enabled" | "force_disabled";
+  } | null>(null);
+  const [pendingAddonAction, setPendingAddonAction] = useState<{
+    type: "disable" | "revoke";
+    addonSlug: string;
+    addonName: string;
+  } | null>(null);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">(
     tenant.policy?.billingCycle === "annual" ? "annual" : "monthly"
   );
@@ -3189,7 +3287,13 @@ function TenantGovernanceDialog({
                 <Button
                   size="sm"
                   disabled={updatePolicyMutation.isPending}
-                  onClick={() => updatePolicyMutation.mutate()}
+                  onClick={() => {
+                    if (policyStatus === "suspended" && tenant.status !== "suspended") {
+                      setConfirmPolicySuspend(true);
+                    } else {
+                      updatePolicyMutation.mutate();
+                    }
+                  }}
                   className="gap-1.5 text-xs"
                 >
                   {updatePolicyMutation.isPending && <Loader2 className="size-3.5 animate-spin" />}
@@ -3251,12 +3355,20 @@ function TenantGovernanceDialog({
                             key={mode}
                             type="button"
                             disabled={updateCoreModuleMutation.isPending}
-                            onClick={() =>
-                              updateCoreModuleMutation.mutate({
-                                moduleKey: mod.key,
-                                superAdminOverride: mode,
-                              })
-                            }
+                            onClick={() => {
+                              if (mode === "force_disabled" || mode === "force_enabled") {
+                                setPendingCoreModuleOverride({
+                                  moduleKey: mod.key,
+                                  moduleName: mod.name,
+                                  superAdminOverride: mode,
+                                });
+                              } else {
+                                updateCoreModuleMutation.mutate({
+                                  moduleKey: mod.key,
+                                  superAdminOverride: mode,
+                                });
+                              }
+                            }}
                             data-testid={`btn-gov-core-${mod.key}-${mode}`}
                             className={`px-2 py-1 rounded-md text-[10px] font-medium transition-colors cursor-pointer ${
                               mod.superAdminOverride === mode
@@ -3478,10 +3590,10 @@ function TenantGovernanceDialog({
                                     variant="outline"
                                     disabled={overrideAddonMutation.isPending}
                                     onClick={() =>
-                                      overrideAddonMutation.mutate({
+                                      setPendingAddonAction({
+                                        type: "disable",
                                         addonSlug: a.addonSlug,
-                                        override: "force_disabled",
-                                        reason: addonGrantReason.trim() || "Disabled for organization by Super Admin",
+                                        addonName: a.addonName || a.addonSlug,
                                       })
                                     }
                                     className="text-rose-600 border-rose-200 hover:bg-rose-50"
@@ -3494,7 +3606,13 @@ function TenantGovernanceDialog({
                                     size="xs"
                                     variant="destructive"
                                     disabled={revokeAddonMutation.isPending}
-                                    onClick={() => revokeAddonMutation.mutate(a.addonSlug)}
+                                    onClick={() =>
+                                      setPendingAddonAction({
+                                        type: "revoke",
+                                        addonSlug: a.addonSlug,
+                                        addonName: a.addonName || a.addonSlug,
+                                      })
+                                    }
                                   >
                                     Revoke
                                   </Button>
@@ -3671,7 +3789,7 @@ function TenantGovernanceDialog({
                       Schedule Graceful Offboarding
                     </h4>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      Immediately suspends the workspace subscription, disconnects all live Socket.IO sessions, and starts a retention grace period (7–90 days) before permanent deletion.
+                      Immediately suspends the workspace subscription, revokes active sessions, and sets a retention grace window (7–90 days). Automated destructive purge is disabled for safety — permanent deletion requires manual Super Admin review &amp; confirmation after the grace period.
                     </p>
                   </div>
 
@@ -3721,6 +3839,79 @@ function TenantGovernanceDialog({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <ConfirmationDialog
+        open={confirmPolicySuspend}
+        onOpenChange={setConfirmPolicySuspend}
+        title={`Suspend "${tenant.name}" via Policy Update?`}
+        description="Setting workspace status to Suspended will immediately block tenant users and disconnect active sessions."
+        confirmLabel="Confirm Suspension & Save"
+        variant="destructive"
+        isLoading={updatePolicyMutation.isPending}
+        onConfirm={() => {
+          setConfirmPolicySuspend(false);
+          updatePolicyMutation.mutate();
+        }}
+      />
+
+      <ConfirmationDialog
+        open={Boolean(pendingCoreModuleOverride)}
+        onOpenChange={(open) => !open && setPendingCoreModuleOverride(null)}
+        title={
+          pendingCoreModuleOverride?.superAdminOverride === "force_disabled"
+            ? `Force Disable "${pendingCoreModuleOverride.moduleName}" for ${tenant.name}?`
+            : `Force Enable "${pendingCoreModuleOverride?.moduleName || "module"}" for ${tenant.name}?`
+        }
+        description={
+          pendingCoreModuleOverride?.superAdminOverride === "force_disabled"
+            ? "This immediately locks the core module for all users in this workspace, including Tenant Admins."
+            : "This unlocks the core module for this workspace regardless of its current subscription plan."
+        }
+        confirmLabel={
+          pendingCoreModuleOverride?.superAdminOverride === "force_disabled"
+            ? "Force Disable Module"
+            : "Force Enable Module"
+        }
+        variant={pendingCoreModuleOverride?.superAdminOverride === "force_disabled" ? "destructive" : "default"}
+        isLoading={updateCoreModuleMutation.isPending}
+        onConfirm={() => {
+          if (!pendingCoreModuleOverride) return;
+          const payload = pendingCoreModuleOverride;
+          setPendingCoreModuleOverride(null);
+          updateCoreModuleMutation.mutate({
+            moduleKey: payload.moduleKey,
+            superAdminOverride: payload.superAdminOverride,
+          });
+        }}
+      />
+
+      <ConfirmationDialog
+        open={Boolean(pendingAddonAction)}
+        onOpenChange={(open) => !open && setPendingAddonAction(null)}
+        title={
+          pendingAddonAction?.type === "revoke"
+            ? `Revoke Add-on "${pendingAddonAction.addonName}" from ${tenant.name}?`
+            : `Force Disable Add-on "${pendingAddonAction?.addonName || ""}" for ${tenant.name}?`
+        }
+        description="This immediately removes access to this add-on for all users in the workspace."
+        confirmLabel={pendingAddonAction?.type === "revoke" ? "Revoke Add-on" : "Disable Add-on"}
+        variant="destructive"
+        isLoading={overrideAddonMutation.isPending || revokeAddonMutation.isPending}
+        onConfirm={() => {
+          if (!pendingAddonAction) return;
+          const act = pendingAddonAction;
+          setPendingAddonAction(null);
+          if (act.type === "revoke") {
+            revokeAddonMutation.mutate(act.addonSlug);
+          } else {
+            overrideAddonMutation.mutate({
+              addonSlug: act.addonSlug,
+              override: "force_disabled",
+              reason: addonGrantReason.trim() || "Disabled for organization by Super Admin",
+            });
+          }
+        }}
+      />
 
       <ConfirmationDialog
         open={confirmOffboardOpen}

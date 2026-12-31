@@ -121,6 +121,7 @@ const emptyForm = {
   toBranchId: "",
   toDeptId: "",
   toDesignationId: "",
+  newManagerId: "",
   transferDate: new Date().toISOString().split("T")[0],
   effectiveDate: new Date().toISOString().split("T")[0],
   reason: "",
@@ -136,6 +137,7 @@ export default function HrTransfersPage() {
 
   // Filter & Sort State
   const [search, setSearch] = useState("");
+  const [showFilters, setShowFilters] = useState(true);
   const [deptFilter, setDeptFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -339,6 +341,7 @@ export default function HrTransfersPage() {
       toBranchId: item.toBranchId || "",
       toDeptId: item.toDeptId || "",
       toDesignationId: item.toDesignationId || "",
+      newManagerId: item.newManagerId || "",
       transferDate: toInputDate(item.transferDate || item.createdAt),
       effectiveDate: toInputDate(item.effectiveDate),
       reason: item.reason || "",
@@ -354,8 +357,8 @@ export default function HrTransfersPage() {
       toast.error("Please select an employee.");
       return;
     }
-    if (!formData.toBranchId && !formData.toDeptId && !formData.toDesignationId) {
-      toast.error("Please select a target branch, department, or designation.");
+    if (!formData.toBranchId && !formData.toDeptId && !formData.toDesignationId && !formData.newManagerId) {
+      toast.error("Please select a target branch, department, designation, or reporting manager.");
       return;
     }
     if (!formData.transferDate || !formData.effectiveDate) {
@@ -375,6 +378,7 @@ export default function HrTransfersPage() {
       toDepartmentId: formData.toDeptId || undefined,
       toDesignationId: formData.toDesignationId || undefined,
       toDesignation: matchedDesig?.name || undefined,
+      newManagerId: formData.newManagerId || undefined,
       effectiveDate: formData.effectiveDate,
       transferDate: formData.transferDate,
       reason: formData.reason.trim(),
@@ -444,45 +448,49 @@ export default function HrTransfersPage() {
             />
           </div>
 
-          <Select
-            value={deptFilter}
-            onValueChange={(val) => {
-              setDeptFilter(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="w-full sm:w-[180px] h-9">
-              <SelectValue placeholder="All Departments" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Departments</SelectItem>
-              {departments.map((d: any) => (
-                <SelectItem key={d.id} value={d.id}>
-                  {d.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {showFilters && (
+            <>
+              <Select
+                value={deptFilter}
+                onValueChange={(val) => {
+                  setDeptFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-[180px] h-9">
+                  <SelectValue placeholder="All Departments" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Departments</SelectItem>
+                  {departments.map((d: any) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-          <DatePickerInput
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date From"
-          />
+              <DatePickerInput
+                value={dateFrom}
+                onChange={(e) => {
+                  setDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date From"
+              />
 
-          <DatePickerInput
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            className="w-full sm:w-[155px] h-9"
-            aria-label="Date To"
-          />
+              <DatePickerInput
+                value={dateTo}
+                onChange={(e) => {
+                  setDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full sm:w-[155px] h-9"
+                aria-label="Date To"
+              />
+            </>
+          )}
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center justify-end gap-2">
             {hasActiveFilters && (
@@ -491,9 +499,15 @@ export default function HrTransfersPage() {
                 Clear
               </Button>
             )}
-            <Button variant="outline" size="sm" className="h-9 gap-1.5" onClick={clearFilters}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5"
+              onClick={() => setShowFilters((v) => !v)}
+              aria-expanded={showFilters}
+            >
               <Filter className="h-3.5 w-3.5" />
-              Filters
+              {showFilters ? "Hide Filters" : "Filters"}
             </Button>
           </div>
         </div>
@@ -829,6 +843,33 @@ export default function HrTransfersPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            {!isEmployeePortal && (
+              <div className="space-y-1.5">
+                <Label>New Reporting Manager (Optional)</Label>
+                <Select
+                  value={formData.newManagerId || "__keep__"}
+                  onValueChange={(val) =>
+                    setFormData({ ...formData, newManagerId: val === "__keep__" ? "" : val })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Keep current reporting manager" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    <SelectItem value="__keep__">Keep current reporting manager</SelectItem>
+                    {employees
+                      .filter((emp: any) => emp.id !== formData.employeeId && String(emp.status || "").toLowerCase() !== "terminated")
+                      .map((emp: any) => (
+                        <SelectItem key={emp.id} value={emp.id}>
+                          {emp.firstName} {emp.lastName}
+                          {emp.employeeCode ? ` (${emp.employeeCode})` : ""}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label>

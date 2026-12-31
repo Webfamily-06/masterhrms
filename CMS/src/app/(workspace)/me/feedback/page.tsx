@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../_shared/use-me-hub-tab";
 'use client';
 
 import { useState } from "react";
@@ -54,27 +55,19 @@ export default function EmployeeFeedbackPage() {
   const { data: categories = [] } = useQuery({
     queryKey: ["my-feedback-categories"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/suggestion-box/categories");
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/suggestion-box/categories");
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
 
-  const { data: suggestions = [], isLoading } = useQuery({
+  const { data: suggestions = [], isLoading, isError: isFbErr, refetch: refetchFb } = useQuery({
     queryKey: ["my-feedback-suggestions", search, categoryFilter],
     queryFn: async () => {
-      try {
-        const params = new URLSearchParams();
-        if (search) params.set("search", search);
-        if (categoryFilter !== "all") params.set("categoryId", categoryFilter);
-        const res: any = await api.get(`/suggestion-box/suggestions?${params.toString()}`);
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (categoryFilter !== "all") params.set("categoryId", categoryFilter);
+      const res: any = await api.get(`/suggestion-box/suggestions?${params.toString()}`);
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
 
@@ -132,6 +125,7 @@ export default function EmployeeFeedbackPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isFbErr && <MeQueryErrorBanner message="Unable to load feedback suggestions." onRetry={() => void refetchFb()} />}
       {/* ── Page Header ── */}
       <PageHeader
         title="Feedback & Suggestions"

@@ -28,6 +28,7 @@ import { format } from 'date-fns';
 import { FileText } from 'lucide-react';
 
 import { PageHeader } from '@/components/ui/page-header';
+import { Alert } from '@/components/ui/alert';
 import { ExcelIcon } from '@/components/ui/document-export-icons';
 import { StatCard, StatsOverviewGrid } from '@/components/ui/stat-card';
 import { FilterToolbar } from '@/components/ui/filter-toolbar';
@@ -43,15 +44,24 @@ function fmtReportDate(d: string | null | undefined) {
   }
 }
 
+function sanitizeCsvCell(value: unknown): string {
+  const raw = String(value ?? '');
+  // Neutralize CSV formula injection (Excel/Sheets DDE/formula execution)
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export default function HrDailyReportsPage() {
+  const currentYear = new Date().getFullYear();
+  const yearOptions = Array.from({ length: 6 }, (_, i) => String(currentYear + 1 - i));
   const [selectedDate, setSelectedDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [statusFilter, setStatusFilter] = useState('all');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [search, setSearch] = useState('');
-  const [selectedYear, setSelectedYear] = useState(() => String(new Date().getFullYear()));
+  const [selectedYear, setSelectedYear] = useState(() => String(currentYear));
 
   // ─── Query (M-P1-11: Canonical HR Daily Reports including ESS Daily Work Reports & late-inclusive present count) ───
-  const { data: reportData, isLoading, refetch } = useQuery({
+  const { data: reportData, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['hr-attendance-daily-report', selectedDate, statusFilter, sortOrder, selectedYear],
     queryFn: async () => {
       const p = new URLSearchParams();
@@ -98,23 +108,23 @@ export default function HrDailyReportsPage() {
   const handleExportCSV = () => {
     const headers = ['Employee Name', 'Email', 'Department', 'Date', 'Status', 'Hours'];
     const rows = filteredRecords.map((r) => [
-      `"${r.name}"`,
-      `"${r.email}"`,
-      `"${r.department}"`,
-      `"${fmtReportDate(r.date)}"`,
-      `"${r.status}"`,
-      r.hours,
+      sanitizeCsvCell(r.name),
+      sanitizeCsvCell(r.email),
+      sanitizeCsvCell(r.department),
+      sanitizeCsvCell(fmtReportDate(r.date)),
+      sanitizeCsvCell(r.status),
+      sanitizeCsvCell(r.hours ?? 0),
     ]);
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvText = [headers.map(sanitizeCsvCell).join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `daily_attendance_report_${selectedDate}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success('Daily report exported successfully');
   };
 
@@ -152,6 +162,22 @@ export default function HrDailyReportsPage() {
           </div>
         }
       />
+
+      {/* ─── Error Banner (P4-HR02-014) ──────────────────────────────────── */}
+      {isError && (
+        <Alert variant="ghost-danger">
+          <div className="flex items-center justify-between gap-3 w-full">
+            <span className="text-xs">
+              {(error as any)?.response?.data?.error ||
+                (error as any)?.message ||
+                'Failed to load daily attendance reports.'}
+            </span>
+            <Button type="button" size="xs" variant="outline" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {/* ─── Standardized KPI Cards ────────────────────────────────────────── */}
       <StatsOverviewGrid columns={4}>
@@ -206,9 +232,11 @@ export default function HrDailyReportsPage() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="2026">2026</SelectItem>
-                <SelectItem value="2025">2025</SelectItem>
-                <SelectItem value="2024">2024</SelectItem>
+                {yearOptions.map((y) => (
+                  <SelectItem key={y} value={y}>
+                    {y}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

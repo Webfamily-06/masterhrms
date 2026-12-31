@@ -5,6 +5,7 @@ import { resolveTenantContext as resolveTenantCtxMiddleware } from "../../middle
 import { requireTenantAdmin } from "../../lib/super-audit";
 import { requireEntitlement } from "../../middleware/entitlements";
 import { requireWorkspaceAdminRoleGuard } from "../../middleware/domain-rbac.middleware";
+import { matchesPermissionCode } from "../../lib/permission-matcher";
 import {
   OmnichannelBrokerError,
   OmnichannelBrokerService,
@@ -13,10 +14,32 @@ import {
 
 export const smsGatewayRouter = Router();
 
-const requireSmsDispatchAdmin = requireWorkspaceAdminRoleGuard({
-  allowedPermissions: ["communications.sms.send", "messaging.dispatch", "tenant.settings.manage"],
-  deniedMessage: "Forbidden: Administrator or Messaging Operations privileges are required to dispatch SMS or omnichannel messages.",
+const baseSmsDispatchGuard = requireWorkspaceAdminRoleGuard({
+  allowedPermissions: [
+    "communications.sms.send",
+    "messaging.dispatch",
+    "tenant.settings.manage",
+    "communications.inbox.manage",
+    "helpdesk.tickets.manage",
+  ],
+  deniedMessage: "Forbidden: Administrator or Messaging Operations privileges are required to dispatch or manage SMS, omnichannel, or inbox communications.",
 });
+
+const requireSmsDispatchAdmin = (req: AuthRequest, res: Response, next: Function) => {
+  const denied = Array.isArray(req.user?.deniedPermissions) ? req.user!.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("communications.sms.send", denied) ||
+      matchesPermissionCode("messaging.dispatch", denied) ||
+      matchesPermissionCode("communications.inbox.manage", denied))
+  ) {
+    return res.status(403).json({
+      error: "Forbidden: Communications dispatch permission is explicitly denied for your account.",
+      code: "RBAC_EXPLICIT_DENY",
+    });
+  }
+  return baseSmsDispatchGuard(req as any, res, next as any);
+};
 
 smsGatewayRouter.use(requireAuth as any, resolveTenantCtxMiddleware as any, requireEntitlement("sms-gateway") as any);
 
@@ -144,7 +167,7 @@ smsGatewayRouter.post("/test-send", requireSmsDispatchAdmin as any, handleSendSm
 // ═══════════════════════════════════════════════════════════════════════
 
 // 5. List all 21 omnichannel providers with tenant config state (strictly masked)
-smsGatewayRouter.get("/omnichannel/providers", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.get("/omnichannel/providers", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -245,7 +268,7 @@ smsGatewayRouter.post("/omnichannel/bulk-dispatch", requireSmsDispatchAdmin as a
 });
 
 // 9. List PII-masked delivery telemetry logs
-smsGatewayRouter.get("/omnichannel/logs", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.get("/omnichannel/logs", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -280,7 +303,7 @@ smsGatewayRouter.get("/omnichannel/logs", async (req: AuthRequest, res: Response
 });
 
 // 10. Unified Omnichannel Inbox — list multi-channel conversations
-smsGatewayRouter.get("/inbox/conversations", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.get("/inbox/conversations", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -310,7 +333,7 @@ smsGatewayRouter.get("/inbox/conversations", async (req: AuthRequest, res: Respo
 });
 
 // 11. Unified Omnichannel Inbox — ingest sanitized inbound message
-smsGatewayRouter.post("/inbox/inbound", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.post("/inbox/inbound", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -332,16 +355,18 @@ smsGatewayRouter.post("/inbox/inbound", async (req: AuthRequest, res: Response) 
 // 12. Unified Omnichannel Inbox — send sanitized agent reply over channel/provider
 smsGatewayRouter.post(
   "/inbox/conversations/:id/reply",
+  requireSmsDispatchAdmin as any,
   async (req: AuthRequest, res: Response) => {
     try {
       const { tenantId, userId } = resolveTenantContext(req);
       if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
 
       const bodyText = req.body?.body ?? req.body?.message ?? "";
-      const agentId = req.body?.agentId || userId || "agent";
+      // Strictly derive agent identity from verified req.user (never allow req.body spoofing)
+      const agentId = userId || req.user?.userId || req.user?.id || "agent";
       const agentName =
-        req.body?.agentName ||
         req.user?.profile?.fullName ||
+        (req.user as any)?.name ||
         req.user?.email ||
         "Support Agent";
 
@@ -368,7 +393,7 @@ smsGatewayRouter.post(
 );
 
 // 13. Unified Omnichannel Inbox — assign agent and/or update status
-smsGatewayRouter.patch("/inbox/conversations/:id", async (req: AuthRequest, res: Response) => {
+smsGatewayRouter.patch("/inbox/conversations/:id", requireSmsDispatchAdmin as any, async (req: AuthRequest, res: Response) => {
   try {
     const { tenantId, userId } = resolveTenantContext(req);
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
@@ -419,10 +444,14 @@ smsGatewayRouter.patch("/inbox/conversations/:id", async (req: AuthRequest, res:
 // 14. Unified Omnichannel Inbox — escalate conversation to Helpdesk Ticket reference
 smsGatewayRouter.post(
   "/inbox/conversations/:id/escalate",
+  requireSmsDispatchAdmin as any,
   async (req: AuthRequest, res: Response) => {
     try {
       const { tenantId, userId } = resolveTenantContext(req);
       if (!tenantId) return res.status(400).json({ error: "Tenant context is required" });
+
+      // Strictly derive actor from authenticated req.user (never req.body.actor)
+      const verifiedActor = userId || req.user?.userId || req.user?.id || "system";
 
       const result = await OmnichannelBrokerService.escalateConversationToTicket(
         tenantId,
@@ -430,7 +459,7 @@ smsGatewayRouter.post(
         {
           priority: req.body?.priority || "high",
           summary: req.body?.summary || req.body?.reason || "",
-          actor: req.body?.actor || userId || "system",
+          actor: verifiedActor,
         }
       );
 

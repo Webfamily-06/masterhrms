@@ -85,6 +85,21 @@ interface AcknowledgmentItem {
   } | null;
 }
 
+function isSafeDocumentOpenUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return !trimmed.startsWith("//") && !trimmed.includes("..") && !trimmed.includes("\\");
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 function getInitials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -733,6 +748,10 @@ export default function HrDocumentAcknowledgementsPage() {
                           title={item.document?.fileUrl ? "Open Document" : "No file attached"}
                           onClick={() => {
                             if (item.document?.fileUrl) {
+                              if (!isSafeDocumentOpenUrl(item.document.fileUrl)) {
+                                toast.error("Blocked unsafe document URL.");
+                                return;
+                              }
                               window.open(item.document.fileUrl, "_blank", "noopener,noreferrer");
                             } else {
                               toast.info("No file URL attached to this document.");

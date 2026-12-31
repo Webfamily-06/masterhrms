@@ -107,8 +107,9 @@ export default function HrProbationPage() {
       });
     },
     onSuccess: (res: any) => {
-      const letterNotice = res.data?.confirmationLetter
-        ? ` Official confirmation letter (#${res.data.confirmationLetter.letterNumber}) generated.`
+      const confLetter = (res?.data ?? res)?.confirmationLetter;
+      const letterNotice = confLetter
+        ? ` Official confirmation letter (#${confLetter.letterNumber}) generated.`
         : "";
       toast.success(`Employee confirmed successfully with lifecycle transition logged.${letterNotice}`);
       queryClient.invalidateQueries({ queryKey: ["hr-lifecycle-probation"] });
@@ -123,21 +124,21 @@ export default function HrProbationPage() {
 
   const now = new Date();
 
-  // Metrics from overview or calculated
-  const totalCount = overview?.counts?.total ?? records.length;
-  const activeCount = overview?.counts?.active ?? records.filter((r: any) => r.status === "active" || r.status === "extended").length;
-  const ending30Count = overview?.counts?.ending30Days ?? records.filter((r: any) => {
+  // Metrics from overview (supports canonical `metrics` and legacy `counts`) or calculated
+  const totalCount = overview?.metrics?.total ?? overview?.counts?.total ?? records.length;
+  const activeCount = overview?.metrics?.active ?? overview?.counts?.active ?? records.filter((r: any) => r.status === "active" || r.status === "extended").length;
+  const ending30Count = overview?.metrics?.dueSoon ?? overview?.counts?.ending30Days ?? records.filter((r: any) => {
     if (r.status === "confirmed") return false;
     const end = new Date(r.extendedUntil || r.endDate);
     const diff = Math.ceil((end.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     return diff >= 0 && diff <= 30;
   }).length;
-  const overdueCount = overview?.counts?.overdueDecision ?? records.filter((r: any) => {
+  const overdueCount = overview?.metrics?.overdue ?? overview?.counts?.overdueDecision ?? records.filter((r: any) => {
     if (r.status === "confirmed") return false;
     const end = new Date(r.extendedUntil || r.endDate);
     return end.getTime() < now.getTime();
   }).length;
-  const confirmedCount = overview?.counts?.confirmed ?? records.filter((r: any) => r.status === "confirmed").length;
+  const confirmedCount = overview?.metrics?.confirmed ?? overview?.counts?.confirmed ?? records.filter((r: any) => r.status === "confirmed").length;
 
   const filteredRecords = records.filter((r: any) => {
     const end = new Date(r.extendedUntil || r.endDate);
@@ -310,7 +311,7 @@ export default function HrProbationPage() {
                         )}
                       </TableCell>
                       <TableCell className="text-right space-x-2">
-                        {r.notes && (
+                        {(r.remarks || r.notes) && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -519,7 +520,7 @@ export default function HrProbationPage() {
             <div>
               <Label className="text-xs text-muted-foreground">Evaluation Notes & Audit Log</Label>
               <div className="mt-1 p-3 bg-muted rounded-md text-xs whitespace-pre-wrap tabular-nums max-h-60 overflow-y-auto">
-                {viewRecord?.notes || "No additional evaluation notes recorded."}
+                {viewRecord?.remarks || viewRecord?.notes || "No additional evaluation notes recorded."}
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { MeQueryErrorBanner } from "../_shared/use-me-hub-tab";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -34,15 +35,11 @@ export default function MeBenefitsPage() {
   });
 
   // M-P1-16: Load active EmployeeSalaryAssignment so Corporate NPS Tax Shield computes from actual CTC/Basic instead of null emp.salary
-  const { data: salaryData } = useQuery<any>({
+  const { data: salaryData, isError: isSalaryErr, refetch: refetchSalary } = useQuery<any>({
     queryKey: ["me-benefits-salary-assignment"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/payroll/salary");
-        return res?.data || res || null;
-      } catch {
-        return null;
-      }
+      const res: any = await api.get("/api/v1/me/payroll/salary");
+      return res?.data || res || null;
     },
     retry: false,
     staleTime: 60_000,
@@ -120,6 +117,7 @@ export default function MeBenefitsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {Boolean(error || isSalaryErr) && <MeQueryErrorBanner message="Unable to load benefits data." onRetry={() => void refetchSalary()} />}
       <PageHeader
         title="My Benefits, Insurance e-Cards & ESOPs"
         description="Enroll dependents in GMC/GPA/GTL plans, inspect monthly top-up payroll deductions, file claims, view Corporate NPS tax shield, and track vested ESOPs."

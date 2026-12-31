@@ -306,7 +306,7 @@ timesheetsRouter.get("/", async (req: AuthRequest, res: Response) => {
       where.employeeId = employee.id;
     }
 
-    if (status && status !== "all") where.status = String(status);
+    if (status && status !== "all") where.status = String(status).trim().toLowerCase();
     if (projectId && projectId !== "all") where.projectId = String(projectId);
     if (taskId) where.taskId = String(taskId);
 
@@ -399,9 +399,14 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
       throw lockErr;
     }
 
-    // Determine target employee
+    // Determine target employee & verify tenant ownership (P4-HR04-001)
     const canManageOthers = isTimesheetManagerOrAdmin(req);
-    let targetEmployeeId = body.employeeId;
+    const canViewAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    let targetEmployeeId = body.employeeId ? String(body.employeeId) : "";
     if (!targetEmployeeId || !canManageOthers) {
       const employee = await prisma.employee.findFirst({
         where: { tenantId, userId: req.user?.userId },
@@ -410,6 +415,32 @@ timesheetsRouter.post("/", async (req: AuthRequest, res: Response) => {
         return res.status(400).json({ error: "No employee profile found for your account." });
       }
       targetEmployeeId = employee.id;
+    } else {
+      const targetEmp = await prisma.employee.findFirst({
+        where: { id: targetEmployeeId, tenantId },
+        select: { id: true },
+      });
+      if (!targetEmp) {
+        return res.status(404).json({ error: "Target employee not found in this workspace.", code: "EMPLOYEE_NOT_FOUND" });
+      }
+      if (!canViewAll && req.user?.userId) {
+        const secCtx = await resolveUserSecurityContext(
+          req.user.userId,
+          tenantId,
+          req.user?.roles || [],
+          prisma
+        );
+        const allowed = new Set([
+          ...(secCtx.employeeId ? [secCtx.employeeId] : []),
+          ...secCtx.allSubordinateEmployeeIds,
+        ]);
+        if (!allowed.has(targetEmployeeId)) {
+          return res.status(403).json({
+            error: "Forbidden: Target employee is outside your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+      }
     }
 
     const timesheet = await prisma.timesheet.create({
@@ -625,6 +656,44 @@ timesheetsRouter.post("/lock-period", async (req: AuthRequest, res: Response) =>
             .filter((id) => id.length > 0)
         )
       );
+    }
+
+    // P4-HR02-013: Scope lock-period to subordinate hierarchy for non-HR managers (never tenant-wide)
+    const canLockAll = isHrOrAdminUser(
+      req,
+      ["hrm.timesheets.manage", "timesheets.lock", "payroll.manage"],
+      ["payroll_admin"]
+    );
+    if (!canLockAll) {
+      const secCtx = await resolveUserSecurityContext(
+        req.user!.userId,
+        tenantId,
+        req.user?.roles || [],
+        prisma
+      );
+      const allowedSubordinates = Array.from(new Set(secCtx.allSubordinateEmployeeIds));
+      if (normalizedEmployeeIds && normalizedEmployeeIds.length > 0) {
+        const outOfScope = normalizedEmployeeIds.filter((eid) => !allowedSubordinates.includes(eid));
+        if (outOfScope.length > 0) {
+          return res.status(403).json({
+            error: "Forbidden: You can only lock timesheets for employees within your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+      } else {
+        if (allowedSubordinates.length === 0) {
+          return res.json({
+            success: true,
+            lockedCount: 0,
+            payrollSyncedCount: 0,
+            startDate: parsedStart.isoDate,
+            endDate: parsedEnd.isoDate,
+            lockedBy: req.user?.userId || "manager",
+            lockedAt: new Date().toISOString(),
+          });
+        }
+        normalizedEmployeeIds = allowedSubordinates;
+      }
     }
 
     const where: any = {
@@ -937,40 +1006,93 @@ timesheetsRouter.put("/:id/approve", async (req: AuthRequest, res: Response) => 
         code: "TIMESHEET_LOCKED",
       });
     }
+    if (timesheet.status !== "pending") {
+      return res.status(409).json({
+        error: `Timesheet has already been ${timesheet.status}.`,
+        code: "ALREADY_DECIDED",
+      });
+    }
 
-    // Enforce reporting hierarchy & prevent self-approval for managers without workspace-wide HR/Payroll authority
+    try {
+      if ((prisma as any)?.attendanceMonthLock?.findFirst) {
+        await AttendanceService.assertMonthUnlocked(tenantId, timesheet.date);
+      }
+    } catch (lockErr: any) {
+      if (lockErr instanceof MonthLockedError || lockErr?.code === "PERIOD_LOCKED") {
+        return res.status(423).json({ error: lockErr.message, code: "PERIOD_LOCKED" });
+      }
+      throw lockErr;
+    }
+
+    // P4-HR02-013: Prevent self-approval for ALL reviewers (including HR Admins) & enforce hierarchy for managers
     const canViewAll = isHrOrAdminUser(
       req,
       ["hrm.timesheets.manage", "payroll.manage"],
       ["payroll_admin"]
     );
-    if (!canViewAll && req.user?.userId) {
-      const secCtx = await resolveUserSecurityContext(
-        req.user.userId,
-        tenantId,
-        req.user?.roles || [],
-        prisma
-      );
-      if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
-        return res.status(403).json({ error: "Self-approval of timesheets is not permitted." });
-      }
-      if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+    if (req.user?.userId) {
+      const callerSelfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user.userId },
+        select: { id: true },
+      });
+      if (callerSelfEmp && callerSelfEmp.id === timesheet.employeeId) {
         return res.status(403).json({
-          error: "Forbidden: You can only approve timesheets for employees within your reporting hierarchy.",
-          code: "TIMESHEET_OUT_OF_SCOPE",
+          error: "Self-approval of timesheets is not permitted.",
+          code: "SELF_APPROVAL_FORBIDDEN",
+        });
+      }
+      if (!canViewAll) {
+        const secCtx = await resolveUserSecurityContext(
+          req.user.userId,
+          tenantId,
+          req.user?.roles || [],
+          prisma
+        );
+        if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
+          return res.status(403).json({
+            error: "Self-approval of timesheets is not permitted.",
+            code: "SELF_APPROVAL_FORBIDDEN",
+          });
+        }
+        if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+          return res.status(403).json({
+            error: "Forbidden: You can only approve timesheets for employees within your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+      }
+    }
+
+    if ((prisma.timesheet as any).updateMany) {
+      const claimed = await prisma.timesheet.updateMany({
+        where: { id, tenantId, status: "pending" },
+        data: {
+          status: "approved",
+          reviewedBy: req.user?.userId || "manager",
+          reviewedAt: new Date(),
+          reviewNotes: req.body?.notes || null,
+        },
+      });
+      if (claimed.count === 0) {
+        return res.status(409).json({
+          error: "Timesheet was already processed by another reviewer.",
+          code: "ALREADY_DECIDED",
         });
       }
     }
 
-    const updated = await prisma.timesheet.update({
-      where: { id },
-      data: {
-        status: "approved",
-        reviewedBy: req.user?.userId || "manager",
-        reviewedAt: new Date(),
-        reviewNotes: req.body.notes || null,
-      },
-    });
+    const updated =
+      (prisma.timesheet as any).updateMany
+        ? (await prisma.timesheet.findFirst({ where: { id, tenantId } })) || { ...timesheet, status: "approved" }
+        : await prisma.timesheet.update({
+            where: { id },
+            data: {
+              status: "approved",
+              reviewedBy: req.user?.userId || "manager",
+              reviewedAt: new Date(),
+              reviewNotes: req.body?.notes || null,
+            },
+          });
 
     if ((prisma as any)?.auditLog?.create) {
       await AuditService.record({
@@ -1020,39 +1142,92 @@ timesheetsRouter.put("/:id/reject", async (req: AuthRequest, res: Response) => {
         code: "TIMESHEET_LOCKED",
       });
     }
+    if (timesheet.status !== "pending") {
+      return res.status(409).json({
+        error: `Timesheet has already been ${timesheet.status}.`,
+        code: "ALREADY_DECIDED",
+      });
+    }
+
+    try {
+      if ((prisma as any)?.attendanceMonthLock?.findFirst) {
+        await AttendanceService.assertMonthUnlocked(tenantId, timesheet.date);
+      }
+    } catch (lockErr: any) {
+      if (lockErr instanceof MonthLockedError || lockErr?.code === "PERIOD_LOCKED") {
+        return res.status(423).json({ error: lockErr.message, code: "PERIOD_LOCKED" });
+      }
+      throw lockErr;
+    }
 
     const canViewAll = isHrOrAdminUser(
       req,
       ["hrm.timesheets.manage", "payroll.manage"],
       ["payroll_admin"]
     );
-    if (!canViewAll && req.user?.userId) {
-      const secCtx = await resolveUserSecurityContext(
-        req.user.userId,
-        tenantId,
-        req.user?.roles || [],
-        prisma
-      );
-      if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
-        return res.status(403).json({ error: "Self-rejection of timesheets is not permitted." });
-      }
-      if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+    if (req.user?.userId) {
+      const callerSelfEmp = await prisma.employee.findFirst({
+        where: { tenantId, userId: req.user.userId },
+        select: { id: true },
+      });
+      if (callerSelfEmp && callerSelfEmp.id === timesheet.employeeId) {
         return res.status(403).json({
-          error: "Forbidden: You can only reject timesheets for employees within your reporting hierarchy.",
-          code: "TIMESHEET_OUT_OF_SCOPE",
+          error: "Self-rejection of timesheets is not permitted.",
+          code: "SELF_APPROVAL_FORBIDDEN",
+        });
+      }
+      if (!canViewAll) {
+        const secCtx = await resolveUserSecurityContext(
+          req.user.userId,
+          tenantId,
+          req.user?.roles || [],
+          prisma
+        );
+        if (secCtx.employeeId && secCtx.employeeId === timesheet.employeeId) {
+          return res.status(403).json({
+            error: "Self-rejection of timesheets is not permitted.",
+            code: "SELF_APPROVAL_FORBIDDEN",
+          });
+        }
+        if (!secCtx.allSubordinateEmployeeIds.includes(timesheet.employeeId)) {
+          return res.status(403).json({
+            error: "Forbidden: You can only reject timesheets for employees within your reporting hierarchy.",
+            code: "TIMESHEET_OUT_OF_SCOPE",
+          });
+        }
+      }
+    }
+
+    if ((prisma.timesheet as any).updateMany) {
+      const claimed = await prisma.timesheet.updateMany({
+        where: { id, tenantId, status: "pending" },
+        data: {
+          status: "rejected",
+          reviewedBy: req.user?.userId || "manager",
+          reviewedAt: new Date(),
+          reviewNotes: reason || "Rejected by supervisor",
+        },
+      });
+      if (claimed.count === 0) {
+        return res.status(409).json({
+          error: "Timesheet was already processed by another reviewer.",
+          code: "ALREADY_DECIDED",
         });
       }
     }
 
-    const updated = await prisma.timesheet.update({
-      where: { id },
-      data: {
-        status: "rejected",
-        reviewedBy: req.user?.userId || "manager",
-        reviewedAt: new Date(),
-        reviewNotes: reason || "Rejected by supervisor",
-      },
-    });
+    const updated =
+      (prisma.timesheet as any).updateMany
+        ? (await prisma.timesheet.findFirst({ where: { id, tenantId } })) || { ...timesheet, status: "rejected" }
+        : await prisma.timesheet.update({
+            where: { id },
+            data: {
+              status: "rejected",
+              reviewedBy: req.user?.userId || "manager",
+              reviewedAt: new Date(),
+              reviewNotes: reason || "Rejected by supervisor",
+            },
+          });
 
     if ((prisma as any)?.auditLog?.create) {
       await AuditService.record({
@@ -1095,6 +1270,17 @@ timesheetsRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
         error: LOCKED_TIMESHEET_ERROR,
         code: "TIMESHEET_LOCKED",
       });
+    }
+
+    try {
+      if ((prisma as any)?.attendanceMonthLock?.findFirst) {
+        await AttendanceService.assertMonthUnlocked(tenantId, timesheet.date);
+      }
+    } catch (lockErr: any) {
+      if (lockErr instanceof MonthLockedError || lockErr?.code === "PERIOD_LOCKED") {
+        return res.status(423).json({ error: lockErr.message, code: "PERIOD_LOCKED" });
+      }
+      throw lockErr;
     }
 
     const canManage = isTimesheetManagerOrAdmin(req);

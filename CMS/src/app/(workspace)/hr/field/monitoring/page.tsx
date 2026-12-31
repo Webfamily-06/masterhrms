@@ -177,7 +177,18 @@ export default function FieldMonitoringAndSosPage() {
             />
           </div>
 
-          {cards.length === 0 ? (
+          {liveQuery.isLoading ? (
+            <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
+              <CardContent className="p-8 text-center text-xs text-muted-foreground">Loading live field workforce telemetry...</CardContent>
+            </Card>
+          ) : liveQuery.isError ? (
+            <Alert variant="ghost-danger">
+              <div className="flex items-center justify-between gap-3 w-full">
+                <span className="text-xs">{(liveQuery.error as any)?.message || "Failed to load live field telemetry."}</span>
+                <Button type="button" size="xs" variant="outline" onClick={() => liveQuery.refetch()}>Retry</Button>
+              </div>
+            </Alert>
+          ) : cards.length === 0 ? (
             <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
               <CardContent className="p-6">
                 <EmptyState
@@ -289,7 +300,18 @@ export default function FieldMonitoringAndSosPage() {
             </div>
           </CardHeader>
           <CardContent className="p-0">
-            {(timelineQuery.data || []).length === 0 ? (
+            {timelineQuery.isLoading ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">Loading GPS route breadcrumbs...</div>
+            ) : timelineQuery.isError ? (
+              <div className="p-4">
+                <Alert variant="ghost-danger">
+                  <div className="flex items-center justify-between gap-3 w-full">
+                    <span className="text-xs">{(timelineQuery.error as any)?.message || "Failed to load GPS timeline."}</span>
+                    <Button type="button" size="xs" variant="outline" onClick={() => timelineQuery.refetch()}>Retry</Button>
+                  </div>
+                </Alert>
+              </div>
+            ) : (timelineQuery.data || []).length === 0 ? (
               <div className="p-6">
                 <EmptyState
                   illustration="audit-logs"
@@ -359,7 +381,20 @@ export default function FieldMonitoringAndSosPage() {
 
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
             <CardContent className="p-0">
-              {(sosQuery.data || []).length === 0 ? (
+              {sosQuery.isLoading ? (
+                <div className="p-8 text-center text-xs text-muted-foreground">Loading emergency SOS alerts...</div>
+              ) : sosQuery.isError ? (
+                <div className="p-4">
+                  <Alert variant="ghost-danger">
+                    <div className="flex items-center justify-between gap-3 w-full">
+                      <span className="text-xs">
+                        {(sosQuery.error as any)?.message || "Failed to load SOS emergency alerts. Do not assume all clear."}
+                      </span>
+                      <Button type="button" size="xs" variant="outline" onClick={() => sosQuery.refetch()}>Retry</Button>
+                    </div>
+                  </Alert>
+                </div>
+              ) : (sosQuery.data || []).length === 0 ? (
                 <div className="p-6">
                   <EmptyState
                     illustration="alerts"
@@ -428,7 +463,18 @@ export default function FieldMonitoringAndSosPage() {
       {tab === "devices" && (
         <Card className="border border-border/80 rounded-xl bg-card shadow-xs">
           <CardContent className="p-0">
-            {(devicesQuery.data || []).length === 0 ? (
+            {devicesQuery.isLoading ? (
+              <div className="p-8 text-center text-xs text-muted-foreground">Loading bound mobile devices...</div>
+            ) : devicesQuery.isError ? (
+              <div className="p-4">
+                <Alert variant="ghost-danger">
+                  <div className="flex items-center justify-between gap-3 w-full">
+                    <span className="text-xs">{(devicesQuery.error as any)?.message || "Failed to load registered mobile devices."}</span>
+                    <Button type="button" size="xs" variant="outline" onClick={() => devicesQuery.refetch()}>Retry</Button>
+                  </div>
+                </Alert>
+              </div>
+            ) : (devicesQuery.data || []).length === 0 ? (
               <div className="p-6">
                 <EmptyState
                   illustration="devices"

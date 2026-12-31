@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { isPermissionExplicitlyDenied } from "../middleware/domain-rbac.middleware";
 import { prisma, rawPrisma } from "../prisma";
 import {
   CompanyProfileService,
@@ -110,15 +111,48 @@ function resolveTenantId(req: AuthRequest): string {
 }
 
 function assertAdminOrHr(req: AuthRequest) {
-  const isSuper = req.user?.roles?.includes("super_admin");
+  const rawRoles = [
+    ...(Array.isArray(req.user?.roles) ? req.user.roles : []),
+    ...((req.user as any)?.role ? [(req.user as any).role] : []),
+  ].map((r) => String(r).toLowerCase().trim());
+  const normalizedRoles = rawRoles.map((r) => r.replace(/[-_ ]/g, ""));
+  const isSuper = rawRoles.includes("super_admin") && !(req.user as any)?.isImpersonating;
+
+  const deniedPerms = Array.isArray(req.user?.deniedPermissions)
+    ? req.user!.deniedPermissions!.map((p) => String(p).toLowerCase().trim()).filter(Boolean)
+    : [];
+
+  if (
+    !isSuper &&
+    deniedPerms.length > 0 &&
+    ["tenant.settings.manage", "tenant.company.manage", "company.profile.manage"].some((perm) =>
+      isPermissionExplicitlyDenied(perm, deniedPerms)
+    )
+  ) {
+    const err: any = new Error("Forbidden: Explicit deny override blocks managing company profile");
+    err.status = 403;
+    throw err;
+  }
+
   const wsRole = String(req.user?.workspaceRole || "").toLowerCase().replace(/[-_ ]/g, "");
-  const isWsAdmin = ["admin", "tenantadmin", "workspaceadmin", "organizationadmin", "owner"].includes(wsRole);
+  const isWsAdmin = [
+    "admin",
+    "administrator",
+    "tenantadmin",
+    "workspaceadmin",
+    "organizationadmin",
+    "companyadmin",
+    "owner",
+  ].includes(wsRole);
+  const isWsHr = ["hradmin", "hrmanager", "hradministrator", "hr", "humanresources", "peopleops"].includes(wsRole);
   const isAdmin =
     isWsAdmin ||
-    req.user?.roles?.includes("admin") ||
-    req.user?.roles?.includes("tenant_admin") ||
-    req.user?.roles?.includes("workspace_admin");
-  const isHr = req.user?.roles?.includes("hr_admin");
+    normalizedRoles.some((r) =>
+      ["admin", "administrator", "tenantadmin", "workspaceadmin", "organizationadmin", "companyadmin", "owner"].includes(r)
+    );
+  const isHr =
+    isWsHr ||
+    normalizedRoles.some((r) => ["hradmin", "hrmanager", "hradministrator", "hr"].includes(r));
 
   if (!isSuper && !isAdmin && !isHr) {
     const err: any = new Error("Forbidden: Admin or HR permissions required to manage company profile");
@@ -321,13 +355,25 @@ companyProfileRouter.get("/tenant/:tenantId", requireAuth, async (req: AuthReque
       return res.status(404).json({ success: false, error: `Tenant not found: ${tenantId}` });
     }
 
-    const profile = await CompanyProfileService.getProfile(tenantId);
+    const [profile, fiscalMeta] = await Promise.all([
+      CompanyProfileService.getProfile(tenantId),
+      readCompanyFiscalMeta(tenantId),
+    ]);
     const gstRegistrations = profile?.gstRegistrations || [];
     const primaryGst = gstRegistrations.find((g: any) => g.isPrimary && g.status === "ACTIVE") || null;
 
     return res.json({
       success: true,
-      profile,
+      profile: profile
+        ? {
+            ...profile,
+            incorporationDate: fiscalMeta.incorporationDate,
+            financialYearStartMonth: fiscalMeta.financialYearStartMonth,
+          }
+        : {
+            incorporationDate: fiscalMeta.incorporationDate,
+            financialYearStartMonth: fiscalMeta.financialYearStartMonth,
+          },
       gstRegistrations,
       primaryGst,
     });

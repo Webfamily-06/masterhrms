@@ -34,12 +34,15 @@ import { AppText } from '@/components/ui/app-text';
 import { BottomSheetFrame } from '@/components/ui/bottom-sheet-frame';
 import { KeyboardAwareScrollView } from '@/components/ui/keyboard-aware-scroll-view';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { EmptyState } from '@/components/ui/state-view';
 import { useAppTheme } from '@/hooks/use-app-theme';
 import { hrmsApi } from '@/services/hrms-api';
 import { paydeskApi } from '@/services/paydesk-api';
+import { useAppStore } from '@/store/app-store';
 import { FontFamily, Radius, Spacing } from '@/theme/tokens';
 import { type PickedProofAttachment } from '@/utils/attachment-picker';
 import { impactLight, notifyError, notifySuccess } from '@/utils/haptics';
+import { canAccessHrModule, hasAnyPermission } from '@/utils/permissions';
 
 type WizardStep = 0 | 1 | 2 | 3 | 4;
 
@@ -78,17 +81,12 @@ const USER_ROLES = [
   { key: 'admin', label: 'Admin' },
 ] as const;
 
-const MARITAL_STATUSES = ['single', 'married', 'other'] as const;
+const MARITAL_STATUSES = ['Single', 'Married', 'Divorced', 'Widowed'] as const;
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const;
 const EMERGENCY_RELATIONS = ['Father', 'Mother', 'Spouse', 'Sibling', 'Guardian', 'Other'] as const;
 const WORK_STATES = ['MH', 'KA', 'DL', 'TN', 'GJ', 'TG'] as const;
 const BANK_PRESETS = ['HDFC Bank', 'ICICI Bank', 'Axis Bank', 'SBI', 'Kotak'] as const;
-const SALARY_PRESETS = [
-  { label: '₹40K', value: 40000 },
-  { label: '₹75K', value: 75000 },
-  { label: '₹1.2L', value: 120000 },
-  { label: '₹2L', value: 200000 },
-] as const;
+const SALARY_PRESET_VALUES = [40000, 75000, 120000, 200000] as const;
 
 const DEFAULT_DOC_CATEGORIES = [
   'Aadhaar Card / National Identity Proof',
@@ -102,6 +100,41 @@ const DEFAULT_DOC_CATEGORIES = [
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 const IFSC_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,128}$/;
+
+function resolveCountryCodeFromWorkspace(
+  countryCodeHint?: string | null,
+  countryName?: string | null,
+  currencyCode?: string | null
+): string {
+  const hint = asStr(countryCodeHint).toUpperCase();
+  if (hint && hint.length === 2) return hint;
+  const name = asStr(countryName).toLowerCase();
+  if (name.includes('united states') || name === 'usa' || name === 'us') return 'US';
+  if (name.includes('united kingdom') || name === 'uk' || name === 'gb') return 'GB';
+  if (name.includes('singapore')) return 'SG';
+  if (name.includes('united arab emirates') || name === 'uae') return 'AE';
+  if (name.includes('australia')) return 'AU';
+  if (name.includes('canada')) return 'CA';
+  if (name.includes('indonesia')) return 'ID';
+  if (name.includes('india')) return 'IN';
+  const curr = asStr(currencyCode).toUpperCase();
+  if (curr === 'USD') return 'US';
+  if (curr === 'GBP') return 'GB';
+  if (curr === 'EUR') return 'EU';
+  if (curr === 'AED') return 'AE';
+  if (curr === 'SGD') return 'SG';
+  if (curr === 'AUD') return 'AU';
+  if (curr === 'CAD') return 'CA';
+  if (curr === 'IDR') return 'ID';
+  return 'IN';
+}
+
+function normalizeMaritalStatusValue(raw?: string | null): string {
+  const clean = asStr(raw).toLowerCase();
+  const match = MARITAL_STATUSES.find((m) => m.toLowerCase() === clean);
+  return match ?? 'Single';
+}
 
 function isValidIsoDate(val: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return false;
@@ -114,6 +147,17 @@ export default function AddEmployeeSheet() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const reducedMotion = useReducedMotion() ?? false;
+  const user = useAppStore((s) => s.user);
+  const canManageEmployees =
+    Boolean(user?.authContextHydrated) &&
+    canAccessHrModule(user, 'employees') &&
+    hasAnyPermission(user, [
+      'hrm.employees.create',
+      'hrm.employees.edit',
+      'hrm.employees.manage',
+      'hrm.manage',
+    ]);
+  const canPreviewPayroll = canManageEmployees && canAccessHrModule(user, 'payroll');
   const highlightColor = Platform.OS === 'ios' ? Color.ios.systemFill : theme.bgSurfaceAlt;
 
   const { employeeId: paramEmpId } = useLocalSearchParams<{ employeeId?: string }>();
@@ -121,8 +165,70 @@ export default function AddEmployeeSheet() {
     typeof paramEmpId === 'string' && paramEmpId.trim() ? paramEmpId.trim() : undefined;
   const isEditMode = Boolean(editEmployeeId);
 
-  const currency = 'INR';
-  const statutory = useMemo(() => getStatutoryLabels('IN'), []);
+  const companyProfileQuery = useQuery({
+    queryKey: ['company-profile'],
+    queryFn: () => hrmsApi.getCompanyProfile(),
+    enabled: canManageEmployees,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const payrollHomeQuery = useQuery({
+    queryKey: ['paydesk-payroll-home-meta'],
+    queryFn: () => paydeskApi.getPayrollHome(),
+    enabled: canPreviewPayroll,
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  const workspaceProfile = useMemo<Record<string, unknown>>(() => {
+    const raw = companyProfileQuery.data;
+    if (!raw || typeof raw !== 'object') return {};
+    const nested = (raw as Record<string, unknown>).profile;
+    return nested && typeof nested === 'object'
+      ? (nested as Record<string, unknown>)
+      : (raw as Record<string, unknown>);
+  }, [companyProfileQuery.data]);
+
+  const currency = useMemo(
+    () =>
+      asStr(
+        payrollHomeQuery.data?.currency ||
+          workspaceProfile.currency ||
+          workspaceProfile.defaultCurrency,
+        'INR'
+      ).toUpperCase(),
+    [payrollHomeQuery.data?.currency, workspaceProfile.currency, workspaceProfile.defaultCurrency]
+  );
+
+  const countryCode = useMemo(
+    () =>
+      resolveCountryCodeFromWorkspace(
+        asStr(payrollHomeQuery.data?.countryCode || workspaceProfile.countryCode),
+        asStr(workspaceProfile.registeredCountry || workspaceProfile.country),
+        currency
+      ),
+    [
+      currency,
+      payrollHomeQuery.data?.countryCode,
+      workspaceProfile.country,
+      workspaceProfile.countryCode,
+      workspaceProfile.registeredCountry,
+    ]
+  );
+
+  const statutory = useMemo(() => getStatutoryLabels(countryCode), [countryCode]);
+  const defaultCountryName =
+    asStr(workspaceProfile.registeredCountry || workspaceProfile.country) || statutory.countryName;
+
+  const salaryPresets = useMemo(
+    () =>
+      SALARY_PRESET_VALUES.map((value) => ({
+        value,
+        label: formatCompactCurrency(value, currency),
+      })),
+    [currency]
+  );
 
   const lastNameRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const emailRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -160,13 +266,14 @@ export default function AddEmployeeSheet() {
 
   // Step 3: Contact & Emergency
   const [address, setAddress] = useState('');
-  const [country, setCountry] = useState('India');
+  const [countryDraft, setCountryDraft] = useState<string | null>(null);
+  const country = countryDraft ?? defaultCountryName;
   const [stateName, setStateName] = useState('');
   const [district, setDistrict] = useState('');
   const [city, setCity] = useState('');
   const [zipCode, setZipCode] = useState('');
   const [bloodGroup, setBloodGroup] = useState('');
-  const [maritalStatus, setMaritalStatus] = useState<string>('single');
+  const [maritalStatus, setMaritalStatus] = useState<string>('Single');
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyRelation, setEmergencyRelation] = useState('Father');
   const [emergencyPhone, setEmergencyPhone] = useState('');
@@ -200,7 +307,7 @@ export default function AddEmployeeSheet() {
 
   const editDetailQuery = useQuery({
     queryKey: ['hr-employee-detail', editEmployeeId],
-    enabled: Boolean(editEmployeeId),
+    enabled: canManageEmployees && Boolean(editEmployeeId),
     queryFn: () => hrmsApi.getHrEmployeeDetail(editEmployeeId!),
   });
 
@@ -231,13 +338,13 @@ export default function AddEmployeeSheet() {
     if (emp.employmentType) setEmploymentType(asStr(emp.employmentType) as EmploymentTypeKey);
     if (emp.joinedAt) setStartDate(asStr(emp.joinedAt).slice(0, 10));
     setAddress(asStr(emp.presentAddress || emp.addressLine1));
-    if (emp.country) setCountry(asStr(emp.country));
+    if (emp.country) setCountryDraft(asStr(emp.country));
     setStateName(asStr(emp.state));
     setDistrict(asStr(emp.district));
     setCity(asStr(emp.city));
     setZipCode(asStr(emp.postalCode || emp.zipCode));
     setBloodGroup(asStr(emp.bloodGroup));
-    if (emp.maritalStatus) setMaritalStatus(asStr(emp.maritalStatus).toLowerCase());
+    if (emp.maritalStatus) setMaritalStatus(normalizeMaritalStatusValue(asStr(emp.maritalStatus)));
     setEmergencyName(asStr(emp.emergencyContactName));
     setEmergencyRelation(asStr(emp.emergencyContactRelationship, 'Father'));
     setEmergencyPhone(asStr(emp.emergencyContactPhone));
@@ -260,7 +367,7 @@ export default function AddEmployeeSheet() {
 
   const idPreviewQuery = useQuery({
     queryKey: ['hr-emp-id-preview', selectedBranchId],
-    enabled: !isEditMode,
+    enabled: canManageEmployees && !isEditMode,
     queryFn: () => hrmsApi.getHrEmployeeIdPreview(selectedBranchId || undefined),
     retry: false,
   });
@@ -275,6 +382,7 @@ export default function AddEmployeeSheet() {
   const orgQuery = useQuery({
     queryKey: ['hr-org-structure-for-add-emp'],
     queryFn: () => hrmsApi.getHrOrgStructure(),
+    enabled: canManageEmployees,
     retry: false,
     staleTime: 60_000,
   });
@@ -282,6 +390,7 @@ export default function AddEmployeeSheet() {
   const employeesQuery = useQuery({
     queryKey: ['hr-employees-managers-lookup'],
     queryFn: () => hrmsApi.getHrEmployees({ limit: 80 }),
+    enabled: canManageEmployees,
     retry: false,
     staleTime: 60_000,
   });
@@ -289,6 +398,7 @@ export default function AddEmployeeSheet() {
   const shiftsQuery = useQuery({
     queryKey: ['hr-shifts-lookup'],
     queryFn: () => hrmsApi.getHrShifts(),
+    enabled: canManageEmployees,
     retry: false,
     staleTime: 60_000,
   });
@@ -296,6 +406,7 @@ export default function AddEmployeeSheet() {
   const policiesQuery = useQuery({
     queryKey: ['hr-att-policies-lookup'],
     queryFn: () => hrmsApi.getHrAttendancePolicies(),
+    enabled: canManageEmployees,
     retry: false,
     staleTime: 60_000,
   });
@@ -303,6 +414,7 @@ export default function AddEmployeeSheet() {
   const docTypesQuery = useQuery({
     queryKey: ['hr-doc-types-lookup'],
     queryFn: () => hrmsApi.getHrDocumentTypes(),
+    enabled: canManageEmployees,
     retry: false,
     staleTime: 60_000,
   });
@@ -385,6 +497,7 @@ export default function AddEmployeeSheet() {
         lastName: lastName.trim() || 'Joiner',
         email: email.trim() || 'joiner@company.com',
         taxRegime,
+        countryCode,
         state: workState,
         pfEligible,
         esiEligible,
@@ -395,13 +508,13 @@ export default function AddEmployeeSheet() {
   });
 
   useEffect(() => {
-    if (step < 3 || monthlySalary <= 0) return;
+    if (!canPreviewPayroll || step < 3 || monthlySalary <= 0) return;
     const timer = setTimeout(() => {
       previewMutation.mutate();
     }, 260);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, monthlySalary, startDate, taxRegime, workState, pfEligible, esiEligible, ptEligible, tdsEligible]);
+  }, [canPreviewPayroll, step, monthlySalary, startDate, taxRegime, countryCode, workState, pfEligible, esiEligible, ptEligible, tdsEligible]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -426,7 +539,8 @@ export default function AddEmployeeSheet() {
         createLoginAccount,
         userRole,
         addressLine1: address.trim(),
-        country: country.trim() || 'India',
+        country: country.trim() || defaultCountryName,
+        currency,
         state: stateName.trim() || undefined,
         district: district.trim() || undefined,
         city: city.trim() || undefined,
@@ -465,10 +579,15 @@ export default function AddEmployeeSheet() {
       if (bankAccount.trim()) payload.bankAccount = bankAccount.trim();
       if (cleanedIfsc) payload.bankIfsc = cleanedIfsc;
 
-      if (docTitle.trim() || docNumber.trim() || docAttachment?.dataUrl) {
+      if (docTitle.trim() || docNumber.trim() || docAttachment) {
+        let uploadedDocUrl: string | undefined;
+        if (docAttachment) {
+          const uploaded = await hrmsApi.uploadProofAttachment(docAttachment);
+          uploadedDocUrl = uploaded.fileUrl;
+        }
         payload.documentCategory = docCategory;
         payload.documentTitle = docTitle.trim() || docAttachment?.name || docCategory;
-        if (docAttachment?.dataUrl) payload.documentUrl = docAttachment.dataUrl;
+        if (uploadedDocUrl) payload.documentUrl = uploadedDocUrl;
         payload.documents = [
           {
             documentType: docCategory,
@@ -476,8 +595,8 @@ export default function AddEmployeeSheet() {
             title: docTitle.trim() || docAttachment?.name || docCategory,
             documentNumber: docNumber.trim() || undefined,
             fileName: docAttachment?.name || undefined,
-            fileUrl: docAttachment?.dataUrl || undefined,
-            mediaUrl: docAttachment?.dataUrl || undefined,
+            fileUrl: uploadedDocUrl || undefined,
+            mediaUrl: uploadedDocUrl || undefined,
           },
         ];
       }
@@ -532,10 +651,11 @@ export default function AddEmployeeSheet() {
         setFeedback({ tone: 'danger', message: 'Enter a valid work email address.' });
         return false;
       }
-      if (!isEditMode && createLoginAccount && loginPassword.trim().length < 6) {
+      if (!isEditMode && createLoginAccount && !STRONG_PASSWORD_REGEX.test(loginPassword.trim())) {
         setFeedback({
           tone: 'danger',
-          message: 'Enter an initial login password (minimum 6 characters).',
+          message:
+            'Password must be 8+ characters with uppercase, lowercase, a number, and a special character.',
         });
         return false;
       }
@@ -687,6 +807,27 @@ export default function AddEmployeeSheet() {
       </View>
     </PaydeskSectionCard>
   );
+
+  if (!canManageEmployees) {
+    return (
+      <BottomSheetFrame
+        title={isEditMode ? 'Edit Employee Record' : 'Add Employee'}
+        variant="sheet"
+        heightRatio={0.62}
+        onClose={() => router.back()}
+      >
+        <View style={styles.scroll}>
+          <EmptyState
+            illustration="permissions"
+            title="Access Restricted"
+            message="Creating or editing employee records requires HR Employee Management or Workspace Administrator privileges."
+            actionLabel="Close"
+            onAction={() => router.back()}
+          />
+        </View>
+      </BottomSheetFrame>
+    );
+  }
 
   return (
     <BottomSheetFrame
@@ -955,11 +1096,11 @@ export default function AddEmployeeSheet() {
                           variant="password"
                           value={loginPassword}
                           onChangeText={setLoginPassword}
-                          placeholder="Minimum 6 characters"
+                          placeholder="Min 8 chars: Aa1!@..."
                           autoCapitalize="none"
                           error={
-                            loginPassword.length > 0 && loginPassword.length < 6
-                              ? 'Password must be at least 6 characters.'
+                            loginPassword.length > 0 && !STRONG_PASSWORD_REGEX.test(loginPassword.trim())
+                              ? 'Use 8+ chars with upper, lower, digit & special char.'
                               : null
                           }
                         />
@@ -1273,8 +1414,8 @@ export default function AddEmployeeSheet() {
                 <AppInput
                   label="Country"
                   value={country}
-                  onChangeText={setCountry}
-                  placeholder="India"
+                  onChangeText={setCountryDraft}
+                  placeholder={defaultCountryName}
                 />
               </View>
 
@@ -1296,7 +1437,7 @@ export default function AddEmployeeSheet() {
                         ]}
                       >
                         <AppText variant="micro" color={active ? theme.textOnBrand : theme.textSecondary}>
-                          {m.toUpperCase()}
+                          {m}
                         </AppText>
                       </Pressable>
                     );
@@ -1403,7 +1544,7 @@ export default function AddEmployeeSheet() {
                 />
                 {salaryBasis === 'monthly' ? (
                   <View style={styles.pillGrid}>
-                    {SALARY_PRESETS.map((p) => (
+                    {salaryPresets.map((p) => (
                       <Pressable
                         key={p.label}
                         onPress={() => setSalaryInputText(String(p.value))}

@@ -101,12 +101,18 @@ superStorageRouter.get("/tenants/:id/quota", requireAuth, requireSuperAdmin, asy
 superStorageRouter.put("/tenants/:id/quota", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const { quotaBytes } = req.body;
-    if (!quotaBytes || Number(quotaBytes) <= 0) {
-      return res.status(400).json({ error: "Valid quotaBytes required." });
+    const { quotaBytes } = req.body || {};
+    const rawStr = String(quotaBytes ?? "").trim();
+    if (!/^\d+$/.test(rawStr)) {
+      return res.status(400).json({ error: "quotaBytes must be a positive whole integer." });
+    }
+    const parsedQuota = BigInt(rawStr);
+    const MAX_QUOTA_BYTES = BigInt(100) * BigInt(1024) * BigInt(1024) * BigInt(1024) * BigInt(1024); // 100 TB cap
+    if (parsedQuota <= BigInt(0) || parsedQuota > MAX_QUOTA_BYTES) {
+      return res.status(400).json({ error: "quotaBytes must be between 1 byte and 100 TB." });
     }
     const actorId = req.user?.id || req.user?.userId;
-    const updated = await QuotaGovernanceService.setTenantQuotaOverride(id, BigInt(quotaBytes), actorId);
+    const updated = await QuotaGovernanceService.setTenantQuotaOverride(id, parsedQuota, actorId);
     return res.json({
       success: true,
       quota: {
@@ -128,7 +134,7 @@ superStorageRouter.put("/tenants/:id/quota", requireAuth, requireSuperAdmin, asy
  */
 superStorageRouter.get("/analytics", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const lookbackDays = req.query.lookbackDays ? Number(req.query.lookbackDays) : 30;
+    const lookbackDays = Math.min(365, Math.max(1, Math.trunc(Number(req.query.lookbackDays) || 30)));
     const [growth, forecast, watchlist, anomalies] = await Promise.all([
       StorageForecastService.getFleetGrowthHistory({ lookbackDays }),
       StorageForecastService.calculateFleetForecast({ lookbackDays }),
@@ -178,7 +184,7 @@ superStorageRouter.get("/analytics/growth", requireAuth, requireSuperAdmin, asyn
  */
 superStorageRouter.get("/analytics/watchlist", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const limit = req.query.limit ? Number(req.query.limit) : 10;
+    const limit = Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit) || 10)));
     const watchlist = await StorageForecastService.getExhaustionWatchlist(limit);
     return res.json({ watchlist });
   } catch (err: any) {
@@ -193,7 +199,7 @@ superStorageRouter.get("/analytics/watchlist", requireAuth, requireSuperAdmin, a
  */
 superStorageRouter.get("/analytics/anomalies", requireAuth, requireSuperAdmin, async (req: AuthRequest, res: Response) => {
   try {
-    const limit = req.query.limit ? Number(req.query.limit) : 10;
+    const limit = Math.min(100, Math.max(1, Math.trunc(Number(req.query.limit) || 10)));
     const anomalies = await StorageForecastService.getStorageAnomalies(limit);
     return res.json({ anomalies });
   } catch (err: any) {
@@ -580,7 +586,7 @@ superStorageRouter.get(
       const tenantId = tenantIdRaw && tenantIdRaw !== "platform" && tenantIdRaw !== "master" ? tenantIdRaw : null;
       const prefix = req.query.prefix ? String(req.query.prefix) : "";
       const search = req.query.search ? String(req.query.search) : "";
-      const maxKeys = req.query.maxKeys ? Number(req.query.maxKeys) : 100;
+      const maxKeys = Math.min(1000, Math.max(1, Math.trunc(Number(req.query.maxKeys) || 100)));
       const continuationToken = req.query.continuationToken ? String(req.query.continuationToken) : undefined;
 
       const listing = await R2TenantStorageService.listObjectsForScope(tenantId, {

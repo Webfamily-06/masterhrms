@@ -186,11 +186,19 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
       const page = Math.max(Number(req.query.page) || 1, 1);
       const limit = Math.min(Number(req.query.limit) || 20, 100);
       const search = (req.query.search as string) || "";
-      const sortBy = (req.query.sortBy as string) || "createdAt";
+      const rawSortBy = String(req.query.sortBy || "createdAt").trim();
+      const allowedSortFields = new Set<string>([
+        "createdAt",
+        "updatedAt",
+        "id",
+        ...allowedFields,
+      ]);
+      const sortBy = allowedSortFields.has(rawSortBy) ? rawSortBy : "createdAt";
       const sortOrder = (req.query.sortOrder as string) === "asc" ? "asc" : "desc";
       const status = (req.query.status as string) || "all";
 
       const where: any = { tenantId };
+      const andClauses: any[] = [];
 
       if (status && status !== "all") {
         where.status = status;
@@ -205,11 +213,13 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
               const y = Number(val);
               if (!isNaN(y)) where.year = y;
             } else if (f === "branchId") {
-              // Support branch filter across array or single field
-              where.OR = [
-                { branchIds: { has: String(val) } },
-                { branchIds: { isEmpty: true } },
-              ];
+              // Support branch filter across array or single field without colliding with search OR
+              andClauses.push({
+                OR: [
+                  { branchIds: { has: String(val) } },
+                  { branchIds: { isEmpty: true } },
+                ],
+              });
             } else {
               where[f] = val;
             }
@@ -218,9 +228,15 @@ export function createMasterDataRouter(config: MasterBlueprintConfig): Router {
       }
 
       if (search && searchFields.length > 0) {
-        where.OR = searchFields.map((field) => ({
-          [field]: { contains: search, mode: "insensitive" },
-        }));
+        andClauses.push({
+          OR: searchFields.map((field) => ({
+            [field]: { contains: search, mode: "insensitive" },
+          })),
+        });
+      }
+
+      if (andClauses.length > 0) {
+        where.AND = andClauses;
       }
 
       const delegate = (db as any)[modelName];

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { Router, Response } from "express";
 import { z } from "zod";
 import { rawPrisma } from "../prisma";
+import { readPlatformSettingJson, upsertPlatformSettingJson } from "../lib/platform-setting-store";
 import { requireAuth, requireSuperAdmin, AuthRequest } from "../middleware/auth";
 import { superAuditMiddleware } from "../lib/super-audit";
 
@@ -85,53 +86,29 @@ function sanitizeKey(record: StoredPlatformApiKey) {
 }
 
 async function readStoredKeys(): Promise<{ settingId: string | null; version: number; keys: StoredPlatformApiKey[] }> {
-  const row = await rawPrisma.setting.findFirst({
-    where: {
-      scope: "PLATFORM",
-      scopeId: null,
-      key: SETTING_KEY,
-    },
-  });
-
+  const row = await readPlatformSettingJson<{ keys?: StoredPlatformApiKey[] }>(SETTING_KEY, SETTING_GROUP);
   if (!row) {
     return { settingId: null, version: 0, keys: [] };
   }
-
-  const raw = row.valueJson as any;
-  const keys = Array.isArray(raw?.keys) ? (raw.keys as StoredPlatformApiKey[]) : [];
+  const keys = Array.isArray(row.value?.keys) ? row.value.keys : [];
   return { settingId: row.id, version: row.version, keys };
 }
 
 async function writeStoredKeys(
-  settingId: string | null,
-  version: number,
+  _settingId: string | null,
+  _version: number,
   keys: StoredPlatformApiKey[],
   updatedBy: string | null
 ): Promise<void> {
   const payload = { keys, updatedAt: new Date().toISOString() };
-  if (settingId) {
-    await rawPrisma.setting.update({
-      where: { id: settingId },
-      data: {
-        valueJson: payload as any,
-        updatedBy,
-        version: version + 1,
-      },
-    });
-  } else {
-    await rawPrisma.setting.create({
-      data: {
-        scope: "PLATFORM",
-        scopeId: null,
-        group: SETTING_GROUP,
-        key: SETTING_KEY,
-        valueType: "json",
-        isSecret: true,
-        valueJson: payload as any,
-        updatedBy,
-      },
-    });
-  }
+  await upsertPlatformSettingJson({
+    group: SETTING_GROUP,
+    key: SETTING_KEY,
+    value: payload,
+    valueType: "json",
+    isSecret: true,
+    updatedBy,
+  });
 }
 
 // GET / — List all platform API keys (metadata only, hashes never returned)
@@ -335,3 +312,59 @@ superApiKeysRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
     return res.status(500).json({ error: err?.message || "Failed to delete API key." });
   }
 });
+
+/**
+ * P2-SA09-007: Fail-closed Platform API Key verification helper (constant-time SHA-256 comparison).
+ */
+export async function verifyPlatformApiKey(
+  rawKey: string | undefined | null,
+  requiredScope?: string
+): Promise<{ valid: boolean; reason?: string; key?: ReturnType<typeof sanitizeKey> }> {
+  const candidate = String(rawKey || "").trim();
+  if (!candidate || !candidate.startsWith("mhk_live_")) {
+    return { valid: false, reason: "INVALID_KEY_FORMAT" };
+  }
+  const candidateHash = Buffer.from(
+    crypto.createHash("sha256").update(candidate).digest("hex"),
+    "hex"
+  );
+  const { keys } = await readStoredKeys();
+  const matched = keys.find((entry) => {
+    if (!entry.keyHash || entry.keyHash.length !== candidateHash.length * 2) return false;
+    try {
+      return crypto.timingSafeEqual(Buffer.from(entry.keyHash, "hex"), candidateHash);
+    } catch {
+      return false;
+    }
+  });
+  if (!matched) {
+    return { valid: false, reason: "KEY_NOT_FOUND" };
+  }
+  if (matched.status !== "active" || matched.revokedAt) {
+    return { valid: false, reason: "KEY_REVOKED" };
+  }
+  if (matched.expiresAt && new Date(matched.expiresAt).getTime() <= Date.now()) {
+    return { valid: false, reason: "KEY_EXPIRED" };
+  }
+  if (requiredScope && !matched.scopes.includes("*") && !matched.scopes.includes(requiredScope)) {
+    return { valid: false, reason: "INSUFFICIENT_SCOPE" };
+  }
+  return { valid: true, key: sanitizeKey(matched) };
+}
+
+export function requirePlatformApiKey(requiredScope?: string) {
+  return async (req: AuthRequest, res: Response, next: any) => {
+    try {
+      const rawKey = String(req.headers["x-api-key"] || "").trim();
+      const result = await verifyPlatformApiKey(rawKey, requiredScope);
+      if (!result.valid) {
+        const status = result.reason === "INSUFFICIENT_SCOPE" ? 403 : 401;
+        return res.status(status).json({ error: "Platform API key rejected.", code: result.reason });
+      }
+      (req as any).platformApiKey = result.key;
+      return next();
+    } catch {
+      return res.status(503).json({ error: "Platform API key verification unavailable (fail-closed)." });
+    }
+  };
+}

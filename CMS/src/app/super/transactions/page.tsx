@@ -641,6 +641,7 @@ function SuperPurchaseTransactionsPage() {
       if (debouncedSearch) exportParams.append("search", debouncedSearch);
       if (paymentMethodFilter !== "Payment Method") exportParams.append("paymentMethod", paymentMethodFilter);
       if (statusFilter !== "Select Status") exportParams.append("status", statusFilter);
+      if (verificationModeFilter !== "ALL") exportParams.append("verificationMode", verificationModeFilter);
       if (sortBy) exportParams.append("sortBy", sortBy);
       if (startDate) exportParams.append("startDate", startDate);
       if (endDate) exportParams.append("endDate", endDate);
@@ -693,6 +694,7 @@ function SuperPurchaseTransactionsPage() {
     try {
       const token = getAuthToken();
       const res = await fetch(`${API_BASE}/super/transactions/${id}/download`, {
+        credentials: "include",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) {
@@ -1493,20 +1495,25 @@ function SuperPurchaseTransactionsPage() {
             >
               Previous
             </button>
-            {Array.from({ length: Math.min(7, Math.max(1, pagination.totalPages)) }, (_, i) => i + 1).map((pg) => (
-              <button
-                key={pg}
-                type="button"
-                onClick={() => setCurrentPage(pg)}
-                className={`px-2.5 py-1 rounded border font-semibold ${
-                  pagination.page === pg
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border bg-card text-foreground hover:bg-accent"
-                }`}
-              >
-                {pg}
-              </button>
-            ))}
+            {(() => {
+              const totalPgs = Math.max(1, pagination.totalPages);
+              const windowSize = Math.min(7, totalPgs);
+              const startPg = Math.max(1, Math.min(pagination.page - 3, totalPgs - windowSize + 1));
+              return Array.from({ length: windowSize }, (_, i) => startPg + i).map((pg) => (
+                <button
+                  key={pg}
+                  type="button"
+                  onClick={() => setCurrentPage(pg)}
+                  className={`px-2.5 py-1 rounded border font-semibold ${
+                    pagination.page === pg
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-card text-foreground hover:bg-accent"
+                  }`}
+                >
+                  {pg}
+                </button>
+              ));
+            })()}
             <button
               type="button"
               disabled={pagination.page >= pagination.totalPages || isLoading}
@@ -2013,6 +2020,7 @@ function SuperPurchaseTransactionsPage() {
                 {proofPreviewTx.proofUrl.toLowerCase().includes(".pdf") ? (
                   <iframe
                     src={proofPreviewTx.proofUrl}
+                    sandbox="allow-same-origin"
                     className="w-full h-[420px] border-0"
                     title="PDF Payment Proof"
                   />
@@ -2021,7 +2029,7 @@ function SuperPurchaseTransactionsPage() {
                     src={proofPreviewTx.proofUrl}
                     alt="Payment Proof"
                     className="max-h-[420px] w-auto object-contain cursor-pointer"
-                    onClick={() => window.open(proofPreviewTx.proofUrl || "", "_blank")}
+                    onClick={() => window.open(proofPreviewTx.proofUrl || "", "_blank", "noopener,noreferrer")}
                   />
                 )}
               </div>
@@ -2037,7 +2045,7 @@ function SuperPurchaseTransactionsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => window.open(proofPreviewTx.proofUrl || "", "_blank")}
+                onClick={() => window.open(proofPreviewTx.proofUrl || "", "_blank", "noopener,noreferrer")}
                 className="text-xs gap-1.5"
               >
                 <ExternalLink className="size-3.5" />

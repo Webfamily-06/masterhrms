@@ -501,7 +501,7 @@ fieldOperationsRouter.post("/sos", async (req: AuthRequest, res: Response) => {
             title: `Emergency SOS: ${employeeName}`,
             message: `${enrichedAlert.message}${enrichedAlert.address ? ` (${enrichedAlert.address})` : ""}`,
             type: "SECURITY",
-            actionUrl: "/hr/field-ops?tab=sos",
+            actionUrl: "/hr/field/monitoring",
             idempotencyKey: `sos:${alert.id}:${uid}`,
             metadata: {
               category: "sos",
@@ -854,16 +854,42 @@ fieldOperationsRouter.patch("/collections/:id/verify", requireCollectionVerifier
   try {
     const existing = await db.fieldPaymentCollection.findFirst({ where: { id: req.params.id, tenantId } });
     if (!existing) return res.status(404).json({ error: "Collection record not found" });
+
+    // P4-HR02-014: Status guard prevents double-verification or flipping verified -> rejected
+    if (existing.status !== "pending") {
+      return res.status(409).json({
+        error: `Collection has already been ${existing.status} and cannot be re-verified.`,
+        code: "COLLECTION_ALREADY_PROCESSED",
+      });
+    }
+
+    // P4-HR02-014: Segregation of duties — collector cannot verify their own payment collection
+    const callerEmpId = await resolveCallerEmployeeId(tenantId, req);
+    if (callerEmpId && existing.employeeId === callerEmpId) {
+      return res.status(403).json({
+        error: "Forbidden: You cannot verify your own payment collection.",
+        code: "SELF_VERIFICATION_FORBIDDEN",
+      });
+    }
+
     const status = req.body?.status === "rejected" ? "rejected" : "verified";
-    const updated = await db.fieldPaymentCollection.update({
-      where: { id: existing.id },
+    const claimed = await db.fieldPaymentCollection.updateMany({
+      where: { id: existing.id, tenantId, status: "pending" },
       data: {
         status,
         verifiedById: req.user?.userId || null,
         verifiedAt: new Date(),
       },
     });
-    if (status === "verified") {
+    if (claimed.count === 0) {
+      return res.status(409).json({
+        error: "Collection was already processed by another reviewer.",
+        code: "COLLECTION_ALREADY_PROCESSED",
+      });
+    }
+
+    const updated = await db.fieldPaymentCollection.findUnique({ where: { id: existing.id } });
+    if (status === "verified" && updated) {
       await db.accountingPostingLog.upsert({
         where: { tenantId_sourceType_sourceId: { tenantId, sourceType: "field_collection", sourceId: updated.id } },
         update: { status: "synced", amount: updated.amount, lastAttemptAt: new Date() },

@@ -28,6 +28,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { getCertificateAssetPreviewUrl, getSignatorySignaturePreviewUrl } from "@/lib/certificate-asset-resolver";
+import { getAuthHeaders } from "@/lib/api";
+
+function getMultipartAuthHeaders(): HeadersInit {
+  const headers = new Headers(getAuthHeaders());
+  headers.delete("Content-Type");
+  return headers;
+}
 
 import { PageHeader } from "@/components/ui/page-header";
 import { AnimatedFileUpload } from "@/components/file-upload";
@@ -68,9 +75,9 @@ export default function CertificateBrandingPage() {
   const { data: assetsData, isLoading: assetsLoading } = useQuery({
     queryKey: ["cms-certificate-branding-assets"],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/branding", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) throw new Error("Failed to load branding assets.");
       return res.json();
@@ -81,9 +88,9 @@ export default function CertificateBrandingPage() {
   const { data: signatoriesData, isLoading: signatoriesLoading } = useQuery({
     queryKey: ["cms-certificate-signatories"],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/signatories", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) throw new Error("Failed to load signatories.");
       return res.json();
@@ -94,9 +101,9 @@ export default function CertificateBrandingPage() {
   const { data: foldersData } = useQuery({
     queryKey: ["cms-certificates-folders"],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/folders", {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) return null;
       return res.json();
@@ -107,7 +114,6 @@ export default function CertificateBrandingPage() {
   const uploadAssetMutation = useMutation({
     mutationFn: async () => {
       if (!selectedFile || !assetName) throw new Error("Please fill all required fields.");
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const formData = new FormData();
       formData.append("file", selectedFile);
       formData.append("assetType", assetType);
@@ -115,7 +121,8 @@ export default function CertificateBrandingPage() {
 
       const res = await fetch("/api/certificate-studio/branding", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+        headers: getMultipartAuthHeaders(),
         body: formData
       });
       if (!res.ok) {
@@ -143,7 +150,6 @@ export default function CertificateBrandingPage() {
   const replaceAssetMutation = useMutation({
     mutationFn: async () => {
       if (!replaceFile || !assetToReplace) throw new Error("Please select a replacement file.");
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const formData = new FormData();
       formData.append("file", replaceFile);
       formData.append("oldAssetId", assetToReplace.id);
@@ -152,7 +158,8 @@ export default function CertificateBrandingPage() {
 
       const res = await fetch("/api/certificate-studio/branding/replace", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+        headers: getMultipartAuthHeaders(),
         body: formData
       });
       if (!res.ok) {
@@ -174,10 +181,10 @@ export default function CertificateBrandingPage() {
   // Delete Asset Mutation
   const deleteAssetMutation = useMutation({
     mutationFn: async (id: string) => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/branding/${id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) {
         const err = await res.json();
@@ -206,7 +213,6 @@ export default function CertificateBrandingPage() {
   const createSignatoryMutation = useMutation({
     mutationFn: async () => {
       if (!sigName || !sigDesignation) throw new Error("Name and designation are required.");
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
 
       let signatureAssetId: string | undefined = undefined;
       if (sigFile) {
@@ -217,7 +223,8 @@ export default function CertificateBrandingPage() {
 
         const uploadRes = await fetch("/api/certificate-studio/branding", {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: "include",
+          headers: getMultipartAuthHeaders(),
           body: formData
         });
         if (!uploadRes.ok) {
@@ -230,10 +237,8 @@ export default function CertificateBrandingPage() {
 
       const res = await fetch("/api/certificate-studio/signatories", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
+        credentials: "include",
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           name: sigName,
           designation: sigDesignation,
@@ -264,13 +269,10 @@ export default function CertificateBrandingPage() {
   // Toggle Authorization Mutation
   const toggleAuthMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/signatories/${id}/authorize`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
+        credentials: "include",
+        headers: getAuthHeaders(),
         body: JSON.stringify({ status })
       });
       if (!res.ok) throw new Error("Failed to update status.");

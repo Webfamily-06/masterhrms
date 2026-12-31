@@ -147,14 +147,20 @@ interface InsightsOverview {
 
 const BASE_PLAN_COLORS = ["#0F172A", "#475569", "#64748B", "#94A3B8", "#CBD5E1"];
 
-function formatINR(amount: number, decimals = 0): string {
+function formatCurrency(amount: number, currency = "INR", decimals = 0): string {
   const safe = Number.isFinite(amount) ? amount : 0;
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(safe);
+  const code = String(currency || "INR").trim().toUpperCase() || "INR";
+  const locale = code === "INR" ? "en-IN" : "en-US";
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(safe);
+  } catch {
+    return `${code} ${safe.toFixed(decimals)}`;
+  }
 }
 
 function formatDate(iso: string | null | undefined): string {
@@ -245,6 +251,9 @@ export default function SuperDashboard() {
   const [plansRange, setPlansRange] = useState<"month" | "year">("month");
   const [expiredTab, setExpiredTab] = useState<"expired" | "request">("expired");
   const [remindingTenantId, setRemindingTenantId] = useState<string | null>(null);
+  const [remindConfirmTarget, setRemindConfirmTarget] = useState<
+    InsightsOverview["recentlyExpired"][number] | null
+  >(null);
 
   const [ticketActionDialog, setTicketActionDialog] = useState<{
     open: boolean;
@@ -343,6 +352,8 @@ export default function SuperDashboard() {
 
   const totals = overview?.totals;
   const revenue = overview?.revenue;
+  const primaryCurrency = revenue?.currency || "INR";
+  const currencySymbol = primaryCurrency === "INR" ? "₹" : primaryCurrency === "USD" ? "$" : `${primaryCurrency} `;
   const companiesReg = overview?.companiesRegistered;
   const planDist = overview?.planDistribution;
 
@@ -430,9 +441,9 @@ export default function SuperDashboard() {
         labels: {
           style: { colors: "#64748b", fontSize: "11px" },
           formatter: (val: number) => {
-            if (val >= 100000) return `₹${(val / 100000).toFixed(1)}L`;
-            if (val >= 1000) return `₹${(val / 1000).toFixed(0)}k`;
-            return `₹${Math.round(val)}`;
+            if (primaryCurrency === "INR" && val >= 100000) return `${currencySymbol}${(val / 100000).toFixed(1)}L`;
+            if (val >= 1000) return `${currencySymbol}${(val / 1000).toFixed(0)}k`;
+            return `${currencySymbol}${Math.round(val)}`;
           },
         },
       },
@@ -445,11 +456,11 @@ export default function SuperDashboard() {
       tooltip: {
         theme: "dark",
         y: {
-          formatter: (val: number) => formatINR(val, 2),
+          formatter: (val: number) => formatCurrency(val, primaryCurrency, 2),
         },
       },
     }),
-    [revenue, primaryHex]
+    [revenue, primaryHex, primaryCurrency, currencySymbol]
   );
 
   const revenueChartSeries = useMemo(
@@ -704,12 +715,12 @@ export default function SuperDashboard() {
                 <Skeleton className="h-8 w-28 mb-1" />
               ) : (
                 <div className="text-[28px] leading-[1.15] font-bold tracking-[-0.03em] tabular-nums text-foreground">
-                  {formatINR(revenue?.thisMonth ?? 0)}
+                  {formatCurrency(revenue?.thisMonth ?? 0, primaryCurrency)}
                 </div>
               )}
-              <p className="text-[13px] text-foreground/80 font-medium">Revenue This Month</p>
+              <p className="text-[13px] text-foreground/80 font-medium">Revenue This Month ({primaryCurrency})</p>
               <p className="text-[13px] text-muted-foreground">
-                All-time: {formatINR(totals?.totalEarnings ?? 0)}
+                All-time: {formatCurrency(totals?.totalEarnings ?? 0, primaryCurrency)}
               </p>
             </div>
             <SparklineBar data={overview?.sparklines?.revenue || []} color="#475569" />
@@ -790,10 +801,10 @@ export default function SuperDashboard() {
           <div className="flex items-center justify-between flex-wrap gap-2 pt-3 pb-1">
             <div>
               <div className="text-xl font-bold tracking-tight text-foreground">
-                {formatINR(revenue?.yearTotal ?? 0)}
+                {formatCurrency(revenue?.yearTotal ?? 0, primaryCurrency)}
               </div>
               <p className="text-xs text-muted-foreground">
-                Total paid revenue in {revenueYear} (vs {formatINR(revenue?.previousYearTotal ?? 0)} in{" "}
+                Total paid revenue in {revenueYear} (vs {formatCurrency(revenue?.previousYearTotal ?? 0, primaryCurrency)} in{" "}
                 {Number(revenueYear) - 1})
               </p>
             </div>
@@ -929,7 +940,7 @@ export default function SuperDashboard() {
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="font-bold text-foreground">{formatINR(tx.amount)}</p>
+                    <p className="font-bold text-foreground">{formatCurrency(tx.amount, tx.currency || primaryCurrency)}</p>
                     <Badge
                       variant={
                         tx.status === "Paid"
@@ -977,7 +988,7 @@ export default function SuperDashboard() {
                     <TenantAvatar name={tenant.name} logoUrl={tenant.logoUrl} />
                     <div className="min-w-0">
                       <Link
-                        to="/super/tenants"
+                        to={`/super/tenants?search=${encodeURIComponent(tenant.slug || tenant.name)}`}
                         className="font-semibold text-foreground hover:text-primary transition-colors truncate block"
                       >
                         {tenant.name}
@@ -1062,15 +1073,15 @@ export default function SuperDashboard() {
                       <div className="text-right shrink-0 space-y-0.5">
                         <Button
                           variant="ghost"
-                          size="xs"
+                          size="sm"
                           disabled={isSending}
-                          onClick={() => remindMutation.mutate(item.tenantId)}
-                          className="h-6 px-2 text-[11px] text-primary hover:text-primary"
+                          onClick={() => setRemindConfirmTarget(item)}
+                          className="min-h-11 px-3 text-xs text-primary hover:text-primary"
                         >
                           {isSending ? (
-                            <Loader2 className="size-3 animate-spin" />
+                            <Loader2 className="size-3.5 animate-spin" />
                           ) : (
-                            <i className="ph ph-envelope-simple text-xs" />
+                            <i className="ph ph-envelope-simple text-sm" />
                           )}
                           Send Reminder
                         </Button>
@@ -1109,7 +1120,7 @@ export default function SuperDashboard() {
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Button
                       variant="soft"
-                      size="xs"
+                      size="sm"
                       onClick={() =>
                         setTicketActionDialog({
                           open: true,
@@ -1118,13 +1129,13 @@ export default function SuperDashboard() {
                           note: "",
                         })
                       }
-                      className="h-7 px-2 text-[11px] text-emerald-700 bg-emerald-500/10 border-emerald-500/20 hover:bg-emerald-500/20 dark:text-emerald-400"
+                      className="min-h-11 px-3 text-xs text-emerald-700 bg-emerald-500/10 border-emerald-500/20 hover:bg-emerald-500/20 dark:text-emerald-400"
                     >
                       Approve
                     </Button>
                     <Button
                       variant="ghost"
-                      size="xs"
+                      size="sm"
                       onClick={() =>
                         setTicketActionDialog({
                           open: true,
@@ -1133,7 +1144,7 @@ export default function SuperDashboard() {
                           note: "",
                         })
                       }
-                      className="h-7 px-2 text-[11px] text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400"
+                      className="min-h-11 px-3 text-xs text-rose-600 hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400"
                     >
                       Reject
                     </Button>
@@ -1144,6 +1155,28 @@ export default function SuperDashboard() {
           )}
         </Card>
       </div>
+
+      {/* ─── Send Subscription Renewal Reminder Confirmation Dialog ────────── */}
+      <ConfirmationDialog
+        open={Boolean(remindConfirmTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRemindConfirmTarget(null);
+        }}
+        title={`Send renewal reminder to ${remindConfirmTarget?.tenantName || "workspace"}?`}
+        description={
+          remindConfirmTarget
+            ? `This will dispatch a subscription renewal email to ${remindConfirmTarget.adminEmail || "the workspace administrator"} for plan "${remindConfirmTarget.planName}" (expired ${formatDate(remindConfirmTarget.expiresAt)}).`
+            : ""
+        }
+        confirmLabel="Send Reminder Email"
+        isLoading={remindMutation.isPending}
+        onConfirm={() => {
+          if (!remindConfirmTarget) return;
+          const targetId = remindConfirmTarget.tenantId;
+          setRemindConfirmTarget(null);
+          remindMutation.mutate(targetId);
+        }}
+      />
 
       {/* ─── Ticket Approve / Reject Confirmation Dialog ───────────────────── */}
       <ConfirmationDialog

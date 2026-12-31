@@ -29,6 +29,7 @@ export interface ApiRequestOptions {
   skipAuth?: boolean;
   tenantSlug?: string;
   timeoutMs?: number;
+  idempotencyKey?: string;
   _retried?: boolean;
 }
 
@@ -246,9 +247,10 @@ export async function apiRequest<T = unknown>(
     ...(options.headers || {}),
   };
 
-  // CHK-07.06 & P1-API-010: Auto-attach stable cryptographic Idempotency-Key on critical mutating mobile requests
-  // and preserve the exact same key across 401 refresh retries.
+  // CHK-07.06, P1-API-010 & P4-HR09-011: Auto-attach stable cryptographic Idempotency-Key on critical mutating mobile requests,
+  // accept caller-owned `options.idempotencyKey` so retries reuse the same key, and preserve the exact key across 401 refresh retries.
   const existingIdempotencyKey =
+    (typeof options.idempotencyKey === 'string' && options.idempotencyKey.trim()) ||
     headers['Idempotency-Key'] ||
     headers['X-Idempotency-Key'] ||
     headers['idempotency-key'] ||
@@ -256,10 +258,10 @@ export async function apiRequest<T = unknown>(
   const resolvedIdempotencyKey =
     existingIdempotencyKey ||
     ((method === 'POST' || method === 'PUT' || method === 'PATCH') &&
-    /\/(payroll|disburse|billing|payments|ewa\/drawdown|sales|expenses|leave|assets|invoices)/i.test(normalizedPath)
+    /\/(payroll|disburse|billing|payments|ewa\/drawdown|sales|expenses|leave|assets|invoices|employees|addons|attendance|punch|regularization|profile|timesheet|wfh|shifts)/i.test(normalizedPath)
       ? generateCryptographicIdempotencyKey()
       : undefined);
-  if (resolvedIdempotencyKey && !existingIdempotencyKey) {
+  if (resolvedIdempotencyKey && !headers['Idempotency-Key'] && !headers['idempotency-key']) {
     headers['Idempotency-Key'] = resolvedIdempotencyKey;
   }
 
@@ -268,15 +270,70 @@ export async function apiRequest<T = unknown>(
   }
 
   if (!options.skipAuth) {
-    const [token, deviceUid] = await Promise.all([
+    const [token, deviceUid, tenantRaw] = await Promise.all([
       getSecureItem(STORAGE_KEYS.AUTH_TOKEN),
       resolveCachedDeviceUid(),
+      getSecureItem(STORAGE_KEYS.TENANT_INFO),
     ]);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
     if (deviceUid && !headers['X-Device-Uid'] && !headers['x-device-uid']) {
       headers['X-Device-Uid'] = deviceUid;
+    }
+    if (tenantRaw) {
+      try {
+        const parsedTenant = JSON.parse(tenantRaw) as { slug?: string; id?: string };
+        if (
+          typeof parsedTenant?.slug === 'string' &&
+          parsedTenant.slug.trim() &&
+          !headers['x-tenant-slug'] &&
+          !headers['X-Tenant-Slug']
+        ) {
+          headers['x-tenant-slug'] = parsedTenant.slug.trim();
+        }
+        if (
+          typeof parsedTenant?.id === 'string' &&
+          parsedTenant.id.trim() &&
+          !headers['x-tenant-id'] &&
+          !headers['X-Tenant-Id']
+        ) {
+          headers['x-tenant-id'] = parsedTenant.id.trim();
+        }
+      } catch {
+        // Ignore malformed stored tenant metadata
+      }
+    }
+  } else {
+    const isCredentialAuthPath =
+      /^\/api(?:\/v1)?\/auth\/(login|super-login|register|signup|forgot-password|reset-password|2fa\/|mobile-attestation\/)/i.test(
+        normalizedPath
+      );
+    if (!isCredentialAuthPath) {
+      const tenantRaw = await getSecureItem(STORAGE_KEYS.TENANT_INFO);
+      if (tenantRaw) {
+        try {
+          const parsedTenant = JSON.parse(tenantRaw) as { slug?: string; id?: string };
+          if (
+            typeof parsedTenant?.slug === 'string' &&
+            parsedTenant.slug.trim() &&
+            !headers['x-tenant-slug'] &&
+            !headers['X-Tenant-Slug']
+          ) {
+            headers['x-tenant-slug'] = parsedTenant.slug.trim();
+          }
+          if (
+            typeof parsedTenant?.id === 'string' &&
+            parsedTenant.id.trim() &&
+            !headers['x-tenant-id'] &&
+            !headers['X-Tenant-Id']
+          ) {
+            headers['x-tenant-id'] = parsedTenant.id.trim();
+          }
+        } catch {
+          // Ignore malformed stored tenant metadata
+        }
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -229,15 +230,11 @@ export default function MeAttendanceOverviewPage() {
     return () => clearInterval(id);
   }, []);
 
-  const { data: dashData } = useQuery<any>({
+  const { data: dashData, isError: isDashErr, refetch: refetchDash } = useQuery<any>({
     queryKey: ["me-dashboard-realtime"],
     queryFn: async () => {
-      try {
-        const res = await api.get<any>("/me/dashboard");
-        return res?.data || res || {};
-      } catch {
-        return {};
-      }
+      const res = await api.get<any>("/me/dashboard");
+      return res?.data || res || {};
     },
     refetchInterval: 30000,
   });
@@ -245,31 +242,23 @@ export default function MeAttendanceOverviewPage() {
   const { data: records = [], isLoading: loadingRecords } = useQuery<any[]>({
     queryKey: ["me-attendance-overview"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/attendance/records");
-        return Array.isArray(res?.records)
-          ? res.records
-          : Array.isArray(res?.data)
-            ? res.data
-            : Array.isArray(res)
-              ? res
-              : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/v1/me/attendance/records");
+      return Array.isArray(res?.records)
+        ? res.records
+        : Array.isArray(res?.data)
+          ? res.data
+          : Array.isArray(res)
+            ? res
+            : [];
     },
   });
 
   const { data: regularizations = [] } = useQuery<any[]>({
     queryKey: ["me-regularizations"],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/api/v1/me/attendance/regularizations");
-        const arr = res?.data ?? res;
-        return Array.isArray(arr) ? arr : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/api/v1/me/attendance/regularizations");
+      const arr = res?.data ?? res;
+      return Array.isArray(arr) ? arr : [];
     },
   });
 
@@ -417,6 +406,7 @@ export default function MeAttendanceOverviewPage() {
 
   return (
     <HzPageShell>
+      {isDashErr && <MeQueryErrorBanner message="Unable to load attendance overview data." onRetry={() => void refetchDash()} />}
       <HzPageHeader
         title="My Attendance"
         description="Daily check-in/out timer, attendance history, monthly calendar view, and miss-punch correction requests."

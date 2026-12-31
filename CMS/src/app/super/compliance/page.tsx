@@ -62,6 +62,98 @@ function toDateInputValue(val: string | Date | null | undefined): string {
   return d.toISOString().slice(0, 10);
 }
 
+const RULE_TYPE_PRESETS: Record<
+  string,
+  {
+    category: string;
+    jurisdictionLevel: "CENTRAL" | "STATE";
+    stateCode: string;
+    sourceAuthority: string;
+    sourceUrl: string;
+    configJson: Record<string, unknown>;
+  }
+> = {
+  EPF: {
+    category: "RETIREMENT_PF",
+    jurisdictionLevel: "CENTRAL",
+    stateCode: "ALL",
+    sourceAuthority: "Ministry of Labour & Employment / EPFO",
+    sourceUrl: "https://www.epfindia.gov.in",
+    configJson: {
+      statutoryCeiling: 15000,
+      employeeRate: 0.12,
+      employerEpfRate: 0.0367,
+      employerEpsRate: 0.0833333333,
+      epsMaxMonthly: 1250,
+      edliRate: 0.005,
+      pfAdminRate: 0.005,
+    },
+  },
+  ESI: {
+    category: "SOCIAL_SECURITY_ESI",
+    jurisdictionLevel: "CENTRAL",
+    stateCode: "ALL",
+    sourceAuthority: "Employees' State Insurance Corporation (ESIC)",
+    sourceUrl: "https://www.esic.gov.in",
+    configJson: {
+      wageCeiling: 21000,
+      employeeRate: 0.0075,
+      employerRate: 0.0325,
+    },
+  },
+  PT: {
+    category: "STATE_PROFESSIONAL_TAX",
+    jurisdictionLevel: "STATE",
+    stateCode: "TN",
+    sourceAuthority: "State Commercial Taxes Department",
+    sourceUrl: "https://ctd.tn.gov.in",
+    configJson: {
+      slabs: [
+        { minGross: 0, maxGross: 21000, monthlyTax: 0 },
+        { minGross: 21001, maxGross: null, monthlyTax: 208 },
+      ],
+    },
+  },
+  LWF: {
+    category: "STATE_LABOUR_WELFARE",
+    jurisdictionLevel: "STATE",
+    stateCode: "TN",
+    sourceAuthority: "State Labour Welfare Board",
+    sourceUrl: "https://www.lwb.tn.gov.in",
+    configJson: {
+      employeeContribution: 20,
+      employerContribution: 40,
+      frequency: "ANNUAL",
+    },
+  },
+  GRATUITY: {
+    category: "RETIREMENT_GRATUITY",
+    jurisdictionLevel: "CENTRAL",
+    stateCode: "ALL",
+    sourceAuthority: "Ministry of Labour & Employment (Payment of Gratuity Act)",
+    sourceUrl: "https://labour.gov.in",
+    configJson: {
+      minYearsService: 5,
+      formulaDays: 15,
+      monthDivisor: 26,
+      statutoryCeiling: 2000000,
+    },
+  },
+  TDS_ITA2025: {
+    category: "DIRECT_TAX_TDS",
+    jurisdictionLevel: "CENTRAL",
+    stateCode: "ALL",
+    sourceAuthority: "Central Board of Direct Taxes (CBDT)",
+    sourceUrl: "https://www.incometaxindia.gov.in",
+    configJson: {
+      standardDeductionNew: 75000,
+      standardDeductionOld: 50000,
+      rebateLimitNew: 1200000,
+      cessRate: 0.04,
+    },
+  },
+};
+
 function SuperAdminComplianceControlCenter() {
   const queryClient = useQueryClient();
 
@@ -71,6 +163,12 @@ function SuperAdminComplianceControlCenter() {
   const [selectedState, setSelectedState] = useState<string>("ALL");
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
   const [activeTab, setActiveTab] = useState<string>("registry");
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, selectedRuleType, selectedState, selectedStatus]);
 
   // Selection & Modal States
   const [viewingRuleId, setViewingRuleId] = useState<string | null>(null);
@@ -86,6 +184,8 @@ function SuperAdminComplianceControlCenter() {
   });
   const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
   const [ruleToRollback, setRuleToRollback] = useState<any | null>(null);
+  const [pendingApproveRule, setPendingApproveRule] = useState<any | null>(null);
+  const [pendingPublishRule, setPendingPublishRule] = useState<any | null>(null);
 
   // Draft Form State
   const [draftForm, setDraftForm] = useState({
@@ -143,21 +243,31 @@ function SuperAdminComplianceControlCenter() {
     data: rulesData,
     isLoading: isLoadingRules,
     isFetching: isFetchingRules,
+    isError: isRulesError,
+    error: rulesError,
     refetch: refetchRules,
   } = useQuery({
-    queryKey: ["super-compliance-rules", selectedRuleType, selectedState, selectedStatus, search],
+    queryKey: ["super-compliance-rules", selectedRuleType, selectedState, selectedStatus, search, page],
     queryFn: async () => {
       const params = new URLSearchParams();
       if (selectedRuleType !== "ALL") params.append("ruleType", selectedRuleType);
       if (selectedState !== "ALL") params.append("stateCode", selectedState);
       if (selectedStatus !== "ALL") params.append("publicationStatus", selectedStatus.toLowerCase());
       if (search.trim()) params.append("search", search.trim());
+      params.append("limit", String(pageSize));
+      params.append("offset", String((page - 1) * pageSize));
       const res = await api.get(`/super/compliance/rules?${params.toString()}`);
       return res?.data || res || {};
     },
   });
 
-  const { data: ruleDetailData, isLoading: isLoadingRuleDetail } = useQuery({
+  const {
+    data: ruleDetailData,
+    isLoading: isLoadingRuleDetail,
+    isError: isRuleDetailError,
+    error: ruleDetailError,
+    refetch: refetchRuleDetail,
+  } = useQuery({
     queryKey: ["super-compliance-rule-detail", viewingRuleId],
     queryFn: async () => {
       if (!viewingRuleId) return null;
@@ -167,7 +277,13 @@ function SuperAdminComplianceControlCenter() {
     enabled: Boolean(viewingRuleId),
   });
 
-  const { data: auditTrailData, isLoading: isLoadingAudit } = useQuery({
+  const {
+    data: auditTrailData,
+    isLoading: isLoadingAudit,
+    isError: isAuditError,
+    error: auditError,
+    refetch: refetchAuditTrail,
+  } = useQuery({
     queryKey: ["super-compliance-audit-trail"],
     queryFn: async () => {
       const res = await api.get("/super/compliance/audit-trail?limit=100");
@@ -627,6 +743,17 @@ function SuperAdminComplianceControlCenter() {
           </Card>
 
           {/* Rules Table */}
+          {isRulesError && (
+            <Alert variant="destructive" className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2 text-xs">
+                <AlertTriangle className="size-4 shrink-0" />
+                <span>Failed to load statutory rules: {(rulesError as any)?.message || "Request failed."}</span>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => refetchRules()} className="min-h-11 shrink-0">
+                Retry
+              </Button>
+            </Alert>
+          )}
           <Card className="border border-border/80 rounded-xl bg-card shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -747,7 +874,7 @@ function SuperAdminComplianceControlCenter() {
                                 <Button
                                   variant="outline"
                                   size="xs"
-                                  onClick={() => approveRuleMutation.mutate(rule.id)}
+                                  onClick={() => setPendingApproveRule(rule)}
                                   disabled={approveRuleMutation.isPending}
                                   className="text-sky-700 border-sky-500/30 hover:bg-sky-500/10"
                                 >
@@ -760,7 +887,7 @@ function SuperAdminComplianceControlCenter() {
                                 <Button
                                   variant="success"
                                   size="xs"
-                                  onClick={() => publishRuleMutation.mutate(rule.id)}
+                                  onClick={() => setPendingPublishRule(rule)}
                                   disabled={publishRuleMutation.isPending}
                                 >
                                   <ShieldCheck className="size-3" />
@@ -788,6 +915,34 @@ function SuperAdminComplianceControlCenter() {
                 </tbody>
               </table>
             </div>
+            {(Number(rulesData?.totalCount || 0) > pageSize || page > 1) && (
+              <div className="flex items-center justify-between px-4 py-3 border-t border-border/70 text-xs text-muted-foreground">
+                <span>
+                  Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, Number(rulesData?.totalCount || rulesList.length))} of{" "}
+                  {Number(rulesData?.totalCount || rulesList.length)} rules
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="min-h-11"
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page * pageSize >= Number(rulesData?.totalCount || 0)}
+                    onClick={() => setPage((p) => p + 1)}
+                    className="min-h-11"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
         </TabsContent>
 
@@ -981,8 +1136,30 @@ function SuperAdminComplianceControlCenter() {
                                 )}
                               </td>
                               <td className="p-3">
-                                <div>PT: {r.baseline?.pt}</div>
-                                <div>LWF: {r.baseline?.lwfEmployee}</div>
+                                <div>
+                                  PT: {r.baseline?.pt} -&gt; {r.proposed?.pt}
+                                  {r.variance?.pt !== 0 && (
+                                    <span
+                                      className={`ml-1 text-[10px] ${
+                                        r.variance.pt > 0 ? "text-rose-600" : "text-emerald-600"
+                                      }`}
+                                    >
+                                      ({r.variance.pt > 0 ? `+${r.variance.pt}` : r.variance.pt})
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  LWF: {r.baseline?.lwfEmployee} -&gt; {r.proposed?.lwfEmployee}
+                                  {r.variance?.lwfEmployee !== 0 && (
+                                    <span
+                                      className={`ml-1 text-[10px] ${
+                                        r.variance.lwfEmployee > 0 ? "text-rose-600" : "text-emerald-600"
+                                      }`}
+                                    >
+                                      ({r.variance.lwfEmployee > 0 ? `+${r.variance.lwfEmployee}` : r.variance.lwfEmployee})
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="p-3">
                                 <span
@@ -1043,7 +1220,16 @@ function SuperAdminComplianceControlCenter() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {isLoadingAudit ? (
+              {isAuditError ? (
+                <Alert variant="destructive" className="flex items-center justify-between gap-4">
+                  <span className="text-xs">
+                    Failed to load audit trail: {(auditError as any)?.message || "Request failed."}
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => refetchAuditTrail()} className="min-h-11">
+                    Retry
+                  </Button>
+                </Alert>
+              ) : isLoadingAudit ? (
                 <div className="py-10 text-center text-muted-foreground text-xs">
                   <Loader2 className="size-5 animate-spin text-primary mx-auto mb-2" />
                   Loading audit records...
@@ -1112,7 +1298,16 @@ function SuperAdminComplianceControlCenter() {
             </DialogDescription>
           </DialogHeader>
 
-          {isLoadingRuleDetail ? (
+          {isRuleDetailError ? (
+            <Alert variant="destructive" className="flex items-center justify-between gap-4">
+              <span className="text-xs">
+                Failed to load rule details: {(ruleDetailError as any)?.message || "Request failed."}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => refetchRuleDetail()} className="min-h-11">
+                Retry
+              </Button>
+            </Alert>
+          ) : isLoadingRuleDetail ? (
             <div className="py-12 text-center text-xs text-muted-foreground">
               <Loader2 className="size-6 animate-spin text-primary mx-auto mb-2" />
               Fetching statutory rule details...
@@ -1373,7 +1568,7 @@ function SuperAdminComplianceControlCenter() {
                     <Button
                       variant="primary"
                       size="sm"
-                      onClick={() => approveRuleMutation.mutate(viewingRule.id)}
+                      onClick={() => setPendingApproveRule(viewingRule)}
                       disabled={approveRuleMutation.isPending}
                     >
                       <CheckCircle2 className="size-3.5" />
@@ -1384,7 +1579,7 @@ function SuperAdminComplianceControlCenter() {
                     <Button
                       variant="success"
                       size="sm"
-                      onClick={() => publishRuleMutation.mutate(viewingRule.id)}
+                      onClick={() => setPendingPublishRule(viewingRule)}
                       disabled={publishRuleMutation.isPending}
                     >
                       <ShieldCheck className="size-3.5" />
@@ -1436,7 +1631,23 @@ function SuperAdminComplianceControlCenter() {
                 <Label>Rule Type</Label>
                 <Select
                   value={draftForm.ruleType}
-                  onValueChange={(val) => setDraftForm({ ...draftForm, ruleType: val })}
+                  onValueChange={(val) => {
+                    const preset = RULE_TYPE_PRESETS[val];
+                    setDraftForm((prev) => ({
+                      ...prev,
+                      ruleType: val,
+                      ...(preset
+                        ? {
+                            category: preset.category,
+                            jurisdictionLevel: preset.jurisdictionLevel,
+                            stateCode: preset.stateCode,
+                            sourceAuthority: preset.sourceAuthority,
+                            sourceUrl: preset.sourceUrl,
+                            configJsonStr: JSON.stringify(preset.configJson, null, 2),
+                          }
+                        : {}),
+                    }));
+                  }}
                 >
                   <SelectTrigger className="h-9 text-xs">
                     <SelectValue />
@@ -1450,6 +1661,37 @@ function SuperAdminComplianceControlCenter() {
                     <SelectItem value="TDS_ITA2025">TDS (ITA 2025)</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Statutory Category</Label>
+                <Select
+                  value={draftForm.category}
+                  onValueChange={(val) => setDraftForm({ ...draftForm, category: val })}
+                >
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="RETIREMENT_PF">Retirement / Provident Fund</SelectItem>
+                    <SelectItem value="SOCIAL_SECURITY_ESI">Social Security / ESI</SelectItem>
+                    <SelectItem value="STATE_PROFESSIONAL_TAX">State Professional Tax</SelectItem>
+                    <SelectItem value="STATE_LABOUR_WELFARE">State Labour Welfare</SelectItem>
+                    <SelectItem value="RETIREMENT_GRATUITY">Retirement / Gratuity</SelectItem>
+                    <SelectItem value="DIRECT_TAX_TDS">Direct Tax / TDS</SelectItem>
+                    <SelectItem value="CENTRAL_STATUTORY">Central Statutory (Other)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>Official Source URL (Gazette / Authority)</Label>
+                <Input
+                  placeholder="https://..."
+                  value={draftForm.sourceUrl}
+                  onChange={(e) => setDraftForm({ ...draftForm, sourceUrl: e.target.value })}
+                />
               </div>
             </div>
 
@@ -1568,6 +1810,57 @@ function SuperAdminComplianceControlCenter() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* APPROVE RULE CONFIRMATION DIALOG */}
+      <ConfirmationDialog
+        open={Boolean(pendingApproveRule)}
+        onOpenChange={(open) => {
+          if (!open && !approveRuleMutation.isPending) setPendingApproveRule(null);
+        }}
+        title="Confirm Compliance Officer Approval"
+        description={
+          pendingApproveRule ? (
+            <>
+              Approve <strong className="text-foreground">{pendingApproveRule.ruleIdentifier} v{pendingApproveRule.version}</strong> for live payroll publication? Server-side maker-checker validation will verify reviewer independence.
+            </>
+          ) : undefined
+        }
+        confirmLabel={approveRuleMutation.isPending ? "Approving..." : "Approve Rule"}
+        isLoading={approveRuleMutation.isPending}
+        onConfirm={() => {
+          if (pendingApproveRule?.id) {
+            approveRuleMutation.mutate(pendingApproveRule.id, {
+              onSettled: () => setPendingApproveRule(null),
+            });
+          }
+        }}
+      />
+
+      {/* PUBLISH RULE CONFIRMATION DIALOG */}
+      <ConfirmationDialog
+        open={Boolean(pendingPublishRule)}
+        onOpenChange={(open) => {
+          if (!open && !publishRuleMutation.isPending) setPendingPublishRule(null);
+        }}
+        title="Confirm Live Statutory Rule Publication"
+        description={
+          pendingPublishRule ? (
+            <>
+              Publishing <strong className="text-foreground">{pendingPublishRule.ruleIdentifier} v{pendingPublishRule.version}</strong> immediately activates this statutory rule across affected tenant payroll calculations and supersedes any prior active version.
+            </>
+          ) : undefined
+        }
+        confirmLabel={publishRuleMutation.isPending ? "Publishing..." : "Publish & Activate"}
+        variant="destructive"
+        isLoading={publishRuleMutation.isPending}
+        onConfirm={() => {
+          if (pendingPublishRule?.id) {
+            publishRuleMutation.mutate(pendingPublishRule.id, {
+              onSettled: () => setPendingPublishRule(null),
+            });
+          }
+        }}
+      />
 
       {/* ROLLBACK CONFIRMATION DIALOG */}
       <ConfirmationDialog

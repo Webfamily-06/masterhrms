@@ -27,6 +27,13 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/ui/page-header";
 import { EmptyState } from "@/components/system-states/empty-state";
 import { AnimatedFileUpload } from "@/components/file-upload";
+import { getAuthHeaders } from "@/lib/api";
+
+function getMultipartAuthHeaders(): HeadersInit {
+  const headers = new Headers(getAuthHeaders());
+  headers.delete("Content-Type");
+  return headers;
+}
 const CATEGORIES = [
   "All",
   "Employee Appreciation",
@@ -68,14 +75,14 @@ export default function CertificateTemplatesPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["cms-certificate-templates", selectedCategory, selectedOrientation, searchQuery],
     queryFn: async () => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const params = new URLSearchParams();
       if (selectedCategory !== "All") params.append("category", selectedCategory);
       if (selectedOrientation !== "All") params.append("orientation", selectedOrientation);
       if (searchQuery) params.append("search", searchQuery);
 
       const res = await fetch(`/api/certificate-studio/templates?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) throw new Error("Failed to load templates.");
       return res.json();
@@ -85,10 +92,10 @@ export default function CertificateTemplatesPage() {
   // Duplicate Template Mutation
   const duplicateMutation = useMutation({
     mutationFn: async (id: string) => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/templates/${id}/duplicate`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) throw new Error("Failed to duplicate template.");
       return res.json();
@@ -105,13 +112,10 @@ export default function CertificateTemplatesPage() {
   const importHtmlMutation = useMutation({
     mutationFn: async () => {
       if (!htmlName || !htmlContent) throw new Error("Name and HTML content required.");
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch("/api/certificate-studio/templates/import/html", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
+        credentials: "include",
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           name: htmlName,
           category: htmlCategory,
@@ -140,7 +144,6 @@ export default function CertificateTemplatesPage() {
   const importBgMutation = useMutation({
     mutationFn: async () => {
       if (!bgName || !bgFile) throw new Error("Name and artwork file required.");
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const formData = new FormData();
       formData.append("file", bgFile);
       formData.append("name", bgName);
@@ -148,7 +151,8 @@ export default function CertificateTemplatesPage() {
 
       const res = await fetch("/api/certificate-studio/templates/import/background", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+        headers: getMultipartAuthHeaders(),
         body: formData
       });
       if (!res.ok) {
@@ -171,10 +175,10 @@ export default function CertificateTemplatesPage() {
   // Delete Custom Template Mutation (M-P2-13)
   const deleteMutation = useMutation({
     mutationFn: async (tpl: any) => {
-      const token = localStorage.getItem("hrms_auth_token") || localStorage.getItem("token");
       const res = await fetch(`/api/certificate-studio/templates/${tpl.id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: "include",
+        headers: getAuthHeaders()
       });
       if (!res.ok) {
         let serverMsg = "";

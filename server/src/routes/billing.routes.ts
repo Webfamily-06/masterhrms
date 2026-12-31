@@ -2,6 +2,8 @@ import { Router, Response } from "express";
 import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { matchesPermissionCode } from "../lib/permission-matcher";
 import { parsePagination, paginate, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
 import {
@@ -65,6 +67,14 @@ const BILLING_ADMIN_WS_NAMES = new Set([
 export function isBillingAdminUser(req: AuthRequest): boolean {
   const user = req.user;
   if (!user) return false;
+  const denied = Array.isArray(user.deniedPermissions) ? user.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("billing.manage", denied) ||
+      matchesPermissionCode("tenant.billing.manage", denied))
+  ) {
+    return false;
+  }
   const roles = (user.roles || []).map((r) => String(r).toLowerCase().trim());
   const singleRole = String((user as any).role || "").toLowerCase().trim();
   if (singleRole) roles.push(singleRole);
@@ -84,6 +94,17 @@ function requireBillingAdmin(req: AuthRequest, res: Response, next: Function) {
   if (!req.user) {
     return res.status(401).json({ error: "Unauthorized" });
   }
+  const denied = Array.isArray(req.user.deniedPermissions) ? req.user.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("billing.manage", denied) ||
+      matchesPermissionCode("tenant.billing.manage", denied))
+  ) {
+    return res.status(403).json({
+      error: "Forbidden: Billing management permission is explicitly denied for your account.",
+      code: "RBAC_EXPLICIT_DENY",
+    });
+  }
   if (!isBillingAdminUser(req)) {
     return res.status(403).json({
       error: "Forbidden: Only tenant or workspace administrators can access billing and subscriptions.",
@@ -91,6 +112,16 @@ function requireBillingAdmin(req: AuthRequest, res: Response, next: Function) {
     });
   }
   return next();
+}
+
+function resolveBillingTenantContext(req: AuthRequest, res: Response, next: Function) {
+  const isPlatformSuper = Boolean(
+    req.user?.roles?.includes("super_admin") && !(req.user as any)?.isImpersonating
+  );
+  if (isPlatformSuper && !req.user?.tenantId && !req.query?.tenantId) {
+    return next();
+  }
+  return resolveTenantContext(req as any, res, next as any);
 }
 
 const ALLOWED_BILLING_DURATION_INPUTS = new Set(["1_month", "1_year", "monthly", "annual", "yearly"]);
@@ -179,6 +210,124 @@ async function resolveWorkspaceBillingContext(tenantId?: string | null) {
   const appName = branding?.appName || "Master HRMS & ERP";
 
   return { currency, currencySymbol, keyId, appName };
+}
+
+async function createRazorpayGatewayOrder(params: {
+  tenantId?: string | null;
+  amountInPaise: number;
+  currency: string;
+  receipt: string;
+  notes?: Record<string, string>;
+  fallbackKeyId: string;
+}): Promise<{
+  ok: boolean;
+  orderId?: string;
+  keyId?: string;
+  mode?: "razorpay" | "test_mock";
+  status?: number;
+  code?: string;
+  error?: string;
+}> {
+  const [platformPayments, tenantPayments] = await Promise.all([
+    SettingsService.getGroup("PLATFORM", null, "payments", { decryptSecrets: true }).catch(() => null),
+    params.tenantId
+      ? SettingsService.getGroup("TENANT", params.tenantId, "payments", { decryptSecrets: true }).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const pv = platformPayments?.values || {};
+  const tv = tenantPayments?.values || {};
+
+  const rawKeyId = String(
+    pv["payments.razorpay_key_id"] ||
+      tv["payments.razorpay_key_id"] ||
+      process.env.RAZORPAY_KEY_ID ||
+      ""
+  ).trim();
+  const rawKeySecret = String(
+    pv["payments.razorpay_key_secret"] ||
+      tv["payments.razorpay_key_secret"] ||
+      process.env.RAZORPAY_KEY_SECRET ||
+      ""
+  ).trim();
+
+  const isNonProd = process.env.NODE_ENV !== "production";
+  const isLiveKeyBlocked = isNonProd && rawKeyId.startsWith("rzp_live_");
+  const isPlaceholderKey =
+    !rawKeyId ||
+    rawKeyId === "rzp_test_MasterHRMSKey" ||
+    rawKeyId.includes("placeholder") ||
+    rawKeyId.includes("xxxx");
+  const isPlaceholderSecret =
+    !rawKeySecret ||
+    rawKeySecret.includes("••••") ||
+    rawKeySecret.includes("placeholder") ||
+    rawKeySecret.includes("xxxx");
+
+  const isConfigured = !isLiveKeyBlocked && !isPlaceholderKey && !isPlaceholderSecret;
+
+  if (isConfigured) {
+    try {
+      const authHeader = "Basic " + Buffer.from(`${rawKeyId}:${rawKeySecret}`).toString("base64");
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      const resp = await fetch("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          Authorization: authHeader,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          amount: Math.max(100, Math.round(params.amountInPaise)),
+          currency: String(params.currency || "INR").toUpperCase(),
+          receipt: String(params.receipt || `rcpt_${Date.now()}`).slice(0, 40),
+          notes: params.notes || {},
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      const data: any = await resp.json().catch(() => ({}));
+      if (!resp.ok || typeof data?.id !== "string" || !data.id.trim()) {
+        return {
+          ok: false,
+          status: 502,
+          code: "PAYMENT_GATEWAY_ORDER_FAILED",
+          error:
+            data?.error?.description ||
+            data?.error?.message ||
+            `Razorpay order creation failed with HTTP ${resp.status}.`,
+        };
+      }
+
+      return { ok: true, orderId: data.id.trim(), keyId: rawKeyId, mode: "razorpay" };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: 502,
+        code: "PAYMENT_GATEWAY_UNREACHABLE",
+        error: `Failed to create Razorpay order: ${err?.message || "Gateway network error"}`,
+      };
+    }
+  }
+
+  const isTestOrMock =
+    process.env.NODE_ENV === "test" || process.env.RAZORPAY_MOCK_MODE === "true";
+  if (isTestOrMock) {
+    return {
+      ok: true,
+      orderId: `order_test_${crypto.randomBytes(8).toString("hex")}`,
+      keyId: params.fallbackKeyId || "rzp_test_MasterHRMSKey",
+      mode: "test_mock",
+    };
+  }
+
+  return {
+    ok: false,
+    status: 503,
+    code: "PAYMENT_GATEWAY_NOT_CONFIGURED",
+    error: "Razorpay payment gateway credentials are not configured on this server.",
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -343,7 +492,7 @@ billingRouter.post("/validate-coupon", async (req: any, res: Response) => {
 // ---------------------------------------------------------------------------
 // 1. GET /api/billing/plans - List subscription plans with current tenant status
 // ---------------------------------------------------------------------------
-billingRouter.get("/plans", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/plans", requireAuth, resolveBillingTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -424,7 +573,7 @@ billingRouter.get("/plans", requireAuth, async (req: AuthRequest, res: Response)
 // ---------------------------------------------------------------------------
 // 2. GET /api/billing/preview - Preview for plan change / checkout
 // ---------------------------------------------------------------------------
-billingRouter.get("/preview", requireAuth, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/preview", requireAuth, resolveTenantContext, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -511,7 +660,7 @@ billingRouter.get("/preview", requireAuth, async (req: AuthRequest, res: Respons
 // ---------------------------------------------------------------------------
 // 3. POST /api/billing/change-plan - Create BillingInvoice & Prepare Checkout
 // ---------------------------------------------------------------------------
-billingRouter.post("/change-plan", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/change-plan", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -659,6 +808,24 @@ billingRouter.post("/change-plan", requireAuth, requireBillingAdmin, async (req:
       });
     }
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: finalAmount === 0 ? "SUBSCRIPTION_PLAN_ACTIVATED" : "SUBSCRIPTION_PLAN_CHANGE_INITIATED",
+      entityType: "BillingInvoice",
+      entityId: invoice.id,
+      oldState: { planId: sub?.planId || null, billingCycle: sub?.billingCycle || null },
+      newState: {
+        invoiceId: invoice.id,
+        invoiceNo: invoice.invoiceNo,
+        planId: plan.id,
+        duration: durationKey,
+        amount: finalAmount,
+        paymentMethod,
+      },
+    }).catch(() => {});
+
     return res.status(201).json({
       invoice,
       requiresPayment: finalAmount > 0,
@@ -674,7 +841,7 @@ billingRouter.post("/change-plan", requireAuth, requireBillingAdmin, async (req:
 // ---------------------------------------------------------------------------
 // 3.1 POST /api/billing/trial-activate - Activate trial plan for tenant
 // ---------------------------------------------------------------------------
-billingRouter.post("/trial-activate", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/trial-activate", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -742,6 +909,22 @@ billingRouter.post("/trial-activate", requireAuth, requireBillingAdmin, async (r
       },
     });
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "SUBSCRIPTION_TRIAL_ACTIVATED",
+      entityType: "TenantSubscription",
+      entityId: updated.id,
+      oldState: { planId: currentSub?.planId || null, status: currentSub?.status || null },
+      newState: {
+        planId: targetPlan.id,
+        status: "trialing",
+        trialDays,
+        trialEndsAt: trialEndsAt.toISOString(),
+      },
+    }).catch(() => {});
+
     broadcastToTenant(tenantId, "subscription:activated", {
       status: "trialing",
       planId: targetPlan.id,
@@ -761,7 +944,7 @@ billingRouter.post("/trial-activate", requireAuth, requireBillingAdmin, async (r
 // ---------------------------------------------------------------------------
 // 3.2 POST /api/billing/downgrade - Self-serve scheduled plan downgrade (M-P1-23)
 // ---------------------------------------------------------------------------
-billingRouter.post("/downgrade", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/downgrade", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -837,7 +1020,7 @@ billingRouter.post("/downgrade", requireAuth, requireBillingAdmin, async (req: A
 // ---------------------------------------------------------------------------
 // 3.3 POST /api/billing/cancel - Self-serve end-of-cycle subscription cancellation (M-P1-23)
 // ---------------------------------------------------------------------------
-billingRouter.post("/cancel", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/cancel", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -890,7 +1073,7 @@ billingRouter.post("/cancel", requireAuth, requireBillingAdmin, async (req: Auth
 // ---------------------------------------------------------------------------
 // 4. POST /api/billing/checkout - Create gateway order (Razorpay INR)
 // ---------------------------------------------------------------------------
-billingRouter.post("/checkout", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/checkout", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -912,8 +1095,29 @@ billingRouter.post("/checkout", requireAuth, requireBillingAdmin, async (req: Au
     const checkoutCurrency = (invoice.currency && invoice.currency !== "INR")
       ? invoice.currency
       : billingCtx.currency || invoice.currency || "INR";
-    const orderId = `order_${crypto.randomBytes(8).toString("hex")}`;
     const amountInPaise = Math.round(Number(invoice.amount) * 100);
+
+    const gatewayOrder = await createRazorpayGatewayOrder({
+      tenantId,
+      amountInPaise,
+      currency: checkoutCurrency,
+      receipt: invoice.invoiceNo || `sub_${invoice.id.slice(0, 16)}`,
+      notes: {
+        tenantId,
+        invoiceId: invoice.id,
+        planId: String(invoice.planId || ""),
+      },
+      fallbackKeyId: billingCtx.keyId,
+    });
+
+    if (!gatewayOrder.ok || !gatewayOrder.orderId) {
+      return res.status(gatewayOrder.status || 503).json({
+        error: gatewayOrder.error || "Payment gateway order creation failed.",
+        code: gatewayOrder.code || "PAYMENT_GATEWAY_ERROR",
+      });
+    }
+
+    const orderId = gatewayOrder.orderId;
 
     await db.billingInvoice.update({
       where: { id: invoice.id },
@@ -930,7 +1134,7 @@ billingRouter.post("/checkout", requireAuth, requireBillingAdmin, async (req: Au
       amount: Number(invoice.amount),
       amountInPaise,
       currency: checkoutCurrency,
-      keyId: billingCtx.keyId,
+      keyId: gatewayOrder.keyId,
       name: billingCtx.appName,
       description: `Subscription: ${invoice.invoiceNo}`,
     });
@@ -942,7 +1146,7 @@ billingRouter.post("/checkout", requireAuth, requireBillingAdmin, async (req: Au
 // ---------------------------------------------------------------------------
 // 4.1 POST /api/billing/verify - Verify payment gateway signature/capture & activate
 // ---------------------------------------------------------------------------
-billingRouter.post("/verify", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/verify", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1150,6 +1354,24 @@ billingRouter.post("/verify", requireAuth, requireBillingAdmin, async (req: Auth
     });
     await invalidateTenantCaches(tenantId);
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "SUBSCRIPTION_PAYMENT_VERIFIED",
+      entityType: "BillingInvoice",
+      entityId: invoice.id,
+      oldState: { status: invoice.status, planId: currentSub?.planId || null },
+      newState: {
+        status: "paid",
+        provider: providerKey,
+        orderId,
+        paymentId,
+        planId: invoice.planId,
+        amount: Number(invoice.amount),
+      },
+    }).catch(() => {});
+
     broadcastToTenant(tenantId, "subscription:activated", {
       invoiceId: invoice.id,
       planId: invoice.planId,
@@ -1227,7 +1449,7 @@ billingRouter.post("/verify", requireAuth, requireBillingAdmin, async (req: Auth
 // ---------------------------------------------------------------------------
 // 4.2 POST /api/billing/submit-offline-payment - Submit Offline / Bank Transfer proof
 // ---------------------------------------------------------------------------
-billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/submit-offline-payment", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1239,6 +1461,8 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
       itemName,
       itemType = "plan",
       amount,
+      billingCycle,
+      duration,
       referenceNo,
       receiptUrl,
       paymentMethod = "bank_transfer",
@@ -1358,11 +1582,24 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
       }
 
       const billingCtx = await resolveWorkspaceBillingContext(tenantId);
+      const effectiveCycleRaw = String(billingCycle || duration || sub.billingCycle || "monthly")
+        .toLowerCase()
+        .trim();
+      const isAnnualCycle =
+        effectiveCycleRaw === "annual" ||
+        effectiveCycleRaw === "yearly" ||
+        effectiveCycleRaw === "1_year";
+      const normalizedCycle = isAnnualCycle ? "annual" : "monthly";
+
       let authoritativeAmount = 0;
       let authoritativeCurrency = billingCtx.currency || "INR";
 
       if (resolvedPlan) {
-        authoritativeAmount = Number(resolvedPlan.priceMonthly) || Number(resolvedPlan.priceAnnual) || 0;
+        const monthlyPrice = Number(resolvedPlan.priceMonthly) || 0;
+        const annualPrice = Number(resolvedPlan.priceAnnual) || (monthlyPrice > 0 ? monthlyPrice * 12 : 0);
+        authoritativeAmount = isAnnualCycle
+          ? annualPrice || monthlyPrice
+          : monthlyPrice || annualPrice;
         authoritativeCurrency =
           billingCtx.currency !== "INR"
             ? billingCtx.currency
@@ -1388,9 +1625,8 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
         }
       }
 
-      const count = await db.billingInvoice.count({ where: { tenantId } });
-      const invoiceNo = `SUB-INV-${now.getFullYear()}-${String(count + 1).padStart(4, "0")}`;
-      const periodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      const invoiceNo = await TenantSequenceService.nextFormattedCode(tenantId, "SUB-INV", 4);
+      const periodEnd = new Date(now.getTime() + (isAnnualCycle ? 365 : 30) * 24 * 60 * 60 * 1000);
 
       invoice = await db.billingInvoice.create({
         data: {
@@ -1401,7 +1637,7 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
           currency: authoritativeCurrency,
           status: "open", // PENDING REVIEW
           planId: planId || sub.planId,
-          billingCycle: "monthly",
+          billingCycle: normalizedCycle,
           paymentMethod: cleanMethod,
           bankTransferRef: trimmedRef,
           periodStart: now,
@@ -1452,6 +1688,23 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
       console.warn("Could not record bankTransfer in CMS page:", cmsErr);
     }
 
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      actorEmail: req.user?.email,
+      action: "SUBSCRIPTION_OFFLINE_PAYMENT_SUBMITTED",
+      entityType: "BillingInvoice",
+      entityId: invoice.id,
+      newState: {
+        invoiceId: invoice.id,
+        invoiceNo: invoice.invoiceNo,
+        amount: Number(invoice.amount),
+        billingCycle: invoice.billingCycle,
+        paymentMethod: cleanMethod,
+        referenceNo: trimmedRef,
+      },
+    }).catch(() => {});
+
     broadcastToTenant(tenantId, "payment:submitted", {
       invoiceId: invoice.id,
       invoiceNo: invoice.invoiceNo,
@@ -1472,7 +1725,7 @@ billingRouter.post("/submit-offline-payment", requireAuth, requireBillingAdmin, 
 // ---------------------------------------------------------------------------
 // 5. POST /api/billing/retry/:invoiceId - Retry failed payment
 // ---------------------------------------------------------------------------
-billingRouter.post("/retry/:invoiceId", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.post("/retry/:invoiceId", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1490,7 +1743,28 @@ billingRouter.post("/retry/:invoiceId", requireAuth, requireBillingAdmin, async 
       invoice.currency && invoice.currency !== "INR"
         ? invoice.currency
         : billingCtx.currency || invoice.currency || "INR";
-    const orderId = `order_retry_${crypto.randomBytes(8).toString("hex")}`;
+
+    const gatewayOrder = await createRazorpayGatewayOrder({
+      tenantId,
+      amountInPaise: Math.round(Number(invoice.amount) * 100),
+      currency: retryCurrency,
+      receipt: `retry_${invoice.invoiceNo || invoice.id.slice(0, 12)}`.slice(0, 40),
+      notes: {
+        tenantId: String(tenantId || ""),
+        invoiceId: invoice.id,
+        retry: "true",
+      },
+      fallbackKeyId: billingCtx.keyId,
+    });
+
+    if (!gatewayOrder.ok || !gatewayOrder.orderId) {
+      return res.status(gatewayOrder.status || 503).json({
+        error: gatewayOrder.error || "Payment gateway order creation failed.",
+        code: gatewayOrder.code || "PAYMENT_GATEWAY_ERROR",
+      });
+    }
+
+    const orderId = gatewayOrder.orderId;
     const updated = await db.billingInvoice.update({
       where: { id: invoice.id },
       data: { gatewayOrderId: orderId, currency: retryCurrency, status: "open" },
@@ -1501,7 +1775,7 @@ billingRouter.post("/retry/:invoiceId", requireAuth, requireBillingAdmin, async 
       orderId,
       amount: Number(updated.amount),
       currency: retryCurrency,
-      keyId: billingCtx.keyId,
+      keyId: gatewayOrder.keyId,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to retry invoice payment." });
@@ -1511,7 +1785,7 @@ billingRouter.post("/retry/:invoiceId", requireAuth, requireBillingAdmin, async 
 // ---------------------------------------------------------------------------
 // 6. GET /api/billing/invoices - Tenant billing history
 // ---------------------------------------------------------------------------
-billingRouter.get("/invoices", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/invoices", requireAuth, resolveTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;
@@ -1558,7 +1832,7 @@ billingRouter.get("/invoices", requireAuth, requireBillingAdmin, async (req: Aut
 // ---------------------------------------------------------------------------
 // 6.1 GET /api/billing/invoices/:id/download - Tenant invoice PDF download
 // ---------------------------------------------------------------------------
-billingRouter.get("/invoices/:id/download", requireAuth, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
+billingRouter.get("/invoices/:id/download", requireAuth, resolveBillingTenantContext, requireBillingAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const tenantId = req.user?.tenantId;

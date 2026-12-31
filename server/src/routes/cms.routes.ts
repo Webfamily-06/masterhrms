@@ -9,6 +9,36 @@ import { AUTHORITATIVE_LEGAL_DOCS } from "../services/legal-docs.service";
 import { getAuthoritativeTemplates, mergeWithPersistedTemplates } from "../lib/email-templates-registry";
 import { getCanonicalPublicOrigin } from "../services/whatsapp-embedded-signup.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { extractRequestAuthToken } from "../lib/auth-cookies";
+import {
+  redactPlatformSettingsContent,
+  stripSecretsFromPlatformCmsContent,
+  isSensitivePlatformSettingKey,
+  isPlaceholderSecretValue,
+} from "../lib/platform-settings-sanitizer";
+import { matchesPermissionCode } from "../lib/permission-matcher";
+import { writeSuperAuditLog } from "../lib/super-audit";
+
+const PROTECTED_CMS_SLUGS = new Set([
+  "home",
+  "footer",
+  "header",
+  "compare",
+  "benefits",
+  "about",
+  "team",
+  "pricing",
+  "contact",
+  "system-platform-settings",
+  "system-monetization-plans",
+  "system-email-templates",
+  "system-audit-logs",
+  "system-platform-integrations",
+  "system-platform-digital-wallet",
+  "system-support-agents",
+  "system-sla-policies",
+  "system-escalation-rules",
+]);
 
 const PLATFORM_URL_KEYS = [
   "oauthBaseUrl",
@@ -101,6 +131,85 @@ function isInternalCmsSlug(slug: string): boolean {
   );
 }
 
+export function isTenantSecretConfigSlug(slug: string): boolean {
+  const s = String(slug || "").trim().toLowerCase();
+  return (
+    s.startsWith("system-whatsapp-alerts-") ||
+    s.startsWith("whatsapp-alerts-config-") ||
+    /^tenant-.+-ai-keys$/i.test(s) ||
+    /^tenant-.+-ai-settings$/i.test(s)
+  );
+}
+
+function isStrictWorkspaceAdminForCms(req: AuthRequest): boolean {
+  const user = req.user;
+  if (!user) return false;
+  const roles = (user.roles || []).map((r) => String(r).toLowerCase().trim());
+  if (roles.includes("super_admin")) return true;
+
+  const denied = Array.isArray(user.deniedPermissions) ? user.deniedPermissions : [];
+  if (
+    denied.length > 0 &&
+    (matchesPermissionCode("tenant.settings.manage", denied) ||
+      matchesPermissionCode("settings.manage", denied))
+  ) {
+    return false;
+  }
+
+  const wsRole = String((user as any)?.workspaceRole || "").toLowerCase().trim();
+  return (
+    roles.some((r) =>
+      [
+        "tenant_admin",
+        "workspace_admin",
+        "organization_admin",
+        "company_admin",
+        "admin",
+        "owner",
+      ].includes(r)
+    ) ||
+    [
+      "tenant admin",
+      "workspace admin",
+      "organization admin",
+      "company admin",
+      "administrator",
+      "owner",
+      "admin",
+    ].includes(wsRole)
+  );
+}
+
+function preserveExistingSecretsOnMerge(
+  incoming: Record<string, any> | null | undefined,
+  existing: Record<string, any> | null | undefined
+): Record<string, any> {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
+    return (incoming as any) ?? {};
+  }
+  const prev = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+  const merged: Record<string, any> = { ...incoming };
+
+  for (const [k, v] of Object.entries(incoming)) {
+    if (isSensitivePlatformSettingKey(k)) {
+      if (v === undefined || v === null || (typeof v === "string" && isPlaceholderSecretValue(v))) {
+        if (typeof prev[k] === "string" && prev[k].trim().length > 0) {
+          merged[k] = prev[k];
+        }
+      }
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+      merged[k] = preserveExistingSecretsOnMerge(v, prev[k]);
+    }
+  }
+  // Keep any existing secret keys omitted from incoming payload
+  for (const [k, v] of Object.entries(prev)) {
+    if (isSensitivePlatformSettingKey(k) && merged[k] === undefined && typeof v === "string" && v.trim().length > 0) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
 function redactPlatformSettingsPage(page: any, isSuper: boolean) {
   if (!isSuper) {
     const content = Object.fromEntries(
@@ -147,7 +256,8 @@ cmsRouter.use(async (req: AuthRequest, res, next) => {
   if (typeof slug !== "string") return res.status(400).json({ error: "Invalid page identifier." });
   const write = !["GET", "HEAD"].includes(req.method);
   const internal = isInternalCmsSlug(slug);
-  if (!write && (!internal || PUBLIC_CONFIG_SLUGS.includes(slug)) && !req.headers.authorization) return next();
+  const hasAuthCredential = Boolean(req.headers.authorization || extractRequestAuthToken(req));
+  if (!write && (!internal || PUBLIC_CONFIG_SLUGS.includes(slug)) && !hasAuthCredential) return next();
   await requireAuth(req, res, async () => {
     const superAdmin = req.user?.roles.includes("super_admin");
     if (superAdmin) {
@@ -197,11 +307,12 @@ cmsRouter.use(async (req: AuthRequest, res, next) => {
         return res.status(403).json({ error: "Modifying workspace configuration pages requires Workspace Admin access." });
       }
     }
-    if (slug.startsWith("whatsapp-alerts-config-")) {
-      const roles = (req.user?.roles || []).map((r) => String(r).toLowerCase());
-      const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r));
-      if (!isAdmin) {
-        return res.status(403).json({ error: "WhatsApp alert configuration requires Workspace Admin access." });
+    if (isTenantSecretConfigSlug(slug)) {
+      if (!isStrictWorkspaceAdminForCms(req)) {
+        return res.status(403).json({
+          error: "Forbidden: Workspace Administrator access is required to view or modify AI and WhatsApp configuration.",
+          code: "WORKSPACE_ADMIN_REQUIRED",
+        });
       }
     }
     if (write && (slug.endsWith("-subscription") || slug.endsWith("-invoices-ledger") || slug.includes("policy-audit"))) {
@@ -241,7 +352,12 @@ cmsRouter.get("/pages", async (req, res) => {
       take: resolveSafeTake(req),
       skip: resolveSafeSkip(req, resolveSafeTake(req)),
     });
-    return res.json(pages);
+    const safePages = pages.map((p: any) =>
+      p.slug === "system-platform-settings" || isInternalCmsSlug(p.slug)
+        ? { ...p, content: redactPlatformSettingsContent((p.content as any) || {}) }
+        : p
+    );
+    return res.json(safePages);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
   }
@@ -268,17 +384,25 @@ cmsRouter.get("/pages/by-id/:id", async (req, res) => {
       if (!isSuper && !owned) {
         return res.status(403).json({ error: "Platform configuration requires authorization." });
       }
-      if (!isSuper && page.slug.startsWith("whatsapp-alerts-config-")) {
-        const roles = (authUser?.roles || []).map((r) => String(r).toLowerCase());
-        const isAdmin = roles.some((r) => ["tenant_admin", "admin", "workspace_admin", "owner", "hr_admin"].includes(r));
-        if (!isAdmin) {
-          return res.status(403).json({ error: "WhatsApp alert configuration requires Workspace Admin access." });
+      if (!isSuper && isTenantSecretConfigSlug(page.slug)) {
+        if (!isStrictWorkspaceAdminForCms(req as AuthRequest)) {
+          return res.status(403).json({
+            error: "Forbidden: Workspace Administrator access is required to access AI and WhatsApp configuration.",
+            code: "WORKSPACE_ADMIN_REQUIRED",
+          });
         }
       }
     }
 
     if (page.slug === "system-platform-settings") {
       return res.json(redactPlatformSettingsPage(page, isSuper));
+    }
+    if (isTenantSecretConfigSlug(page.slug)) {
+      res.set("Cache-Control", "private, no-cache, no-store");
+      return res.json({
+        ...page,
+        content: redactPlatformSettingsContent((page.content as any) || {}),
+      });
     }
     if (!isSuper && page.slug === "system-monetization-plans") {
       return res.json({ ...page, content: { plans: (page.content as any)?.plans || [] } });
@@ -433,21 +557,31 @@ cmsRouter.get("/blogs", async (req, res) => {
   }
 });
 
-// GET /api/cms/blogs/:id - Get blog by persistent ID or slug
+// GET /api/cms/blogs/:id - Get blog by persistent ID or slug (strictly scoped to blog-* / resource-blogs)
 cmsRouter.get("/blogs/:id", async (req, res) => {
   try {
     const { id } = req.params;
     const isSuper = (req as AuthRequest).user?.roles?.includes("super_admin");
     const blog = await prisma.cmsPage.findFirst({
       where: {
-        OR: [
-          { id },
-          { slug: id },
-          { slug: `blog-${id}` },
+        AND: [
+          {
+            OR: [
+              { slug: { startsWith: "blog-" } },
+              { slug: "resource-blogs" },
+            ],
+          },
+          {
+            OR: [
+              { id },
+              { slug: id },
+              { slug: `blog-${id}` },
+            ],
+          },
         ],
       },
     });
-    if (!blog) {
+    if (!blog || isInternalCmsSlug(blog.slug)) {
       return res.status(404).json({ error: "Blog article not found" });
     }
     if (!isSuper) {
@@ -501,6 +635,12 @@ cmsRouter.post("/blogs", requireAuth, async (req: AuthRequest, res: Response) =>
       },
     });
 
+    await writeSuperAuditLog(req, {
+      action: "cms.blog_create",
+      entityType: "CmsPage",
+      entityId: article.slug,
+      after: { id: article.id, slug: article.slug, published: article.published },
+    });
     return res.status(201).json(article);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
@@ -519,10 +659,13 @@ cmsRouter.put("/blogs/:id", requireAuth, async (req: AuthRequest, res: Response)
 
     const existing = await prisma.cmsPage.findFirst({
       where: {
-        OR: [{ id }, { slug: id }, { slug: `blog-${id}` }],
+        AND: [
+          { OR: [{ slug: { startsWith: "blog-" } }, { slug: "resource-blogs" }] },
+          { OR: [{ id }, { slug: id }, { slug: `blog-${id}` }] },
+        ],
       },
     });
-    if (!existing) {
+    if (!existing || isInternalCmsSlug(existing.slug)) {
       return res.status(404).json({ error: "Blog article not found" });
     }
 
@@ -569,6 +712,12 @@ cmsRouter.put("/blogs/:id", requireAuth, async (req: AuthRequest, res: Response)
       },
     });
 
+    await writeSuperAuditLog(req, {
+      action: "cms.blog_update",
+      entityType: "CmsPage",
+      entityId: updated.slug,
+      after: { id: updated.id, slug: updated.slug, published: updated.published },
+    });
     return res.json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
@@ -585,14 +734,26 @@ cmsRouter.delete("/blogs/:id", requireAuth, async (req: AuthRequest, res: Respon
     const { id } = req.params;
     const existing = await prisma.cmsPage.findFirst({
       where: {
-        OR: [{ id }, { slug: id }, { slug: `blog-${id}` }],
+        AND: [
+          { OR: [{ slug: { startsWith: "blog-" } }, { slug: "resource-blogs" }] },
+          { OR: [{ id }, { slug: id }, { slug: `blog-${id}` }] },
+        ],
       },
     });
-    if (!existing) {
+    if (!existing || isInternalCmsSlug(existing.slug)) {
       return res.status(404).json({ error: "Blog article not found" });
+    }
+    if (PROTECTED_CMS_SLUGS.has(existing.slug)) {
+      return res.status(409).json({ error: `Protected system page '${existing.slug}' cannot be deleted.`, code: "PROTECTED_SYSTEM_PAGE" });
     }
 
     await prisma.cmsPage.delete({ where: { id: existing.id } });
+    await writeSuperAuditLog(req, {
+      action: "cms.blog_delete",
+      entityType: "CmsPage",
+      entityId: existing.slug,
+      before: { id: existing.id, slug: existing.slug, title: existing.title },
+    });
     return res.json({ success: true, message: "Blog article deleted successfully" });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
@@ -1064,6 +1225,21 @@ cmsRouter.get(["/pages/:slug", "/page/:slug"], async (req, res) => {
       res.set("Cache-Control", "private, no-cache, no-store");
       return res.json({ ...page, content: maskedContent });
     }
+    if (isTenantSecretConfigSlug(slug)) {
+      res.set("Cache-Control", "private, no-cache, no-store");
+      const rawContent = (page.content as any) || {};
+      const redacted = redactPlatformSettingsContent(rawContent);
+      // Expose non-secret indicator flags so Admin UI knows credentials are saved without leaking secrets
+      if (rawContent?.config && typeof rawContent.config === "object" && redacted?.config) {
+        if (typeof rawContent.config.apiKey === "string" && rawContent.config.apiKey.trim()) {
+          redacted.config.hasApiKey = true;
+        }
+        if (typeof rawContent.config.apiToken === "string" && rawContent.config.apiToken.trim()) {
+          redacted.config.hasApiToken = true;
+        }
+      }
+      return res.json({ ...page, content: redacted });
+    }
     if (!isSuper && !slug.startsWith("tenant-") && !slug.startsWith("system-") && !page.published) {
       return res.status(404).json({ error: "Page not found" });
     }
@@ -1193,11 +1369,25 @@ cmsRouter.put(["/pages/:slug", "/page/:slug"], requireAuth, async (req: AuthRequ
       content = sanitizeProductionLoopbackUrls(mergedContent);
     }
 
+    if (isTenantSecretConfigSlug(slug) && content && typeof content === "object" && !Array.isArray(content)) {
+      const existingSecretPage = await prisma.cmsPage.findUnique({ where: { slug }, select: { content: true } });
+      content = preserveExistingSecretsOnMerge(
+        content as Record<string, any>,
+        (existingSecretPage?.content as Record<string, any>) || null
+      );
+    }
+
+    // P2-SA14-002: Never persist plaintext secrets into CmsPage("system-platform-settings") JSON; secrets are synced to encrypted SettingsService below.
+    const persistedContent =
+      slug === "system-platform-settings" && content && typeof content === "object"
+        ? stripSecretsFromPlatformCmsContent(content as Record<string, any>)
+        : content ?? {};
+
     const page = await prisma.cmsPage.upsert({
       where: { slug },
       update: {
         title: title || slug,
-        content: content ?? {},
+        content: persistedContent,
         metaDescription,
         published: published ?? true,
         updatedBy: req.user?.userId,
@@ -1206,12 +1396,21 @@ cmsRouter.put(["/pages/:slug", "/page/:slug"], requireAuth, async (req: AuthRequ
         id: crypto.randomUUID(),
         slug,
         title: title || slug,
-        content: content ?? {},
+        content: persistedContent,
         metaDescription,
         published: published ?? true,
         updatedBy: req.user?.userId,
       },
     });
+
+    if (req.user?.roles?.includes("super_admin")) {
+      void writeSuperAuditLog(req, {
+        action: "cms.page_upsert",
+        entityType: "CmsPage",
+        entityId: slug,
+        after: { slug, published: page.published },
+      });
+    }
 
     if (slug === "system-monetization-plans") {
       await syncSubscriptionPlans(Array.isArray((content as any)?.plans) ? (content as any).plans : []);
@@ -1351,6 +1550,14 @@ cmsRouter.put(["/pages/:slug", "/page/:slug"], requireAuth, async (req: AuthRequ
       return res.json({ ...page, content: maskedContent });
     }
 
+    if (isTenantSecretConfigSlug(slug)) {
+      res.set("Cache-Control", "private, no-cache, no-store");
+      return res.json({
+        ...page,
+        content: redactPlatformSettingsContent((page.content as any) || {}),
+      });
+    }
+
     return res.json(page);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });
@@ -1381,9 +1588,23 @@ cmsRouter.post("/pages/:slug/publish", requireAuth, async (req: AuthRequest, res
 cmsRouter.delete("/pages/:slug", requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const { slug } = req.params;
+    if (PROTECTED_CMS_SLUGS.has(slug) || isInternalCmsSlug(slug)) {
+      return res.status(409).json({
+        error: `Protected system page '${slug}' cannot be deleted.`,
+        code: "PROTECTED_SYSTEM_PAGE",
+      });
+    }
     await prisma.cmsPage.delete({
       where: { slug },
     });
+    if (req.user?.roles?.includes("super_admin")) {
+      void writeSuperAuditLog(req, {
+        action: "cms.page_delete",
+        entityType: "CmsPage",
+        entityId: slug,
+        before: { slug },
+      });
+    }
     return res.json({ success: true, message: `Page '${slug}' deleted successfully` });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Internal server error" });

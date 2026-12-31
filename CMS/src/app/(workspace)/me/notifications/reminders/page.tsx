@@ -1,3 +1,4 @@
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 
@@ -56,22 +57,18 @@ export default function MyRemindersPage() {
   });
 
   // Fetch my reminders
-  const { data: reminders = [], isLoading, refetch } = useQuery<ReminderItem[]>({
+  const { data: reminders = [], isLoading, isError: isRemErr, refetch } = useQuery<ReminderItem[]>({
     queryKey: ['my-reminders'],
     queryFn: async () => {
-      try {
-        const res = await api.get<any>('/internal-reminders?mine=true');
-        const list = Array.isArray(res) ? res : res?.reminders || res?.data || [];
-        return list.map((r: any) => ({
-          ...r,
-          id: String(r.id),
-          message: r.message || r.title || r.notes || '',
-          dueAt: r.dueAt || r.dueDate || new Date().toISOString(),
-          status: r.status || (r.completed ? 'COMPLETED' : 'PENDING'),
-        }));
-      } catch {
-        return [];
-      }
+      const res = await api.get<any>('/internal-reminders?mine=true');
+      const list = Array.isArray(res) ? res : res?.reminders || res?.data || [];
+      return list.map((r: any) => ({
+        ...r,
+        id: String(r.id),
+        message: r.message || r.title || r.notes || '',
+        dueAt: r.dueAt || r.dueDate || new Date().toISOString(),
+        status: r.status || (r.completed ? 'COMPLETED' : 'PENDING'),
+      }));
     },
   });
 
@@ -168,6 +165,7 @@ export default function MyRemindersPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isRemErr && <MeQueryErrorBanner message="Unable to load personal reminders." onRetry={() => void refetch()} />}
       {/* ─── PageHeader ─── */}
       <PageHeader
         title="My Reminders & Alerts"

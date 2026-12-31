@@ -100,12 +100,14 @@ export interface MfaPendingState {
   maskedEmail: string;
   twoFactorMethod: 'EMAIL_OTP' | 'TOTP';
   isSetup?: boolean;
+  /** Strictly populated only in __DEV__ builds from local backend `devOtp` response. */
+  devOtp?: string;
 }
 
 export interface OfflinePunchItem {
   offlineClientUuid: string;
   punchType: 'check_in' | 'check_out';
-  captureMode: 'offline_sync' | 'selfie_mobile' | 'field_gps';
+  captureMode: 'offline_sync' | 'selfie_mobile' | 'field_gps' | 'office_gps' | 'wfh';
   punchTime: string;
   latitude: number | null;
   longitude: number | null;

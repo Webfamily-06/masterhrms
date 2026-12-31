@@ -9,10 +9,16 @@ import { CalendarSyncService } from "./ecosystem/calendar-sync.service";
 import { SupergroupsService } from "./supergroups.service";
 import {
   filterHolidaysForEmployeeState,
+  isOptionalOrRestrictedHolidayType,
   validateLeaveClubbing,
   validateOptionalHolidayQuota,
   type ClubbingRule,
 } from "../lib/leave-policy-guards";
+import {
+  isWorkingDay,
+  resolveEmployeeWorkingDaysConfig,
+  type SaturdayPolicy,
+} from "../lib/working-days";
 
 export interface LeaveDryRunOptions {
   tenantId: string;
@@ -78,9 +84,228 @@ export class LeaveService {
     managerId: true,
     branchId: true,
     departmentId: true,
+    state: true,
+    workStateCode: true,
     department: { select: { id: true, name: true } },
     designation: { select: { id: true, name: true } },
   } as const;
+
+  private static async lockEmployeeRow(tx: any, tenantId: string, employeeId: string): Promise<void> {
+    if (tx && typeof tx.$queryRaw === "function") {
+      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    }
+  }
+
+  private static isDateWeeklyOff(
+    date: Date,
+    workingDayOptions?: {
+      workingDaysInput?: unknown;
+      saturdayPolicy?: SaturdayPolicy;
+      rosterStatusByDate?: Map<string, string>;
+    }
+  ): boolean {
+    const dateStr = date.toISOString().slice(0, 10);
+    const rosterStatus = workingDayOptions?.rosterStatusByDate?.get(dateStr);
+    if (rosterStatus === "weekly_off") return true;
+    if (rosterStatus && rosterStatus !== "weekly_off") return false;
+    if (workingDayOptions) {
+      return !isWorkingDay(
+        date,
+        workingDayOptions.workingDaysInput ?? "Mon,Tue,Wed,Thu,Fri",
+        workingDayOptions.saturdayPolicy ?? "all_working"
+      );
+    }
+    const dayOfWeek = date.getUTCDay();
+    return dayOfWeek === 0 || dayOfWeek === 6;
+  }
+
+  static async resolveEmployeeWorkingDayContext(
+    tenantId: string,
+    employee: { id: string; branchId?: string | null; departmentId?: string | null },
+    startDate: Date,
+    endDate: Date,
+    db: any = rawPrisma
+  ): Promise<{
+    workingDaysInput: unknown;
+    saturdayPolicy: SaturdayPolicy;
+    rosterStatusByDate: Map<string, string>;
+  }> {
+    const [policies, rosters, settingsRows] = await Promise.all([
+      db.attendancePolicy?.findMany
+        ? db.attendancePolicy
+            .findMany({
+              where: { tenantId },
+              orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      db.shiftRoster?.findMany
+        ? db.shiftRoster
+            .findMany({
+              where: {
+                tenantId,
+                employeeId: employee.id,
+                rosterDate: { gte: startDate, lte: endDate },
+              },
+              select: { rosterDate: true, status: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      db.setting?.findMany
+        ? db.setting
+            .findMany({
+              where: {
+                scope: "TENANT",
+                scopeId: tenantId,
+                key: { in: ["working_days", "working_days_canonical", "saturday_policy", "hr_policies"] },
+              },
+              select: { group: true, key: true, valueJson: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const settingsArr = Array.isArray(settingsRows) ? settingsRows : [];
+    const canonicalRow = settingsArr.find((s: any) => s.key === "working_days_canonical");
+    const workingDaysRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "working_days") ||
+      settingsArr.find((s: any) => s.key === "working_days");
+    const satPolicyRow =
+      settingsArr.find((s: any) => s.group === "tenant_system_settings" && s.key === "saturday_policy") ||
+      settingsArr.find((s: any) => s.key === "saturday_policy");
+    const hrPoliciesRow = settingsArr.find((s: any) => s.key === "hr_policies");
+    const hrPoliciesVal = hrPoliciesRow?.valueJson as any;
+
+    const tenantWorkingDaysSetting =
+      canonicalRow?.valueJson ??
+      workingDaysRow?.valueJson ??
+      (workingDaysRow as any)?.value ??
+      hrPoliciesVal?.working_days ??
+      hrPoliciesVal?.workingDays;
+    const tenantSaturdayPolicySetting =
+      satPolicyRow?.valueJson ??
+      (satPolicyRow as any)?.value ??
+      hrPoliciesVal?.saturday_policy ??
+      hrPoliciesVal?.saturdayPolicy;
+
+    const normalizedPolicies = (Array.isArray(policies) ? policies : []).map((p: any) => ({
+      ...p,
+      workingDays: p.workingDaysCanonicalJson ?? p.workingDays,
+    }));
+
+    const resolved = resolveEmployeeWorkingDaysConfig({
+      policies: normalizedPolicies,
+      tenantWorkingDaysSetting,
+      tenantSaturdayPolicySetting,
+      employee: { branchId: employee.branchId, departmentId: employee.departmentId },
+    });
+
+    const rosterStatusByDate = new Map<string, string>();
+    for (const r of Array.isArray(rosters) ? rosters : []) {
+      if (r?.rosterDate) {
+        rosterStatusByDate.set(new Date(r.rosterDate).toISOString().slice(0, 10), String(r.status || ""));
+      }
+    }
+
+    return {
+      workingDaysInput: resolved.workingDaysInput,
+      saturdayPolicy: resolved.saturdayPolicy,
+      rosterStatusByDate,
+    };
+  }
+
+  private static filterMandatoryHolidaysForEmployee<
+    T extends {
+      date: Date;
+      type?: string | null;
+      branchIds?: string[] | null;
+      stateCodes?: string[] | null;
+      status?: string | null;
+    }
+  >(
+    holidays: T[],
+    employee?: {
+      branchId?: string | null;
+      state?: string | null;
+      workStateCode?: string | null;
+    } | null
+  ): T[] {
+    const candidateStates = [
+      (employee as any)?.workStateCode,
+      (employee as any)?.state,
+      (employee as any)?.workState,
+    ].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+    const stateScoped = filterHolidaysForEmployeeState(
+      holidays,
+      candidateStates.length > 0 ? candidateStates : null
+    );
+    return stateScoped.filter((h) => {
+      if (h.status && String(h.status).toLowerCase() !== "active") return false;
+      if (isOptionalOrRestrictedHolidayType(h.type)) return false;
+      const bIds = Array.isArray(h.branchIds) ? h.branchIds.filter(Boolean) : [];
+      if (bIds.length > 0 && (!employee?.branchId || !bIds.includes(employee.branchId))) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private static async checkOptionalHolidayDayQuota(
+    db: any,
+    tenantId: string,
+    employeeId: string,
+    leaveType: { id: string; code?: string | null; name?: string | null; daysPerYear?: number | null },
+    startDate: Date,
+    requestedDays: number,
+    excludeRequestId?: string
+  ): Promise<{ ok: boolean; remaining: number; reason?: string } | null> {
+    if (!/\b(rh|restricted|optional)\b/i.test(`${leaveType.code || ""} ${leaveType.name || ""}`)) {
+      return null;
+    }
+    const rhQuotaSetting = await db.setting
+      ?.findFirst?.({
+        where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "optional_holiday_quota" },
+        select: { valueJson: true },
+      })
+      .catch(() => null);
+    const annualQuota =
+      typeof (rhQuotaSetting?.valueJson as any)?.annualQuota === "number"
+        ? Number((rhQuotaSetting!.valueJson as any).annualQuota)
+        : typeof rhQuotaSetting?.valueJson === "number"
+          ? Number(rhQuotaSetting.valueJson)
+          : Number(leaveType.daysPerYear || 2);
+
+    const yr = startDate.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(yr, 0, 1));
+    const yearEnd = new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999));
+    const whereClause = {
+      tenantId,
+      employeeId,
+      leaveTypeId: leaveType.id,
+      status: { in: ["pending", "approved"] },
+      startDate: { gte: yearStart, lte: yearEnd },
+      ...(excludeRequestId ? { NOT: { id: excludeRequestId } } : {}),
+    };
+
+    let usedRhDays = 0;
+    if (typeof db.leaveRequest?.findMany === "function") {
+      const existingRhRows = await db.leaveRequest
+        .findMany({
+          where: whereClause,
+          select: { days: true },
+        })
+        .catch(() => []);
+      usedRhDays = Number(
+        (Array.isArray(existingRhRows) ? existingRhRows : [])
+          .reduce((sum: number, r: any) => sum + Number(r?.days ?? 1), 0)
+          .toFixed(2)
+      );
+    } else if (typeof db.leaveRequest?.count === "function") {
+      usedRhDays = await db.leaveRequest.count({ where: whereClause }).catch(() => 0);
+    }
+
+    return validateOptionalHolidayQuota(usedRhDays, annualQuota, requestedDays);
+  }
 
   static readonly ELEVATED_HR_ROLES = [
     "super_admin",
@@ -837,7 +1062,7 @@ export class LeaveService {
     }
   ) {
     const { tenantId, employeeId, leaveTypeId, leaveRequestId, requiredDays, leaveEndDate } = params;
-    await tx.$queryRaw`SELECT id FROM employees WHERE id = ${employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+    await this.lockEmployeeRow(tx, tenantId, employeeId);
 
     // Clear any stale RESERVED rows for this leaveRequestId first (for updates)
     await tx.compOffUsageAllocation.deleteMany({
@@ -947,7 +1172,7 @@ export class LeaveService {
         },
         select: { id: true, status: true, days: true },
       }),
-      options?.ignorePending
+      options?.ignorePending || typeof (db as any)?.leaveEncashmentRequest?.findMany !== "function"
         ? Promise.resolve([])
         : db.leaveEncashmentRequest.findMany({
             where: {
@@ -955,7 +1180,7 @@ export class LeaveService {
               employeeId,
               leaveTypeId,
               type: "ENCASHMENT",
-              status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED"] },
+              status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED", "CLARIFICATION_REQUESTED"] },
               OR: [
                 { effectiveDate: { gte: startOfYear, lte: endOfYear } },
                 { effectiveDate: null, createdAt: { gte: startOfYear, lte: endOfYear } },
@@ -964,7 +1189,7 @@ export class LeaveService {
             },
             select: { id: true, status: true, days: true },
           }),
-      isCompOff
+      isCompOff && typeof (db as any)?.leaveEncashmentRequest?.findMany === "function"
         ? db.leaveEncashmentRequest.findMany({
             where: {
               tenantId,
@@ -1047,7 +1272,7 @@ export class LeaveService {
           tenantId,
           employeeId,
           type: "ENCASHMENT",
-          status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED"] },
+          status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED", "CLARIFICATION_REQUESTED"] },
           OR: [
             { effectiveDate: { gte: startOfYear, lte: endOfYear } },
             { effectiveDate: null, createdAt: { gte: startOfYear, lte: endOfYear } },
@@ -1188,7 +1413,7 @@ export class LeaveService {
               tenantId,
               employeeId: { in: employeeIds },
               type: "ENCASHMENT",
-              status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED"] },
+              status: { in: ["PENDING", "MANAGER_APPROVED", "HR_APPROVED", "CLARIFICATION_REQUESTED"] },
               OR: [
                 { effectiveDate: { gte: startOfYear, lte: endOfYear } },
                 { effectiveDate: null, createdAt: { gte: startOfYear, lte: endOfYear } },
@@ -1302,7 +1527,12 @@ export class LeaveService {
     endDate: Date,
     sandwichRule: boolean,
     holidayDates: Set<string> = new Set(),
-    isHalfDay: boolean = false
+    isHalfDay: boolean = false,
+    workingDayOptions?: {
+      workingDaysInput?: unknown;
+      saturdayPolicy?: SaturdayPolicy;
+      rosterStatusByDate?: Map<string, string>;
+    }
   ) {
     const start = new Date(startDate);
     start.setUTCHours(0, 0, 0, 0);
@@ -1313,8 +1543,7 @@ export class LeaveService {
     const curr = new Date(start);
     while (curr <= end) {
       const dateStr = curr.toISOString().slice(0, 10);
-      const dayOfWeek = curr.getUTCDay();
-      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      const isWeekend = this.isDateWeeklyOff(curr, workingDayOptions);
       const isHoliday = holidayDates.has(dateStr);
       rawDays.push({
         date: dateStr,
@@ -1427,6 +1656,8 @@ export class LeaveService {
           joinedAt: true,
           status: true,
           gender: true,
+          state: true,
+          workStateCode: true,
         },
       }),
       rawPrisma.holiday.findMany({
@@ -1435,7 +1666,7 @@ export class LeaveService {
           status: "active",
           date: { gte: start, lte: end },
         },
-        select: { date: true, name: true, branchIds: true },
+        select: { date: true, name: true, type: true, branchIds: true, stateCodes: true },
       }),
       rawPrisma.leaveRequest.findFirst({
         where: {
@@ -1457,6 +1688,14 @@ export class LeaveService {
     }
 
     const warnings: string[] = [];
+
+    // 0. P4-HR03-008: Block terminated / inactive employees from leave submission
+    const normalizedEmpStatus = String(empRecord.status || "active").toLowerCase().trim();
+    if (["terminated", "inactive", "exited", "separated"].includes(normalizedEmpStatus)) {
+      warnings.push(
+        `Employee status is "${empRecord.status}"; terminated or inactive employees cannot submit leave applications.`
+      );
+    }
 
     // 1. Active Leave Type enforcement
     if (leaveType.status !== "active") {
@@ -1599,36 +1838,31 @@ export class LeaveService {
       }
     }
 
-    // 8. Calculate deductible days + intra-range sandwich days (FIX-055: filter holidays by employee work state)
-    const employeeState = (empRecord as any)?.state || (empRecord as any)?.workState || null;
-    const stateScopedHolidays = filterHolidaysForEmployeeState(holidays as any[], employeeState);
+    // 8. Calculate deductible days + intra-range sandwich days (FIX-055 & P4-HR03-004:
+    // exclude optional/restricted holidays from mandatory skips, filter by branchIds & stateCodes,
+    // and resolve tenant/policy/roster working days instead of hardcoded Sat/Sun)
+    const applicableMandatoryHolidays = this.filterMandatoryHolidaysForEmployee(
+      holidays as any[],
+      empRecord as any
+    );
     const holidayDates = new Set(
-      stateScopedHolidays
-        .filter(
-          (h: any) =>
-            !h.branchIds ||
-            h.branchIds.length === 0 ||
-            (empRecord.branchId && h.branchIds.includes(empRecord.branchId))
-        )
-        .map((h: any) => h.date.toISOString().slice(0, 10))
+      applicableMandatoryHolidays.map((h: any) => h.date.toISOString().slice(0, 10))
+    );
+    const workingDayCtx = await this.resolveEmployeeWorkingDayContext(
+      tenantId,
+      empRecord,
+      start,
+      end
     );
 
-    // 8a. FIX-055: Leave Clubbing Rules & Optional/Restricted Holiday Quota checks
+    // 8a. FIX-055: Leave Clubbing Rules check
     try {
-      const [clubbingSetting, rhQuotaSetting] = await Promise.all([
-        rawPrisma.setting
-          ?.findFirst?.({
-            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "clubbing_rules" },
-            select: { valueJson: true },
-          })
-          .catch(() => null),
-        rawPrisma.setting
-          ?.findFirst?.({
-            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "optional_holiday_quota" },
-            select: { valueJson: true },
-          })
-          .catch(() => null),
-      ]);
+      const clubbingSetting = await rawPrisma.setting
+        ?.findFirst?.({
+          where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "clubbing_rules" },
+          select: { valueJson: true },
+        })
+        .catch(() => null);
 
       const clubbingRules: ClubbingRule[] = Array.isArray(clubbingSetting?.valueJson)
         ? (clubbingSetting!.valueJson as any[])
@@ -1661,37 +1895,6 @@ export class LeaveService {
           warnings.push(clubCheck.reason);
         }
       }
-
-      const isOptionalHolidayLeave = /\b(rh|restricted|optional)\b/i.test(
-        `${leaveType.code || ""} ${leaveType.name || ""}`
-      );
-      if (isOptionalHolidayLeave) {
-        const quotaVal =
-          typeof (rhQuotaSetting?.valueJson as any)?.annualQuota === "number"
-            ? Number((rhQuotaSetting!.valueJson as any).annualQuota)
-            : typeof rhQuotaSetting?.valueJson === "number"
-              ? Number(rhQuotaSetting.valueJson)
-              : Number(leaveType.daysPerYear || 2);
-        const yr = start.getUTCFullYear();
-        const yearStart = new Date(Date.UTC(yr, 0, 1));
-        const yearEnd = new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999));
-        const usedRhCount = await rawPrisma.leaveRequest
-          .count({
-            where: {
-              tenantId,
-              employeeId,
-              leaveTypeId,
-              status: { in: ["pending", "approved"] },
-              startDate: { gte: yearStart, lte: yearEnd },
-              ...(options.excludeRequestId ? { NOT: { id: options.excludeRequestId } } : {}),
-            },
-          })
-          .catch(() => 0);
-        const rhCheck = validateOptionalHolidayQuota(usedRhCount, quotaVal);
-        if (!rhCheck.ok && rhCheck.reason) {
-          warnings.push(rhCheck.reason);
-        }
-      }
     } catch {
       // Non-fatal fallback preserves backward compatibility when optional settings are absent
     }
@@ -1701,7 +1904,8 @@ export class LeaveService {
       end,
       sandwichRule,
       holidayDates,
-      Boolean(options.halfDay)
+      Boolean(options.halfDay),
+      workingDayCtx
     );
 
     let deductibleDays = calc.deductibleDays;
@@ -1738,6 +1942,26 @@ export class LeaveService {
         }
       } catch {
         // Non-blocking fallback
+      }
+    }
+
+    // 8c. P4-HR03-005: Optional/Restricted Holiday Quota check by summing days + requested deductibleDays
+    if (deductibleDays > 0) {
+      try {
+        const rhCheck = await this.checkOptionalHolidayDayQuota(
+          rawPrisma,
+          tenantId,
+          employeeId,
+          leaveType,
+          start,
+          deductibleDays,
+          options.excludeRequestId
+        );
+        if (rhCheck && !rhCheck.ok && rhCheck.reason) {
+          warnings.push(rhCheck.reason);
+        }
+      } catch {
+        // Non-fatal fallback
       }
     }
 
@@ -1924,6 +2148,9 @@ export class LeaveService {
     }
 
     const application = await rawPrisma.$transaction(async (tx) => {
+      // P4-HR03-001: Serialize per-employee leave submissions with row-level lock
+      await this.lockEmployeeRow(tx, tenantId, employeeId);
+
       // Concurrency-safe overlap re-check inside transaction
       const concurrentOverlap = await tx.leaveRequest.findFirst({
         where: {
@@ -1935,45 +2162,65 @@ export class LeaveService {
         },
         select: { id: true },
       });
-
-      // FIX-055: Concurrency-safe optional/restricted holiday quota check inside transaction
-      const txLeaveType = await tx.leaveType
-        .findFirst({ where: { id: data.leaveTypeId, tenantId }, select: { code: true, name: true, daysPerYear: true } })
-        .catch(() => null);
-      if (txLeaveType && /\b(rh|restricted|optional)\b/i.test(`${txLeaveType.code || ""} ${txLeaveType.name || ""}`)) {
-        const rhQuotaSetting = await tx.setting
-          ?.findFirst?.({
-            where: { scope: "TENANT", scopeId: tenantId, group: "leave_policy", key: "optional_holiday_quota" },
-            select: { valueJson: true },
-          })
-          .catch(() => null);
-        const annualQuota =
-          typeof (rhQuotaSetting?.valueJson as any)?.annualQuota === "number"
-            ? Number((rhQuotaSetting!.valueJson as any).annualQuota)
-            : typeof rhQuotaSetting?.valueJson === "number"
-              ? Number(rhQuotaSetting.valueJson)
-              : Number(txLeaveType.daysPerYear || 2);
-        const yr = start.getUTCFullYear();
-        const usedCount = await tx.leaveRequest.count({
-          where: {
-            tenantId,
-            employeeId,
-            leaveTypeId: data.leaveTypeId,
-            status: { in: ["pending", "approved"] },
-            startDate: { gte: new Date(Date.UTC(yr, 0, 1)), lte: new Date(Date.UTC(yr, 11, 31, 23, 59, 59, 999)) },
-          },
-        });
-        const quotaCheck = validateOptionalHolidayQuota(usedCount, annualQuota);
-        if (!quotaCheck.ok) {
-          throw new LeaveHttpError(quotaCheck.reason || "Annual optional holiday quota exhausted.", 409, "OPTIONAL_HOLIDAY_QUOTA_EXCEEDED");
-        }
-      }
       if (concurrentOverlap) {
         throw new LeaveHttpError(
           "An overlapping leave application already exists for this period.",
           409,
           "DUPLICATE_LEAVE_SUBMISSION"
         );
+      }
+
+      // FIX-055 & P4-HR03-005: Concurrency-safe optional/restricted holiday day-sum quota check inside transaction
+      const txLeaveType =
+        typeof tx.leaveType?.findFirst === "function"
+          ? await tx.leaveType
+              .findFirst({
+                where: { id: data.leaveTypeId, tenantId },
+                select: { id: true, code: true, name: true, daysPerYear: true, isPaid: true },
+              })
+              .catch(() => null)
+          : null;
+      if (txLeaveType) {
+        const quotaCheck = await this.checkOptionalHolidayDayQuota(
+          tx,
+          tenantId,
+          employeeId,
+          txLeaveType,
+          start,
+          dryRun.totalDays
+        );
+        if (quotaCheck && !quotaCheck.ok) {
+          throw new LeaveHttpError(
+            quotaCheck.reason || "Annual optional holiday quota exhausted.",
+            409,
+            "OPTIONAL_HOLIDAY_QUOTA_EXCEEDED"
+          );
+        }
+      }
+
+      // P4-HR03-001: Atomic paid leave balance re-check inside transaction under employee lock
+      const canCheckBalanceInTx =
+        typeof tx.leaveType?.findFirst === "function" &&
+        typeof tx.leaveLedgerEntry?.findMany === "function";
+      if (
+        canCheckBalanceInTx &&
+        !dryRun.isCompOff &&
+        (txLeaveType ? txLeaveType.isPaid !== false : dryRun.isPaid === true)
+      ) {
+        const availableInTx = await this.getEmployeeBalance(
+          tenantId,
+          employeeId,
+          data.leaveTypeId,
+          start.getUTCFullYear(),
+          { tx }
+        );
+        if (availableInTx < dryRun.totalDays) {
+          throw new LeaveHttpError(
+            `Insufficient leave balance for ${dryRun.leaveTypeName}. Available: ${availableInTx} day(s), Required: ${dryRun.totalDays} day(s).`,
+            400,
+            "INSUFFICIENT_LEAVE_BALANCE"
+          );
+        }
       }
 
       const req = await tx.leaveRequest.create({
@@ -2171,6 +2418,92 @@ export class LeaveService {
     }
 
     const updated = await rawPrisma.$transaction(async (tx) => {
+      // P4-HR03-001: Lock employee row and atomically re-validate status, overlap, RH quota, and balance
+      await this.lockEmployeeRow(tx, tenantId, existing.employeeId);
+
+      const currentInTx = await tx.leaveRequest.findFirst({
+        where: { id: requestId, tenantId },
+        select: { id: true, status: true },
+      });
+      if (!currentInTx || currentInTx.status !== "pending") {
+        throw new LeaveHttpError(
+          `Only pending leave applications can be edited (current status: ${currentInTx?.status || "missing"}).`,
+          409,
+          "INVALID_LEAVE_STATE"
+        );
+      }
+
+      const concurrentOverlap = await tx.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: existing.employeeId,
+          id: { not: requestId },
+          status: { in: ["pending", "approved"] },
+          startDate: { lte: end },
+          endDate: { gte: start },
+        },
+        select: { id: true },
+      });
+      if (concurrentOverlap) {
+        throw new LeaveHttpError(
+          "An overlapping leave application already exists for this period.",
+          409,
+          "DUPLICATE_LEAVE_SUBMISSION"
+        );
+      }
+
+      const txLeaveType =
+        typeof tx.leaveType?.findFirst === "function"
+          ? await tx.leaveType
+              .findFirst({
+                where: { id: nextLeaveTypeId, tenantId },
+                select: { id: true, code: true, name: true, daysPerYear: true, isPaid: true },
+              })
+              .catch(() => null)
+          : null;
+      if (txLeaveType) {
+        const quotaCheck = await this.checkOptionalHolidayDayQuota(
+          tx,
+          tenantId,
+          existing.employeeId,
+          txLeaveType,
+          start,
+          dryRun.totalDays,
+          requestId
+        );
+        if (quotaCheck && !quotaCheck.ok) {
+          throw new LeaveHttpError(
+            quotaCheck.reason || "Annual optional holiday quota exhausted.",
+            409,
+            "OPTIONAL_HOLIDAY_QUOTA_EXCEEDED"
+          );
+        }
+      }
+
+      const canCheckBalanceInTx =
+        typeof tx.leaveType?.findFirst === "function" &&
+        typeof tx.leaveLedgerEntry?.findMany === "function";
+      if (
+        canCheckBalanceInTx &&
+        !dryRun.isCompOff &&
+        (txLeaveType ? txLeaveType.isPaid !== false : dryRun.isPaid === true)
+      ) {
+        const availableInTx = await this.getEmployeeBalance(
+          tenantId,
+          existing.employeeId,
+          nextLeaveTypeId,
+          start.getUTCFullYear(),
+          { tx, excludeRequestId: requestId }
+        );
+        if (availableInTx < dryRun.totalDays) {
+          throw new LeaveHttpError(
+            `Insufficient leave balance for ${dryRun.leaveTypeName}. Available: ${availableInTx} day(s), Required: ${dryRun.totalDays} day(s).`,
+            400,
+            "INSUFFICIENT_LEAVE_BALANCE"
+          );
+        }
+      }
+
       const rec = await tx.leaveRequest.update({
         where: { id: requestId },
         data: {
@@ -2485,7 +2818,7 @@ export class LeaveService {
       ? await this.isCompOffLeaveType(tenantId, request.leaveType)
       : false;
 
-    const [{ policy: effectivePolicy }, holidays] = await Promise.all([
+    const [{ policy: effectivePolicy }, holidays, workingDayCtx] = await Promise.all([
       request.leaveTypeId
         ? this.resolveEffectivePolicy(
             tenantId,
@@ -2501,19 +2834,85 @@ export class LeaveService {
           status: "active",
           date: { gte: request.startDate, lte: request.endDate },
         },
-        select: { date: true },
+        select: { date: true, name: true, type: true, branchIds: true, stateCodes: true },
       }),
+      this.resolveEmployeeWorkingDayContext(
+        tenantId,
+        request.employee,
+        request.startDate,
+        request.endDate
+      ),
     ]);
 
     const sandwichRule = Boolean(request.leaveType?.sandwichRule || effectivePolicy?.sandwichRule);
-    const holidayDates = new Set(holidays.map((h) => h.date.toISOString().slice(0, 10)));
+    const applicableHolidays = this.filterMandatoryHolidaysForEmployee(
+      holidays as any[],
+      request.employee as any
+    );
+    const holidayDates = new Set(applicableHolidays.map((h) => h.date.toISOString().slice(0, 10)));
+    const startUtc = new Date(request.startDate);
+    startUtc.setUTCHours(0, 0, 0, 0);
     const end = new Date(request.endDate);
     end.setUTCHours(0, 0, 0, 0);
 
+    // P4-HR03-004: Collect cross-request bridged sandwich dates so Attendance sync matches deducted days
+    const bridgedSandwichDates: string[] = [];
+    if (sandwichRule && !request.halfDay) {
+      try {
+        const extSw = await SandwichLeaveService.evaluateEmployeeSandwichLeave(
+          tenantId,
+          request.employeeId,
+          startUtc,
+          end,
+          {
+            sandwichRuleOverride: true,
+            proposedRangeAsLeave: true,
+            excludeRequestId: requestId,
+          }
+        );
+        const startIso = startUtc.toISOString().slice(0, 10);
+        const endIso = end.toISOString().slice(0, 10);
+        for (const sDate of extSw.sandwichDates) {
+          if (sDate < startIso || sDate > endIso) {
+            bridgedSandwichDates.push(sDate);
+          }
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+
+    if (bridgedSandwichDates.length > 0) {
+      for (const sDate of bridgedSandwichDates) {
+        const dt = new Date(`${sDate}T00:00:00.000Z`);
+        await this.assertDateSpanUnlocked(tenantId, dt, dt);
+      }
+    }
+
     const executeApprove = async (tx: any) => {
-      // CHK-06.01: Unconditionally lock the employee row for ALL paid and Comp-Off approvals
-      // so two simultaneous approvals of distinct requests cannot race past balance checks.
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      // CHK-06.01 & P4-HR03-001: Unconditionally lock the employee row so concurrent approvals
+      // (including auto-approvals) cannot race past overlap or balance checks.
+      await this.lockEmployeeRow(tx, tenantId, request.employeeId);
+
+      // P4-HR03-001: Re-check overlapping APPROVED leaves inside tx under employee row lock
+      const overlappingApproved = await tx.leaveRequest.findFirst({
+        where: {
+          tenantId,
+          employeeId: request.employeeId,
+          id: { not: requestId },
+          status: "approved",
+          startDate: { lte: end },
+          endDate: { gte: startUtc },
+        },
+        select: { id: true },
+      });
+      if (overlappingApproved) {
+        throw new LeaveHttpError(
+          "Cannot approve leave: an overlapping approved leave application already exists for this period.",
+          409,
+          "OVERLAPPING_APPROVED_LEAVE"
+        );
+      }
 
       // Verify balance before approving paid or Comp-Off leave
       if (request.leaveTypeId && (request.leaveType?.isPaid !== false || isCompOff)) {
@@ -2705,17 +3104,20 @@ export class LeaveService {
         }
       }
 
-      // Sync Attendance records for deductible leave days
+      // Sync Attendance records for deductible leave days (intra-range + cross-request bridged sandwich days)
       const calc = this.calculateDeductibleDays(
         request.startDate,
         end,
         sandwichRule,
         holidayDates,
-        request.halfDay
+        request.halfDay,
+        workingDayCtx
       );
 
+      const syncedDates = new Set<string>();
       for (const dayItem of calc.breakdown) {
         if (!dayItem.isDeducted) continue;
+        syncedDates.add(dayItem.date);
         const dayDate = new Date(`${dayItem.date}T00:00:00.000Z`);
         const attStatus = request.halfDay ? "half_day" : "on_leave";
         await tx.attendance.upsert({
@@ -2737,6 +3139,33 @@ export class LeaveService {
           update: {
             status: attStatus as any,
             notes: `Approved Leave: ${request.leaveType?.name || "Leave"}`,
+          },
+        });
+      }
+
+      for (const bridgedDateStr of bridgedSandwichDates) {
+        if (syncedDates.has(bridgedDateStr)) continue;
+        syncedDates.add(bridgedDateStr);
+        const dayDate = new Date(`${bridgedDateStr}T00:00:00.000Z`);
+        await tx.attendance.upsert({
+          where: {
+            tenantId_employeeId_date: {
+              tenantId,
+              employeeId: request.employeeId,
+              date: dayDate,
+            },
+          },
+          create: {
+            tenantId,
+            employeeId: request.employeeId,
+            date: dayDate,
+            status: "on_leave" as any,
+            notes: `Approved Leave (Sandwich): ${request.leaveType?.name || "Leave"} [#${requestId.slice(0, 8)}]`,
+            source: "LEAVE_APPROVAL",
+          },
+          update: {
+            status: "on_leave" as any,
+            notes: `Approved Leave (Sandwich): ${request.leaveType?.name || "Leave"} [#${requestId.slice(0, 8)}]`,
           },
         });
       }
@@ -2879,7 +3308,12 @@ export class LeaveService {
     requestId: string,
     actorId: string,
     reason?: string,
-    options?: { actionLabel?: string }
+    options?: {
+      actionLabel?: string;
+      allowPastApprovedCancellation?: boolean;
+      actorRoles?: string[];
+      isSelfCancellation?: boolean;
+    }
   ) {
     const request = await rawPrisma.leaveRequest.findUnique({
       where: { id: requestId },
@@ -2894,7 +3328,35 @@ export class LeaveService {
       throw new LeaveHttpError(`Cannot cancel a request with status ${request.status}.`, 400);
     }
 
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+
     if (request.status === "approved") {
+      // P4-HR03-002: Enforce PAST_APPROVED_LEAVE_REQUIRES_HR_REVERSAL directly in LeaveService
+      const startUtcCheck = new Date(request.startDate);
+      startUtcCheck.setUTCHours(0, 0, 0, 0);
+      if (startUtcCheck < today) {
+        const isActorOwner =
+          options?.isSelfCancellation === true ||
+          (Boolean(request.employee?.userId) && request.employee.userId === actorId) ||
+          request.employeeId === actorId;
+        const hasReversalOverride =
+          options?.allowPastApprovedCancellation === true ||
+          options?.actionLabel === "reversed" ||
+          options?.actionLabel === "COPILOT_UNDO";
+
+        if (!hasReversalOverride) {
+          const isElevatedActor = this.isElevatedHrUser(options?.actorRoles);
+          if (isActorOwner || !isElevatedActor) {
+            throw new LeaveHttpError(
+              "Approved leave that has already started cannot be self-cancelled. Please ask HR or your reporting manager to reverse it.",
+              400,
+              "PAST_APPROVED_LEAVE_REQUIRES_HR_REVERSAL"
+            );
+          }
+        }
+      }
+
       await this.assertDateSpanUnlocked(tenantId, request.startDate, request.endDate);
     }
 
@@ -2902,23 +3364,68 @@ export class LeaveService {
       ? await this.isCompOffLeaveType(tenantId, request.leaveType)
       : false;
 
-    const holidays = await rawPrisma.holiday.findMany({
-      where: {
-        tenantId,
-        date: { gte: request.startDate, lte: request.endDate },
-        status: "active",
-      },
-      select: { date: true, name: true },
-    });
-    const holidayMap = new Map<string, string>();
-    holidays.forEach((h) => holidayMap.set(h.date.toISOString().slice(0, 10), h.name));
+    const reqStartUtc = new Date(request.startDate);
+    reqStartUtc.setUTCHours(0, 0, 0, 0);
+    const reqEndUtc = new Date(request.endDate);
+    reqEndUtc.setUTCHours(0, 0, 0, 0);
+    const extStart = new Date(reqStartUtc);
+    extStart.setUTCDate(extStart.getUTCDate() - 10);
+    const extEnd = new Date(reqEndUtc);
+    extEnd.setUTCDate(extEnd.getUTCDate() + 10);
 
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    const [holidays, workingDayCtx] = await Promise.all([
+      rawPrisma.holiday.findMany({
+        where: {
+          tenantId,
+          date: { gte: extStart, lte: extEnd },
+          status: "active",
+        },
+        select: { date: true, name: true, type: true, branchIds: true, stateCodes: true },
+      }),
+      this.resolveEmployeeWorkingDayContext(
+        tenantId,
+        request.employee,
+        extStart,
+        extEnd
+      ),
+    ]);
+    const applicableHolidays = this.filterMandatoryHolidaysForEmployee(
+      holidays as any[],
+      request.employee as any
+    );
+    const holidayMap = new Map<string, string>();
+    applicableHolidays.forEach((h) => holidayMap.set(h.date.toISOString().slice(0, 10), h.name));
+
+    // P4-HR03-004: Identify bridged cross-request sandwich dates to clean up on cancellation
+    const bridgedSandwichDates = new Set<string>();
+    if (request.status === "approved" && !request.halfDay) {
+      try {
+        const extSw = await SandwichLeaveService.evaluateEmployeeSandwichLeave(
+          tenantId,
+          request.employeeId,
+          reqStartUtc,
+          reqEndUtc,
+          {
+            sandwichRuleOverride: true,
+            proposedRangeAsLeave: true,
+            excludeRequestId: requestId,
+          }
+        );
+        const startIso = reqStartUtc.toISOString().slice(0, 10);
+        const endIso = reqEndUtc.toISOString().slice(0, 10);
+        for (const sDate of extSw.sandwichDates) {
+          if (sDate < startIso || sDate > endIso) {
+            bridgedSandwichDates.add(sDate);
+          }
+        }
+      } catch {
+        // Non-blocking fallback
+      }
+    }
 
     const cancelled = await rawPrisma.$transaction(async (tx) => {
-      if (isCompOff) {
-        await tx.$queryRaw`SELECT id FROM employees WHERE id = ${request.employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      if (isCompOff || request.status === "approved") {
+        await this.lockEmployeeRow(tx, tenantId, request.employeeId);
       }
 
       const claimed = await tx.leaveRequest.updateMany({
@@ -3143,7 +3650,7 @@ export class LeaveService {
           }
         }
 
-        // Revert attendance records for affected dates
+        // Revert attendance records for affected dates (including bridged cross-request sandwich days)
         const existingAtts = await tx.attendance.findMany({
           where: {
             tenantId,
@@ -3153,12 +3660,44 @@ export class LeaveService {
           },
         });
 
-        for (const existingAtt of existingAtts) {
+        const bridgedAtts = await tx.attendance
+          .findMany({
+            where: {
+              tenantId,
+              employeeId: request.employeeId,
+              status: "on_leave" as any,
+              source: "LEAVE_APPROVAL",
+              OR: [
+                {
+                  date: { gte: extStart, lte: extEnd },
+                  notes: { contains: `#${requestId.slice(0, 8)}` },
+                },
+                ...(bridgedSandwichDates.size > 0
+                  ? [
+                      {
+                        date: {
+                          in: Array.from(bridgedSandwichDates).map((d) => new Date(`${d}T00:00:00.000Z`)),
+                        },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          })
+          .catch(() => []);
+
+        const seenAttIds = new Set<string>();
+        const allAffectedAtts = [...existingAtts, ...bridgedAtts].filter((att: any) => {
+          if (!att?.id || seenAttIds.has(att.id)) return false;
+          seenAttIds.add(att.id);
+          return true;
+        });
+
+        for (const existingAtt of allAffectedAtts) {
           const dayDate = new Date(existingAtt.date);
           dayDate.setUTCHours(0, 0, 0, 0);
           const dateStr = dayDate.toISOString().slice(0, 10);
-          const dayOfWeek = dayDate.getUTCDay();
-          const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+          const isWeekend = this.isDateWeeklyOff(dayDate, workingDayCtx);
           const isHoliday = holidayMap.has(dateStr);
 
           if (isHoliday || isWeekend || (dayDate >= today && existingAtt.source === "LEAVE_APPROVAL")) {
@@ -3262,18 +3801,108 @@ export class LeaveService {
     if (request.status === "approved") {
       return await this.cancelApplication(tenantId, requestId, actorId, reason.trim(), {
         actionLabel: "reversed",
+        allowPastApprovedCancellation: true,
+        actorRoles,
+        isSelfCancellation: false,
       });
     }
 
     if (request.status === "rejected") {
-      const reopened = await rawPrisma.leaveRequest.update({
-        where: { id: requestId },
-        data: {
-          status: "pending",
-          rejectionReason: `Decision reversed: ${reason.trim()}`,
-          approvedAt: null,
-        },
-        include: { employee: { select: this.SAFE_EMPLOYEE_SELECT }, leaveType: true },
+      // P4-HR03-007: Enforce attendance lock, overlap, available balance, RH quota, and Comp-Off lot re-reservation atomically
+      await this.assertDateSpanUnlocked(tenantId, request.startDate, request.endDate);
+
+      const isCompOff = request.leaveType
+        ? await this.isCompOffLeaveType(tenantId, request.leaveType)
+        : false;
+      const startUtc = new Date(request.startDate);
+      startUtc.setUTCHours(0, 0, 0, 0);
+      const endUtc = new Date(request.endDate);
+      endUtc.setUTCHours(0, 0, 0, 0);
+      const reqDays = Number(request.days || 0);
+
+      const reopened = await rawPrisma.$transaction(async (tx) => {
+        await this.lockEmployeeRow(tx, tenantId, request.employeeId);
+
+        const overlapping = await tx.leaveRequest.findFirst({
+          where: {
+            tenantId,
+            employeeId: request.employeeId,
+            id: { not: requestId },
+            status: { in: ["pending", "approved"] },
+            startDate: { lte: endUtc },
+            endDate: { gte: startUtc },
+          },
+          select: { id: true },
+        });
+        if (overlapping) {
+          throw new LeaveHttpError(
+            "Cannot reopen rejected leave: an overlapping pending or approved leave application already exists for this period.",
+            409,
+            "OVERLAPPING_LEAVE_EXISTS"
+          );
+        }
+
+        if (request.leaveType) {
+          const quotaCheck = await this.checkOptionalHolidayDayQuota(
+            tx,
+            tenantId,
+            request.employeeId,
+            request.leaveType,
+            startUtc,
+            reqDays,
+            requestId
+          );
+          if (quotaCheck && !quotaCheck.ok) {
+            throw new LeaveHttpError(
+              quotaCheck.reason || "Annual optional holiday quota exhausted.",
+              409,
+              "OPTIONAL_HOLIDAY_QUOTA_EXCEEDED"
+            );
+          }
+        }
+
+        if (isCompOff && request.leaveTypeId) {
+          await this.reserveCompOffLotsFifo(tx, {
+            tenantId,
+            employeeId: request.employeeId,
+            leaveTypeId: request.leaveTypeId,
+            leaveRequestId: requestId,
+            requiredDays: reqDays,
+            leaveEndDate: endUtc,
+          });
+        } else if (request.leaveTypeId && request.leaveType?.isPaid !== false) {
+          const availableInTx = await this.getEmployeeBalance(
+            tenantId,
+            request.employeeId,
+            request.leaveTypeId,
+            startUtc.getUTCFullYear(),
+            { tx, excludeRequestId: requestId }
+          );
+          if (availableInTx < reqDays) {
+            throw new LeaveHttpError(
+              `Cannot reopen rejected leave: employee only has ${availableInTx} day(s) available, but request requires ${reqDays} day(s).`,
+              400,
+              "INSUFFICIENT_LEAVE_BALANCE"
+            );
+          }
+        }
+
+        const claimed = await tx.leaveRequest.updateMany({
+          where: { id: requestId, tenantId, status: "rejected" },
+          data: {
+            status: "pending",
+            rejectionReason: `Decision reversed: ${reason.trim()}`,
+            approvedAt: null,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new LeaveHttpError("Leave request status changed concurrently.", 409, "INVALID_LEAVE_STATE");
+        }
+
+        return tx.leaveRequest.findUnique({
+          where: { id: requestId },
+          include: { employee: { select: this.SAFE_EMPLOYEE_SELECT }, leaveType: true },
+        });
       });
 
       AuditService.logMutation({
@@ -3285,7 +3914,7 @@ export class LeaveService {
         metadata: { reason: reason.trim(), employeeId: request.employeeId },
       }).catch(() => {});
 
-      return reopened;
+      return reopened!;
     }
 
     throw new LeaveHttpError(
@@ -3342,7 +3971,7 @@ export class LeaveService {
 
     return await rawPrisma.$transaction(async (tx) => {
       // Lock the employee row in transaction to serialize concurrent balance adjustments!
-      await tx.$queryRaw`SELECT id FROM employees WHERE id = ${employeeId} AND tenant_id = ${tenantId} FOR UPDATE`;
+      await this.lockEmployeeRow(tx, tenantId, employeeId);
 
       const currentBal = await this.getEmployeeBalance(tenantId, employeeId, leaveTypeId, targetYear, { tx });
       if (entryType === "DEBIT" && numDays > currentBal) {

@@ -67,6 +67,8 @@ function DedicatedCaseStudiesManager() {
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [newCatInput, setNewCatInput] = useState("");
   const [editingCaseStudy, setEditingCaseStudy] = useState<CmsPage | null>(null);
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  const [titleManuallyEdited, setTitleManuallyEdited] = useState(false);
 
   // Form State
   const [form, setForm] = useState({
@@ -97,24 +99,18 @@ function DedicatedCaseStudiesManager() {
     },
   });
 
-  // 2. REALTIME QUERY: Fetch all Case Studies from MySQL API
-  const { data: caseStudies = [], isLoading } = useQuery({
+  // 2. REALTIME QUERY: Fetch all Case Studies from CMS API
+  const { data: caseStudies = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ["super-dedicated-case-studies"],
     queryFn: async () => {
-      try {
-        const list = await api.get("/cms/pages");
-        if (Array.isArray(list)) {
-          return list.filter(
-            (p: any) =>
-              p.slug.startsWith("case-study-") ||
-              p.slug === "resource-case-studies" ||
-              p.content?.category === "Case Studies",
-          ) as CmsPage[];
-        }
-        return [];
-      } catch {
-        return [];
-      }
+      const res = await api.get("/cms/pages");
+      const list = Array.isArray(res) ? res : Array.isArray((res as any)?.data) ? (res as any).data : [];
+      return list.filter(
+        (p: any) =>
+          p.slug.startsWith("case-study-") ||
+          p.slug === "resource-case-studies" ||
+          p.content?.category === "Case Studies",
+      ) as CmsPage[];
     },
   });
 
@@ -170,13 +166,22 @@ function DedicatedCaseStudiesManager() {
     });
   }, [caseStudies, selectedIndustry, search]);
 
-  // Handle Thumbnail Image Upload
+  // Handle Thumbnail Image Upload (with MIME & 1.5MB size guard)
   function handleThumbnailFile(file: File) {
+    const allowed = ["image/png", "image/jpeg", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      toast.error("Only PNG, JPEG, or WebP images are allowed for cover thumbnails.");
+      return;
+    }
+    if (file.size > 1.5 * 1024 * 1024) {
+      toast.error("Cover thumbnail must be 1.5 MB or smaller. Use an external CDN URL for larger assets.");
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => {
       const base64Url = ev.target?.result as string;
       setForm((prev) => ({ ...prev, coverImage: base64Url }));
-      toast.success(`Case Study thumbnail "${file.name}" uploaded!`);
+      toast.success(`Case Study thumbnail "${file.name}" loaded!`);
     };
     reader.readAsDataURL(file);
   }
@@ -184,6 +189,8 @@ function DedicatedCaseStudiesManager() {
   // Open Dialog for Creating New Case Study
   function handleOpenCreate() {
     setEditingCaseStudy(null);
+    setSlugManuallyEdited(false);
+    setTitleManuallyEdited(false);
     setForm({
       title: "",
       slug: "",
@@ -201,6 +208,8 @@ function DedicatedCaseStudiesManager() {
   // Open Dialog for Editing Existing Case Study
   function handleOpenEdit(cs: CmsPage) {
     setEditingCaseStudy(cs);
+    setSlugManuallyEdited(true);
+    setTitleManuallyEdited(true);
     setForm({
       title: cs.title,
       slug: cs.slug.replace(/^case-study-/, ""),
@@ -243,7 +252,7 @@ function DedicatedCaseStudiesManager() {
       };
 
       if (editingCaseStudy) {
-        await api.put(`/cms/pages/${finalSlug}`, {
+        await api.put(`/cms/pages/by-id/${editingCaseStudy.id}`, {
           title: form.title,
           slug: finalSlug,
           meta_description: form.roiResult || form.excerpt,
@@ -343,6 +352,12 @@ function DedicatedCaseStudiesManager() {
         <div className="py-20 grid place-items-center">
           <Loader2 className="size-8 animate-spin text-primary" />
         </div>
+      ) : isError ? (
+        <Card className="p-10 text-center border-destructive/30 bg-destructive/5 space-y-2">
+          <p className="text-sm font-semibold text-destructive">Failed to load case studies</p>
+          <p className="text-xs text-muted-foreground">{(error as any)?.message || "Request error"}</p>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
+        </Card>
       ) : filteredCaseStudies.length === 0 ? (
         <Card className="p-12 text-center text-xs text-muted-foreground italic space-y-2">
           <Briefcase className="size-8 mx-auto opacity-30" />
@@ -470,8 +485,8 @@ function DedicatedCaseStudiesManager() {
                     setForm((prev) => ({
                       ...prev,
                       clientCompany: val,
-                      title: prev.title || `${val} Cloud Transformation`,
-                      slug: prev.slug || val.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+                      title: titleManuallyEdited ? prev.title : (val ? `${val} Cloud Transformation` : ""),
+                      slug: slugManuallyEdited ? prev.slug : val.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
                     }));
                   }}
                   className="text-xs"
@@ -505,7 +520,10 @@ function DedicatedCaseStudiesManager() {
                 <Input
                   placeholder="e.g. Cut payroll processing time by 68% across 14 plants"
                   value={form.title}
-                  onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                  onChange={(e) => {
+                    setTitleManuallyEdited(true);
+                    setForm((prev) => ({ ...prev, title: e.target.value }));
+                  }}
                   className="text-xs"
                 />
               </div>
@@ -519,7 +537,10 @@ function DedicatedCaseStudiesManager() {
                   <Input
                     placeholder="apex-manufacturing"
                     value={form.slug}
-                    onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
+                    onChange={(e) => {
+                      setSlugManuallyEdited(true);
+                      setForm((prev) => ({ ...prev, slug: e.target.value }));
+                    }}
                     className="rounded-l-none text-xs"
                   />
                 </div>

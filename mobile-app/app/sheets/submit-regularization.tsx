@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { todayIsoDate } from '@/components/ess/helpers';
 import { AppButton } from '@/components/ui/app-button';
@@ -61,8 +61,16 @@ export default function SubmitRegularizationSheet() {
   const theme = useAppTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
 
-  const [kind, setKind] = useState<'regularize' | 'WFH' | 'OVERTIME'>('regularize');
+  const initialKind: 'regularize' | 'WFH' | 'OVERTIME' =
+    String(mode || '').toLowerCase() === 'overtime'
+      ? 'OVERTIME'
+      : String(mode || '').toLowerCase() === 'wfh'
+        ? 'WFH'
+        : 'regularize';
+
+  const [kind, setKind] = useState<'regularize' | 'WFH' | 'OVERTIME'>(initialKind);
   const [regType, setRegType] = useState<RegTypeKey>('missed_check_in');
   const [date, setDate] = useState(todayIsoDate());
   const [toDate, setToDate] = useState(todayIsoDate());

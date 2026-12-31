@@ -11,6 +11,7 @@ import { getCurrentFinancialYear, getFinancialYearFromPeriod } from "../utils/fi
 import { sendMail } from "./email/mail-delivery.service";
 import { generatePayslipPdfBuffer } from "../routes/hr-payroll.routes";
 import { isEffectivePermissionGranted, matchesPermissionCode } from "../lib/permission-matcher";
+import { AuditService } from "./audit.service";
 
 export interface GlobalSearchActor {
   userId?: string | null;
@@ -4712,11 +4713,41 @@ export class PaydeskPayrollService {
     return updatedRun;
   }
 
-  public static async getLaborCostReport(tenantId: string, yearParam?: number) {
-    const year = yearParam || new Date().getUTCFullYear();
+  public static async getLaborCostReport(tenantId: string, yearParam?: number, monthsParam?: number) {
+    const now = new Date();
+    const hasMonths = monthsParam !== undefined && Number.isFinite(monthsParam) && monthsParam > 0;
+    const monthsWindow = hasMonths ? Math.min(36, Math.max(1, Math.round(monthsParam!))) : undefined;
+    const year = yearParam && Number.isFinite(yearParam) ? Math.round(yearParam) : now.getUTCFullYear();
+
+    let slipWhere: any = { tenantId, periodYear: year };
+    let periodBuckets: Array<{ year: number; month: number; gross: number; employerStatutory: number; totalCost: number }> = [];
+
+    if (monthsWindow && !yearParam) {
+      const anchorYear = now.getUTCFullYear();
+      const anchorMonth = now.getUTCMonth() + 1;
+      const periodFilters: Array<{ periodYear: number; periodMonth: number }> = [];
+      for (let i = monthsWindow - 1; i >= 0; i--) {
+        const dt = new Date(Date.UTC(anchorYear, anchorMonth - 1 - i, 1));
+        const y = dt.getUTCFullYear();
+        const m = dt.getUTCMonth() + 1;
+        periodFilters.push({ periodYear: y, periodMonth: m });
+        periodBuckets.push({ year: y, month: m, gross: 0, employerStatutory: 0, totalCost: 0 });
+      }
+      slipWhere = { tenantId, OR: periodFilters };
+    } else {
+      const monthCount = monthsWindow ? Math.min(12, monthsWindow) : 12;
+      const startMonth = monthsWindow ? Math.max(1, 13 - monthCount) : 1;
+      for (let m = startMonth; m <= 12; m++) {
+        periodBuckets.push({ year, month: m, gross: 0, employerStatutory: 0, totalCost: 0 });
+      }
+      if (monthsWindow) {
+        slipWhere = { tenantId, periodYear: year, periodMonth: { gte: startMonth } };
+      }
+    }
+
     const [slips, employees, costCenters, allocations] = await Promise.all([
       db.payslip.findMany({
-        where: { tenantId, periodYear: year },
+        where: slipWhere,
         include: {
           employee: {
             select: {
@@ -4735,7 +4766,7 @@ export class PaydeskPayrollService {
 
     const byDept = new Map<string, { name: string; gross: number; employerStatutory: number; totalCost: number; payslips: number }>();
     const byBranch = new Map<string, { name: string; gross: number; employerStatutory: number; totalCost: number }>();
-    const byMonth = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, gross: 0, employerStatutory: 0, totalCost: 0 }));
+    const bucketMap = new Map(periodBuckets.map((b) => [`${b.year}-${b.month}`, b]));
 
     let totalGross = 0;
     let totalEmployerStatutory = 0;
@@ -4764,15 +4795,18 @@ export class PaydeskPayrollService {
       b.totalCost = round2(b.totalCost + cost);
       byBranch.set(bName, b);
 
-      const mIdx = Math.max(0, Math.min(11, Number(s.periodMonth) - 1));
-      byMonth[mIdx].gross = round2(byMonth[mIdx].gross + gross);
-      byMonth[mIdx].employerStatutory = round2(byMonth[mIdx].employerStatutory + empStat);
-      byMonth[mIdx].totalCost = round2(byMonth[mIdx].totalCost + cost);
+      const bucket = bucketMap.get(`${Number(s.periodYear || year)}-${Number(s.periodMonth)}`);
+      if (bucket) {
+        bucket.gross = round2(bucket.gross + gross);
+        bucket.employerStatutory = round2(bucket.employerStatutory + empStat);
+        bucket.totalCost = round2(bucket.totalCost + cost);
+      }
     }
 
     const totalCost = round2(totalGross + totalEmployerStatutory);
     return {
       year,
+      ...(monthsWindow ? { months: monthsWindow } : {}),
       summary: {
         activeEmployees: employees,
         totalGross,
@@ -4784,7 +4818,13 @@ export class PaydeskPayrollService {
       },
       byDepartment: Array.from(byDept.values()).sort((a, b) => b.totalCost - a.totalCost),
       byBranch: Array.from(byBranch.values()).sort((a, b) => b.totalCost - a.totalCost),
-      monthlyTrend: byMonth,
+      monthlyTrend: periodBuckets.map(({ month, year: bucketYear, gross, employerStatutory, totalCost: tc }) => ({
+        month,
+        year: bucketYear,
+        gross,
+        employerStatutory,
+        totalCost: tc,
+      })),
     };
   }
 
@@ -5168,24 +5208,72 @@ export class PaydeskPayrollService {
     return g;
   }
 
-  public static async updateGuardrails(tenantId: string, body: any) {
+  public static async updateGuardrails(
+    tenantId: string,
+    body: any,
+    actor?: { id?: string; email?: string }
+  ) {
     const data: Record<string, any> = {};
-    if (body.requireTwoApproversAbove !== undefined) data.requireTwoApproversAbove = Number(body.requireTwoApproversAbove);
-    if (body.bankChangeHoldHours !== undefined) data.bankChangeHoldHours = Number(body.bankChangeHoldHours);
+    if (body.requireTwoApproversAbove !== undefined) {
+      const val = Number(body.requireTwoApproversAbove);
+      if (!Number.isFinite(val) || val < 0) {
+        throw Object.assign(
+          new Error("requireTwoApproversAbove must be a valid non-negative number."),
+          { status: 400 }
+        );
+      }
+      data.requireTwoApproversAbove = val;
+    }
+    if (body.bankChangeHoldHours !== undefined) {
+      const val = Number(body.bankChangeHoldHours);
+      if (!Number.isFinite(val) || val < 0 || val > 720) {
+        throw Object.assign(
+          new Error("bankChangeHoldHours must be a valid number between 0 and 720."),
+          { status: 400 }
+        );
+      }
+      data.bankChangeHoldHours = val;
+    }
     if (body.offCycleRequiresOutsideFinance !== undefined) data.offCycleRequiresOutsideFinance = Boolean(body.offCycleRequiresOutsideFinance);
     if (body.require2faSignIn !== undefined) data.require2faSignIn = Boolean(body.require2faSignIn);
     if (body.allowApiKeys !== undefined) data.allowApiKeys = Boolean(body.allowApiKeys);
     if (body.allowGoogleSso !== undefined) data.allowGoogleSso = Boolean(body.allowGoogleSso);
-    if (body.idleLogoutMinutes !== undefined) data.idleLogoutMinutes = Number(body.idleLogoutMinutes);
+    if (body.idleLogoutMinutes !== undefined) {
+      const val = Number(body.idleLogoutMinutes);
+      if (!Number.isFinite(val) || val < 5 || val > 1440) {
+        throw Object.assign(
+          new Error("idleLogoutMinutes must be a valid number between 5 and 1440."),
+          { status: 400 }
+        );
+      }
+      data.idleLogoutMinutes = Math.round(val);
+    }
     if (body.emailOwnerOnNewDevice !== undefined) data.emailOwnerOnNewDevice = Boolean(body.emailOwnerOnNewDevice);
     if (body.hideSalariesInScreenShare !== undefined) data.hideSalariesInScreenShare = Boolean(body.hideSalariesInScreenShare);
     if (body.rulesJson !== undefined) data.rulesJson = body.rulesJson;
 
-    return db.payrollApprovalGuardrail.upsert({
+    const existing = await db.payrollApprovalGuardrail
+      .findUnique({ where: { tenantId } })
+      .catch(() => null);
+
+    const updated = await db.payrollApprovalGuardrail.upsert({
       where: { tenantId },
       create: { tenantId, ...data },
       update: data,
     });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: actor?.id,
+      actorEmail: actor?.email,
+      action: "PAYROLL_GUARDRAILS_UPDATE",
+      entityType: "PayrollApprovalGuardrail",
+      entityId: updated?.id || tenantId,
+      oldState: existing || undefined,
+      newState: updated,
+    }).catch(() => {});
+
+    return updated;
   }
 
   public static async getNotificationPreferences(tenantId: string, userId: string) {

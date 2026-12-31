@@ -277,6 +277,13 @@ export default function SuperReferralsPage() {
       toast.error("Minimum payout cannot be negative.");
       return;
     }
+    if (
+      settingsDraft.autoApproveThreshold > 0 &&
+      settingsDraft.autoApproveThreshold < settingsDraft.minimumPayout
+    ) {
+      toast.error("Auto-approve threshold must be greater than or equal to the minimum payout.");
+      return;
+    }
     updateSettingsMutation.mutate(settingsDraft);
   }
 

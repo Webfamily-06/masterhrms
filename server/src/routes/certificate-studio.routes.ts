@@ -6,6 +6,7 @@ import { CertificateStudioService, PLACEHOLDER_REGISTRY } from "../services/cert
 import { CertificateFolderService } from "../services/files/certificate-folder.service";
 import { resolveCertificateVerificationUrl } from "../lib/certificate-verification-resolver";
 import { isHRAwardAuthorized } from "./awards.routes";
+import { AuditService } from "../services/audit.service";
 import { prisma } from "../prisma";
 
 export const certificateStudioRouter = Router();
@@ -319,9 +320,77 @@ certificateStudioRouter.get("/templates/:id", async (req: AuthRequest, res: Resp
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const template = await CertificateStudioService.getTemplateById(tenantId, req.params.id);
+    if (!template || template.status === "ARCHIVED") {
+      return res.status(404).json({ error: "Template not found." });
+    }
     return res.json({ template });
   } catch (err: any) {
     return res.status(404).json({ error: err.message || "Template not found." });
+  }
+});
+
+certificateStudioRouter.delete("/templates/:id", async (req: AuthRequest, res: Response) => {
+  try {
+    if (!assertHR(req, res)) return;
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
+
+    const existing = await prisma.certificateTemplate.findFirst({
+      where: { id: req.params.id },
+      select: { id: true, tenantId: true, name: true, isSystem: true, status: true },
+    });
+
+    if (!existing || existing.status === "ARCHIVED") {
+      return res.status(404).json({ error: "Template not found." });
+    }
+
+    if (existing.isSystem) {
+      return res.status(403).json({
+        error: "System templates are protected and cannot be deleted.",
+        code: "SYSTEM_TEMPLATE_PROTECTED",
+      });
+    }
+
+    if (existing.tenantId !== tenantId) {
+      return res.status(404).json({ error: "Template not found." });
+    }
+
+    const activeAssignments = await prisma.certificateTemplateAssignment.count({
+      where: { tenantId, templateId: existing.id },
+    });
+    if (activeAssignments > 0) {
+      return res.status(409).json({
+        error: "Cannot delete template because it is currently assigned to an award type. Reassign the award type first.",
+        code: "TEMPLATE_IN_USE",
+      });
+    }
+
+    const archived = await prisma.certificateTemplate.update({
+      where: { id: existing.id },
+      data: {
+        status: "ARCHIVED",
+        updatedBy: req.user?.userId,
+      },
+    });
+
+    await AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId,
+      action: "CERTIFICATE_TEMPLATE_DELETE",
+      entityType: "CertificateTemplate",
+      entityId: existing.id,
+      oldState: { id: existing.id, name: existing.name, status: existing.status },
+      newState: { id: archived.id, status: archived.status },
+    }).catch(() => {});
+
+    return res.json({
+      success: true,
+      deleted: true,
+      id: existing.id,
+      message: "Custom certificate template deleted.",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || "Failed to delete certificate template." });
   }
 });
 
@@ -379,6 +448,7 @@ certificateStudioRouter.post("/templates/:id/save-design", async (req: AuthReque
 
 certificateStudioRouter.post("/templates/preview-pdf", async (req: AuthRequest, res: Response) => {
   try {
+    if (!assertHR(req, res)) return;
     const tenantId = req.user?.tenantId;
     const { designJson, sampleData, previewContext } = req.body;
     if (!designJson) return res.status(400).json({ error: "designJson required." });
