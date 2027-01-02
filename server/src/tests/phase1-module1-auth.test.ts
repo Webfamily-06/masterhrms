@@ -1199,8 +1199,8 @@ describe("Phase 1 — Module 1: Authentication & Identity Management Security Su
     expect(onboardingSrc).toContain('"/setup-password", ...authCredentialRateLimiter');
     expect(onboardingSrc).toContain("revokeAllSessions(record.userId)");
 
-    // P2-AUTH-015: CMS/src/middleware.ts protects workspace prefixes and exempts public onboarding/auth routes
-    const cmsMiddlewareSrc = fs.readFileSync(path.join(REPO_ROOT, "CMS/src/middleware.ts"), "utf8");
+    // P2-AUTH-015: CMS/src/proxy.ts (Next.js 16 Node.js runtime) protects workspace prefixes and exempts public onboarding/auth routes
+    const cmsMiddlewareSrc = fs.readFileSync(path.join(REPO_ROOT, "CMS/src/proxy.ts"), "utf8");
     expect(cmsMiddlewareSrc).toContain("hrms_auth_token");
     expect(cmsMiddlewareSrc).toContain("hrms_refresh_token");
     expect(cmsMiddlewareSrc).toContain("/tenant/activate");

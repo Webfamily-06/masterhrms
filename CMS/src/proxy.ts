@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 /**
- * P2-AUTH-015: Lightweight Next.js Server-Side Auth Guard Middleware.
+ * P2-AUTH-015: Lightweight Next.js 16 Node.js Proxy Auth Guard.
  *
  * Strictly protects authenticated workspace prefixes (`/tenant`, `/hr`, `/me`,
  * `/super`, `/pos`, `/crm`) without ever interfering with public pages, API
@@ -30,7 +30,7 @@ function matchesProtectedPrefix(pathname: string): boolean {
   );
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname, search, searchParams } = request.nextUrl;
 
   if (!matchesProtectedPrefix(pathname)) {
