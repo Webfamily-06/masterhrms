@@ -5,6 +5,7 @@ import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { requireAddon } from "../middleware/entitlements";
 import { getTenantDb } from "../context/tenant-context";
 import { prisma, rawPrisma } from "../prisma";
+import { AuditService } from "../services/audit.service";
 import {
   WHATSAPP_MENU_TEXT,
   executeWhatsAppEssIntent,
@@ -181,6 +182,17 @@ hrWhatsappBotRouter.put("/config", async (req: AuthRequest, res: Response) => {
         welcomeMessage: welcomeMessage !== undefined ? String(welcomeMessage).trim() || WHATSAPP_MENU_TEXT : undefined,
       },
     });
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "WHATSAPP_BOT_CONFIG_UPDATED",
+      entityType: "WhatsAppBotConfig",
+      entityId: saved.id,
+      newState: { isActive: (saved as any).isActive, provider: (saved as any).provider || "meta" },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json(saved);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to save WhatsApp Bot configuration." });
@@ -222,6 +234,18 @@ hrWhatsappBotRouter.post("/simulate", async (req: AuthRequest, res: Response) =>
       fromPhone: employee.phone || "+91-SANDBOX",
       channel: "sandbox",
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "WHATSAPP_BOT_SIMULATED",
+      entityType: "WhatsAppBot",
+      entityId: employee.id,
+      newState: { channel: "sandbox" },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json(result);
   } catch (err: any) {

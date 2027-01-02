@@ -855,6 +855,9 @@ function MarketplaceAdmin() {
           <div className="relative">
             <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
             <Input
+              id="super-marketplace-search"
+              name="superMarketplaceSearch"
+              aria-label="Search marketplace add-ons"
               placeholder="Search add-ons..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

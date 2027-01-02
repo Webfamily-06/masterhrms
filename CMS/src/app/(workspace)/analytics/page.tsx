@@ -78,7 +78,7 @@ export default function EnterpriseAnalyticsPage() {
   const canViewFinance = canViewAnalytics && canAccessModule("finance");
 
   // Fetch Core Datasets
-  const { data: employees = [], isLoading: employeesLoading, refetch: refetchEmployees } = useQuery<any[]>({
+  const { data: employees = [], isLoading: employeesLoading, isError: employeesError, refetch: refetchEmployees } = useQuery<any[]>({
     queryKey: ["analytics-employees"],
     enabled: canViewAnalytics,
     queryFn: async () => {
@@ -105,11 +105,11 @@ export default function EnterpriseAnalyticsPage() {
     },
   });
 
-  const { data: payrollHistory = [], isLoading: payrollLoading } = useQuery<any[]>({
+  const { data: payrollHistory = [], isLoading: payrollLoading, isError: payrollError, refetch: refetchPayroll } = useQuery<any[]>({
     queryKey: ["analytics-payroll"],
     enabled: canViewPayroll,
     queryFn: async () => {
-      const res: any = await api.get("/api/v1/hr/payroll/runs").catch(() => []);
+      const res: any = await api.get("/api/v1/hr/payroll/runs");
       const runs = Array.isArray(res)
         ? res
         : Array.isArray(res?.runs)
@@ -129,11 +129,11 @@ export default function EnterpriseAnalyticsPage() {
     },
   });
 
-  const { data: projects = [], isLoading: projectsLoading } = useQuery<any[]>({
+  const { data: projects = [], isLoading: projectsLoading, isError: projectsError, refetch: refetchProjects } = useQuery<any[]>({
     queryKey: ["analytics-projects"],
     enabled: canViewProjects,
     queryFn: async () => {
-      const res: any = await api.get("/api/projects").catch(() => []);
+      const res: any = await api.get("/api/projects");
       if (Array.isArray(res)) return res;
       if (Array.isArray(res?.projects)) return res.projects;
       if (Array.isArray(res?.data?.projects)) return res.data.projects;
@@ -142,20 +142,20 @@ export default function EnterpriseAnalyticsPage() {
     },
   });
 
-  const { data: invoices = [], isLoading: invoicesLoading } = useQuery<any[]>({
+  const { data: invoices = [], isLoading: invoicesLoading, isError: invoicesError, refetch: refetchInvoices } = useQuery<any[]>({
     queryKey: ["analytics-invoices"],
     enabled: canViewFinance,
     queryFn: async () => {
-      const res = await api.get("/api/invoices").catch(() => []);
+      const res = await api.get("/api/invoices");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
 
-  const { data: expenses = [], isLoading: expensesLoading } = useQuery<any[]>({
+  const { data: expenses = [], isLoading: expensesLoading, isError: expensesError, refetch: refetchExpenses } = useQuery<any[]>({
     queryKey: ["analytics-expenses"],
     enabled: canViewFinance,
     queryFn: async () => {
-      const res = await api.get("/api/expenses/claims").catch(() => []);
+      const res = await api.get("/api/expenses/claims");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -466,8 +466,45 @@ export default function EnterpriseAnalyticsPage() {
         </Card>
       </div>
 
+      {(employeesError || payrollError || projectsError || invoicesError || expensesError) && (
+        <div
+          role="alert"
+          data-testid="analytics-error-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+        >
+          <span>
+            Some analytics datasets could not be loaded ([
+            {[
+              employeesError && "Employees",
+              payrollError && "Payroll",
+              projectsError && "Projects",
+              invoicesError && "Invoices",
+              expensesError && "Expenses",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+            ]). Displayed metrics may be incomplete.
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 px-4"
+            onClick={() => {
+              if (employeesError) refetchEmployees();
+              if (payrollError) refetchPayroll();
+              if (projectsError) refetchProjects();
+              if (invoicesError) refetchInvoices();
+              if (expensesError) refetchExpenses();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Main Multi-Tab Enterprise Reports */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      <Tabs sidebarMenu={false} value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="bg-muted/60 p-1 rounded-lg border border-border/60 flex flex-wrap gap-1 h-auto">
           <TabsTrigger value="workforce" className="text-xs gap-1.5 py-1.5 data-[state=active]:bg-background data-[state=active]:shadow-sm">
             <Users className="w-3.5 h-3.5" />

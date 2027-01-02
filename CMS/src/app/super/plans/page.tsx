@@ -774,6 +774,9 @@ function SuperAdminPlansPage() {
         <div className="relative w-full sm:w-72">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
+            id="super-plans-search"
+            name="superPlansSearch"
+            aria-label="Search plans or features"
             placeholder="Search plans or features..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}

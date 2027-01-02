@@ -1,6 +1,6 @@
 'use client'
 
-import type { CSSProperties, ReactNode, Ref } from 'react'
+import { useId, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { ShieldCheck, X } from 'lucide-react'
 import { FolderIcon } from '@/components/ui/document-export-icons'
@@ -121,6 +121,8 @@ export function AnimatedFileUpload({
   const { items } = flow
   const wellHeight = isFull ? 292 : isCompact ? 156 : 228
   const acceptSummary = describeAccept(accept, maxSizeBytes)
+  const generatedInputId = useId()
+  const resolvedInputId = inputId ?? `file-upload-${generatedInputId.replace(/:/g, '')}`
   const dirProps = directory ? ({ webkitdirectory: '', directory: '' } as Record<string, string>) : {}
 
   const currentFileInfo =
@@ -264,7 +266,9 @@ export function AnimatedFileUpload({
 
       <input
         ref={flow.inputRef}
-        id={inputId}
+        id={resolvedInputId}
+        name={resolvedInputId}
+        aria-label={ariaLabel ?? title ?? 'Upload files'}
         data-testid={inputTestId}
         type="file"
         multiple={multiple}

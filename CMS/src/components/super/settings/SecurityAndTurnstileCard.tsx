@@ -197,7 +197,10 @@ export function SecurityAndTurnstileCard() {
               value={form.sessionTimeoutMinutes}
               onChange={(e) => setForm((p) => ({ ...p, sessionTimeoutMinutes: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-sessiontimeoutminutes"
+  name="securityandturnstilecard-sessiontimeoutminutes"
+  aria-label="Session Timeout Minutes" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Max Failed Login Attempts</Label>
@@ -208,7 +211,10 @@ export function SecurityAndTurnstileCard() {
               value={form.maxLoginAttempts}
               onChange={(e) => setForm((p) => ({ ...p, maxLoginAttempts: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-maxloginattempts"
+  name="securityandturnstilecard-maxloginattempts"
+  aria-label="Max Login Attempts" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Lockout Cool-down (Minutes)</Label>
@@ -219,7 +225,10 @@ export function SecurityAndTurnstileCard() {
               value={form.lockoutDurationMinutes}
               onChange={(e) => setForm((p) => ({ ...p, lockoutDurationMinutes: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-lockoutdurationminutes"
+  name="securityandturnstilecard-lockoutdurationminutes"
+  aria-label="Lockout Duration Minutes" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Minimum Password Length</Label>
@@ -230,7 +239,10 @@ export function SecurityAndTurnstileCard() {
               value={form.passwordMinLength}
               onChange={(e) => setForm((p) => ({ ...p, passwordMinLength: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-passwordminlength"
+  name="securityandturnstilecard-passwordminlength"
+  aria-label="Password Min Length" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Password Expiry (Days, 0 = Never)</Label>
@@ -241,7 +253,10 @@ export function SecurityAndTurnstileCard() {
               value={form.passwordExpiryDays}
               onChange={(e) => setForm((p) => ({ ...p, passwordExpiryDays: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-passwordexpirydays"
+  name="securityandturnstilecard-passwordexpirydays"
+  aria-label="Password Expiry Days" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Global API Rate Limit (Req / Min)</Label>
@@ -252,7 +267,10 @@ export function SecurityAndTurnstileCard() {
               value={form.rateLimitRpm}
               onChange={(e) => setForm((p) => ({ ...p, rateLimitRpm: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="securityandturnstilecard-ratelimitrpm"
+  name="securityandturnstilecard-ratelimitrpm"
+  aria-label="Rate Limit Rpm" />
           </div>
         </div>
 
@@ -264,7 +282,10 @@ export function SecurityAndTurnstileCard() {
               onChange={(e) => setForm((p) => ({ ...p, allowedAdminIps: e.target.value }))}
               placeholder="e.g. 203.0.113.10, 10.0.0.0/24 (empty allows all super admins)"
               className="h-9 text-xs"
-            />
+            
+  id="securityandturnstilecard-allowedadminips"
+  name="securityandturnstilecard-allowedadminips"
+  aria-label="Allowed Admin Ips" />
           </div>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3.5 py-2.5 self-end">
             <div>
@@ -321,7 +342,10 @@ export function SecurityAndTurnstileCard() {
                 onChange={(e) => setForm((p) => ({ ...p, turnstileSiteKey: e.target.value }))}
                 placeholder="0x4AAAAAAA..."
                 className="h-9 text-xs"
-              />
+              
+  id="securityandturnstilecard-turnstilesitekey"
+  name="securityandturnstilecard-turnstilesitekey"
+  aria-label="Turnstile Site Key" />
             </div>
 
             <div className="space-y-1.5">
@@ -338,7 +362,10 @@ export function SecurityAndTurnstileCard() {
                   onChange={(e) => setForm((p) => ({ ...p, turnstileSecretKey: e.target.value }))}
                   placeholder="0x4AAAAAAA... (leave masked to keep)"
                   className="h-9 text-xs pr-9"
-                />
+                
+  id="securityandturnstilecard-turnstilesecretkey"
+  name="securityandturnstilecard-turnstilesecretkey"
+  aria-label="Turnstile Secret Key" />
                 <button
                   type="button"
                   onClick={() => setShowTurnstileSecret((v) => !v)}
@@ -356,7 +383,10 @@ export function SecurityAndTurnstileCard() {
                 onChange={(e) => setForm((p) => ({ ...p, turnstileHostnames: e.target.value }))}
                 placeholder="app.masterhrms.com, www.masterhrms.com, localhost"
                 className="h-9 text-xs"
-              />
+              
+  id="securityandturnstilecard-turnstilehostnames"
+  name="securityandturnstilecard-turnstilehostnames"
+  aria-label="Turnstile Hostnames" />
             </div>
           </div>
         </div>

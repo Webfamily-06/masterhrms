@@ -172,19 +172,31 @@ export function StripeAndBillingRulesCard() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Stripe Publishable Key</Label>
-              <Input value={form.stripePublishableKey} onChange={(e) => setForm((p) => ({ ...p, stripePublishableKey: e.target.value }))} placeholder="pk_live_... or pk_test_..." className="h-9 text-xs" />
+              <Input value={form.stripePublishableKey} onChange={(e) => setForm((p) => ({ ...p, stripePublishableKey: e.target.value }))} placeholder="pk_live_... or pk_test_..." className="h-9 text-xs" 
+  id="stripeandbillingrulescard-stripepublishablekey"
+  name="stripeandbillingrulescard-stripepublishablekey"
+  aria-label="Stripe Publishable Key" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Stripe Secret Key</Label>
-              <Input type="password" value={form.stripeSecretKey} onChange={(e) => setForm((p) => ({ ...p, stripeSecretKey: e.target.value }))} placeholder="sk_live_... or sk_test_..." className="h-9 text-xs" />
+              <Input type="password" value={form.stripeSecretKey} onChange={(e) => setForm((p) => ({ ...p, stripeSecretKey: e.target.value }))} placeholder="sk_live_... or sk_test_..." className="h-9 text-xs" 
+  id="stripeandbillingrulescard-stripesecretkey"
+  name="stripeandbillingrulescard-stripesecretkey"
+  aria-label="Stripe Secret Key" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Stripe Webhook Signing Secret</Label>
-              <Input type="password" value={form.stripeWebhookSecret} onChange={(e) => setForm((p) => ({ ...p, stripeWebhookSecret: e.target.value }))} placeholder="whsec_..." className="h-9 text-xs" />
+              <Input type="password" value={form.stripeWebhookSecret} onChange={(e) => setForm((p) => ({ ...p, stripeWebhookSecret: e.target.value }))} placeholder="whsec_..." className="h-9 text-xs" 
+  id="stripeandbillingrulescard-stripewebhooksecret"
+  name="stripeandbillingrulescard-stripewebhooksecret"
+  aria-label="Stripe Webhook Secret" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Razorpay Webhook Signing Secret</Label>
-              <Input type="password" value={form.razorpayWebhookSecret} onChange={(e) => setForm((p) => ({ ...p, razorpayWebhookSecret: e.target.value }))} placeholder="Webhook secret from Razorpay Dashboard" className="h-9 text-xs" />
+              <Input type="password" value={form.razorpayWebhookSecret} onChange={(e) => setForm((p) => ({ ...p, razorpayWebhookSecret: e.target.value }))} placeholder="Webhook secret from Razorpay Dashboard" className="h-9 text-xs" 
+  id="stripeandbillingrulescard-razorpaywebhooksecret"
+  name="stripeandbillingrulescard-razorpaywebhooksecret"
+  aria-label="Razorpay Webhook Secret" />
             </div>
           </div>
         </div>
@@ -195,19 +207,31 @@ export function StripeAndBillingRulesCard() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Default Trial (Days)</Label>
-              <Input type="number" min={0} max={365} value={form.defaultTrialDays} onChange={(e) => setForm((p) => ({ ...p, defaultTrialDays: e.target.value }))} className="h-9 text-xs tabular-nums" />
+              <Input type="number" min={0} max={365} value={form.defaultTrialDays} onChange={(e) => setForm((p) => ({ ...p, defaultTrialDays: e.target.value }))} className="h-9 text-xs tabular-nums" 
+  id="stripeandbillingrulescard-defaulttrialdays"
+  name="stripeandbillingrulescard-defaulttrialdays"
+  aria-label="Default Trial Days" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Grace Period (Days)</Label>
-              <Input type="number" min={0} max={90} value={form.gracePeriodDays} onChange={(e) => setForm((p) => ({ ...p, gracePeriodDays: e.target.value }))} className="h-9 text-xs tabular-nums" />
+              <Input type="number" min={0} max={90} value={form.gracePeriodDays} onChange={(e) => setForm((p) => ({ ...p, gracePeriodDays: e.target.value }))} className="h-9 text-xs tabular-nums" 
+  id="stripeandbillingrulescard-graceperioddays"
+  name="stripeandbillingrulescard-graceperioddays"
+  aria-label="Grace Period Days" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Default GST / Tax (%)</Label>
-              <Input type="number" min={0} max={50} value={form.defaultTaxRate} onChange={(e) => setForm((p) => ({ ...p, defaultTaxRate: e.target.value }))} className="h-9 text-xs tabular-nums" />
+              <Input type="number" min={0} max={50} value={form.defaultTaxRate} onChange={(e) => setForm((p) => ({ ...p, defaultTaxRate: e.target.value }))} className="h-9 text-xs tabular-nums" 
+  id="stripeandbillingrulescard-defaulttaxrate"
+  name="stripeandbillingrulescard-defaulttaxrate"
+  aria-label="Default Tax Rate" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Invoice Prefix</Label>
-              <Input value={form.invoicePrefix} onChange={(e) => setForm((p) => ({ ...p, invoicePrefix: e.target.value }))} placeholder="INV-" className="h-9 text-xs" />
+              <Input value={form.invoicePrefix} onChange={(e) => setForm((p) => ({ ...p, invoicePrefix: e.target.value }))} placeholder="INV-" className="h-9 text-xs" 
+  id="stripeandbillingrulescard-invoiceprefix"
+  name="stripeandbillingrulescard-invoiceprefix"
+  aria-label="Invoice Prefix" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Default Billing Cycle</Label>
@@ -243,7 +267,10 @@ export function StripeAndBillingRulesCard() {
 
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">Standard Invoice Payment Terms</Label>
-            <Textarea rows={2} value={form.defaultTerms} onChange={(e) => setForm((p) => ({ ...p, defaultTerms: e.target.value }))} className="text-xs" />
+            <Textarea rows={2} value={form.defaultTerms} onChange={(e) => setForm((p) => ({ ...p, defaultTerms: e.target.value }))} className="text-xs" 
+  id="stripeandbillingrulescard-defaultterms"
+  name="stripeandbillingrulescard-defaultterms"
+  aria-label="Default Terms" />
           </div>
         </div>
       </CardContent>

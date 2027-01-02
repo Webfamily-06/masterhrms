@@ -118,6 +118,16 @@ const nextConfig: NextConfig = {
         permanent: false,
       },
       {
+        source: '/me/expenses',
+        destination: '/me/payroll?tab=reimbursements',
+        permanent: false,
+      },
+      {
+        source: '/hr/posh-compliance',
+        destination: '/hr/compliance/posh-calendar',
+        permanent: false,
+      },
+      {
         source: '/media',
         destination: '/tenant/files',
         permanent: false,

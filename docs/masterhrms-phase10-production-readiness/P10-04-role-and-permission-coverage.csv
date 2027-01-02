@@ -1,0 +1,11 @@
+Role,Authoritative_Check,Allowed_Portals,Denied_Portals,Tenant_Scope,P10_Status
+super_admin,roles.includes('super_admin') (ignores mutable workspaceRole display name),"/super/*, platform admin APIs",N/A (impersonation audited),Cross-tenant (audited),VERIFIED
+tenant_admin / company_admin,isWorkspaceAdminUser(),"/tenant/*, /hr/*, /me/*, billing","/super/*, POSH non-ICC",Single tenant,VERIFIED
+hr_admin,isHrAdminUser() + RBAC codes,"/hr/*, /me/*, lifecycle, attendance, leave","/super/*, SaaS billing plan changes",Single tenant (ALL employees),VERIFIED
+hr_manager,RBAC codes + explicit DENY override support,"/hr/* scoped HR workflows, /me/*","/super/*, SaaS billing",Single tenant (policy scope),VERIFIED
+department_manager / department_head,resolveEffectiveEmployeeDataScope -> DEPARTMENT,"/hr/team/*, approvals, /me/*","/super/*, global payroll",Department within tenant,VERIFIED
+reporting_manager,directReportEmployeeIds -> TEAM_ALL,"Manager Portal, WFH/OT/leave/expense approvals, /me/*","/super/*, peer/unrelated employees",Direct reports within tenant,VERIFIED
+employee,resolveEffectiveEmployeeDataScope -> SELF (fail-closed),/me/* ESS Portal & Mobile ESS,"/super/*, /tenant/*, /hr/* admin, salary reveal for others",Self only within tenant,VERIFIED
+finance / payroll_admin,requirePhase3PayrollAdmin + comp perms,"Payroll, statutory, reimbursements, bank payouts","/super/*, POSH non-ICC",Single tenant,VERIFIED
+recruiter,Recruitment RBAC codes,"ATS, job postings, candidate pipeline, interviews","/super/*, payroll reveal",Single tenant,VERIFIED
+icc_member (POSH),isActiveIccMember,POSH complaint cases & statutory register,N/A (non-ICC blocked w/ POSH_ICC_MEMBER_REQUIRED),Tenant ICC scope,VERIFIED

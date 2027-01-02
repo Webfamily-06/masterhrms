@@ -124,7 +124,7 @@ export default function HrInterviewsPage() {
   const { data: vcMarketplace } = useQuery({
     queryKey: ["vc-marketplace-overview"],
     queryFn: async () => {
-      const res: any = await api.get("/video-conferencing/marketplace").catch(() => null);
+      const res: any = await api.get("/video-conferencing/marketplace");
       return res?.data || res || null;
     },
     staleTime: 30_000,
@@ -144,7 +144,7 @@ export default function HrInterviewsPage() {
   const { data: candidates = [] } = useQuery({
     queryKey: ["hr-candidates-interviews"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidates").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidates");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -152,7 +152,7 @@ export default function HrInterviewsPage() {
   const { data: interviewRounds = [] } = useQuery({
     queryKey: ["hr-recruitment-interview-rounds"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/interview-rounds").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/interview-rounds");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -160,7 +160,7 @@ export default function HrInterviewsPage() {
   const { data: interviewTypes = [] } = useQuery({
     queryKey: ["hr-recruitment-interview-types"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/interview-types").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/interview-types");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -168,7 +168,7 @@ export default function HrInterviewsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-interviewers"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/employees", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/employees", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

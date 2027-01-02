@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { resolvePartnerScope } from "../services/partner-portal-auth.service";
 import { requireAuth, requirePermission, AuthRequest } from "../middleware/auth";
+import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
 import { matchesPermissionCode } from "../lib/permission-matcher";
 import { verifyToken } from "../lib/jwt";
 import { getJwtSecret } from "../lib/crypto-config";
@@ -2870,7 +2871,7 @@ async function resolvePublicRazorpayCredentials(tenantId: string): Promise<{
  * Creates a Razorpay order strictly bound to this exact sale.id + remaining due amount,
  * persists a PaymentGatewayTransaction binding, and returns a signed orderBindingToken.
  */
-invoicesRouter.post("/public/:id/create-order", async (req, res) => {
+invoicesRouter.post("/public/:id/create-order", sensitiveEndpointLimiter, async (req, res) => {
   try {
     const db = rawPrisma || prisma;
     const id = req.params.id;
@@ -3010,7 +3011,7 @@ invoicesRouter.post("/public/:id/create-order", async (req, res) => {
  * Public payment verification & settlement — FAIL-CLOSED without cryptographic payment gateway proof
  * AND authoritative binding of orderId to this exact sale.id + expected remaining payable amount.
  */
-invoicesRouter.post("/public/:id/pay", async (req, res) => {
+invoicesRouter.post("/public/:id/pay", sensitiveEndpointLimiter, async (req, res) => {
   try {
     const db = rawPrisma || prisma;
     const id = req.params.id;

@@ -272,6 +272,9 @@ export function MediaImageUploader({
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground pointer-events-none" />
               <Input
+                id="media-gallery-search"
+                name="mediaGallerySearch"
+                aria-label="Search assets by file name"
                 placeholder="Search assets by file name..."
                 value={gallerySearch}
                 onChange={(e) => setGallerySearch(e.target.value)}

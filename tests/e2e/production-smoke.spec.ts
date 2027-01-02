@@ -40,7 +40,7 @@ test.describe("MasterHRMS Stage 3 Production Smoke, Viewport, Offline & Security
     page,
     context,
   }) => {
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await page.goto("/login", { waitUntil: "load" });
     await context.setOffline(true);
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await expect(page.getByText(/offline|no internet|connection lost/i).first()).toBeVisible({ timeout: 5000 });

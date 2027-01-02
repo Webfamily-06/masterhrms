@@ -226,7 +226,10 @@ export function AiGovernanceCard() {
               value={form.quotaPerTenant}
               onChange={(e) => setForm((p) => ({ ...p, quotaPerTenant: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="aigovernancecard-quotapertenant"
+  name="aigovernancecard-quotapertenant"
+  aria-label="Quota Per Tenant" />
           </div>
 
           <div className="space-y-1.5 md:col-span-3">
@@ -243,7 +246,10 @@ export function AiGovernanceCard() {
                 onChange={(e) => setForm((p) => ({ ...p, apiKey: e.target.value }))}
                 placeholder="sk-... / AIza... (leave masked to preserve current key)"
                 className="h-9 text-xs pr-9"
-              />
+              
+  id="aigovernancecard-apikey"
+  name="aigovernancecard-apikey"
+  aria-label="Api Key" />
               <button
                 type="button"
                 onClick={() => setShowKey((v) => !v)}

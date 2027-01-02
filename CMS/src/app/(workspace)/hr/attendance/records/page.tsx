@@ -213,7 +213,7 @@ export default function HrAttendanceRecordsPage() {
     queryKey: ["hr-branches-lookup"],
     queryFn: async () => {
       try {
-        const res = await api.get<any>("/api/branches");
+        const res = await api.get<any>("/api/hr/organization/branches", { params: { limit: 100 } });
         return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
       } catch {
         return [];

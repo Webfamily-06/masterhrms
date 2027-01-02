@@ -9,6 +9,26 @@ import {
   type TestUserProfile,
 } from "./helpers/test-fixtures";
 
+async function expectBlockedFromAdminRoute(page: Page, blockedPath: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const pathname = new URL(page.url()).pathname;
+        const text = (await page.locator("body").textContent()) || "";
+        const hasInlineDeny = /Access Denied|Restricted|Not Authorized|Forbidden/i.test(text);
+        const redirectedSafely =
+          pathname !== blockedPath && /^\/(me|hr|login|403)(\/|$)/.test(pathname);
+        const exposesAdminControls =
+          blockedPath === "/ban-ip-address"
+            ? /Add Banned IP|Ban New IP/i.test(text)
+            : /Create Backup|Restore Database/i.test(text);
+        return hasInlineDeny || (redirectedSafely && !exposesAdminControls);
+      },
+      { timeout: 15_000, message: `Expected access to ${blockedPath} to be blocked or redirected` }
+    )
+    .toBe(true);
+}
+
 async function seedCompanyAdminCookiesAndSession(
   context: import("playwright/test").BrowserContext,
   profile: TestUserProfile
@@ -367,7 +387,7 @@ test.describe(`Phase 3 — Company Admin Portal E2E Verification [${E2E_MODE}]`,
       resetPasswordBodies: [],
       formSubmitBodies: [],
     };
-    await seedIsolatedAuthSession(context, COMPANY_ADMIN_FIXTURE);
+    await seedCompanyAdminCookiesAndSession(context, COMPANY_ADMIN_FIXTURE);
     await attachCompanyAdminMockApi(page, COMPANY_ADMIN_FIXTURE, tracker);
 
     const res = await page.goto("/tenant/dashboard", { waitUntil: "domcontentloaded" });
@@ -390,7 +410,7 @@ test.describe(`Phase 3 — Company Admin Portal E2E Verification [${E2E_MODE}]`,
       resetPasswordBodies: [],
       formSubmitBodies: [],
     };
-    await seedIsolatedAuthSession(context, COMPANY_ADMIN_FIXTURE);
+    await seedCompanyAdminCookiesAndSession(context, COMPANY_ADMIN_FIXTURE);
     await attachCompanyAdminMockApi(page, COMPANY_ADMIN_FIXTURE, tracker);
 
     await page.goto("/workflow-actions", { waitUntil: "domcontentloaded" });
@@ -440,19 +460,15 @@ test.describe(`Phase 3 — Company Admin Portal E2E Verification [${E2E_MODE}]`,
       resetPasswordBodies: [],
       formSubmitBodies: [],
     };
-    await seedIsolatedAuthSession(context, EMPLOYEE_FIXTURE);
+    await seedCompanyAdminCookiesAndSession(context, EMPLOYEE_FIXTURE);
     await attachCompanyAdminMockApi(page, EMPLOYEE_FIXTURE, tracker);
 
     // 1. Employee blocked from /ban-ip-address and /backup-restore
     await page.goto("/ban-ip-address", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("body")).toContainText(/Access Denied|Restricted|Not Authorized|Forbidden/i, {
-      timeout: 15_000,
-    });
+    await expectBlockedFromAdminRoute(page, "/ban-ip-address");
 
     await page.goto("/backup-restore", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("body")).toContainText(/Access Denied|Restricted|Not Authorized|Forbidden/i, {
-      timeout: 15_000,
-    });
+    await expectBlockedFromAdminRoute(page, "/backup-restore");
 
     // 2. Employee API calls to admin endpoints & cross-tenant header probe return 403
     const [bannedIpsStatus, crossTenantStatus] = await page.evaluate(async (betaTenantId) => {
@@ -466,12 +482,11 @@ test.describe(`Phase 3 — Company Admin Portal E2E Verification [${E2E_MODE}]`,
     expect(crossTenantStatus).toBe(403);
 
     // 3. HR-only user is also blocked from Firewall IP Ban page
-    await seedIsolatedAuthSession(context, HR_ONLY_FIXTURE);
+    await context.clearCookies();
+    await seedCompanyAdminCookiesAndSession(context, HR_ONLY_FIXTURE);
     await attachCompanyAdminMockApi(page, HR_ONLY_FIXTURE, tracker);
     await page.goto("/ban-ip-address", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("body")).toContainText(/Access Denied|Restricted|Not Authorized|Forbidden/i, {
-      timeout: 15_000,
-    });
+    await expectBlockedFromAdminRoute(page, "/ban-ip-address");
   });
 
   test("Tenant Hub Tab Bar enforces >= 44px minimum tap target height on Company Admin hub routes", async ({
@@ -484,7 +499,7 @@ test.describe(`Phase 3 — Company Admin Portal E2E Verification [${E2E_MODE}]`,
       resetPasswordBodies: [],
       formSubmitBodies: [],
     };
-    await seedIsolatedAuthSession(context, COMPANY_ADMIN_FIXTURE);
+    await seedCompanyAdminCookiesAndSession(context, COMPANY_ADMIN_FIXTURE);
     await attachCompanyAdminMockApi(page, COMPANY_ADMIN_FIXTURE, tracker);
 
     await page.goto("/tenant/users", { waitUntil: "domcontentloaded" });

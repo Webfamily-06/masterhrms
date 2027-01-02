@@ -15,6 +15,7 @@ import { AppText } from '../components/ui/app-text';
 import { ErrorState } from '../components/ui/state-view';
 import { useAppTheme } from '../hooks/use-app-theme';
 import { impactLight, impactMedium, notifyError, notifySuccess } from '../utils/haptics';
+import { apiRequest } from '../services/api';
 import { getApiBaseUrl, getWebAppBaseUrl } from '../services/env';
 import { hrmsApi } from '../services/hrms-api';
 import { useAppStore } from '../store/app-store';
@@ -158,12 +159,10 @@ export default function PaywallScreen() {
       return true;
     };
 
-    const fetchPublicPlans = async () => {
-      const baseUrl = getApiBaseUrl();
-      const res = await fetch(`${baseUrl}/api/billing/public-plans`, { signal: controller.signal });
-      if (!res.ok) throw new Error(`Unable to fetch pricing plans (HTTP ${res.status}).`);
-      return (await res.json()) as Record<string, unknown>;
-    };
+    const fetchPublicPlans = async () =>
+      apiRequest<Record<string, unknown>>('/api/billing/public-plans', {
+        skipAuth: true,
+      });
 
     const loadPlans = async () => {
       try {

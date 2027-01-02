@@ -1000,7 +1000,7 @@ function SuperSettingsAdmin() {
 
   useEffect(() => {
     if (settingsData) {
-      setForm(settingsData);
+      setForm({ ...DEFAULT_SETTINGS, ...(settingsData || {}) });
       applyPlatformAppearanceToDom(
         {
           primaryThemeColor: settingsData.primaryThemeColor,
@@ -1598,7 +1598,7 @@ function SuperSettingsAdmin() {
                       { name: "Amber Gold", hex: "#F59E0B" },
                       { name: "Cyan Teal", hex: "#06B6D4" },
                     ].map((swatch) => {
-                      const active = form.primaryThemeColor.toLowerCase() === swatch.hex.toLowerCase();
+                      const active = String(form?.primaryThemeColor || "#FF6B00").toLowerCase() === swatch.hex.toLowerCase();
                       return (
                         <button
                           key={swatch.hex}
@@ -1628,7 +1628,9 @@ function SuperSettingsAdmin() {
                       value={/^#[0-9a-fA-F]{6}$/.test(form.primaryThemeColor) ? form.primaryThemeColor : "#2563EB"}
                       onChange={(e) => updateAppearanceLive({ primaryThemeColor: e.target.value })}
                       className="size-9 rounded-lg cursor-pointer border p-0.5 bg-background shadow-xs shrink-0"
-                    />
+                    
+  id="page-field-1"
+  name="page-field-1" />
                     <Input
                       value={form.primaryThemeColor}
                       onChange={(e) => {
@@ -1641,7 +1643,10 @@ function SuperSettingsAdmin() {
                       }}
                       placeholder="#FF6B00"
                       className="text-xs font-mono max-w-[140px] h-9"
-                    />
+                    
+  id="page-primarythemecolor"
+  name="page-primarythemecolor"
+  aria-label="Primary Theme Color" />
                   </div>
                 </div>
 
@@ -1871,7 +1876,10 @@ function SuperSettingsAdmin() {
                       onChange={(e) => setForm({ ...form, appName: e.target.value })}
                       placeholder="e.g. Master HRMS"
                       className="text-xs h-9"
-                    />
+                    
+  id="page-appname"
+  name="page-appname"
+  aria-label="App Name" />
                   </div>
 
                   <div className="space-y-1.5">
@@ -1882,7 +1890,10 @@ function SuperSettingsAdmin() {
                       onChange={(e) => setForm({ ...form, supportEmail: e.target.value })}
                       placeholder="support@company.com"
                       className="text-xs h-9"
-                    />
+                    
+  id="page-supportemail"
+  name="page-supportemail"
+  aria-label="Support Email" />
                   </div>
                 </div>
 
@@ -1893,7 +1904,10 @@ function SuperSettingsAdmin() {
                     onChange={(e) => setForm({ ...form, footerText: e.target.value })}
                     placeholder="© 2026 MasterHRMS by Webfamily Tech Solutions. All rights reserved."
                     className="text-xs"
-                  />
+                  
+  id="page-footertext"
+  name="page-footertext"
+  aria-label="Footer Text" />
                 </div>
 
                 <div className="space-y-1.5">
@@ -1904,7 +1918,10 @@ function SuperSettingsAdmin() {
                     onChange={(e) => setForm({ ...form, footerTagline: e.target.value })}
                     placeholder="Enterprise HRMS, India Statutory Payroll, Biometric Attendance & Employee Self-Service..."
                     className="text-xs resize-none"
-                  />
+                  
+  id="page-footertagline"
+  name="page-footertagline"
+  aria-label="Footer Tagline" />
                 </div>
 
                 <div className="space-y-3 pt-3 border-t">
@@ -1927,7 +1944,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialLinkedin: e.target.value })}
                         placeholder="https://www.linkedin.com/company/masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-sociallinkedin"
+  name="page-sociallinkedin"
+  aria-label="Social Linkedin" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-medium">X (Twitter) URL</Label>
@@ -1936,7 +1956,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialTwitter: e.target.value })}
                         placeholder="https://x.com/masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-socialtwitter"
+  name="page-socialtwitter"
+  aria-label="Social Twitter" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-medium">YouTube URL</Label>
@@ -1945,7 +1968,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialYoutube: e.target.value })}
                         placeholder="https://www.youtube.com/@masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-socialyoutube"
+  name="page-socialyoutube"
+  aria-label="Social Youtube" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-medium">Instagram URL</Label>
@@ -1954,7 +1980,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialInstagram: e.target.value })}
                         placeholder="https://www.instagram.com/masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-socialinstagram"
+  name="page-socialinstagram"
+  aria-label="Social Instagram" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-medium">Facebook URL</Label>
@@ -1963,7 +1992,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialFacebook: e.target.value })}
                         placeholder="https://www.facebook.com/masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-socialfacebook"
+  name="page-socialfacebook"
+  aria-label="Social Facebook" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-[11px] font-medium">GitHub URL (Optional)</Label>
@@ -1972,7 +2004,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, socialGithub: e.target.value })}
                         placeholder="https://github.com/masterhrms"
                         className="text-xs h-8"
-                      />
+                      
+  id="page-socialgithub"
+  name="page-socialgithub"
+  aria-label="Social Github" />
                     </div>
                   </div>
                 </div>
@@ -2085,7 +2120,10 @@ function SuperSettingsAdmin() {
                       }}
                       placeholder="e.g. Master ERP Technologies Private Limited"
                       className={cn("text-xs font-medium h-9", companyErrors.platformLegalName && "border-rose-500 focus-visible:ring-rose-500/30")}
-                    />
+                    
+  id="page-platformlegalname"
+  name="page-platformlegalname"
+  aria-label="Platform Legal Name" />
                     {companyErrors.platformLegalName && (
                       <p className="text-[11px] text-rose-600 font-medium">{companyErrors.platformLegalName}</p>
                     )}
@@ -2099,7 +2137,10 @@ function SuperSettingsAdmin() {
                       placeholder="e.g. DLF Cyber City, Tower B, 8th Floor, DLF Phase 2"
                       rows={2}
                       className="text-xs"
-                    />
+                    
+  id="page-platformaddress"
+  name="page-platformaddress"
+  aria-label="Platform Address" />
                   </div>
 
                   {/* Country (Dropdown with Flag) & State / Province */}
@@ -2138,7 +2179,7 @@ function SuperSettingsAdmin() {
                           <SelectValue>
                             <span className="inline-flex items-center gap-2 min-w-0">
                               <img
-                                src={`/assets/img/flags/${selectedPlatformCountry.code.toLowerCase()}.svg`}
+                                src={`/assets/img/flags/${String(selectedPlatformCountry?.code || "IN").toLowerCase()}.svg`}
                                 alt={selectedPlatformCountry.name}
                                 className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
                               />
@@ -2151,7 +2192,7 @@ function SuperSettingsAdmin() {
                             <SelectItem key={c.code} value={c.code}>
                               <span className="inline-flex items-center gap-2">
                                 <img
-                                  src={`/assets/img/flags/${c.code.toLowerCase()}.svg`}
+                                  src={`/assets/img/flags/${String(c?.code || "IN").toLowerCase()}.svg`}
                                   alt={c.name}
                                   className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
                                 />
@@ -2198,7 +2239,10 @@ function SuperSettingsAdmin() {
                           onChange={(e) => setForm({ ...form, platformState: e.target.value })}
                           placeholder="Enter state or province"
                           className="text-xs h-9"
-                        />
+                        
+  id="page-platformstate"
+  name="page-platformstate"
+  aria-label="Platform State" />
                       )}
                     </div>
                   </div>
@@ -2212,7 +2256,10 @@ function SuperSettingsAdmin() {
                         onChange={(e) => setForm({ ...form, platformCity: e.target.value })}
                         placeholder="e.g. Gurugram"
                         className="text-xs h-9"
-                      />
+                      
+  id="page-platformcity"
+  name="page-platformcity"
+  aria-label="Platform City" />
                     </div>
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center justify-between gap-1">
@@ -2278,7 +2325,10 @@ function SuperSettingsAdmin() {
                           "text-xs h-9 font-mono",
                           companyErrors.platformPostalCode && "border-rose-500 focus-visible:ring-rose-500/30"
                         )}
-                      />
+                      
+  id="page-platformpostalcode"
+  name="page-platformpostalcode"
+  aria-label="Platform Postal Code" />
                       {companyErrors.platformPostalCode && (
                         <p data-testid="super-company-pincode-error" className="text-[11px] text-rose-600 font-medium">
                           {companyErrors.platformPostalCode}
@@ -2309,7 +2359,10 @@ function SuperSettingsAdmin() {
                         "text-xs h-9 uppercase tracking-wider font-mono",
                         companyErrors.platformGstin && "border-rose-500 focus-visible:ring-rose-500/30"
                       )}
-                    />
+                    
+  id="page-platformgstin"
+  name="page-platformgstin"
+  aria-label="Platform Gstin" />
                     {companyErrors.platformGstin && (
                       <p className="text-[11px] text-rose-600 font-medium">{companyErrors.platformGstin}</p>
                     )}
@@ -2344,7 +2397,10 @@ function SuperSettingsAdmin() {
                         "text-xs h-9",
                         companyErrors.supportEmail && "border-rose-500 focus-visible:ring-rose-500/30"
                       )}
-                    />
+                    
+  id="page-supportemail-2"
+  name="page-supportemail-2"
+  aria-label="Support Email" />
                     {companyErrors.supportEmail && (
                       <p className="text-[11px] text-rose-600 font-medium">{companyErrors.supportEmail}</p>
                     )}
@@ -2382,7 +2438,7 @@ function SuperSettingsAdmin() {
                           <SelectValue>
                             <span className="inline-flex items-center gap-1.5">
                               <img
-                                src={`/assets/img/flags/${selectedPlatformPhoneCountry.code.toLowerCase()}.svg`}
+                                src={`/assets/img/flags/${String(selectedPlatformPhoneCountry?.code || "IN").toLowerCase()}.svg`}
                                 alt={selectedPlatformPhoneCountry.name}
                                 className="w-4 h-3 rounded-[2px] object-cover border border-border/50 shrink-0"
                               />
@@ -2395,7 +2451,7 @@ function SuperSettingsAdmin() {
                             <SelectItem key={`super-dial-${c.code}`} value={c.code}>
                               <span className="inline-flex items-center gap-2">
                                 <img
-                                  src={`/assets/img/flags/${c.code.toLowerCase()}.svg`}
+                                  src={`/assets/img/flags/${String(c?.code || "IN").toLowerCase()}.svg`}
                                   alt={c.name}
                                   className="w-5 h-3.5 rounded-[2px] object-cover border border-border/50 shrink-0"
                                 />
@@ -2473,7 +2529,10 @@ function SuperSettingsAdmin() {
                           "text-xs h-9 flex-1 min-w-0 font-mono",
                           companyErrors.platformPhone && "border-rose-500 focus-visible:ring-rose-500/30"
                         )}
-                      />
+                      
+  id="page-platformphone"
+  name="page-platformphone"
+  aria-label="Platform Phone" />
                     </div>
                     {companyErrors.platformPhone && (
                       <p data-testid="super-company-phone-error" className="text-[11px] text-rose-600 font-medium">
@@ -2503,7 +2562,7 @@ function SuperSettingsAdmin() {
                     </div>
                     <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-foreground">
                       <img
-                        src={`/assets/img/flags/${selectedPlatformCountry.code.toLowerCase()}.svg`}
+                        src={`/assets/img/flags/${String(selectedPlatformCountry?.code || "IN").toLowerCase()}.svg`}
                         alt={selectedPlatformCountry.name}
                         className="w-4 h-3 rounded-[2px] object-cover border border-border/50 shrink-0"
                       />
@@ -2894,7 +2953,10 @@ function SuperSettingsAdmin() {
                       value={form.currencySymbol}
                       onChange={(e) => setForm({ ...form, currencySymbol: e.target.value })}
                       className="text-xs h-10"
-                    />
+                    
+  id="page-currencysymbol"
+  name="page-currencysymbol"
+  aria-label="Currency Symbol" />
                   </div>
                 </div>
 
@@ -3111,7 +3173,10 @@ function SuperSettingsAdmin() {
                     value={form.recaptchaSiteKey}
                     onChange={(e) => setForm({ ...form, recaptchaSiteKey: e.target.value })}
                     className="text-xs"
-                  />
+                  
+  id="page-recaptchasitekey"
+  name="page-recaptchasitekey"
+  aria-label="Recaptcha Site Key" />
                 </div>
 
                 <div className="space-y-1.5">
@@ -3122,7 +3187,10 @@ function SuperSettingsAdmin() {
                       value={form.recaptchaSecretKey}
                       onChange={(e) => setForm({ ...form, recaptchaSecretKey: e.target.value })}
                       className="text-xs pr-9"
-                    />
+                    
+  id="page-recaptchasecretkey"
+  name="page-recaptchasecretkey"
+  aria-label="Recaptcha Secret Key" />
                     <button
                       type="button"
                       onClick={() => setShowRecaptchaSecret(!showRecaptchaSecret)}
@@ -3281,7 +3349,10 @@ function SuperSettingsAdmin() {
                   onChange={(e) => setForm({ ...form, maintenanceStartTime: e.target.value })}
                   placeholder="e.g. 2026-10-15 02:00:00 UTC or Today at 02:00 AM UTC"
                   className="text-xs"
-                />
+                
+  id="page-maintenancestarttime"
+  name="page-maintenancestarttime"
+  aria-label="Maintenance Start Time" />
                 <p className="text-[10px] text-muted-foreground">
                   When maintenance window begins. Leave empty if uncommitted.
                 </p>
@@ -3294,7 +3365,10 @@ function SuperSettingsAdmin() {
                   onChange={(e) => setForm({ ...form, maintenanceEndTime: e.target.value })}
                   placeholder="e.g. 2026-10-15 04:00:00 UTC or Today at 04:00 AM UTC"
                   className="text-xs"
-                />
+                
+  id="page-maintenanceendtime"
+  name="page-maintenanceendtime"
+  aria-label="Maintenance End Time" />
                 <p className="text-[10px] text-muted-foreground">
                   Required for countdown timer and Retry-After header. Leave blank if unknown.
                 </p>
@@ -3310,7 +3384,10 @@ function SuperSettingsAdmin() {
                 rows={3}
                 placeholder="Enter informative message explaining the reason and scope of the maintenance..."
                 className="text-xs"
-              />
+              
+  id="page-maintenancenoticemessage"
+  name="page-maintenancenoticemessage"
+  aria-label="Maintenance Notice Message" />
               <p className="text-[10px] text-muted-foreground">
                 Displayed in the center of the /maintenance page and in the top marquee banner across public pages.
               </p>
@@ -3340,7 +3417,10 @@ function SuperSettingsAdmin() {
               value={testRecipientEmail}
               onChange={(e) => setTestRecipientEmail(e.target.value)}
               className="text-xs"
-            />
+            
+  id="page-admin-company-com"
+  name="page-admin-company-com"
+  aria-label="admin@company.com" />
           </div>
 
           <DialogFooter>

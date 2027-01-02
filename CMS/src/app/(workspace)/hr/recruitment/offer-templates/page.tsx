@@ -163,7 +163,7 @@ export default function HrOfferTemplatesPage() {
     queryKey: ["hr-recruitment-candidates-autofill"],
     enabled: Boolean(generateItem),
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidates").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidates");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -172,7 +172,7 @@ export default function HrOfferTemplatesPage() {
     queryKey: ["hr-job-postings-autofill"],
     enabled: Boolean(generateItem),
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-postings").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-postings");
       return Array.isArray(res) ? res : res?.data || res?.jobs || [];
     },
   });
@@ -181,7 +181,7 @@ export default function HrOfferTemplatesPage() {
     queryKey: ["hr-employees-autofill"],
     enabled: Boolean(generateItem),
     queryFn: async () => {
-      const res: any = await api.get("/hr/employees", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/employees", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

@@ -408,10 +408,10 @@ export default function SuperAuditLogsPage() {
         />
         <StatCard
           title="Env Security Score"
-          value={configAudit ? `${configAudit.score}%` : "—"}
+          value={typeof configAudit?.score === "number" ? `${configAudit.score}%` : "—"}
           description={
-            configAudit
-              ? `${configAudit.summary.passed} pass · ${configAudit.summary.warnings} warn · ${configAudit.summary.failures} fail`
+            configAudit?.summary
+              ? `${configAudit?.summary?.passed ?? 0} pass · ${configAudit?.summary?.warnings ?? 0} warn · ${configAudit?.summary?.failures ?? 0} fail`
               : "Runtime environment posture"
           }
           badge={
@@ -439,7 +439,7 @@ export default function SuperAuditLogsPage() {
             Environment Security Config Audit
             {configAudit && (
               <Badge
-                variant={configAudit.summary.failures > 0 ? "destructive" : configAudit.summary.warnings > 0 ? "warning" : "success"}
+                variant={(configAudit?.summary?.failures ?? 0) > 0 ? "destructive" : (configAudit?.summary?.warnings ?? 0) > 0 ? "warning" : "success"}
                 className="text-[10px] py-0 px-1.5 ml-1"
               >
                 {configAudit.score}%
@@ -782,8 +782,8 @@ export default function SuperAuditLogsPage() {
                 </AlertTitle>
                 <AlertDescription className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-1">
                   <span>
-                    Score: <strong>{configAudit.score}/100</strong> ({configAudit.summary.passed} Passed,{" "}
-                    {configAudit.summary.warnings} Warnings, {configAudit.summary.failures} Failures) · Audited{" "}
+                    Score: <strong>{configAudit?.score ?? 0}/100</strong> ({configAudit?.summary?.passed ?? 0} Passed,{" "}
+                    {configAudit?.summary?.warnings ?? 0} Warnings, {configAudit?.summary?.failures ?? 0} Failures) · Audited{" "}
                     {configAudit.timestamp ? new Date(configAudit.timestamp).toLocaleString() : "just now"}.
                   </span>
                   <Button

@@ -1223,7 +1223,10 @@ function CompaniesManagementPage() {
             <div className="relative">
               <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
               <input
+                id="super-tenants-search"
+                name="superTenantsSearch"
                 type="text"
+                aria-label="Search tenants by name, slug, or domain"
                 placeholder="Search name, slug, domain..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -1320,7 +1323,10 @@ function CompaniesManagementPage() {
                 <tr className="border-b border-border/80">
                   <th className="bg-muted/50 p-3 w-10">
                     <input
+                      id="super-tenants-select-all"
+                      name="selectAllTenants"
                       type="checkbox"
+                      aria-label="Select all tenants"
                       checked={tenants.length > 0 && selectedIds.length === tenants.length}
                       onChange={(e) => handleSelectAll(e.target.checked)}
                       className="rounded border-border text-primary cursor-pointer size-3.5"
@@ -1390,7 +1396,10 @@ function CompaniesManagementPage() {
                       <tr key={tenant.id} className="hover:bg-muted/40 transition-colors">
                         <td className="p-3">
                           <input
+                            id={`super-tenant-select-${tenant.id}`}
+                            name={`selectTenant_${tenant.id}`}
                             type="checkbox"
+                            aria-label={`Select tenant ${tenant.name}`}
                             checked={selectedIds.includes(tenant.id)}
                             onChange={() => handleToggleSelect(tenant.id)}
                             className="rounded border-border text-primary cursor-pointer size-3.5"
@@ -1682,7 +1691,10 @@ function CompaniesManagementPage() {
                             </div>
                           </div>
                           <input
+                            id={`super-tenant-card-select-${tenant.id}`}
+                            name={`selectTenantCard_${tenant.id}`}
                             type="checkbox"
+                            aria-label={`Select tenant ${tenant.name}`}
                             checked={selectedIds.includes(tenant.id)}
                             onChange={() => handleToggleSelect(tenant.id)}
                             className="rounded border-border text-primary cursor-pointer size-3.5 mt-1"

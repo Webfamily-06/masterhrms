@@ -2,27 +2,49 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { isSuperAdminUser } from "../lib/permissions";
+import type { ProfileWithRoles } from "../lib/session";
 import {
   SUPER_NAV_ITEMS,
   SUPER_SIDEBAR_ITEMS,
   SUPER_SIDEBAR_GROUP_ORDER,
 } from "../nav/super-sidebar";
 
+function makeProfile(overrides: Partial<ProfileWithRoles>): ProfileWithRoles {
+  return {
+    id: "usr-test-1",
+    tenant_id: "tenant-test-1",
+    full_name: "Test User",
+    email: "test@masterhrms.local",
+    avatar_url: null,
+    tenant: null,
+    roles: ["employee"],
+    workspaceRole: null,
+    permissions: [],
+    enabledModules: [],
+    allowedDashboards: [],
+    ...overrides,
+  };
+}
+
 describe("Phase 2 — Module SA-01: Super Admin Permissions, Auth Shell, Nav & Dashboard Guards", () => {
   it("P2-SA01-003: isSuperAdminUser strictly requires authoritative roles.includes('super_admin')", () => {
-    expect(isSuperAdminUser({ roles: ["super_admin"] })).toBe(true);
+    expect(isSuperAdminUser(makeProfile({ roles: ["super_admin"] }))).toBe(true);
     // Custom tenant workspaceRole display name MUST NOT grant Super Admin privileges
     expect(
-      isSuperAdminUser({
-        roles: ["employee"],
-        workspaceRole: { name: "Super Administrator" },
-      })
+      isSuperAdminUser(
+        makeProfile({
+          roles: ["employee"],
+          workspaceRole: { id: "wr-1", name: "Super Administrator", isActive: true },
+        })
+      )
     ).toBe(false);
     expect(
-      isSuperAdminUser({
-        roles: ["tenant_admin", "hr_admin"],
-        workspaceRole: { name: "Super Administrator" },
-      })
+      isSuperAdminUser(
+        makeProfile({
+          roles: ["tenant_admin", "hr_admin"],
+          workspaceRole: { id: "wr-1", name: "Super Administrator", isActive: true },
+        })
+      )
     ).toBe(false);
     expect(isSuperAdminUser(null)).toBe(false);
   });

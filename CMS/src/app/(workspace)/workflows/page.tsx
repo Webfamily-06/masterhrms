@@ -404,18 +404,19 @@ function WorkflowsPage() {
 
   // ── Queries ───────────────────────────────────────────────────────
 
-  const { data: dags = [], isLoading: dagsLoading } = useQuery<WorkflowDagDefinition[]>({
+  const {
+    data: dags = [],
+    isLoading: dagsLoading,
+    isError: dagsError,
+    refetch: refetchDags,
+  } = useQuery<WorkflowDagDefinition[]>({
     queryKey: ["workflow-dags", tenantId],
     queryFn: async () => {
-      try {
-        const res = await api.get("/workflows/dags");
-        const payload = res?.data || res || {};
-        if (Array.isArray(payload.dags)) return payload.dags;
-        if (Array.isArray(payload)) return payload;
-        return [];
-      } catch {
-        return [];
-      }
+      const res = await api.get("/workflows/dags");
+      const payload = res?.data || res || {};
+      if (Array.isArray(payload.dags)) return payload.dags;
+      if (Array.isArray(payload)) return payload;
+      return [];
     },
     enabled: hasTenant,
   });
@@ -1009,8 +1010,27 @@ function WorkflowsPage() {
           />
         </div>
 
+        {dagsError && (
+          <div
+            role="alert"
+            data-testid="workflows-error-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+          >
+            <span>Unable to load workflow definitions. Please check your connection and try again.</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-11 px-4"
+              onClick={() => refetchDags()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+
         {/* Single-row horizontally scrollable TabsList with non-color-only active bottom border */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        <Tabs sidebarMenu={false} value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <TabsList
             aria-label="Workflow automation workspaces"
             className="flex flex-nowrap overflow-x-auto w-full justify-start h-auto rounded-none border-b border-border bg-transparent p-0 gap-1"

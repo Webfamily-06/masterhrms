@@ -53,7 +53,7 @@ export default function OnboardingIndexRedirectPage() {
         <div className="size-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
           <Loader2 className="size-6 animate-spin text-primary" />
         </div>
-        <p className="text-sm font-semibold text-foreground">Loading your onboarding progress...</p>
+        <h1 className="text-base font-semibold text-foreground">Loading your onboarding progress...</h1>
       </div>
     </div>
   );

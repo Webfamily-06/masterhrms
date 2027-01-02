@@ -2,7 +2,7 @@ import { Super06AuthPage } from '@/src/components/auth/Super06AuthPage';
 import { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Root Sign In — Master HRMS',
+  title: 'Super Admin Sign In',
   description: 'Dedicated root administrator authentication portal for Super Admin access.',
   robots: {
     index: false,

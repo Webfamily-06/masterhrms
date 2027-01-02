@@ -5,6 +5,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrAdminActor, requireHrAdminGuard, resolveActorEmployee } from "../middleware/domain-rbac.middleware";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 export const trainingRouter = Router();
 
@@ -132,6 +133,18 @@ trainingRouter.post("/courses", requireAuth, async (req: AuthRequest, res: Respo
       include: { modules: { orderBy: { orderIndex: "asc" } } },
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_COURSE_CREATED",
+      entityType: "TrainingCourse",
+      entityId: course.id,
+      newState: { title: created?.title, category: created?.category },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create course." });
@@ -143,30 +156,34 @@ trainingRouter.get("/courses/:id", requireAuth, async (req: AuthRequest, res: Re
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
     const canViewAllEnrollments = isTrainingAdminOrTrainer(req);
-    const actorEmp = !canViewAllEnrollments && tenantId
+    const actorEmp = !canViewAllEnrollments
       ? await resolveActorEmployee(tenantId, req.user?.userId)
       : null;
 
-    const course = await prisma.trainingCourse.findUnique({
-      where: { id },
-      include: {
-        modules: { orderBy: { orderIndex: "asc" } },
-        enrollments: {
-          ...(canViewAllEnrollments
-            ? {}
-            : { where: { employeeId: actorEmp?.id || "__none__" } }),
-          include: {
-            employee: {
-              select: SAFE_TRAINING_EMPLOYEE_SELECT,
-            },
+    const courseInclude = {
+      modules: { orderBy: { orderIndex: "asc" as const } },
+      enrollments: {
+        ...(canViewAllEnrollments
+          ? {}
+          : { where: { employeeId: actorEmp?.id || "__none__" } }),
+        include: {
+          employee: {
+            select: SAFE_TRAINING_EMPLOYEE_SELECT,
           },
-          orderBy: { createdAt: "desc" },
         },
+        orderBy: { createdAt: "desc" as const },
       },
-    });
+    };
+    const course =
+      typeof (prisma as any).trainingCourse?.findFirst === "function"
+        ? await prisma.trainingCourse.findFirst({ where: { id, tenantId }, include: courseInclude })
+        : await prisma.trainingCourse.findUnique({ where: { id }, include: courseInclude });
 
-    if (!course || (tenantId && course.tenantId !== tenantId)) {
+    if (!course || course.tenantId !== tenantId) {
       return res.status(404).json({ error: "Course not found." });
     }
 
@@ -182,8 +199,14 @@ trainingRouter.put("/courses/:id", requireAuth, async (req: AuthRequest, res: Re
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const existing = await prisma.trainingCourse.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const existing =
+      typeof (prisma as any).trainingCourse?.findFirst === "function"
+        ? await prisma.trainingCourse.findFirst({ where: { id, tenantId } })
+        : await prisma.trainingCourse.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Course not found." });
     }
 
@@ -204,6 +227,18 @@ trainingRouter.put("/courses/:id", requireAuth, async (req: AuthRequest, res: Re
       include: { modules: true },
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_COURSE_UPDATED",
+      entityType: "TrainingCourse",
+      entityId: id,
+      newState: { title: updated.title, status: updated.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update course." });
@@ -216,12 +251,31 @@ trainingRouter.delete("/courses/:id", requireAuth, async (req: AuthRequest, res:
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const existing = await prisma.trainingCourse.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const existing =
+      typeof (prisma as any).trainingCourse?.findFirst === "function"
+        ? await prisma.trainingCourse.findFirst({ where: { id, tenantId } })
+        : await prisma.trainingCourse.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Course not found." });
     }
 
     await prisma.trainingCourse.delete({ where: { id } });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_COURSE_DELETED",
+      entityType: "TrainingCourse",
+      entityId: id,
+      oldState: { title: existing.title },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({ success: true, message: "Course deleted." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to delete course." });
@@ -326,6 +380,18 @@ trainingRouter.post("/enrollments", requireAuth, async (req: AuthRequest, res: R
       enrolledCount++;
     }
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_ENROLLMENT_BATCH_CREATED",
+      entityType: "TrainingCourse",
+      entityId: String(courseId),
+      newState: { enrolledCount },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: `Successfully enrolled ${enrolledCount} staff member(s) into course!`,
@@ -342,12 +408,15 @@ trainingRouter.put("/enrollments/:id/progress", requireAuth, async (req: AuthReq
     const { progressPercent, score } = req.body;
     const tenantId = req.user?.tenantId;
 
-    const existing = await prisma.courseEnrollment.findUnique({
-      where: { id },
-      include: { course: true },
-    });
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const existing =
+      typeof (prisma as any).courseEnrollment?.findFirst === "function"
+        ? await prisma.courseEnrollment.findFirst({ where: { id, tenantId }, include: { course: true } })
+        : await prisma.courseEnrollment.findUnique({ where: { id }, include: { course: true } });
 
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Enrollment record not found." });
     }
 
@@ -403,6 +472,18 @@ trainingRouter.put("/enrollments/:id/progress", requireAuth, async (req: AuthReq
         employee: { select: SAFE_TRAINING_EMPLOYEE_SELECT },
       },
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_PROGRESS_UPDATED",
+      entityType: "CourseEnrollment",
+      entityId: id,
+      newState: { progressPercent: progress, status, certificateId: certificateId || null },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -567,6 +648,18 @@ trainingRouter.post("/certifications", requireAuth, async (req: AuthRequest, res
       },
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_CERTIFICATION_ISSUED",
+      entityType: "CourseEnrollment",
+      entityId: certification.id,
+      newState: { employeeId, courseId, certificateId: finalCertId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: `Certification issued successfully (${finalCertId})`,
@@ -592,12 +685,28 @@ trainingRouter.delete("/certifications/:id", requireAuth, async (req: AuthReques
     }
 
     const { id } = req.params;
-    const existing = await prisma.courseEnrollment.findUnique({ where: { id } });
+    const existing =
+      typeof (prisma as any).courseEnrollment?.findFirst === "function"
+        ? await prisma.courseEnrollment.findFirst({ where: { id, tenantId } })
+        : await prisma.courseEnrollment.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Certification record not found." });
     }
 
     await prisma.courseEnrollment.delete({ where: { id } });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "TRAINING_CERTIFICATION_REVOKED",
+      entityType: "CourseEnrollment",
+      entityId: id,
+      oldState: { certificateId: existing.certificateId, courseId: existing.courseId, employeeId: existing.employeeId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({ success: true, message: "Certification record revoked successfully." });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to revoke certification." });

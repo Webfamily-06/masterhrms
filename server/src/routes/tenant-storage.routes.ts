@@ -19,6 +19,7 @@ import {
   CloudDriveVaultService,
 } from "../services/cloud-drive-vault.service";
 import { SsrfGuardError } from "../services/security/ssrf-guard.service";
+import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
 import { rawPrisma, prisma as proxiedPrisma } from "../prisma";
 
 const prisma = proxiedPrisma;
@@ -1250,7 +1251,7 @@ function handleCloudDriveRouteError(res: Response, err: any, fallbackMessage: st
  * GET /api/v1/tenant/storage/public/shares/:token
  * Unauthenticated inspection of an expiring public file share (non-sensitive metadata only).
  */
-tenantStorageRouter.get("/public/shares/:token", async (req: Request, res: Response) => {
+tenantStorageRouter.get("/public/shares/:token", sensitiveEndpointLimiter, async (req: Request, res: Response) => {
   try {
     const share = await CloudDriveVaultService.inspectPublicShare(req.params.token);
     return res.json({ success: true, share });
@@ -1263,7 +1264,7 @@ tenantStorageRouter.get("/public/shares/:token", async (req: Request, res: Respo
  * POST /api/v1/tenant/storage/public/shares/:token/access
  * Unauthenticated password-verified access/download grant for an expiring public file share.
  */
-tenantStorageRouter.post("/public/shares/:token/access", async (req: Request, res: Response) => {
+tenantStorageRouter.post("/public/shares/:token/access", sensitiveEndpointLimiter, async (req: Request, res: Response) => {
   try {
     const password =
       typeof req.body?.password === "string" ? req.body.password : undefined;

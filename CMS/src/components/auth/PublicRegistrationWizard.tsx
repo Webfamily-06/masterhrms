@@ -412,9 +412,9 @@ export function PublicRegistrationWizard() {
                 <Lock className="size-5 text-primary" aria-hidden="true" />
                 <Badge variant="outline">Invite-Only Provisioning</Badge>
               </div>
-              <CardTitle className="text-2xl font-bold">
+              <h1 className="text-2xl font-bold leading-none tracking-tight">
                 Self-Service Organization Registration Is Currently Disabled
-              </CardTitle>
+              </h1>
               <CardDescription className="text-base text-foreground/80 leading-relaxed">
                 For enterprise security and multi-tenant isolation, new MasterHRMS organizations are provisioned by a
                 Platform Super Administrator. Sign in with your workspace invitation or request an enterprise demo.

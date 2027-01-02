@@ -8,6 +8,7 @@ import fs from "fs";
 import crypto from "crypto";
 import cookieParser from "cookie-parser";
 import { validateServerEnv } from "./config/env";
+import { buildApiErrorEnvelope } from "./lib/api-contract";
 import { logger, requestCorrelationMiddleware } from "./lib/logger";
 import {
   redMetricsMiddleware,
@@ -250,7 +251,7 @@ import { awardsRouter } from "./routes/awards.routes";
 import { certificateStudioRouter } from "./routes/certificate-studio.routes";
 import { warningsRouter } from "./routes/warnings.routes";
 import { workflowsRouter } from "./routes/workflows.routes";
-import { overtimeRouter, wfhRouter, promotionRouter, probationRouter, providentFundRouter, bannedIpRouter, systemMaintenanceRouter } from "./routes/hrm-extensions.routes";
+import { overtimeRouter, wfhRouter, handleReviewOvertimeRequest, handleReviewWfhRequest, promotionRouter, probationRouter, providentFundRouter, bannedIpRouter, systemMaintenanceRouter } from "./routes/hrm-extensions.routes";
 import { budgetsRouter } from "./routes/budgets.routes";
 import { customFieldsRouter } from "./routes/custom-fields.routes";
 import { campaignsRouter } from "./routes/campaigns.routes";
@@ -280,6 +281,7 @@ import { SettingsService } from "./services/settings/settings.service";
 import { getUploadsRoot, MediaService } from "./services/media/media.service";
 import { uploadsSecurityMiddleware, isPublicUploadPath } from "./middleware/uploads-security.middleware";
 import { requireAuth, requireSuperAdmin } from "./middleware/auth";
+import { resolveTenantContext } from "./middleware/tenant-context.middleware";
 import { platformFoundationRouter } from "./routes/platform-foundation.routes";
 import { OutboxService } from "./services/outbox.service";
 import { EmailOutboxService } from "./services/email-outbox.service";
@@ -1109,6 +1111,9 @@ app.use("/api/workspace/timesheets", timesheetsRouter);
 app.use("/api/workflows", workflowsRouter);
 app.use("/api/overtime", overtimeRouter);
 app.use("/api/wfh", wfhRouter);
+// P8-API-002: Backward-compatible manager action aliases delegating to canonical review handlers
+app.post("/api/v1/hr/attendance/wfh-requests/:id/action", requireAuth, resolveTenantContext, handleReviewWfhRequest);
+app.post("/api/v1/hr/attendance/overtime-requests/:id/action", requireAuth, resolveTenantContext, handleReviewOvertimeRequest);
 app.use("/api/promotions", promotionRouter);
 app.use("/api/probation", probationRouter);
 app.use("/api/budgets", budgetsRouter);
@@ -1193,7 +1198,15 @@ app.use((req: express.Request, res: express.Response) => {
         })
       );
   }
-  return res.status(404).json({ error: "Not found", path: req.path });
+  return res.status(404).json(
+    buildApiErrorEnvelope({
+      status: 404,
+      error: "Not found",
+      code: "NOT_FOUND",
+      path: req.path,
+      requestId: (req as any).requestId || req.headers["x-request-id"],
+    })
+  );
 });
 
 // Global Error Handler
@@ -1232,7 +1245,14 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
       );
   }
 
-  return res.status(statusCode).json({ error: clientError, requestId });
+  return res.status(statusCode).json(
+    buildApiErrorEnvelope({
+      status: statusCode,
+      error: clientError,
+      code: typeof err?.code === "string" && err.code.trim() ? err.code.trim() : undefined,
+      requestId: String(requestId),
+    })
+  );
 });
 
 function registerPlatformScheduledJobs(): void {

@@ -117,7 +117,7 @@ export default function HrOffersPage() {
   const { data: candidates = [] } = useQuery({
     queryKey: ["hr-candidates-offers"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidates").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidates");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -125,7 +125,7 @@ export default function HrOffersPage() {
   const { data: jobPostings = [] } = useQuery({
     queryKey: ["hr-job-postings-offers"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-postings").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-postings");
       return Array.isArray(res) ? res : res?.data || res?.jobs || [];
     },
   });
@@ -133,7 +133,7 @@ export default function HrOffersPage() {
   const { data: departments = [] } = useQuery({
     queryKey: ["hr-departments-offers"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/organization/departments", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/organization/departments", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -141,7 +141,7 @@ export default function HrOffersPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-approvers"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/employees", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/employees", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -149,7 +149,7 @@ export default function HrOffersPage() {
   const { data: offerTemplates = [] } = useQuery({
     queryKey: ["hr-offer-templates-picker"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/offer-templates").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/offer-templates");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -157,7 +157,7 @@ export default function HrOffersPage() {
   const { data: onboardings = [] } = useQuery({
     queryKey: ["hr-candidate-onboarding"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidate-onboarding").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidate-onboarding");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

@@ -184,7 +184,10 @@ export function SmsAndWhatsappCard() {
                 placeholder="MHRMS"
                 maxLength={11}
                 className="h-9 text-xs"
-              />
+              
+  id="smsandwhatsappcard-smssenderid"
+  name="smsandwhatsappcard-smssenderid"
+  aria-label="Sms Sender Id" />
             </div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -200,7 +203,10 @@ export function SmsAndWhatsappCard() {
                   onChange={(e) => setForm((p) => ({ ...p, smsApiKey: e.target.value }))}
                   placeholder="Enter SMS API key"
                   className="h-9 text-xs pr-9"
-                />
+                
+  id="smsandwhatsappcard-smsapikey"
+  name="smsandwhatsappcard-smsapikey"
+  aria-label="Sms Api Key" />
                 <button
                   type="button"
                   onClick={() => setShowSmsKey((v) => !v)}
@@ -234,7 +240,10 @@ export function SmsAndWhatsappCard() {
                 onChange={(e) => setForm((p) => ({ ...p, whatsappPhoneNumberId: e.target.value }))}
                 placeholder="e.g. 109283746512345"
                 className="h-9 text-xs"
-              />
+              
+  id="smsandwhatsappcard-whatsappphonenumberid"
+  name="smsandwhatsappcard-whatsappphonenumberid"
+  aria-label="Whatsapp Phone Number Id" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">WhatsApp Business Account ID</Label>
@@ -243,7 +252,10 @@ export function SmsAndWhatsappCard() {
                 onChange={(e) => setForm((p) => ({ ...p, whatsappBusinessAccountId: e.target.value }))}
                 placeholder="Optional WABA ID"
                 className="h-9 text-xs"
-              />
+              
+  id="smsandwhatsappcard-whatsappbusinessaccountid"
+  name="smsandwhatsappcard-whatsappbusinessaccountid"
+  aria-label="Whatsapp Business Account Id" />
             </div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -259,7 +271,10 @@ export function SmsAndWhatsappCard() {
                   onChange={(e) => setForm((p) => ({ ...p, whatsappAccessToken: e.target.value }))}
                   placeholder="EAA..."
                   className="h-9 text-xs pr-9"
-                />
+                
+  id="smsandwhatsappcard-whatsappaccesstoken"
+  name="smsandwhatsappcard-whatsappaccesstoken"
+  aria-label="Whatsapp Access Token" />
                 <button
                   type="button"
                   onClick={() => setShowWaToken((v) => !v)}

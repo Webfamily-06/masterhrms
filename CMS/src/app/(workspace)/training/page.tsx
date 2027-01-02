@@ -297,15 +297,16 @@ function TrainingPage() {
   }, [departments, typeForm.branchId]);
 
   // 2. Training Sessions / List
-  const { data: sessions = [], isLoading: isSessionsLoading } = useQuery({
+  const {
+    data: sessions = [],
+    isLoading: isSessionsLoading,
+    isError: isSessionsError,
+    refetch: refetchSessions,
+  } = useQuery({
     queryKey: ["hr-training-sessions", tenantId],
     queryFn: async () => {
-      try {
-        const res: any = await api.get("/hr/training/sessions");
-        return Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const res: any = await api.get("/hr/training/sessions");
+      return Array.isArray(res) ? res : [];
     },
   });
 
@@ -949,8 +950,27 @@ function TrainingPage() {
         }
       />
 
+      {isSessionsError && (
+        <div
+          role="alert"
+          data-testid="training-error-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+        >
+          <span>Unable to load training sessions. Please try again.</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 px-4"
+            onClick={() => refetchSessions()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* Main Tabs Navigation */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      <Tabs sidebarMenu={false} value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-muted/40 p-1 rounded-xl border">
           <TabsList className="bg-transparent h-8 p-0 gap-1 flex-wrap">
             <TabsTrigger value="sessions" className="text-xs font-bold h-7 gap-1.5">

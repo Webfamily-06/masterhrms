@@ -134,7 +134,7 @@ export default function HrCandidatesPage() {
   const { data: jobPostings = [] } = useQuery({
     queryKey: ["hr-job-postings-candidates"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-postings").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-postings");
       return Array.isArray(res) ? res : res?.data || res?.jobs || [];
     },
   });
@@ -142,7 +142,7 @@ export default function HrCandidatesPage() {
   const { data: sources = [] } = useQuery({
     queryKey: ["hr-recruitment-candidate-sources"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidate-sources").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidate-sources");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

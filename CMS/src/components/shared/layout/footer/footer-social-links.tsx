@@ -1,6 +1,7 @@
 'use client';
 
 import { footerSocialLinks } from '@/src/data/footer-links';
+import { fetchPlatformSettingsCached } from '@/src/components/shared/layout/footer/platform-settings-cache';
 import Image from 'next/image';
 import { Fragment, useEffect, useState } from 'react';
 
@@ -26,9 +27,8 @@ export const FooterSocialLinks = () => {
     let active = true;
     const loadSocialLinks = async () => {
       try {
-        const res = await fetch('/api/cms/pages/system-platform-settings', { cache: 'no-store' });
-        if (!res.ok) return;
-        const page = await res.json();
+        const page = await fetchPlatformSettingsCached();
+        if (!page) return;
         const c = page?.content || {};
         const hasAnySocialConfig = SOCIAL_FIELDS.some((f) => typeof c[f.key] === 'string');
         if (!hasAnySocialConfig || !active) return;

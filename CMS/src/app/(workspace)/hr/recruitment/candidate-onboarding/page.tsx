@@ -95,7 +95,7 @@ export default function HrCandidateOnboardingPage() {
   const { data: checklists = [] } = useQuery({
     queryKey: ["hr-recruitment-onboarding-checklists"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/onboarding-checklists").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/onboarding-checklists");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -103,7 +103,7 @@ export default function HrCandidateOnboardingPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ["hr-employees-onboarding"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/employees", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/employees", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -111,7 +111,7 @@ export default function HrCandidateOnboardingPage() {
   const { data: candidates = [] } = useQuery({
     queryKey: ["hr-candidates-onboarding"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidates").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidates");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

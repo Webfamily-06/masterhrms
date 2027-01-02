@@ -367,6 +367,9 @@ function CmsStudio() {
               <div className="relative flex-1 max-w-md">
                 <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                 <Input
+                  id="super-cms-search"
+                  name="superCmsSearch"
+                  aria-label="Search CMS pages by title, slug, or ID"
                   placeholder="Search pages by title, slug, or ID..."
                   value={searchQuery}
                   onChange={(e) => {

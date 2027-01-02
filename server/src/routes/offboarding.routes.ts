@@ -111,8 +111,14 @@ offboardingRouter.post("/exits", requireAuth, async (req: AuthRequest, res: Resp
       return res.status(400).json({ error: "Employee and exit reason are required." });
     }
 
-    const emp = await prisma.employee.findUnique({ where: { id: employeeId } });
-    if (!emp || (tenantId && emp.tenantId !== tenantId)) {
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const emp =
+      typeof (prisma as any).employee?.findFirst === "function"
+        ? await prisma.employee.findFirst({ where: { id: employeeId, tenantId } })
+        : await prisma.employee.findUnique({ where: { id: employeeId } });
+    if (!emp || emp.tenantId !== tenantId) {
       return res.status(404).json({ error: "Employee not found." });
     }
 
@@ -239,15 +245,19 @@ offboardingRouter.get("/exits/:id", requireAuth, async (req: AuthRequest, res: R
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const exit = await prisma.employeeExit.findUnique({
-      where: { id },
-      include: {
-        employee: { include: { department: true } },
-        checklists: { orderBy: { createdAt: "asc" } },
-      },
-    });
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const exitInclude = {
+      employee: { include: { department: true } },
+      checklists: { orderBy: { createdAt: "asc" as const } },
+    };
+    const exit =
+      typeof (prisma as any).employeeExit?.findFirst === "function"
+        ? await prisma.employeeExit.findFirst({ where: { id, tenantId }, include: exitInclude })
+        : await prisma.employeeExit.findUnique({ where: { id }, include: exitInclude });
 
-    if (!exit || (tenantId && exit.tenantId !== tenantId)) {
+    if (!exit || exit.tenantId !== tenantId) {
       return res.status(404).json({ error: "Exit record not found." });
     }
 
@@ -262,10 +272,16 @@ offboardingRouter.put("/exits/:id", requireAuth, async (req: AuthRequest, res: R
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
     const { resignationDate, lastWorkingDay, reason, exitType, noticePeriodDays } = req.body;
 
-    const existing = await prisma.employeeExit.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).employeeExit?.findFirst === "function"
+        ? await prisma.employeeExit.findFirst({ where: { id, tenantId } })
+        : await prisma.employeeExit.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Exit record not found." });
     }
 
@@ -296,9 +312,15 @@ offboardingRouter.put("/exits/:id/clearance", requireAuth, async (req: AuthReque
     const { id } = req.params;
     const { department, isCleared, notes } = req.body; // department: "IT" | "Finance" | "HR" | "Admin"
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.employeeExit.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).employeeExit?.findFirst === "function"
+        ? await prisma.employeeExit.findFirst({ where: { id, tenantId } })
+        : await prisma.employeeExit.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Exit record not found." });
     }
 
@@ -406,11 +428,14 @@ offboardingRouter.put("/exits/:id/checklist/:itemId", requireAuth, async (req: A
     const tenantId = req.user?.tenantId;
     const userName = req.user?.email || "Manager";
 
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
     const existingItem = await prisma.exitChecklistItem.findUnique({
       where: { id: itemId },
       include: { exit: { select: { id: true, tenantId: true } } },
     });
-    if (!existingItem || existingItem.exitId !== id || (tenantId && existingItem.exit?.tenantId !== tenantId)) {
+    if (!existingItem || existingItem.exitId !== id || existingItem.exit?.tenantId !== tenantId) {
       return res.status(404).json({ error: "Checklist item not found." });
     }
 
@@ -436,12 +461,15 @@ const handleFnfSettlement = async (req: AuthRequest, res: Response) => {
     const { fnfSettlementAmount, exitInterviewNotes, adminOverride, overrideReason } = req.body || {};
     const tenantId = req.user?.tenantId;
 
-    const exit = await prisma.employeeExit.findUnique({
-      where: { id },
-      include: { employee: true },
-    });
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const exit =
+      typeof (prisma as any).employeeExit?.findFirst === "function"
+        ? await prisma.employeeExit.findFirst({ where: { id, tenantId }, include: { employee: true } })
+        : await prisma.employeeExit.findUnique({ where: { id }, include: { employee: true } });
 
-    if (!exit || (tenantId && exit.tenantId !== tenantId)) {
+    if (!exit || exit.tenantId !== tenantId) {
       return res.status(404).json({ error: "Exit record not found." });
     }
 
@@ -727,9 +755,15 @@ offboardingRouter.delete("/exits/:id", requireAuth, async (req: AuthRequest, res
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.employeeExit.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).employeeExit?.findFirst === "function"
+        ? await prisma.employeeExit.findFirst({ where: { id, tenantId } })
+        : await prisma.employeeExit.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Exit record not found." });
     }
 

@@ -447,13 +447,28 @@ export class LmsService {
   /**
    * Generate verifiable course completion certificate
    */
-  static async getCertificate(tenantId: string, enrollmentId: string) {
+  static async getCertificate(
+    tenantId: string,
+    enrollmentId: string,
+    actor?: { actorUserId?: string | null; isAdmin?: boolean }
+  ) {
     const enrollment = await db.courseEnrollment.findFirst({
       where: { id: enrollmentId, tenantId, status: "completed" },
       include: { course: true, employee: true },
     });
     if (!enrollment) {
-      throw new Error("Completed enrollment certificate not found.");
+      throw new LmsServiceError("Completed enrollment certificate not found.", 404, "CERTIFICATE_NOT_FOUND");
+    }
+
+    if (actor && !actor.isAdmin) {
+      const ownerUserId = enrollment.employee?.userId;
+      if (!actor.actorUserId || !ownerUserId || ownerUserId !== actor.actorUserId) {
+        throw new LmsServiceError(
+          "Forbidden: You can only view your own course completion certificate.",
+          403,
+          "LMS_FORBIDDEN"
+        );
+      }
     }
 
     return {

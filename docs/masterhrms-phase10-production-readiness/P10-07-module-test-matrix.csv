@@ -1,0 +1,10 @@
+Portal_Group,Modules,Server_Tests,CMS_Tests,Mobile_Tests,E2E_Coverage,Status
+Super Admin,SA-01 to SA-15,Included in server regression,100% PASS (SA-01..SA-15),N/A (web-only),Auth redirect verified,VERIFIED
+Company Admin,CA-01 to CA-22,Included in server regression,100% PASS,Partial ESS parity,Mocked spec available,VERIFIED
+HR Core,HR-01 to HR-09,Included in server regression,100% PASS (HR-03/05+),100% PASS,Mocked spec available,VERIFIED
+Manager Portal,MGR-01 to MGR-09,Included in server regression,100% PASS,100% PASS,phase5-manager-portal.spec.ts PASS,VERIFIED
+Employee ESS,ESS-01 to ESS-12,Included in server regression,100% PASS,100% PASS,phase6-employee-ess.spec.ts PASS,VERIFIED
+Extended Enterprise,EXT-01 to EXT-10,12/12 PASS (P7),100% PASS,100% PASS,phase7-extended-enterprise.spec.ts PASS,VERIFIED
+API Finalization,P8-API-001 to P8-API-006,5/5 PASS (P8),3/3 PASS (P8),100% PASS,Live header/CORS/401 probes PASS,VERIFIED
+Mobile Integration,P9-MOB-001 to P9-MOB-004,N/A,N/A,196/196 PASS (exit 0),Physical device pending (DEP-004),VERIFIED_CODE
+Production Readiness,P10-SEC/REG/REL/QA,8/8 PASS (P10) + 11/11 PASS (W0),3/3 PASS (P10),196/196 PASS,phase10 + smoke PASS,VERIFIED

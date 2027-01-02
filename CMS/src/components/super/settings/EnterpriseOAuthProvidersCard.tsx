@@ -149,19 +149,31 @@ export function EnterpriseOAuthProvidersCard() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Application (Client) ID</Label>
-              <Input value={form.msClientId} onChange={(e) => setForm((p) => ({ ...p, msClientId: e.target.value }))} placeholder="Azure App Client ID" className="h-8 text-xs" />
+              <Input value={form.msClientId} onChange={(e) => setForm((p) => ({ ...p, msClientId: e.target.value }))} placeholder="Azure App Client ID" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-msclientid"
+  name="enterpriseoauthproviderscard-msclientid"
+  aria-label="Ms Client Id" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Client Secret</Label>
-              <Input type="password" value={form.msClientSecret} onChange={(e) => setForm((p) => ({ ...p, msClientSecret: e.target.value }))} placeholder="Leave masked to keep" className="h-8 text-xs" />
+              <Input type="password" value={form.msClientSecret} onChange={(e) => setForm((p) => ({ ...p, msClientSecret: e.target.value }))} placeholder="Leave masked to keep" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-msclientsecret"
+  name="enterpriseoauthproviderscard-msclientsecret"
+  aria-label="Ms Client Secret" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">SSO Directory (Tenant) ID</Label>
-              <Input value={form.msTenantId} onChange={(e) => setForm((p) => ({ ...p, msTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" />
+              <Input value={form.msTenantId} onChange={(e) => setForm((p) => ({ ...p, msTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-mstenantid"
+  name="enterpriseoauthproviderscard-mstenantid"
+  aria-label="Ms Tenant Id" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Mail OAuth Authority</Label>
-              <Input value={form.msMailTenantId} onChange={(e) => setForm((p) => ({ ...p, msMailTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" />
+              <Input value={form.msMailTenantId} onChange={(e) => setForm((p) => ({ ...p, msMailTenantId: e.target.value }))} placeholder="common" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-msmailtenantid"
+  name="enterpriseoauthproviderscard-msmailtenantid"
+  aria-label="Ms Mail Tenant Id" />
               <p className="text-[10px] text-muted-foreground leading-tight">Keep &apos;common&apos; for Outlook.com &amp; M365 Graph mail (prevents #EXT# 401).</p>
             </div>
           </div>
@@ -180,8 +192,14 @@ export function EnterpriseOAuthProvidersCard() {
               </div>
             </div>
             <div className="space-y-2">
-              <Input value={form.ghClientId} onChange={(e) => setForm((p) => ({ ...p, ghClientId: e.target.value }))} placeholder="GitHub Client ID" className="h-8 text-xs" />
-              <Input type="password" value={form.ghClientSecret} onChange={(e) => setForm((p) => ({ ...p, ghClientSecret: e.target.value }))} placeholder="GitHub Client Secret" className="h-8 text-xs" />
+              <Input value={form.ghClientId} onChange={(e) => setForm((p) => ({ ...p, ghClientId: e.target.value }))} placeholder="GitHub Client ID" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-ghclientid"
+  name="enterpriseoauthproviderscard-ghclientid"
+  aria-label="Gh Client Id" />
+              <Input type="password" value={form.ghClientSecret} onChange={(e) => setForm((p) => ({ ...p, ghClientSecret: e.target.value }))} placeholder="GitHub Client Secret" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-ghclientsecret"
+  name="enterpriseoauthproviderscard-ghclientsecret"
+  aria-label="Gh Client Secret" />
             </div>
           </div>
 
@@ -196,8 +214,14 @@ export function EnterpriseOAuthProvidersCard() {
               </div>
             </div>
             <div className="space-y-2">
-              <Input value={form.slackClientId} onChange={(e) => setForm((p) => ({ ...p, slackClientId: e.target.value }))} placeholder="Slack Client ID" className="h-8 text-xs" />
-              <Input type="password" value={form.slackClientSecret} onChange={(e) => setForm((p) => ({ ...p, slackClientSecret: e.target.value }))} placeholder="Slack Client Secret" className="h-8 text-xs" />
+              <Input value={form.slackClientId} onChange={(e) => setForm((p) => ({ ...p, slackClientId: e.target.value }))} placeholder="Slack Client ID" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-slackclientid"
+  name="enterpriseoauthproviderscard-slackclientid"
+  aria-label="Slack Client Id" />
+              <Input type="password" value={form.slackClientSecret} onChange={(e) => setForm((p) => ({ ...p, slackClientSecret: e.target.value }))} placeholder="Slack Client Secret" className="h-8 text-xs" 
+  id="enterpriseoauthproviderscard-slackclientsecret"
+  name="enterpriseoauthproviderscard-slackclientsecret"
+  aria-label="Slack Client Secret" />
             </div>
           </div>
         </div>

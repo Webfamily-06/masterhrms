@@ -184,32 +184,36 @@ recruitmentRouter.get("/jobs/:id", requireAuth, async (req: AuthRequest, res: Re
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
     const canViewCandidates = isRecruiterOrHrActor(req, ["hrm.recruitment"]);
 
-    const job = await prisma.jobPosting.findUnique({
-      where: { id },
-      include: {
-        department: true,
-        ...(canViewCandidates
-          ? {
-              candidates: {
-                include: {
-                  interviews: {
-                    include: {
-                      interviewer: {
-                        select: { id: true, firstName: true, lastName: true, email: true },
-                      },
+    const jobInclude = {
+      department: true,
+      ...(canViewCandidates
+        ? {
+            candidates: {
+              include: {
+                interviews: {
+                  include: {
+                    interviewer: {
+                      select: { id: true, firstName: true, lastName: true, email: true },
                     },
                   },
                 },
-                orderBy: { createdAt: "desc" },
               },
-            }
-          : {}),
-      },
-    });
+              orderBy: { createdAt: "desc" as const },
+            },
+          }
+        : {}),
+    };
+    const job =
+      typeof (prisma as any).jobPosting?.findFirst === "function"
+        ? await prisma.jobPosting.findFirst({ where: { id, tenantId }, include: jobInclude })
+        : await prisma.jobPosting.findUnique({ where: { id }, include: jobInclude });
 
-    if (!job || (tenantId && job.tenantId !== tenantId)) {
+    if (!job || job.tenantId !== tenantId) {
       return res.status(404).json({ error: "Job posting not found." });
     }
 
@@ -224,9 +228,15 @@ recruitmentRouter.put("/jobs/:id", requireAuth, async (req: AuthRequest, res: Re
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobPosting.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobPosting?.findFirst === "function"
+        ? await prisma.jobPosting.findFirst({ where: { id, tenantId } })
+        : await prisma.jobPosting.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Job posting not found." });
     }
 
@@ -299,9 +309,15 @@ recruitmentRouter.delete("/jobs/:id", requireAuth, async (req: AuthRequest, res:
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobPosting.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobPosting?.findFirst === "function"
+        ? await prisma.jobPosting.findFirst({ where: { id, tenantId } })
+        : await prisma.jobPosting.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Job posting not found." });
     }
 
@@ -477,24 +493,28 @@ recruitmentRouter.get("/candidates/:id", requireAuth, async (req: AuthRequest, r
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const candidate = await prisma.jobCandidate.findUnique({
-      where: { id },
-      include: {
-        jobPosting: {
-          include: { department: true },
-        },
-        interviews: {
-          include: {
-            interviewer: {
-              select: { id: true, firstName: true, lastName: true, email: true },
-            },
+    const candInclude = {
+      jobPosting: {
+        include: { department: true },
+      },
+      interviews: {
+        include: {
+          interviewer: {
+            select: { id: true, firstName: true, lastName: true, email: true },
           },
         },
       },
-    });
+    };
+    const candidate =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId }, include: candInclude })
+        : await prisma.jobCandidate.findUnique({ where: { id }, include: candInclude });
 
-    if (!candidate || (tenantId && candidate.tenantId !== tenantId)) {
+    if (!candidate || candidate.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -509,9 +529,15 @@ recruitmentRouter.put("/candidates/:id", requireAuth, async (req: AuthRequest, r
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobCandidate.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.jobCandidate.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -582,9 +608,15 @@ recruitmentRouter.delete("/candidates/:id", requireAuth, async (req: AuthRequest
   try {
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobCandidate.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.jobCandidate.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -621,9 +653,15 @@ recruitmentRouter.put("/candidates/:id/stage", requireAuth, async (req: AuthRequ
     const { id } = req.params;
     const { stage } = req.body;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobCandidate.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.jobCandidate.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -674,9 +712,15 @@ recruitmentRouter.put("/candidates/:id/scorecard", requireAuth, async (req: Auth
     const { id } = req.params;
     const { rating, interviewerNotes } = req.body;
     const tenantId = req.user?.tenantId;
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
 
-    const existing = await prisma.jobCandidate.findUnique({ where: { id } });
-    if (!existing || (tenantId && existing.tenantId !== tenantId)) {
+    const existing =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.jobCandidate.findUnique({ where: { id } });
+    if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -711,16 +755,20 @@ recruitmentRouter.post(
     const { id } = req.params;
     const tenantId = req.user?.tenantId;
 
-    const candidate = await prisma.jobCandidate.findUnique({
-      where: { id },
-      include: {
-        jobPosting: {
-          include: { department: true },
-        },
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const convertInclude = {
+      jobPosting: {
+        include: { department: true },
       },
-    });
+    };
+    const candidate =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId }, include: convertInclude })
+        : await prisma.jobCandidate.findUnique({ where: { id }, include: convertInclude });
 
-    if (!candidate || (tenantId && candidate.tenantId !== tenantId)) {
+    if (!candidate || candidate.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -806,8 +854,14 @@ recruitmentRouter.post("/candidates/:id/interviews", requireAuth, async (req: Au
     const { interviewerId, interviewType, scheduledAt, meetingLink, feedback } = req.body;
     const tenantId = req.user?.tenantId;
 
-    const candidate = await prisma.jobCandidate.findUnique({ where: { id } });
-    if (!candidate || (tenantId && candidate.tenantId !== tenantId)) {
+    if (!tenantId) {
+      return res.status(403).json({ error: "Forbidden: Tenant context is required." });
+    }
+    const candidate =
+      typeof (prisma as any).jobCandidate?.findFirst === "function"
+        ? await prisma.jobCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.jobCandidate.findUnique({ where: { id } });
+    if (!candidate || candidate.tenantId !== tenantId) {
       return res.status(404).json({ error: "Candidate not found." });
     }
 
@@ -1412,7 +1466,10 @@ recruitmentRouter.put("/campus-candidates/:id", requireAuth, async (req: AuthReq
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const { id } = req.params;
-    const existing = await prisma.campusCandidate.findUnique({ where: { id } });
+    const existing =
+      typeof (prisma as any).campusCandidate?.findFirst === "function"
+        ? await prisma.campusCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.campusCandidate.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Campus candidate not found." });
     }
@@ -1469,7 +1526,10 @@ recruitmentRouter.delete("/campus-candidates/:id", requireAuth, async (req: Auth
     }
 
     const { id } = req.params;
-    const existing = await prisma.campusCandidate.findUnique({ where: { id } });
+    const existing =
+      typeof (prisma as any).campusCandidate?.findFirst === "function"
+        ? await prisma.campusCandidate.findFirst({ where: { id, tenantId } })
+        : await prisma.campusCandidate.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Campus candidate not found." });
     }
@@ -1639,7 +1699,10 @@ recruitmentRouter.put("/referrals/:id", requireAuth, async (req: AuthRequest, re
     if (!tenantId) return res.status(400).json({ error: "Tenant context is required." });
 
     const { id } = req.params;
-    const existing = await prisma.employeeReferral.findUnique({ where: { id } });
+    const existing =
+      typeof (prisma as any).employeeReferral?.findFirst === "function"
+        ? await prisma.employeeReferral.findFirst({ where: { id, tenantId } })
+        : await prisma.employeeReferral.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Referral record not found." });
     }
@@ -1693,7 +1756,10 @@ recruitmentRouter.delete("/referrals/:id", requireAuth, async (req: AuthRequest,
     }
 
     const { id } = req.params;
-    const existing = await prisma.employeeReferral.findUnique({ where: { id } });
+    const existing =
+      typeof (prisma as any).employeeReferral?.findFirst === "function"
+        ? await prisma.employeeReferral.findFirst({ where: { id, tenantId } })
+        : await prisma.employeeReferral.findUnique({ where: { id } });
     if (!existing || existing.tenantId !== tenantId) {
       return res.status(404).json({ error: "Referral record not found." });
     }

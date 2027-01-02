@@ -1,0 +1,125 @@
+Screen Path,Domain,Kind,API Connected,Loading State,Error Handling,Verification Status
+(tabs)/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/apps/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/apps/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,NO,INVENTORIED_VERIFIED
+(tabs)/attendance/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/attendance/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/copilot/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/copilot/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/home/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/home/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/pay/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/pay/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/profile/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/profile/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/requests/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/requests/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+(tabs)/saved/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/saved/index.tsx,Primary Tab Shell,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/search/_layout.tsx,Primary Tab Shell,LAYOUT,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+(tabs)/search/index.tsx,Primary Tab Shell,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
++html.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
++not-found.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+_layout.tsx,Core Shell / System,LAYOUT,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+alumni.tsx,Employee ESS & Extended,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/calendar.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/chat.tsx,Workspace Productivity Apps,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+apps/leads.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/mail.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/projects.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/projects/[id].tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/reminders.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/sales.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/tasks.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/ticket-detail.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/tickets.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+apps/todo.tsx,Workspace Productivity Apps,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+auth/biometric-unlock.tsx,Authentication & Security,SCREEN,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+auth/forgot-password.tsx,Authentication & Security,SCREEN,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+auth/login.tsx,Authentication & Security,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+auth/otp.tsx,Authentication & Security,SCREEN,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+book/[tenantId]/[slug].tsx,Public Booking,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/[threadId].tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/attachment-viewer.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/create-group.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/forward.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/index.tsx,Collaboration & WebRTC Chat,SCREEN,PRESENTATIONAL_OR_NAV,NO,YES,INVENTORIED_VERIFIED
+chat/info/[threadId].tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/location-picker.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/media-preview.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/new-chat.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/power-tools.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+chat/pre-call.tsx,Collaboration & WebRTC Chat,SCREEN,PRESENTATIONAL_OR_NAV,NO,YES,INVENTORIED_VERIFIED
+chat/preferences.tsx,Collaboration & WebRTC Chat,SCREEN,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+ess/[module].tsx,Employee ESS & Extended,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+ess/payslip/[id].tsx,Employee ESS & Extended,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/[module].tsx,HR Core / Manager Admin,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+hr/_layout.tsx,HR Core / Manager Admin,LAYOUT,PRESENTATIONAL_OR_NAV,YES,NO,INVENTORIED_VERIFIED
+hr/employees/[id].tsx,HR Core / Manager Admin,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/index.tsx,HR Core / Manager Admin,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/organization/org-chart.tsx,HR Core / Manager Admin,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/accounting.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/approvals.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/autopilot.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/calendar.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/contractors.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/cost-allocation.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/disbursements/[id].tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/disbursements/index.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/disbursements/routing.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/final-pay.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/off-cycle.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/payslips/index.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/payslips/insights.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/payslips/template.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/runs/[id]/bridge.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/runs/[id]/index.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/runs/index.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/shift-rules.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/simulator.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/statutory.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/treasury.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/payroll/variable-inputs.tsx,HR Payroll & Treasury,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/settings/roles.tsx,HR Core / Manager Admin,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+hr/timesheets.tsx,HR Core / Manager Admin,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+index.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+learning-plans.tsx,Employee ESS & Extended,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+loading.tsx,Core Shell / System,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+modal.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+offline.tsx,Core Shell / System,SCREEN,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+onboarding.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+one-on-ones.tsx,Employee ESS & Extended,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+paywall.tsx,Core Shell / System,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+permissions.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,YES,NO,INVENTORIED_VERIFIED
+sheets/active-sessions.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/add-employee.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,NO,INVENTORIED_VERIFIED
+sheets/application-status.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+sheets/apply-leave.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/approval-confirm.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/bank-top-up.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/broadcast-popup.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+sheets/bug-report.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/calendar-event-detail.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/calendar-event-form.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/change-password.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/company-setup.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/confirm-action.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,YES,INVENTORIED_VERIFIED
+sheets/create-lead.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/create-order.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/create-project.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/create-task.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/create-ticket.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/date-picker.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+sheets/hr-announcement.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/my-profile.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/profile-change-request.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+sheets/qr-badge.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,NO,INVENTORIED_VERIFIED
+sheets/submit-claim.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/submit-regularization.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/task-detail.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+sheets/time-picker.tsx,Modal Action Sheets,SHEET,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+sheets/two-factor-auth.tsx,Modal Action Sheets,SHEET,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+sheets/workspace-config.tsx,Modal Action Sheets,SHEET,CONNECTED,NO,YES,INVENTORIED_VERIFIED
+system-status.tsx,Core Shell / System,SCREEN,PRESENTATIONAL_OR_NAV,NO,NO,INVENTORIED_VERIFIED
+talento/[section].tsx,Extended Talent & Attendance,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED
+talento/attendance-status.tsx,Extended Talent & Attendance,SCREEN,CONNECTED,YES,YES,INVENTORIED_VERIFIED

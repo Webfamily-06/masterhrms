@@ -10,6 +10,7 @@ import {
   calculateEsopVesting,
 } from "../services/wave2-enterprise-engine.service";
 import { resolveSafeTake } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 const HR_BENEFITS_ROLES = [
   "super_admin",
@@ -263,6 +264,17 @@ hrBenefitsRouter.post("/plans", async (req: AuthRequest, res: Response) => {
       },
     });
     invalidateBenefitsOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "BENEFIT_PLAN_CREATED",
+      entityType: "BenefitPlan",
+      entityId: created.id,
+      newState: { name: created.name, planType: created.planType },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create benefit plan." });
@@ -292,6 +304,17 @@ hrBenefitsRouter.post("/claims/:id/review", async (req: AuthRequest, res: Respon
       return res.status(404).json({ error: "Benefit claim not found." });
     }
     invalidateBenefitsOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "BENEFIT_CLAIM_REVIEWED",
+      entityType: "BenefitClaim",
+      entityId: req.params.id,
+      newState: { status: req.body?.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ updatedCount: updated.count });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update claim." });
@@ -349,6 +372,17 @@ hrBenefitsRouter.post("/esop-grants", async (req: AuthRequest, res: Response) =>
       },
     });
     invalidateBenefitsOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "ESOP_GRANT_CREATED",
+      entityType: "EsopGrant",
+      entityId: created.id,
+      newState: { employeeId: created.employeeId, totalOptions: created.totalOptions },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to create ESOP grant." });
@@ -459,6 +493,17 @@ meBenefitsRouter.post("/enroll", async (req: AuthRequest, res: Response) => {
       include: { benefitPlan: true },
     });
     invalidateBenefitsOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "BENEFIT_ENROLLMENT_CREATED",
+      entityType: "BenefitEnrollment",
+      entityId: created.id,
+      newState: { benefitPlanId: created.benefitPlanId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to enroll in benefit plan." });
@@ -492,6 +537,17 @@ meBenefitsRouter.post("/claims", async (req: AuthRequest, res: Response) => {
       },
     });
     invalidateBenefitsOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "BENEFIT_CLAIM_SUBMITTED",
+      entityType: "BenefitClaim",
+      entityId: created.id,
+      newState: { status: created.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to submit insurance claim." });

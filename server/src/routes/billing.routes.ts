@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
 import { matchesPermissionCode } from "../lib/permission-matcher";
 import { parsePagination, paginate, resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
 import { broadcastToTenant } from "../socket";
@@ -429,7 +430,7 @@ billingRouter.get("/public-plans", async (_req, res: Response) => {
 // ---------------------------------------------------------------------------
 // 0.05 POST /api/billing/calculate - Dynamic pricing calculation
 // ---------------------------------------------------------------------------
-billingRouter.post("/calculate", async (req: any, res: Response) => {
+billingRouter.post("/calculate", sensitiveEndpointLimiter, async (req: any, res: Response) => {
   try {
     const db = rawPrisma || prisma;
     const { planId, duration = "1_month", userCount, couponCode, tenantId } = req.body;
@@ -444,9 +445,13 @@ billingRouter.post("/calculate", async (req: any, res: Response) => {
     let couponResult: any = null;
 
     if (couponCode && typeof couponCode === "string" && couponCode.trim()) {
+      const trustedTenantId = req.user?.tenantId || (req as any).resolvedTenant?.id || undefined;
+      const scopedTenantId = req.user?.roles?.includes("super_admin")
+        ? tenantId || trustedTenantId
+        : trustedTenantId;
       couponResult = await validateCoupon({
         code: couponCode.trim(),
-        tenantId: tenantId || req.user?.tenantId,
+        tenantId: scopedTenantId,
         planId: plan.id,
         duration: pricing.durationKey,
         purchaseAmount: pricing.sellingPrice,
@@ -473,12 +478,16 @@ billingRouter.post("/calculate", async (req: any, res: Response) => {
 // ---------------------------------------------------------------------------
 // 0.1 POST /api/billing/validate-coupon - Validate promo coupon
 // ---------------------------------------------------------------------------
-billingRouter.post("/validate-coupon", async (req: any, res: Response) => {
+billingRouter.post("/validate-coupon", sensitiveEndpointLimiter, async (req: any, res: Response) => {
   try {
     const { code, planId, duration, amount, tenantId } = req.body;
+    const trustedTenantId = req.user?.tenantId || (req as any).resolvedTenant?.id || undefined;
+    const scopedTenantId = req.user?.roles?.includes("super_admin")
+      ? tenantId || trustedTenantId
+      : trustedTenantId;
     const result = await validateCoupon({
       code,
-      tenantId: tenantId || req.user?.tenantId,
+      tenantId: scopedTenantId,
       planId,
       duration,
       purchaseAmount: Number(amount) || 0,

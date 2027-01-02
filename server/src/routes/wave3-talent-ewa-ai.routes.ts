@@ -13,6 +13,7 @@ import {
 } from "../services/wave3-enterprise-engine.service";
 import { computeEnpsMetrics } from "../services/engagement-engine.service";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 const HR_ADMIN_ROLES = [
   "super_admin",
@@ -208,6 +209,17 @@ hrSuccessionSkillsRouter.post("/skills", async (req: AuthRequest, res: Response)
       },
     });
     invalidateSuccessionOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "SUCCESSION_SKILL_CREATED",
+      entityType: "SkillDefinition",
+      entityId: created.id,
+      newState: { name: created.name, targetLevel: parsedTarget },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     if (err?.code === "P2002") {
@@ -261,6 +273,17 @@ hrSuccessionSkillsRouter.post("/assessments", async (req: AuthRequest, res: Resp
       },
     });
     invalidateSuccessionOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "SKILL_ASSESSMENT_RECORDED",
+      entityType: "SkillAssessment",
+      entityId: saved.id,
+      newState: { employeeId: saved.employeeId, skillId: saved.skillId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(saved);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to record skill assessment." });
@@ -295,6 +318,17 @@ hrSuccessionSkillsRouter.post("/critical-roles", async (req: AuthRequest, res: R
       },
     });
     invalidateSuccessionOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CRITICAL_ROLE_CREATED",
+      entityType: "CriticalRole",
+      entityId: created.id,
+      newState: { roleTitle: created.roleTitle, riskOfLoss: created.riskOfLoss },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to register critical role." });
@@ -338,6 +372,17 @@ hrSuccessionSkillsRouter.post("/critical-roles/:roleId/nominate", async (req: Au
       },
     });
     invalidateSuccessionOverviewCache(tenantId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "SUCCESSOR_NOMINATED",
+      entityType: "SuccessionNomination",
+      entityId: created.id,
+      newState: { criticalRoleId: req.params.roleId, candidateEmployeeId: created.candidateEmployeeId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to nominate successor." });
@@ -478,6 +523,17 @@ hrEwaRouter.put("/policy", async (req: AuthRequest, res: Response) => {
         isActive: Boolean(isActive),
       },
     });
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "EWA_POLICY_UPDATED",
+      entityType: "EwaPolicyConfig",
+      entityId: saved.id,
+      newState: { isActive: Boolean(isActive), autoRecoverInPayroll: Boolean(autoRecoverInPayroll) },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json(saved);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update EWA policy." });
@@ -519,6 +575,17 @@ hrEwaRouter.post("/requests/:id/action", async (req: AuthRequest, res: Response)
     }
 
     const updated = await db.ewaDrawdownRequest.update({ where: { id: existing.id }, data });
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "EWA_REQUEST_ACTIONED",
+      entityType: "EwaDrawdownRequest",
+      entityId: existing.id,
+      newState: { status: updated.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json(updated);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to process EWA action." });
@@ -716,7 +783,19 @@ meEwaRouter.post("/drawdown", async (req: AuthRequest, res: Response) => {
     if ("errorStatus" in txOutcome && txOutcome.errorStatus) {
       return res.status(txOutcome.errorStatus).json(txOutcome.errorBody);
     }
-    return res.status(201).json((txOutcome as any).created);
+    const createdDrawdown = (txOutcome as any).created;
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "EWA_DRAWDOWN_REQUESTED",
+      entityType: "EwaDrawdownRequest",
+      entityId: createdDrawdown?.id || tenantId,
+      newState: { status: createdDrawdown?.status || "pending" },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+    return res.status(201).json(createdDrawdown);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to execute EWA drawdown." });
   }

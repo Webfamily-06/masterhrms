@@ -6332,16 +6332,16 @@ export const hrmsApi = {
   },
 
   async actionTeamWfh(id: string, action: 'approve' | 'reject', remarks?: string) {
-    return apiRequest<Record<string, unknown>>(`/api/v1/hr/attendance/wfh-requests/${encodeURIComponent(id)}/action`, {
-      method: 'POST',
-      body: { action, status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
+    return apiRequest<Record<string, unknown>>(`/api/wfh/${encodeURIComponent(id)}/review`, {
+      method: 'PUT',
+      body: { status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
     });
   },
 
   async actionTeamOvertime(id: string, action: 'approve' | 'reject', remarks?: string) {
-    return apiRequest<Record<string, unknown>>(`/api/v1/hr/attendance/overtime-requests/${encodeURIComponent(id)}/action`, {
-      method: 'POST',
-      body: { action, status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
+    return apiRequest<Record<string, unknown>>(`/api/overtime/${encodeURIComponent(id)}/review`, {
+      method: 'PUT',
+      body: { status: action === 'approve' ? 'approved' : 'rejected', reviewRemarks: remarks },
     });
   },
 

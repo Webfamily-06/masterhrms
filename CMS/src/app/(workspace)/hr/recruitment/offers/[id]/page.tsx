@@ -41,7 +41,7 @@ export default function ViewOfferDetailsPage() {
     queryKey: ["hr-candidate-onboarding"],
     enabled: String(offer?.status || "").toLowerCase() === "accepted",
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/candidate-onboarding").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/candidate-onboarding");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

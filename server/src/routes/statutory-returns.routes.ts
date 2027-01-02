@@ -9,6 +9,7 @@ import { StatutoryReturnService } from '../services/statutory-return.service';
 import { Form16Service } from '../services/form-16.service';
 import { Form24QService } from '../services/form-24q.service';
 import { EpfoEsicService } from '../services/epfo-esic.service';
+import { AuditService } from '../services/audit.service';
 
 export const statutoryReturnsRouter = Router();
 
@@ -143,6 +144,18 @@ statutoryReturnsRouter.post('/epf/generate', async (req: AuthRequest, res: Respo
       generatedBy: req.user?.email || 'admin',
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_EPF_GENERATED",
+      entityType: "StatutoryFiling",
+      entityId: (result as any).filingId || result.fileName || tenantId,
+      newState: { fileName: result.fileName, totalMembers: result.totalMembers },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: `EPFO ECR file ${result.fileName} generated successfully for ${result.totalMembers} members.`,
@@ -178,6 +191,18 @@ statutoryReturnsRouter.post('/esic/generate', async (req: AuthRequest, res: Resp
       format: format === 'csv' ? 'csv' : 'xlsx',
       generatedBy: req.user?.email || 'admin',
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_ESIC_GENERATED",
+      entityType: "StatutoryFiling",
+      entityId: (result as any).filingId || result.fileName || tenantId,
+      newState: { fileName: result.fileName, totalMembers: result.totalMembers },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -258,6 +283,18 @@ statutoryReturnsRouter.post('/filings/:id/record-challan', async (req: AuthReque
       },
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_CHALLAN_RECORDED",
+      entityType: "StatutoryFiling",
+      entityId: req.params.id,
+      newState: { challanTrrn, status: "filed" },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({
       success: true,
       message: `Challan reference ${challanTrrn} recorded successfully.`,
@@ -290,6 +327,18 @@ statutoryReturnsRouter.post('/form16/generate', async (req: AuthRequest, res: Re
       generatedBy: req.user?.email || 'admin',
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_FORM16_GENERATED",
+      entityType: "StatutoryFiling",
+      entityId: (result as any).filingId || result.employeeCode || tenantId,
+      newState: { employeeCode: result.employeeCode },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: `Form 16 generated successfully for ${result.employeeName} (${result.employeeCode})`,
@@ -318,6 +367,18 @@ statutoryReturnsRouter.post('/form24q/generate', async (req: AuthRequest, res: R
       payrollRunId,
       generatedBy: req.user?.email || 'admin',
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_FORM24Q_GENERATED",
+      entityType: "StatutoryFiling",
+      entityId: (result as any).filingId || `${result.financialYear}-${result.quarter}`,
+      newState: { quarter: result.quarter, financialYear: result.financialYear },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -354,6 +415,18 @@ statutoryReturnsRouter.post('/claims/generate', async (req: AuthRequest, res: Re
       ifscCode,
       generatedBy: req.user?.email || 'admin',
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_CLAIM_GENERATED",
+      entityType: "StatutoryClaim",
+      entityId: String(employeeId),
+      newState: { claimType, employeeId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,

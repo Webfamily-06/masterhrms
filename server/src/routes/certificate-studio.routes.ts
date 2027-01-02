@@ -110,6 +110,16 @@ certificateStudioRouter.post("/branding", upload.single("file"), async (req: Aut
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_BRANDING_UPLOADED",
+      entityType: "CertificateBrandingAsset",
+      entityId: asset.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ asset });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to save branding asset." });
@@ -159,6 +169,16 @@ certificateStudioRouter.post("/branding/replace", upload.single("file"), async (
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_BRANDING_REPLACED",
+      entityType: "CertificateBrandingAsset",
+      entityId: newAsset.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ asset: newAsset });
   } catch (err: any) {
     return res.status(err.status || 400).json({ error: err.message || "Failed to replace branding asset." });
@@ -185,6 +205,16 @@ certificateStudioRouter.delete("/branding/:id", async (req: AuthRequest, res: Re
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     await CertificateStudioService.deleteBrandingAsset(tenantId, req.params.id, req.user?.userId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_BRANDING_DEACTIVATED",
+      entityType: "CertificateBrandingAsset",
+      entityId: req.params.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ success: true, message: "Asset deactivated successfully." });
   } catch (err: any) {
     const status = err.status || (err.code === "CERTIFICATE_ASSET_IN_USE" ? 409 : 400);
@@ -242,6 +272,16 @@ certificateStudioRouter.post("/signatories", async (req: AuthRequest, res: Respo
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_SIGNATORY_CREATED",
+      entityType: "CertificateSignatory",
+      entityId: signatory.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ signatory });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to create signatory." });
@@ -265,6 +305,16 @@ certificateStudioRouter.put("/signatories/:id", async (req: AuthRequest, res: Re
       ...(effectiveTo !== undefined ? { effectiveTo: effectiveTo ? new Date(effectiveTo) : undefined } : {}),
       actorUserId: req.user?.userId
     });
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_SIGNATORY_UPDATED",
+      entityType: "CertificateSignatory",
+      entityId: req.params.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ signatory: updated });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to update signatory." });
@@ -283,6 +333,16 @@ certificateStudioRouter.post("/signatories/:id/authorize", async (req: AuthReque
     }
 
     const updated = await CertificateStudioService.authorizeSignatory(tenantId, req.params.id, status, req.user?.userId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_SIGNATORY_AUTHORIZED",
+      entityType: "CertificateSignatory",
+      entityId: req.params.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ signatory: updated });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to change signatory status." });
@@ -402,6 +462,17 @@ certificateStudioRouter.post("/templates/:id/duplicate", async (req: AuthRequest
 
     const { customName } = req.body;
     const duplicated = await CertificateStudioService.duplicateTemplate(tenantId, req.params.id, req.user?.userId, customName);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_DUPLICATED",
+      entityType: "CertificateTemplate",
+      entityId: duplicated.id,
+      newState: { sourceTemplateId: req.params.id },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ template: duplicated });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to duplicate template." });
@@ -415,6 +486,16 @@ certificateStudioRouter.post("/templates/:id/publish", async (req: AuthRequest, 
     if (!tenantId) return res.status(400).json({ error: "Tenant context required." });
 
     const published = await CertificateStudioService.publishTemplate(tenantId, req.params.id, req.user?.userId);
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_PUBLISHED",
+      entityType: "CertificateTemplate",
+      entityId: req.params.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ template: published, message: "Template published successfully." });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to publish template." });
@@ -440,6 +521,16 @@ certificateStudioRouter.post("/templates/:id/save-design", async (req: AuthReque
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_DESIGN_SAVED",
+      entityType: "CertificateTemplate",
+      entityId: req.params.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json(result);
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to save design." });
@@ -513,6 +604,16 @@ certificateStudioRouter.post("/templates/import/html", async (req: AuthRequest, 
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_IMPORTED_HTML",
+      entityType: "CertificateTemplate",
+      entityId: template.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ template });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to import HTML template." });
@@ -540,6 +641,16 @@ certificateStudioRouter.post("/templates/import/background", upload.single("file
       actorUserId: req.user?.userId
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_IMPORTED_BG",
+      entityType: "CertificateTemplate",
+      entityId: template.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ template });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to import background template." });
@@ -580,6 +691,16 @@ certificateStudioRouter.post("/assignments", async (req: AuthRequest, res: Respo
       isDefault
     );
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "CERT_TEMPLATE_ASSIGNED",
+      entityType: "CertificateAssignment",
+      entityId: assignment.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ assignment, message: "Template successfully assigned to award type." });
   } catch (err: any) {
     return res.status(400).json({ error: err.message || "Failed to save template assignment." });

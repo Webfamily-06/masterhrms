@@ -1,6 +1,9 @@
 import { Router, Request, Response } from "express";
 import crypto from "crypto";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { resolveTenantContext } from "../middleware/tenant-context.middleware";
+import { publicApiRateLimiter } from "../middleware/security-hardening.middleware";
+import { sendApiError } from "../lib/api-contract";
 
 export const qzRouter = Router();
 
@@ -31,13 +34,15 @@ function getQzSigningMaterial(): { certificate: string; privateKey: string } {
  * GET /api/qz/certificate
  * Returns the configured X.509 certificate for QZ-Tray validation (503 if unconfigured)
  */
-qzRouter.get("/certificate", (_req: Request, res: Response) => {
+qzRouter.get("/certificate", publicApiRateLimiter, (_req: Request, res: Response) => {
   const { certificate } = getQzSigningMaterial();
   if (!certificate) {
-    return res.status(503).json({
-      error: "QZ-Tray signing certificate is not configured on this server.",
-      code: "QZ_NOT_CONFIGURED",
-    });
+    return sendApiError(
+      res,
+      503,
+      "QZ-Tray signing certificate is not configured on this server.",
+      "QZ_NOT_CONFIGURED"
+    );
   }
   res.setHeader("Content-Type", "text/plain");
   return res.send(certificate);
@@ -47,19 +52,21 @@ qzRouter.get("/certificate", (_req: Request, res: Response) => {
  * POST /api/qz/sign
  * Authenticated RSA-SHA512 QZ-Tray payload signer (fail-closed 503 if keys unconfigured)
  */
-qzRouter.post("/sign", requireAuth, (req: AuthRequest, res: Response) => {
+qzRouter.post("/sign", requireAuth, resolveTenantContext, (req: AuthRequest, res: Response) => {
   try {
     const toSign = req.body?.request || req.body?.data || "";
     if (!toSign || typeof toSign !== "string") {
-      return res.status(400).json({ error: "No payload provided to sign" });
+      return sendApiError(res, 400, "No payload provided to sign", "QZ_PAYLOAD_REQUIRED");
     }
 
     const { certificate, privateKey } = getQzSigningMaterial();
     if (!privateKey || !certificate) {
-      return res.status(503).json({
-        error: "QZ-Tray signing certificate and private key are not configured on this server.",
-        code: "QZ_NOT_CONFIGURED",
-      });
+      return sendApiError(
+        res,
+        503,
+        "QZ-Tray signing certificate and private key are not configured on this server.",
+        "QZ_NOT_CONFIGURED"
+      );
     }
 
     const signer = crypto.createSign("SHA512");
@@ -71,6 +78,8 @@ qzRouter.post("/sign", requireAuth, (req: AuthRequest, res: Response) => {
     return res.send(signature);
   } catch (err: any) {
     console.error("QZ signing error:", err);
-    return res.status(500).json({ error: "Signing failed: " + err.message });
+    return sendApiError(res, 500, "Failed to sign print payload.", "QZ_SIGNING_ERROR", {
+      requestId: (req as any).requestId,
+    });
   }
 });

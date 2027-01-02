@@ -64,7 +64,7 @@ export function HeroWorkspaceShowcase() {
                 className={cn(
                   'min-h-9 cursor-pointer rounded-lg px-4 text-sm font-medium transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
                   selected
-                    ? 'bg-primary-600 text-white'
+                    ? 'bg-primary-700 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 )}
               >

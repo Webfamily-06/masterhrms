@@ -173,32 +173,31 @@ function OkrPerformancePage() {
     enabled: isEntitled,
   });
 
-  const { data: objectivesData, refetch: refetchObjectives } = useQuery({
+  const {
+    data: objectivesData,
+    isError: objectivesError,
+    refetch: refetchObjectives,
+  } = useQuery({
     queryKey: ["okr-objectives", selectedCycleId, alignmentFilter, searchQuery],
     queryFn: async () => {
-      try {
-        if (alignmentFilter === "my") {
-          const res: any = await api.get("/api/v1/me/okrs");
-          const myObjs = res?.data?.objectives || [];
-          return {
-            objectives: myObjs,
-            summary: {
-              totalObjectives: myObjs.length,
-              avgProgress: myObjs.length
-                ? Math.round(myObjs.reduce((acc: number, o: any) => acc + (o.progress || 0), 0) / myObjs.length)
-                : 0,
-            },
-          };
-        }
-        const params = new URLSearchParams();
-        if (selectedCycleId && selectedCycleId !== "all") params.append("cycleId", selectedCycleId);
-        if (alignmentFilter && alignmentFilter !== "all") params.append("alignmentType", alignmentFilter);
-
-        const res = await api.get(`/addons/okr/objectives?${params.toString()}`);
-        return res;
-      } catch {
-        return { objectives: [], summary: {} };
+      if (alignmentFilter === "my") {
+        const res: any = await api.get("/api/v1/me/okrs");
+        const myObjs = res?.data?.objectives || [];
+        return {
+          objectives: myObjs,
+          summary: {
+            totalObjectives: myObjs.length,
+            avgProgress: myObjs.length
+              ? Math.round(myObjs.reduce((acc: number, o: any) => acc + (o.progress || 0), 0) / myObjs.length)
+              : 0,
+          },
+        };
       }
+      const params = new URLSearchParams();
+      if (selectedCycleId && selectedCycleId !== "all") params.append("cycleId", selectedCycleId);
+      if (alignmentFilter && alignmentFilter !== "all") params.append("alignmentType", alignmentFilter);
+
+      return await api.get(`/addons/okr/objectives?${params.toString()}`);
     },
     enabled: isEntitled,
   });
@@ -626,8 +625,27 @@ function OkrPerformancePage() {
         </Card>
       </div>
 
+      {objectivesError && (
+        <div
+          role="alert"
+          data-testid="okr-error-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+        >
+          <span>Unable to load OKR objectives. Please retry.</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 px-4"
+            onClick={() => refetchObjectives()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* ─── 3. SUB-TABS NAVIGATION ─── */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+      <Tabs sidebarMenu={false} value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-1">
           <TabsList className="bg-muted/40 h-8 p-0.5 overflow-x-auto flex-nowrap">
             <TabsTrigger value="list" className="text-xs h-7">

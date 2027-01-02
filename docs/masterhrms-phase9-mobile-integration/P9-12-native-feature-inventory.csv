@@ -1,0 +1,9 @@
+Feature,Package,Permission,Privacy Guard,Code Status,External Gate
+Push Notifications,expo-notifications,POST_NOTIFICATIONS,Revoked on signOut (P9-MOB-002),READY,DEP-004 (EAS projectId + FCM/APNs)
+Biometric Unlock,expo-local-authentication + expo-secure-store,"USE_BIOMETRIC, USE_FINGERPRINT, NSFaceIDUsageDescription",OS fallback enabled; zero plaintext passwords,READY,NONE (hardware test pending)
+Camera & Photo Capture,expo-camera + expo-image-picker,"CAMERA, READ_MEDIA_IMAGES, NSCameraUsageDescription",5MB/10MB + MIME validation before upload,READY,NONE
+Documents & Sharing,expo-document-picker + expo-file-system + expo-sharing,Scoped picker,MIME allowlist + token refresh on 401 download,READY,NONE
+Location (Attendance GPS),expo-location,"ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION, NSLocationWhenInUseUsageDescription",Zero background location collection,READY,NONE
+Network & Offline Sync,@react-native-community/netinfo + expo-crypto,Network state,UUID dedupe + max queue 50 + idempotent V2 sync,READY,NONE
+Audio/Video Calls (WebRTC),react-native-webrtc + react-native-incall-manager,"RECORD_AUDIO, MODIFY_AUDIO_SETTINGS, BLUETOOTH_CONNECT, FOREGROUND_SERVICE_*",Explicit call intent,READY,NONE
+Haptics & UI Motion,expo-haptics + react-native-reanimated + @shopify/flash-list,None,N/A,READY,NONE

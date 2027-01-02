@@ -12,13 +12,24 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   data?: unknown;
+  retryAfterSeconds?: number;
+  requestId?: string;
 
-  constructor(message: string, status = 500, code?: string, data?: unknown) {
+  constructor(
+    message: string,
+    status = 500,
+    code?: string,
+    data?: unknown,
+    retryAfterSeconds?: number,
+    requestId?: string
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.data = data;
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.requestId = requestId;
   }
 }
 
@@ -382,8 +393,18 @@ export async function apiRequest<T = unknown>(
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
         `Request failed (${response.status})`;
       const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      let retryAfterSeconds: number | undefined;
+      if (response.status === 429) {
+        const retryHeader = response.headers?.get('Retry-After') || response.headers?.get('retry-after');
+        retryAfterSeconds = retryHeader ? Math.max(1, parseInt(retryHeader, 10) || 15) : 15;
+      }
+      const requestId =
+        (parsed && typeof parsed.requestId === 'string' && parsed.requestId) ||
+        response.headers?.get('X-Request-Id') ||
+        response.headers?.get('x-request-id') ||
+        undefined;
       notifySystemIntercept(response.status, code, msg, options.skipAuth);
-      throw new ApiError(msg, response.status, code, parsed);
+      throw new ApiError(msg, response.status, code, parsed, retryAfterSeconds, requestId);
     }
 
     return (parsed as T) ?? ({} as T);
@@ -445,6 +466,7 @@ export interface ApiUploadOptions {
   headers?: Record<string, string>;
   tenantSlug?: string;
   timeoutMs?: number;
+  idempotencyKey?: string;
   onProgress?: (percent: number) => void;
   _retried?: boolean;
 }
@@ -466,7 +488,13 @@ function nativeXhrUpload(
   formData: FormData,
   timeoutMs: number,
   onProgress?: (percent: number) => void
-): Promise<{ status: number; text: string }> {
+): Promise<{
+  status: number;
+  text: string;
+  permissionVersion?: string | null;
+  retryAfterHeader?: string | null;
+  requestIdHeader?: string | null;
+}> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, url, true);
@@ -490,6 +518,9 @@ function nativeXhrUpload(
       resolve({
         status: xhr.status,
         text: typeof xhr.responseText === 'string' ? xhr.responseText : '',
+        permissionVersion: xhr.getResponseHeader('X-Permission-Version'),
+        retryAfterHeader: xhr.getResponseHeader('Retry-After'),
+        requestIdHeader: xhr.getResponseHeader('X-Request-Id'),
       });
     };
 
@@ -529,12 +560,18 @@ export async function apiUpload<T = unknown>(
   // IMPORTANT: Never set Content-Type manually on FormData so XHR/fetch attaches the multipart boundary
   const headers = await getAuthHeaders({
     ...(options.tenantSlug ? { 'x-tenant-slug': options.tenantSlug } : {}),
+    ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
     ...(options.headers || {}),
   });
   delete headers['Content-Type'];
   delete headers['content-type'];
 
-  const handleUploadResponse = async (status: number, text: string): Promise<T> => {
+  const handleUploadResponse = async (
+    status: number,
+    text: string,
+    retryAfterHeader?: string | null,
+    requestIdHeader?: string | null
+  ): Promise<T> => {
     let parsed: Record<string, unknown> | null = null;
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
@@ -562,8 +599,18 @@ export async function apiUpload<T = unknown>(
         (parsed && typeof parsed.message === 'string' && parsed.message) ||
         `Upload failed (${status})`;
       const code = parsed && typeof parsed.code === 'string' ? parsed.code : undefined;
+      const retryAfterSeconds =
+        status === 429
+          ? retryAfterHeader
+            ? Math.max(1, parseInt(retryAfterHeader, 10) || 15)
+            : 15
+          : undefined;
+      const requestId =
+        (parsed && typeof parsed.requestId === 'string' && parsed.requestId) ||
+        requestIdHeader ||
+        undefined;
       notifySystemIntercept(status, code, msg, false);
-      throw new ApiError(msg, status, code, parsed);
+      throw new ApiError(msg, status, code, parsed, retryAfterSeconds, requestId);
     }
 
     return (parsed as T) ?? ({} as T);
@@ -571,7 +618,13 @@ export async function apiUpload<T = unknown>(
 
   if (Platform.OS !== 'web') {
     const res = await nativeXhrUpload(url, method, headers, formData, timeoutMs, options.onProgress);
-    return handleUploadResponse(res.status, res.text);
+    if (res.permissionVersion) {
+      handlePermissionVersionHeader(
+        { get: (name: string) => (name.toLowerCase() === 'x-permission-version' ? res.permissionVersion || null : null) } as unknown as Headers,
+        false
+      );
+    }
+    return handleUploadResponse(res.status, res.text, res.retryAfterHeader, res.requestIdHeader);
   }
 
   const controller = new AbortController();
@@ -588,7 +641,12 @@ export async function apiUpload<T = unknown>(
 
     const text = await response.text();
     options.onProgress?.(100);
-    return await handleUploadResponse(response.status, text);
+    return await handleUploadResponse(
+      response.status,
+      text,
+      response.headers.get('Retry-After') || response.headers.get('retry-after'),
+      response.headers.get('X-Request-Id') || response.headers.get('x-request-id')
+    );
   } catch (err: unknown) {
     if (err instanceof ApiError) throw err;
     if (err instanceof Error && err.name === 'AbortError') {

@@ -182,7 +182,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
   const { data: jobTypes = [] } = useQuery({
     queryKey: ["hr-recruitment-job-types"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-types").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-types");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -190,7 +190,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
   const { data: jobLocations = [] } = useQuery({
     queryKey: ["hr-recruitment-job-locations"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-locations").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-locations");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -198,7 +198,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
   const { data: branches = [] } = useQuery({
     queryKey: ["org-branches-all"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/organization/branches", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/organization/branches", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });
@@ -206,7 +206,7 @@ export function JobPostingWizard({ mode, jobId }: JobPostingWizardProps) {
   const { data: departments = [] } = useQuery({
     queryKey: ["org-departments-all"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/organization/departments", { params: { limit: 100 } }).catch(() => []);
+      const res: any = await api.get("/hr/organization/departments", { params: { limit: 100 } });
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

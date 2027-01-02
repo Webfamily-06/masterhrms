@@ -47,7 +47,7 @@ export default function HrInterviewRoundsPage() {
   const { data: jobPostings = [] } = useQuery({
     queryKey: ["hr-job-postings-select"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-postings").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-postings");
       return Array.isArray(res) ? res : res?.data || res?.jobs || [];
     },
   });

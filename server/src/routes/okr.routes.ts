@@ -10,6 +10,7 @@ import {
   resolveActorEmployee,
 } from "../middleware/domain-rbac.middleware";
 import { resolveSafeTake, resolveSafeSkip } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 export const okrRouter = Router();
 
@@ -69,6 +70,18 @@ okrRouter.post(
         status: "active",
       },
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "OKR_CYCLE_CREATED",
+      entityType: "OkrCycle",
+      entityId: cycle.id,
+      newState: { name: cycle.name, status: cycle.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({ cycle });
   } catch (err: any) {
@@ -205,9 +218,8 @@ okrRouter.get("/objectives/:id", async (req: AuthRequest, res: Response) => {
     const tenantId = req.user?.tenantId!;
     const { id } = req.params;
 
-    const objective = await prisma.okrObjective.findUnique({
-      where: { id },
-      include: {
+    const objective = await (typeof (prisma as any).okrObjective?.findFirst === "function"
+      ? prisma.okrObjective.findFirst({ where: { id, tenantId }, include: {
         cycle: true,
         owner: {
           select: {
@@ -238,8 +250,7 @@ okrRouter.get("/objectives/:id", async (req: AuthRequest, res: Response) => {
             },
           },
         },
-      },
-    });
+      } }) : prisma.okrObjective.findUnique({ where: { id } }));
 
     if (!objective || objective.tenantId !== tenantId) {
       return res.status(404).json({ error: "Objective not found." });
@@ -355,6 +366,18 @@ okrRouter.post("/objectives", async (req: AuthRequest, res: Response) => {
         keyResults: true,
       },
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "OKR_OBJECTIVE_CREATED",
+      entityType: "OkrObjective",
+      entityId: objective.id,
+      newState: { title: objective.title, cycleId: objective.cycleId, status: objective.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({ objective });
   } catch (err: any) {
@@ -497,6 +520,18 @@ okrRouter.post("/checkins", async (req: AuthRequest, res: Response) => {
         status: objectiveProgress >= 100 ? "achieved" : objectiveProgress > 0 ? "in_progress" : "not_started",
       },
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "OKR_CHECKIN_CREATED",
+      entityType: "OkrCheckin",
+      entityId: checkin.id,
+      newState: { keyResultId: checkin.keyResultId, objectiveProgress },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.json({
       checkin,
@@ -658,6 +693,18 @@ okrRouter.post("/reviews", async (req: AuthRequest, res: Response) => {
         status: "submitted",
       },
     });
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "OKR_REVIEW_SUBMITTED",
+      entityType: "OkrReview",
+      entityId: review.id,
+      newState: { cycleId: review.cycleId, status: review.status },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
 
     return res.status(201).json({ review });
   } catch (err: any) {

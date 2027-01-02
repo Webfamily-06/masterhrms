@@ -345,9 +345,19 @@ const {
     },
     jobPosting: {
       findMany: vi.fn(async () => state.jobPostings),
-      findFirst: vi.fn(async ({ where }: any) =>
-        state.jobPostings.find((j) => j.id === where.id && (!where.tenantId || j.tenantId === where.tenantId)) || null
-      ),
+      findFirst: vi.fn(async (args: any) => {
+        state.lastCalls.jobPostingFindUnique = args;
+        const found =
+          state.jobPostings.find(
+            (j) => j.id === args?.where?.id && (!args?.where?.tenantId || j.tenantId === args.where.tenantId)
+          ) || null;
+        if (!found) return null;
+        if (!args?.include?.candidates) {
+          const { candidates: _omit, ...rest } = found;
+          return rest;
+        }
+        return found;
+      }),
       findUnique: vi.fn(async (args: any) => {
         state.lastCalls.jobPostingFindUnique = args;
         const found = state.jobPostings.find((j) => j.id === args?.where?.id);

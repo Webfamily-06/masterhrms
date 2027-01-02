@@ -80,16 +80,14 @@ export default function HrCertificationsPage() {
   const {
     data: certsData,
     isLoading,
+    isError: isCertsError,
+    refetch: refetchCerts,
   } = useQuery({
     queryKey: ["hr-training-certifications", search],
     queryFn: async () => {
-      try {
-        const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
-        const res: any = await api.get(`/api/hr/training/certifications${q}`);
-        return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-      } catch {
-        return [];
-      }
+      const q = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+      const res: any = await api.get(`/api/hr/training/certifications${q}`);
+      return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
     },
   });
   const certs: any[] = Array.isArray(certsData) ? certsData : [];
@@ -255,6 +253,25 @@ export default function HrCertificationsPage() {
 
   return (
     <div className="w-full min-w-0 space-y-6 page-enter">
+      {isCertsError && (
+        <div
+          role="alert"
+          data-testid="certifications-error-banner"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+        >
+          <span>Unable to load employee certifications. Please retry.</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-11 px-4"
+            onClick={() => refetchCerts()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
       {/* ── Page Header ── */}
       <PageHeader
         title="Certification & Skills Tracking"

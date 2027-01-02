@@ -2,6 +2,7 @@
 
 import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { useCmsPage } from '@/src/hooks/use-cms-page';
+import { fetchPlatformSettingsCached } from '@/src/components/shared/layout/footer/platform-settings-cache';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -13,9 +14,8 @@ export const FooterBottom = () => {
     let active = true;
     const loadSettings = async () => {
       try {
-        const res = await fetch('/api/cms/pages/system-platform-settings', { cache: 'no-store' });
-        if (!res.ok) return;
-        const page = await res.json();
+        const page = await fetchPlatformSettingsCached();
+        if (!page) return;
         const text = page?.content?.footerText;
         if (
           active &&

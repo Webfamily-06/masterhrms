@@ -945,13 +945,15 @@ describe("Phase 4 — Cluster A (HR-01, HR-07, HR-09): Employee Lifecycle, Appro
 
     it("POST /offboarding/exits/:id/settle-fnf rejects re-settlement with 409 FNF_ALREADY_SETTLED", async () => {
       const app = buildApp();
-      hoisted.db.employeeExit.findUnique.mockResolvedValue({
+      const settledExit = {
         id: "exit-done",
         tenantId: "t1",
         employeeId: "emp-1",
         fnfSettledAt: new Date("2026-03-01"),
         status: "completed",
-      });
+      };
+      hoisted.db.employeeExit.findUnique.mockResolvedValue(settledExit);
+      hoisted.db.employeeExit.findFirst.mockResolvedValue(settledExit);
 
       const res = await request(app)
         .post("/api/v1/hr/offboarding/exits/exit-done/settle-fnf")
@@ -1465,13 +1467,15 @@ describe("Phase 4 — Cluster A (HR-01, HR-07, HR-09): Employee Lifecycle, Appro
 
     it("POST /offboarding/exits guards duplicate active exit (409), validates LWD >= resignationDate (400), and uses crypto exit code", async () => {
       const app = buildApp();
-      hoisted.db.employee.findUnique.mockResolvedValue({
+      const activeEmp = {
         id: "emp-1",
         tenantId: "t1",
         firstName: "Asha",
         lastName: "Patel",
         status: "active",
-      });
+      };
+      hoisted.db.employee.findUnique.mockResolvedValue(activeEmp);
+      hoisted.db.employee.findFirst.mockResolvedValue(activeEmp);
 
       // Invalid LWD < resignationDate
       const badDatesRes = await request(app)

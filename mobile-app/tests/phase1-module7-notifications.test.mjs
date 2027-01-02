@@ -9,7 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MOBILE_ROOT = path.resolve(__dirname, '..');
 
 function readMobileFile(relPath) {
-  return fs.readFileSync(path.join(MOBILE_ROOT, relPath), 'utf8');
+  return fs.readFileSync(path.join(MOBILE_ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
 const EMPLOYEE_USER = {

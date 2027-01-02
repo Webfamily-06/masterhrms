@@ -60,7 +60,7 @@ export default function HrJobLocationsPage() {
   const { data: jobTypes = [] } = useQuery({
     queryKey: ["hr-recruitment-job-types"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/job-types").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/job-types");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

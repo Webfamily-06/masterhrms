@@ -181,7 +181,10 @@ export function SeoAndProvisioningCard() {
                 value={form.metaTitle}
                 onChange={(e) => setForm((p) => ({ ...p, metaTitle: e.target.value }))}
                 className="h-9 text-xs"
-              />
+              
+  id="seoandprovisioningcard-metatitle"
+  name="seoandprovisioningcard-metatitle"
+  aria-label="Meta Title" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Canonical Site URL</Label>
@@ -190,7 +193,10 @@ export function SeoAndProvisioningCard() {
                 onChange={(e) => setForm((p) => ({ ...p, canonicalUrl: e.target.value }))}
                 placeholder="https://www.masterhrms.com"
                 className="h-9 text-xs"
-              />
+              
+  id="seoandprovisioningcard-canonicalurl"
+  name="seoandprovisioningcard-canonicalurl"
+  aria-label="Canonical Url" />
             </div>
             <div className="space-y-1.5 md:col-span-2">
               <Label className="text-xs font-semibold">Global Meta Description</Label>
@@ -199,34 +205,55 @@ export function SeoAndProvisioningCard() {
                 value={form.metaDescription}
                 onChange={(e) => setForm((p) => ({ ...p, metaDescription: e.target.value }))}
                 className="text-xs"
-              />
+              
+  id="seoandprovisioningcard-metadescription"
+  name="seoandprovisioningcard-metadescription"
+  aria-label="Meta Description" />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">LinkedIn URL</Label>
-              <Input value={form.socialLinkedin} onChange={(e) => setForm((p) => ({ ...p, socialLinkedin: e.target.value }))} placeholder="https://linkedin.com/company/..." className="h-8 text-xs" />
+              <Input value={form.socialLinkedin} onChange={(e) => setForm((p) => ({ ...p, socialLinkedin: e.target.value }))} placeholder="https://linkedin.com/company/..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-sociallinkedin"
+  name="seoandprovisioningcard-sociallinkedin"
+  aria-label="Social Linkedin" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">X (Twitter) URL</Label>
-              <Input value={form.socialX} onChange={(e) => setForm((p) => ({ ...p, socialX: e.target.value }))} placeholder="https://x.com/..." className="h-8 text-xs" />
+              <Input value={form.socialX} onChange={(e) => setForm((p) => ({ ...p, socialX: e.target.value }))} placeholder="https://x.com/..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-socialx"
+  name="seoandprovisioningcard-socialx"
+  aria-label="Social X" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Instagram URL</Label>
-              <Input value={form.socialInstagram} onChange={(e) => setForm((p) => ({ ...p, socialInstagram: e.target.value }))} placeholder="https://instagram.com/..." className="h-8 text-xs" />
+              <Input value={form.socialInstagram} onChange={(e) => setForm((p) => ({ ...p, socialInstagram: e.target.value }))} placeholder="https://instagram.com/..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-socialinstagram"
+  name="seoandprovisioningcard-socialinstagram"
+  aria-label="Social Instagram" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">YouTube URL</Label>
-              <Input value={form.socialYoutube} onChange={(e) => setForm((p) => ({ ...p, socialYoutube: e.target.value }))} placeholder="https://youtube.com/@..." className="h-8 text-xs" />
+              <Input value={form.socialYoutube} onChange={(e) => setForm((p) => ({ ...p, socialYoutube: e.target.value }))} placeholder="https://youtube.com/@..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-socialyoutube"
+  name="seoandprovisioningcard-socialyoutube"
+  aria-label="Social Youtube" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Apple App Store URL</Label>
-              <Input value={form.appstoreUrl} onChange={(e) => setForm((p) => ({ ...p, appstoreUrl: e.target.value }))} placeholder="https://apps.apple.com/..." className="h-8 text-xs" />
+              <Input value={form.appstoreUrl} onChange={(e) => setForm((p) => ({ ...p, appstoreUrl: e.target.value }))} placeholder="https://apps.apple.com/..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-appstoreurl"
+  name="seoandprovisioningcard-appstoreurl"
+  aria-label="Appstore Url" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Google Play Store URL</Label>
-              <Input value={form.playstoreUrl} onChange={(e) => setForm((p) => ({ ...p, playstoreUrl: e.target.value }))} placeholder="https://play.google.com/..." className="h-8 text-xs" />
+              <Input value={form.playstoreUrl} onChange={(e) => setForm((p) => ({ ...p, playstoreUrl: e.target.value }))} placeholder="https://play.google.com/..." className="h-8 text-xs" 
+  id="seoandprovisioningcard-playstoreurl"
+  name="seoandprovisioningcard-playstoreurl"
+  aria-label="Playstore Url" />
             </div>
           </div>
         </div>
@@ -237,11 +264,17 @@ export function SeoAndProvisioningCard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Platform Base Domain</Label>
-              <Input value={form.baseDomain} onChange={(e) => setForm((p) => ({ ...p, baseDomain: e.target.value }))} placeholder="masterhrms.com" className="h-9 text-xs" />
+              <Input value={form.baseDomain} onChange={(e) => setForm((p) => ({ ...p, baseDomain: e.target.value }))} placeholder="masterhrms.com" className="h-9 text-xs" 
+  id="seoandprovisioningcard-basedomain"
+  name="seoandprovisioningcard-basedomain"
+  aria-label="Base Domain" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Custom Domain CNAME Target</Label>
-              <Input value={form.cnameTarget} onChange={(e) => setForm((p) => ({ ...p, cnameTarget: e.target.value }))} placeholder="cname.masterhrms.com" className="h-9 text-xs" />
+              <Input value={form.cnameTarget} onChange={(e) => setForm((p) => ({ ...p, cnameTarget: e.target.value }))} placeholder="cname.masterhrms.com" className="h-9 text-xs" 
+  id="seoandprovisioningcard-cnametarget"
+  name="seoandprovisioningcard-cnametarget"
+  aria-label="Cname Target" />
             </div>
             <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
               <div>
@@ -258,15 +291,24 @@ export function SeoAndProvisioningCard() {
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2">
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Company Prefix</Label>
-              <Input value={form.empIdCompanyPrefix} onChange={(e) => setForm((p) => ({ ...p, empIdCompanyPrefix: e.target.value }))} className="h-8 text-xs" />
+              <Input value={form.empIdCompanyPrefix} onChange={(e) => setForm((p) => ({ ...p, empIdCompanyPrefix: e.target.value }))} className="h-8 text-xs" 
+  id="seoandprovisioningcard-empidcompanyprefix"
+  name="seoandprovisioningcard-empidcompanyprefix"
+  aria-label="Emp Id Company Prefix" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Branch Prefix</Label>
-              <Input value={form.empIdLocationPrefix} onChange={(e) => setForm((p) => ({ ...p, empIdLocationPrefix: e.target.value }))} className="h-8 text-xs" />
+              <Input value={form.empIdLocationPrefix} onChange={(e) => setForm((p) => ({ ...p, empIdLocationPrefix: e.target.value }))} className="h-8 text-xs" 
+  id="seoandprovisioningcard-empidlocationprefix"
+  name="seoandprovisioningcard-empidlocationprefix"
+  aria-label="Emp Id Location Prefix" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Digits</Label>
-              <Input type="number" min={2} max={8} value={form.empIdDigits} onChange={(e) => setForm((p) => ({ ...p, empIdDigits: e.target.value }))} className="h-8 text-xs tabular-nums" />
+              <Input type="number" min={2} max={8} value={form.empIdDigits} onChange={(e) => setForm((p) => ({ ...p, empIdDigits: e.target.value }))} className="h-8 text-xs tabular-nums" 
+  id="seoandprovisioningcard-empiddigits"
+  name="seoandprovisioningcard-empiddigits"
+  aria-label="Emp Id Digits" />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] font-semibold">Separator</Label>
@@ -317,7 +359,10 @@ export function SeoAndProvisioningCard() {
                 value={form.backupRetentionDays}
                 onChange={(e) => setForm((p) => ({ ...p, backupRetentionDays: e.target.value }))}
                 className="h-9 text-xs tabular-nums"
-              />
+              
+  id="seoandprovisioningcard-backupretentiondays"
+  name="seoandprovisioningcard-backupretentiondays"
+  aria-label="Backup Retention Days" />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Audit Log Retention (Days)</Label>
@@ -328,7 +373,10 @@ export function SeoAndProvisioningCard() {
                 value={form.auditRetentionDays}
                 onChange={(e) => setForm((p) => ({ ...p, auditRetentionDays: e.target.value }))}
                 className="h-9 text-xs tabular-nums"
-              />
+              
+  id="seoandprovisioningcard-auditretentiondays"
+  name="seoandprovisioningcard-auditretentiondays"
+  aria-label="Audit Retention Days" />
             </div>
           </div>
         </div>

@@ -650,12 +650,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   textInput: {
-    height: 44,
+    minHeight: 44,
     borderRadius: Radius.sm,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
   },
   trailingCol: {
     alignItems: 'flex-end',

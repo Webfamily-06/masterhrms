@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useState, useEffect } from "react";
 import { WifiOff, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,14 +14,16 @@ export function OfflineBanner() {
   const { queueCount, isReplaying, replay } = useOfflineQueue();
 
   useEffect(() => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    if ((typeof navigator !== "undefined" && !navigator.onLine) || Boolean((window as any).__MHRMS_OFFLINE__)) {
       setIsOffline(true);
     }
     function onOnline() {
+      (window as any).__MHRMS_OFFLINE__ = false;
       setIsOffline(false);
       setDismissed(false);
     }
     function onOffline() {
+      (window as any).__MHRMS_OFFLINE__ = true;
       setIsOffline(true);
       setDismissed(false);
     }
@@ -59,6 +63,7 @@ export function OfflineBanner() {
     try {
       const res = await fetch("/api/health", { cache: "no-store" });
       if (res.ok) {
+        (window as any).__MHRMS_OFFLINE__ = false;
         setIsOffline(false);
         if (queueCount > 0) {
           await replay();
@@ -74,7 +79,11 @@ export function OfflineBanner() {
   }
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-50 bg-amber-500 text-amber-950 px-4 py-2 text-xs font-medium shadow-md flex items-center justify-between transition-transform duration-300">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-0 left-0 right-0 z-50 bg-amber-500 text-amber-950 px-4 py-2 text-xs font-medium shadow-md flex items-center justify-between transition-transform duration-300"
+    >
       <div className="flex items-center gap-2 max-w-4xl mx-auto flex-1">
         <WifiOff className="size-4 shrink-0 animate-pulse text-amber-900" />
         <span>
@@ -95,7 +104,7 @@ export function OfflineBanner() {
           variant="outline"
           onClick={handleRetry}
           disabled={checking}
-          className="h-7 px-2.5 text-[11px] bg-amber-600 hover:bg-amber-700 text-white border-transparent gap-1"
+          className="min-h-11 px-4 text-sm bg-amber-600 hover:bg-amber-700 text-white border-transparent gap-1"
         >
           <RefreshCw className={`size-3 ${checking ? "animate-spin" : ""}`} />
           Retry
@@ -103,7 +112,8 @@ export function OfflineBanner() {
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="p-1 hover:bg-amber-600/20 rounded transition-colors text-amber-900"
+          aria-label="Dismiss offline banner"
+          className="min-h-11 min-w-11 inline-flex items-center justify-center p-1 hover:bg-amber-600/20 rounded transition-colors text-amber-900"
           title="Dismiss banner"
         >
           <X className="size-3.5" />

@@ -1,0 +1,6 @@
+Finding ID,Priority,Category,File,Issue,Resolution,Status
+P9-MOB-001,P0,Error Contract,mobile-app/services/api.ts,ApiError missing Phase 8 requestId extraction from body & X-Request-Id header,"Added requestId?: string to ApiError and extracted in apiRequest, nativeXhrUpload, and apiUpload",CLOSED_VERIFIED
+P9-MOB-002,P0,Push Security / Session,mobile-app/store/app-store.ts,signOut deleted AUTH_TOKEN without awaiting revokeDevicePushToken() or resetting permission version,Added resetObservedPermissionVersion() and bounded (3s) revokeDevicePushToken() BEFORE deleting AUTH_TOKEN,CLOSED_VERIFIED
+P9-MOB-003,P1,Accessibility (Rule #2),mobile-app/app/(tabs)/pay/index.tsx,textInput used fontSize: 15 risking iOS auto-zoom,Updated to minHeight: 44 and fontSize: 16,CLOSED_VERIFIED
+P9-MOB-004,P1,Transport Consistency,mobile-app/app/paywall.tsx,fetchPublicPlans used raw fetch() bypassing apiRequest,"Routed through apiRequest(""/api/billing/public-plans"", { skipAuth: true })",CLOSED_VERIFIED
+DEP-004,EXTERNAL,Push Delivery,mobile-app/app.json,extra.eas.projectId is null; FCM/APNs credentials not provisioned,Documented external gate; getPushConfigDiagnostics() fails safely without fabricating delivery,OPEN_EXTERNAL

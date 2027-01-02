@@ -383,7 +383,7 @@ const Pricing = ({ asPageHeading = false }: { asPageHeading?: boolean }) => {
                       className={cn(
                         'flex min-h-12 w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-base font-semibold transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)]',
                         isHighlighted
-                          ? 'bg-primary-600 hover:bg-primary-700 text-white'
+                          ? 'bg-primary-700 hover:bg-primary-800 text-white'
                           : 'border-stroke-1 text-secondary hover:bg-secondary border bg-white hover:text-white'
                       )}
                     >

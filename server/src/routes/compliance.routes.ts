@@ -20,6 +20,7 @@ import {
 } from "../services/payroll-engine.service";
 import { normalizeFinancialYear } from "../utils/financial-year";
 import { resolveSafeTake } from "../lib/pagination";
+import { readEmployeePii } from "../lib/pii-encryption";
 
 export const complianceRouter = Router();
 complianceRouter.use(requireAuth, resolveTenantContext);
@@ -480,7 +481,7 @@ const handleSalaryTdsCertificate = async (req: AuthRequest, res: Response) => {
         },
         deductee: {
           name: employee ? `${employee.firstName} ${employee.lastName}`.trim() : "All Tenant Employees (Aggregate)",
-          pan: employee?.pan || null,
+          pan: employee ? readEmployeePii(employee).pan : null,
           employeeCode: employee?.employeeCode || null,
         },
         assessmentYear: framework.assessmentYear,
@@ -567,7 +568,7 @@ const handleQuarterlySalaryTdsReturn = async (req: AuthRequest, res: Response) =
         },
         include: {
           employee: {
-            select: { id: true, employeeCode: true, firstName: true, lastName: true, pan: true },
+            select: { id: true, employeeCode: true, firstName: true, lastName: true, pan: true, panEnc: true },
           },
         },
         orderBy: [{ periodYear: "asc" }, { periodMonth: "asc" }],
@@ -585,7 +586,7 @@ const handleQuarterlySalaryTdsReturn = async (req: AuthRequest, res: Response) =
         employeeId: p.employeeId,
         employeeCode: p.employee?.employeeCode || "—",
         employeeName: p.employee ? `${p.employee.firstName || ""} ${p.employee.lastName || ""}`.trim() : "Employee",
-        pan: p.employee?.pan || null,
+        pan: p.employee ? readEmployeePii(p.employee).pan : null,
         period: `${p.periodYear}-${String(p.periodMonth).padStart(2, "0")}`,
         amountPaid: Math.round(Number(p.grossSalary || 0) * 100) / 100,
         dateOfPayment: payDate,
@@ -721,10 +722,11 @@ complianceRouter.get("/forms/:formType", requireAuth, async (req: AuthRequest, r
     const employeeFullName = employee
       ? `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || null
       : null;
-    const employeeUan = employee?.uan ? String(employee.uan).trim() : null;
+    const empPii = employee ? readEmployeePii(employee) : null;
+    const employeeUan = empPii?.uan ? String(empPii.uan).trim() : null;
     const employeePfAccountNumber =
-      String((employee as any)?.pfAccountNumber || (employee as any)?.pfNumber || "").trim() || null;
-    const employeeEsiNumber = employee?.esiNumber ? String(employee.esiNumber).trim() : null;
+      String((employee as any)?.pfAccountNumber || empPii?.pfNumber || "").trim() || null;
+    const employeeEsiNumber = empPii?.esiNumber ? String(empPii.esiNumber).trim() : null;
     const employeeDateOfJoining = employee?.joinedAt
       ? new Date(employee.joinedAt).toISOString().split("T")[0]
       : null;

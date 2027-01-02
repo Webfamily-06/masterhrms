@@ -125,7 +125,10 @@ export function CallingTurnCard() {
               onChange={(e) => setForm((p) => ({ ...p, turnUrls: e.target.value }))}
               placeholder="stun:stun.l.google.com:19302, turn:turn.masterhrms.com:3478, turns:turn.masterhrms.com:5349"
               className="h-9 text-xs"
-            />
+            
+  id="callingturncard-turnurls"
+  name="callingturncard-turnurls"
+  aria-label="Turn Urls" />
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold">TURN Username (Optional)</Label>
@@ -134,7 +137,10 @@ export function CallingTurnCard() {
               onChange={(e) => setForm((p) => ({ ...p, turnUsername: e.target.value }))}
               placeholder="Leave blank if using coturn HMAC shared secret"
               className="h-9 text-xs"
-            />
+            
+  id="callingturncard-turnusername"
+  name="callingturncard-turnusername"
+  aria-label="Turn Username" />
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -150,7 +156,10 @@ export function CallingTurnCard() {
                 onChange={(e) => setForm((p) => ({ ...p, turnCredential: e.target.value }))}
                 placeholder="TURN password or HMAC secret"
                 className="h-9 text-xs pr-9"
-              />
+              
+  id="callingturncard-turncredential"
+  name="callingturncard-turncredential"
+  aria-label="Turn Credential" />
               <button
                 type="button"
                 onClick={() => setShowCred((v) => !v)}
@@ -170,7 +179,10 @@ export function CallingTurnCard() {
               value={form.reconnectGraceMs}
               onChange={(e) => setForm((p) => ({ ...p, reconnectGraceMs: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="callingturncard-reconnectgracems"
+  name="callingturncard-reconnectgracems"
+  aria-label="Reconnect Grace Ms" />
           </div>
         </div>
       </CardContent>

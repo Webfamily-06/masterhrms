@@ -246,8 +246,10 @@ function PublicCareersListingContent() {
           </h1>
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">Sort by:</span>
+              <label htmlFor="careers-sort" className="text-xs font-medium text-muted-foreground">Sort by:</label>
               <select
+                id="careers-sort"
+                name="sortBy"
                 value={sortBy}
                 onChange={(e) => {
                   setSortBy(e.target.value);
@@ -265,6 +267,9 @@ function PublicCareersListingContent() {
             <div className="relative w-full sm:w-64">
               <i className="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm" />
               <input
+                id="careers-search"
+                name="searchQuery"
+                aria-label="Search for jobs"
                 type="text"
                 value={searchQuery}
                 onChange={(e) => {
@@ -289,8 +294,10 @@ function PublicCareersListingContent() {
 
             {/* Location */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Location</label>
+              <label htmlFor="careers-location" className="text-xs font-semibold text-foreground">Location</label>
               <select
+                id="careers-location"
+                name="location"
                 value={locationFilter}
                 onChange={(e) => {
                   setLocationFilter(e.target.value);
@@ -309,8 +316,10 @@ function PublicCareersListingContent() {
 
             {/* Salary Range */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-foreground">Salary Range</label>
+              <label htmlFor="careers-salary" className="text-xs font-semibold text-foreground">Salary Range</label>
               <select
+                id="careers-salary"
+                name="salaryRange"
                 value={salaryFilter}
                 onChange={(e) => {
                   setSalaryFilter(e.target.value);

@@ -5734,6 +5734,79 @@ authRouter.delete("/profile/avatar", requireAuth, async (req: AuthRequest, res: 
  * Triggers a 6-digit confirmation OTP email before changing password (for ALL users)
  * P1-AUTH-007: Rate-limited, 30s purpose-scoped resend cooldown, stored via server/src/lib/otp.ts (5m TTL, 5-attempt cap)
  */
+/**
+ * POST /api/auth/request-otp
+ * P8-API-001: Authenticated step-up OTP dispatcher for sensitive workflows (e.g. payroll approval 2FA).
+ * Reuses login_2fa OTP purpose verified by figma-suite submit-2fa, enforcing 30s resend cooldown and rate limits.
+ */
+authRouter.post("/request-otp", ...authCredentialRateLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const purposeRaw = String(req.body?.purpose || "payroll_approval").trim().toLowerCase();
+    const otpScope = purposeRaw === "password_change" ? "password_change" : "login_2fa";
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      include: { profile: true },
+    });
+    if (!user) {
+      return res.status(404).json({ success: false, error: "Account not found.", code: "ACCOUNT_NOT_FOUND" });
+    }
+
+    const eligibility = await checkResendEligibility(userId, otpScope);
+    if (!eligibility.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: `Please wait ${eligibility.secondsRemaining} second${eligibility.secondsRemaining === 1 ? "" : "s"} before requesting a new verification OTP.`,
+        code: "OTP_COOLDOWN",
+        secondsRemaining: eligibility.secondsRemaining,
+      });
+    }
+
+    const { otp } = await createOrReplaceOtp(userId, otpScope);
+    let emailSent = true;
+    try {
+      await sendTwoFactorOtpEmail({
+        toEmail: user.email,
+        otp,
+        fullName: user.profile?.fullName || undefined,
+        isSetup: false,
+      });
+    } catch (mailErr: any) {
+      emailSent = false;
+      console.warn("[Step-Up OTP] Email delivery warning:", mailErr?.message || mailErr);
+    }
+
+    AuditService.logSecurityEvent({
+      tenantId: req.user?.tenantId || null,
+      actorId: userId,
+      actorEmail: user.email,
+      action: "AUTH_STEP_UP_OTP_REQUESTED",
+      category: "mfa",
+      outcome: "SUCCESS",
+      severity: "info",
+      metadata: { purpose: purposeRaw, otpScope, emailSent },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
+    const isProd = process.env.NODE_ENV === "production";
+    return res.json({
+      success: true,
+      maskedEmail: maskEmail(user.email),
+      emailSent,
+      cooldownSeconds: 30,
+      expiresInMinutes: OTP_EXPIRY_MINUTES,
+      ...(!isProd && !emailSent ? { devOtp: otp } : {}),
+      message: emailSent
+        ? `A 6-digit verification OTP has been sent to ${maskEmail(user.email)}.`
+        : "Verification OTP generated (SMTP unavailable in local dev).",
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: "Failed to dispatch verification OTP.", code: "OTP_DISPATCH_FAILED" });
+  }
+});
+
 authRouter.post("/change-password/request-otp", ...authCredentialRateLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     const userId = req.user!.userId;

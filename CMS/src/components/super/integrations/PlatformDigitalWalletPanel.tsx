@@ -296,7 +296,7 @@ export function PlatformDigitalWalletPanel() {
 
               {/* 1-Click JSON Key File Import */}
               <div className="space-y-2">
-                <Label className="text-xs font-semibold">Import Google Service Account JSON (Fastest)</Label>
+                <Label htmlFor="gw-google-json-paste" className="text-xs font-semibold">Import Google Service Account JSON (Fastest)</Label>
                 <AnimatedFileUpload
                   variant="compact"
                   title="Google Service Account JSON Key"
@@ -313,6 +313,9 @@ export function PlatformDigitalWalletPanel() {
                   onRemoveFile={() => setGoogleJsonPaste("")}
                 />
                 <textarea
+                  id="gw-google-json-paste"
+                  name="googleServiceAccountJson"
+                  aria-label="Google Service Account JSON"
                   rows={2}
                   value={googleJsonPaste}
                   onChange={(e) => setGoogleJsonPaste(e.target.value)}
@@ -584,8 +587,11 @@ export function PlatformDigitalWalletPanel() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Pass Signing Certificate (PEM)</Label>
+                    <Label htmlFor="aw-pass-cert" className="text-xs font-semibold">Pass Signing Certificate (PEM)</Label>
                     <textarea
+                      id="aw-pass-cert"
+                      name="applePassCert"
+                      aria-label="Pass Signing Certificate (PEM)"
                       rows={appleExpanded ? 3 : 2}
                       value={applePassCert}
                       onChange={(e) => setApplePassCert(e.target.value)}
@@ -594,8 +600,11 @@ export function PlatformDigitalWalletPanel() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Pass Private Key (PEM)</Label>
+                    <Label htmlFor="aw-pass-key" className="text-xs font-semibold">Pass Private Key (PEM)</Label>
                     <textarea
+                      id="aw-pass-key"
+                      name="applePassKey"
+                      aria-label="Pass Private Key (PEM)"
                       rows={appleExpanded ? 3 : 2}
                       value={applePassKey}
                       onChange={(e) => setApplePassKey(e.target.value)}
@@ -607,8 +616,11 @@ export function PlatformDigitalWalletPanel() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Apple WWDR G4 Certificate (PEM)</Label>
+                    <Label htmlFor="aw-wwdr-cert" className="text-xs font-semibold">Apple WWDR G4 Certificate (PEM)</Label>
                     <textarea
+                      id="aw-wwdr-cert"
+                      name="appleWwdrCert"
+                      aria-label="Apple WWDR G4 Certificate (PEM)"
                       rows={appleExpanded ? 3 : 2}
                       value={appleWwdrCert}
                       onChange={(e) => setAppleWwdrCert(e.target.value)}
@@ -617,8 +629,11 @@ export function PlatformDigitalWalletPanel() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold">Key Passphrase (Optional)</Label>
+                    <Label htmlFor="aw-key-passphrase" className="text-xs font-semibold">Key Passphrase (Optional)</Label>
                     <Input
+                      id="aw-key-passphrase"
+                      name="appleKeyPassphrase"
+                      aria-label="Key Passphrase (Optional)"
                       type="password"
                       value={applePassphrase}
                       onChange={(e) => setApplePassphrase(e.target.value)}

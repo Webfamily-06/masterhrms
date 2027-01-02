@@ -1,0 +1,9 @@
+Role,Employee ESS Tabs,Manager Approvals,HR Core Routes,HR Payroll Routes,Super Admin Mobile Blocked,Notes
+super_admin,NO,NO,NO,NO,YES (SUPER_ADMIN_MOBILE_ACCESS_DENIED),Web-only platform governance enforced
+company_admin / tenant_admin,YES,YES,YES,YES,N/A,Full workspace admin mobile scope
+hr_admin,YES,YES,YES,YES,N/A,Full HR core + payroll mobile scope
+hr_manager,YES,YES,YES,SCOPED,N/A,RBAC-gated by permission catalog
+manager / reporting_manager,YES,YES (Direct reports),NO,NO,N/A,Canonical PUT /api/wfh|overtime/:id/review with self-approval block
+finance / payroll_officer,YES,NO,READ/SCOPED,YES,N/A,Payroll/disbursement/accounting views
+employee,YES,NO,NO,NO,N/A,Self-service only; HR/Admin modules blocked
+recruiter,YES,NO,RECRUITMENT_SCOPED,NO,N/A,Scoped to recruitment permissions

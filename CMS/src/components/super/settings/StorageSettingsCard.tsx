@@ -180,7 +180,10 @@ export function StorageSettingsCard() {
               value={form.maxFileSizeMb}
               onChange={(e) => setForm((p) => ({ ...p, maxFileSizeMb: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="storagesettingscard-maxfilesizemb"
+  name="storagesettingscard-maxfilesizemb"
+  aria-label="Max File Size Mb" />
           </div>
 
           <div className="space-y-1.5">
@@ -192,7 +195,10 @@ export function StorageSettingsCard() {
               value={form.defaultTenantQuotaGb}
               onChange={(e) => setForm((p) => ({ ...p, defaultTenantQuotaGb: e.target.value }))}
               className="h-9 text-xs tabular-nums"
-            />
+            
+  id="storagesettingscard-defaulttenantquotagb"
+  name="storagesettingscard-defaulttenantquotagb"
+  aria-label="Default Tenant Quota Gb" />
           </div>
         </div>
 
@@ -205,7 +211,10 @@ export function StorageSettingsCard() {
                 onChange={(e) => setForm((p) => ({ ...p, s3Bucket: e.target.value }))}
                 placeholder="e.g. masterhrms-prod-vault"
                 className="h-9 text-xs"
-              />
+              
+  id="storagesettingscard-s3bucket"
+  name="storagesettingscard-s3bucket"
+  aria-label="S3Bucket" />
             </div>
 
             <div className="space-y-1.5">
@@ -215,7 +224,10 @@ export function StorageSettingsCard() {
                 onChange={(e) => setForm((p) => ({ ...p, s3Region: e.target.value }))}
                 placeholder="ap-south-1 or auto"
                 className="h-9 text-xs"
-              />
+              
+  id="storagesettingscard-s3region"
+  name="storagesettingscard-s3region"
+  aria-label="S3Region" />
             </div>
 
             <div className="space-y-1.5 md:col-span-2">
@@ -225,7 +237,10 @@ export function StorageSettingsCard() {
                 onChange={(e) => setForm((p) => ({ ...p, s3Endpoint: e.target.value }))}
                 placeholder="https://<account-id>.r2.cloudflarestorage.com"
                 className="h-9 text-xs"
-              />
+              
+  id="storagesettingscard-s3endpoint"
+  name="storagesettingscard-s3endpoint"
+  aria-label="S3Endpoint" />
             </div>
 
             <div className="space-y-1.5">
@@ -235,7 +250,10 @@ export function StorageSettingsCard() {
                 onChange={(e) => setForm((p) => ({ ...p, s3AccessKey: e.target.value }))}
                 placeholder="AKIA... or R2 Access Key"
                 className="h-9 text-xs"
-              />
+              
+  id="storagesettingscard-s3accesskey"
+  name="storagesettingscard-s3accesskey"
+  aria-label="S3Access Key" />
             </div>
 
             <div className="space-y-1.5">
@@ -252,7 +270,10 @@ export function StorageSettingsCard() {
                   onChange={(e) => setForm((p) => ({ ...p, s3SecretKey: e.target.value }))}
                   placeholder="Leave masked to preserve existing secret"
                   className="h-9 text-xs pr-9"
-                />
+                
+  id="storagesettingscard-s3secretkey"
+  name="storagesettingscard-s3secretkey"
+  aria-label="S3Secret Key" />
                 <button
                   type="button"
                   onClick={() => setShowSecret((v) => !v)}
@@ -284,7 +305,10 @@ export function StorageSettingsCard() {
               onChange={(e) => setForm((p) => ({ ...p, clamavHost: e.target.value }))}
               placeholder="e.g. 127.0.0.1:3310 (blank disables AV scan)"
               className="h-9 text-xs"
-            />
+            
+  id="storagesettingscard-clamavhost"
+  name="storagesettingscard-clamavhost"
+  aria-label="Clamav Host" />
           </div>
         </div>
       </CardContent>

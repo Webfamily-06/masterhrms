@@ -59,7 +59,7 @@ const Hero = () => {
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link
               href="/contact"
-              className="bg-primary-600 hover:bg-primary-700 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-8 text-base font-semibold text-white transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] sm:w-auto"
+              className="bg-primary-700 hover:bg-primary-800 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full px-8 text-base font-semibold text-white transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] sm:w-auto"
             >
               <span>{primaryCtaText}</span>
               <ArrowRight className="size-4" />

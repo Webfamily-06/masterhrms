@@ -4,6 +4,7 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { resolveTenantContext } from "../middleware/tenant-context.middleware";
 import { isHrOrAdminUser } from "../middleware/hr-rbac.middleware";
 import { resolveActorEmployee } from "../middleware/domain-rbac.middleware";
+import { AuditService } from "../services/audit.service";
 import { prisma } from "../prisma";
 
 export const lmsRouter = Router();
@@ -115,6 +116,18 @@ lmsRouter.post("/courses", async (req: AuthRequest, res: Response) => {
       description,
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id,
+      actorEmail: req.user?.email,
+      action: "LMS_COURSE_CREATED",
+      entityType: "TrainingCourse",
+      entityId: course.id,
+      newState: { title: course.title, category: course.category, isMandatory: course.isMandatory },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({ course });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to create course.", "lms:course:create");
@@ -173,6 +186,18 @@ lmsRouter.put("/courses/:courseId/assessment", async (req: AuthRequest, res: Res
       instructions,
     });
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id,
+      actorEmail: req.user?.email,
+      action: "LMS_ASSESSMENT_UPDATED",
+      entityType: "TrainingCourse",
+      entityId: req.params.courseId,
+      newState: { questionCount: Array.isArray(questions) ? questions.length : 0, maxAttempts, passingScoreOverride },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({ data: assessment, assessment });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to save course assessment.", "lms:assessment:save");
@@ -214,6 +239,19 @@ lmsRouter.post("/courses/:courseId/enroll", async (req: AuthRequest, res: Respon
     }
 
     const enrollment = await LmsService.enrollEmployee(tenantId, req.params.courseId, targetEmployeeId);
+
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id,
+      actorEmail: req.user?.email,
+      action: "LMS_ENROLLMENT_CREATED",
+      entityType: "CourseEnrollment",
+      entityId: enrollment.id,
+      newState: { courseId: req.params.courseId, employeeId: targetEmployeeId },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.status(201).json({ enrollment });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to enroll employee.", "lms:course:enroll");
@@ -263,6 +301,18 @@ lmsRouter.post("/enrollments/:enrollmentId/progress", async (req: AuthRequest, r
       isAdmin && score !== undefined ? Number(score) : undefined
     );
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id,
+      actorEmail: req.user?.email,
+      action: "LMS_PROGRESS_UPDATED",
+      entityType: "CourseEnrollment",
+      entityId: req.params.enrollmentId,
+      newState: { progressPercentage: Number(progressPercentage), scoreOverridden: Boolean(isAdmin && score !== undefined) },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({ enrollment });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to update progress.", "lms:progress:update");
@@ -299,6 +349,18 @@ lmsRouter.post("/enrollments/:enrollmentId/submit-exam", async (req: AuthRequest
       }
     );
 
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || req.user?.id,
+      actorEmail: req.user?.email,
+      action: "LMS_EXAM_SUBMITTED",
+      entityType: "CourseEnrollment",
+      entityId: req.params.enrollmentId,
+      newState: { passed: (result as any).passed, score: (result as any).score, attemptNumber: (result as any).attemptNumber },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
+
     return res.json({ data: result, ...result });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to grade exam submission.", "lms:exam:submit");
@@ -315,7 +377,10 @@ lmsRouter.get("/enrollments/:enrollmentId/certificate", async (req: AuthRequest,
     if (!tenantId) {
       return res.status(403).json({ error: "Forbidden: Missing tenant context." });
     }
-    const cert = await LmsService.getCertificate(tenantId, req.params.enrollmentId);
+    const cert = await LmsService.getCertificate(tenantId, req.params.enrollmentId, {
+      actorUserId: req.user?.userId || req.user?.id,
+      isAdmin: isLmsAdminOrInstructor(req),
+    });
     return res.json({ certificate: cert });
   } catch (err: any) {
     return handleLmsError(res, err, "Failed to fetch certificate.", "lms:certificate");

@@ -2380,6 +2380,9 @@ export function PlatformIntegrationsStudio() {
             <div className="relative flex-1 min-w-0">
               <Search className="size-4 text-muted-foreground absolute left-3 top-2.5 pointer-events-none" />
               <Input
+                id="super-integrations-search"
+                name="superIntegrationsSearch"
+                aria-label="Search integrations"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search SMTP, Resend, Razorpay, PayPal, Stripe, R2, S3, GCS, SMS, WhatsApp, OAuth, Pusher, Firebase..."

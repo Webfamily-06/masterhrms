@@ -206,8 +206,7 @@ function MeApprovalsPage() {
 
   const wfhDecisionMutation = useMutation({
     mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
-      api.post(`/api/v1/hr/attendance/wfh-requests/${id}/action`, {
-        action,
+      api.put(`/api/wfh/${id}/review`, {
         status: action === "approve" ? "approved" : "rejected",
         reviewRemarks: comments,
       }),
@@ -221,8 +220,7 @@ function MeApprovalsPage() {
 
   const overtimeDecisionMutation = useMutation({
     mutationFn: async ({ id, action, comments }: { id: string; action: "approve" | "reject"; comments?: string }) =>
-      api.post(`/api/v1/hr/attendance/overtime-requests/${id}/action`, {
-        action,
+      api.put(`/api/overtime/${id}/review`, {
         status: action === "approve" ? "approved" : "rejected",
         reviewRemarks: comments,
       }),

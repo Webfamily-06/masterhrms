@@ -1,0 +1,125 @@
+Screen Path,Domain,Implementation Status,Accessibility Notes,Platform Target
+(tabs)/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/apps/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/apps/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/attendance/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/attendance/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/copilot/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/copilot/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/home/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/home/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/pay/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/pay/index.tsx,Primary Tab Shell,IMPLEMENTED,"P9-MOB-003 fixed (fontSize 16, minHeight 44)",Android / iOS / Web Preview
+(tabs)/profile/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/profile/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/requests/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/requests/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/saved/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/saved/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/search/_layout.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+(tabs)/search/index.tsx,Primary Tab Shell,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
++html.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
++not-found.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+_layout.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+alumni.tsx,Employee ESS & Extended,IMPLEMENTED,"P7-EXT02-002 fixed (fontSize 16, minHeight 44)",Android / iOS / Web Preview
+apps/calendar.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/chat.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/leads.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/mail.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/projects.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/projects/[id].tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/reminders.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/sales.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/tasks.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/ticket-detail.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/tickets.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+apps/todo.tsx,Workspace Productivity Apps,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+auth/biometric-unlock.tsx,Authentication & Security,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+auth/forgot-password.tsx,Authentication & Security,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+auth/login.tsx,Authentication & Security,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+auth/otp.tsx,Authentication & Security,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+book/[tenantId]/[slug].tsx,Public Booking,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/[threadId].tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/attachment-viewer.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/create-group.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/forward.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/index.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/info/[threadId].tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/location-picker.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/media-preview.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/new-chat.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/power-tools.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/pre-call.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+chat/preferences.tsx,Collaboration & WebRTC Chat,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+ess/[module].tsx,Employee ESS & Extended,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+ess/payslip/[id].tsx,Employee ESS & Extended,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/[module].tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/_layout.tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/employees/[id].tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/index.tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/organization/org-chart.tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/accounting.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/approvals.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/autopilot.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/calendar.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/contractors.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/cost-allocation.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/disbursements/[id].tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/disbursements/index.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/disbursements/routing.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/final-pay.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/off-cycle.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/payslips/index.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/payslips/insights.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/payslips/template.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/runs/[id]/bridge.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/runs/[id]/index.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/runs/index.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/shift-rules.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/simulator.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/statutory.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/treasury.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/payroll/variable-inputs.tsx,HR Payroll & Treasury,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/settings/roles.tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+hr/timesheets.tsx,HR Core / Manager Admin,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+index.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+learning-plans.tsx,Employee ESS & Extended,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+loading.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+modal.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+offline.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+onboarding.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+one-on-ones.tsx,Employee ESS & Extended,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+paywall.tsx,Core Shell / System,IMPLEMENTED,P9-MOB-004 fixed (apiRequest routing),Android / iOS / Web Preview
+permissions.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/active-sessions.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/add-employee.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/application-status.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/apply-leave.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/approval-confirm.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/bank-top-up.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/broadcast-popup.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/bug-report.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/calendar-event-detail.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/calendar-event-form.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/change-password.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/company-setup.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/confirm-action.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/create-lead.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/create-order.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/create-project.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/create-task.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/create-ticket.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/date-picker.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/hr-announcement.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/my-profile.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/profile-change-request.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/qr-badge.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/submit-claim.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/submit-regularization.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/task-detail.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/time-picker.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/two-factor-auth.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+sheets/workspace-config.tsx,Modal Action Sheets,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+system-status.tsx,Core Shell / System,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+talento/[section].tsx,Extended Talent & Attendance,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview
+talento/attendance-status.tsx,Extended Talent & Attendance,IMPLEMENTED,Standard design tokens,Android / iOS / Web Preview

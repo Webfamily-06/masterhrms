@@ -1,0 +1,17 @@
+Domain,Mount_Prefix,Route_File,Auth_Guard,Rate_Limiter,Tenant_Isolated,Notes
+Health & Probes,/api/health,server/src/index.ts,Public (no PII),Global,N/A,Returns 200 + hardening headers + X-Request-Id
+Auth & Identity,"/api/auth, /api/v1/auth",auth.routes.ts,Mixed public/auth + Turnstile,authCredentialRateLimiter / authSessionRateLimiter,YES,P10-REG-001 fixed USER_NOT_FOUND -> ACCOUNT_NOT_FOUND
+Super Admin Platform,/api/super/*,super-*.routes.ts,requireAuth + requireSuperAdmin,Global API limiter,Platform-scoped,Strict roles.includes('super_admin')
+CMS & Public Enquiries,/api/cms,cms.routes.ts,Protected internal slugs; public read/enquiries,sensitiveEndpointLimiter on POST /enquiries (P10-SEC-002),YES,Zod validated
+Billing & Coupons,/api/billing,billing.routes.ts,Public plans/calc/validate; auth mutations,sensitiveEndpointLimiter on /calculate & /validate-coupon (P10-SEC-003),YES (blocks untrusted req.body.tenantId),P9-MOB-004 mobile aligned
+Public Invoices,/api/invoices/public/*,invoices.routes.ts,Cryptographic order binding + Razorpay HMAC,sensitiveEndpointLimiter (P10-SEC-004),YES,Fail-closed without signature proof
+Tenant Storage & Shares,/api/v1/tenant/storage,tenant-storage.routes.ts,requireAuth + resolveTenantContext; public /public/shares/*,sensitiveEndpointLimiter on public shares (P10-SEC-001),YES,Password-verified public share access
+File Streaming,"/api/v1/files, /api/files",files.routes.ts,HMAC signed /stream + requireAuth /:id/stream,Global API limiter,YES,nosniff + CSP default-src 'none'; sandbox
+Chat Extensions,/api/chat,chat-extensions.routes.ts,requireAuth + resolveTenantContext (L30),Global API limiter,YES,Signed attachment bypass routed cleanly to chatRouter
+User Email Features,/api/user/email-accounts,user-email-features.routes.ts,Inherited requireAuth + resolveTenantContext (L88),Global API limiter,YES,Mounted at L514 after auth
+HR Core & Attendance,"/api/v1/hr/*, /api/v1/me/*","hr-*.routes.ts, me-*.routes.ts",requireAuth + resolveTenantContext + RBAC,Global API limiter,YES,Month-lock & dataScope enforced
+Payroll Phase 3,/api/hr/payroll/*,payroll-phase3.routes.ts,requirePhase3PayrollAdmin (L117),Global API limiter,YES,Step-up 2FA OTP enforced
+Extended Enterprise (P7),"/api/hr/benefits, /posh-compliance, /training, /v1/me/recruitment",multiple,requireAuth + RBAC + ICC isolation,Global API limiter,YES,12/12 P7 server tests passing
+Docs Console,/api/docs,docs.routes.ts,requireProductionExecuteGuard (Super Admin),Global API limiter,Platform-scoped,Internal /api/* SSRF allowlist + blocked headers
+CRM & Meetings,/api/crm,crm.routes.ts,Inherited auth + ConferencingRbacService,Global API limiter,YES,tenantId verified on entity lookups
+QZ Tray Signing,/api/qz/*,qz.routes.ts,requireAuth + resolveTenantContext,Global API limiter,YES,Fail-closed 503 when unconfigured; sanitized 500s

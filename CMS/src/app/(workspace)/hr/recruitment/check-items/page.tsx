@@ -74,7 +74,7 @@ export default function HrChecklistItemsPage() {
   const { data: checklists = [] } = useQuery({
     queryKey: ["hr-recruitment-onboarding-checklists"],
     queryFn: async () => {
-      const res: any = await api.get("/hr/recruitment/onboarding-checklists").catch(() => []);
+      const res: any = await api.get("/hr/recruitment/onboarding-checklists");
       return Array.isArray(res) ? res : res?.data || [];
     },
   });

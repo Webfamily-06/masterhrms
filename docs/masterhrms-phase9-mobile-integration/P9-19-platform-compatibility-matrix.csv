@@ -1,0 +1,8 @@
+Environment,Type,Status,Evidence,Notes
+TypeScript Strict Check (mobile-app),Static Analysis,VERIFIED_PASSED,npx tsc --noEmit (exit 0),Zero type errors across 390 source files
+Node Native Test Runner (mobile-app),Automated Unit/Contract,VERIFIED_PASSED,npm --prefix mobile-app test (194/196),2 pre-existing CRLF string-literal checks documented
+CMS Web Responsive (375x667 iPhone SE / 1280x720),Playwright E2E,VERIFIED_PASSED,npx playwright test tests/e2e/phase7-extended-enterprise.spec.ts tests/e2e/phase6-employee-ess.spec.ts --project=chromium (8/8 passed in 7.9s),Verified live against http://localhost:3000 in Phase 9
+Android Emulator (API 34/35),Native Runtime,NOT_TESTED_IN_ENV,ADB=NOT_INSTALLED on Windows host,Requires Android SDK/emulator runner
+Android Physical Device,Native Hardware,NOT_TESTED_IN_ENV,No device attached,Required before Play Store release
+iOS Simulator / Physical iPhone,Native Hardware,NOT_TESTED_IN_ENV,Windows host (macOS/Xcode required),Required before App Store release
+Expo EAS Build (development/preview/production),CI Build,BLOCKED_EXTERNAL,app.json extra.eas.projectId = null,Blocked by DEP-004

@@ -573,6 +573,28 @@ export async function apiRequestBlob(
     credentials: fetchOptions.credentials ?? "include",
   });
 
+  if (typeof window !== "undefined") {
+    const serverPermVersion = response.headers.get("X-Permission-Version")?.trim();
+    if (serverPermVersion) {
+      if (
+        lastObservedPermissionVersion !== null &&
+        lastObservedPermissionVersion !== serverPermVersion
+      ) {
+        lastObservedPermissionVersion = serverPermVersion;
+        if (Date.now() - lastPermissionVersionDispatchAt > 1000) {
+          lastPermissionVersionDispatchAt = Date.now();
+          window.dispatchEvent(
+            new CustomEvent("hrms:permissions-updated", {
+              detail: { permissionVersion: Number(serverPermVersion) || serverPermVersion },
+            })
+          );
+        }
+      } else if (lastObservedPermissionVersion === null) {
+        lastObservedPermissionVersion = serverPermVersion;
+      }
+    }
+  }
+
   if (response.status === 401 && !_retriedAfterRefresh) {
     const refreshed = await attemptSilentRefresh(base);
     if (refreshed) {
@@ -588,6 +610,27 @@ export async function apiRequestBlob(
 
   if (!response.ok) {
     const errJson = await response.json().catch(() => ({}));
+    if (response.status === 429) {
+      const retryHeader = response.headers.get("Retry-After");
+      const retryAfterSeconds = retryHeader ? Math.max(1, parseInt(retryHeader, 10) || 15) : 15;
+      const friendlyMsg =
+        errJson.error ||
+        `Too many requests. Please wait ${retryAfterSeconds} seconds before trying again.`;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("api:rate-limited", {
+            detail: { endpoint: cleanEndpoint, retryAfterSeconds, message: friendlyMsg },
+          })
+        );
+      }
+      throw new ApiError(
+        friendlyMsg,
+        429,
+        errJson.code || "RATE_LIMITED",
+        errJson.details ?? errJson,
+        retryAfterSeconds
+      );
+    }
     throw new ApiError(
       errJson.error || `Download failed with status ${response.status}`,
       response.status,

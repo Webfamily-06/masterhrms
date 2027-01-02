@@ -10,6 +10,7 @@ import {
   validateIccCommitteeQuorum,
 } from "../services/wave2-enterprise-engine.service";
 import { resolveSafeTake } from "../lib/pagination";
+import { AuditService } from "../services/audit.service";
 
 const HR_POSH_ROLES = [
   "super_admin",
@@ -182,6 +183,17 @@ hrPoshComplianceRouter.post("/icc-members", async (req: AuthRequest, res: Respon
         termEndsAt: parsedTermEnd,
       },
     });
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "POSH_ICC_MEMBER_ADDED",
+      entityType: "PoshIccMember",
+      entityId: created.id,
+      newState: { iccRole: created.iccRole, isActive: true },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json(created);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to add ICC committee member." });
@@ -217,6 +229,18 @@ hrPoshComplianceRouter.patch("/cases/:id", async (req: AuthRequest, res: Respons
     if (updated.count === 0) {
       return res.status(404).json({ error: "POSH case not found." });
     }
+    // POSH Act 2013 Sec 16: Never log complainant/respondent identities or narrative details.
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "POSH_CASE_UPDATED",
+      entityType: "PoshCase",
+      entityId: req.params.id,
+      newState: { status: req.body?.status || undefined, redactedPerSec16: true },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ updatedCount: updated.count });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to update POSH case." });
@@ -261,6 +285,17 @@ hrPoshComplianceRouter.post("/calendar/generate-month", async (req: AuthRequest,
         created.push(row);
       }
     }
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_CALENDAR_GENERATED",
+      entityType: "StatutoryCalendarTask",
+      entityId: `${tenantId}-calendar`,
+      newState: { createdCount: created.length },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ createdCount: created.length, tasks: created });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to generate statutory calendar tasks." });
@@ -287,6 +322,17 @@ hrPoshComplianceRouter.post("/calendar/:id/mark-filed", async (req: AuthRequest,
     if (updated.count === 0) {
       return res.status(404).json({ error: "Statutory calendar task not found." });
     }
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: req.user?.email,
+      action: "STATUTORY_FILING_MARKED_FILED",
+      entityType: "StatutoryCalendarTask",
+      entityId: req.params.id,
+      newState: { status: "filed" },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.json({ updatedCount: updated.count });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to mark filing completed." });
@@ -355,6 +401,18 @@ mePoshRouter.post("/cases", async (req: AuthRequest, res: Response) => {
         status: "received",
       },
     });
+    // POSH Act 2013 Sec 16: Strictly redact complaint narrative & identities from audit log.
+    AuditService.logMutation({
+      tenantId,
+      actorId: req.user?.userId || (req.user as any)?.id,
+      actorEmail: null,
+      action: "POSH_CASE_LODGED",
+      entityType: "PoshCase",
+      entityId: created.id,
+      newState: { status: "received", conciliationRequested: Boolean(conciliationRequested), redactedPerSec16: true },
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    }).catch(() => {});
     return res.status(201).json({ caseRecord: created, sla });
   } catch (err: any) {
     return res.status(500).json({ error: err.message || "Failed to lodge confidential POSH complaint." });

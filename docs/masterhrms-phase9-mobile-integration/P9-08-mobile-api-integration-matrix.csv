@@ -1,0 +1,14 @@
+Domain,Backend Endpoints,Mobile Service/Screen,Verification Notes,Status
+Auth & Session,/api/v1/auth/*,"api.ts, app-store.ts",Phase 8 verified,ALIGNED
+Attendance & Offline Punch,"/api/v1/me/attendance/*, /api/v1/mobile/sync-offline-punches","hrms-api.ts, offline-punch-queue.ts",ISO offsets + idempotent UUID queue,ALIGNED
+Leave & Holidays,"/api/v1/me/leave/*, /api/v1/hr/leave/*",hrms-api.ts,Verified,ALIGNED
+Manager WFH & Overtime,"PUT /api/wfh/:id/review, PUT /api/overtime/:id/review",hrms-api.ts,Unified with CMS in Phase 8,ALIGNED
+Payroll & Payslips,"/api/v1/hr/payroll/*, /api/v1/me/payroll/*","paydesk-api.ts, hrms-api.ts",Verified,ALIGNED
+Recruitment / ATS (ESS),/api/v1/me/recruitment/*,hrms-api.ts,Verified Phase 7,ALIGNED
+Training / LMS,"/api/v1/me/training/*, /api/v1/hr/training/*",hrms-api.ts,IDOR fixed Phase 7,ALIGNED
+Benefits / EWA / POSH / Engagement,"/api/hr/benefits/*, /api/hr/posh-compliance/*, /api/v1/me/engagement/*",hrms-api.ts,Audit trails Phase 7,ALIGNED
+Alumni Portal,/api/v1/me/alumni/*,"phase3.service.ts, alumni.tsx",16px input fixed Phase 7,ALIGNED
+Push Device Registration,POST/DELETE /api/notifications/push/device-token,"push-notifications.ts, app-store.ts",P9-MOB-002 revocation fixed,ALIGNED (DEP-004 OPEN)
+Public Billing Plans,GET /api/billing/public-plans,paywall.tsx via apiRequest,P9-MOB-004 fixed,ALIGNED
+Bug Report Screenshot Upload,POST /api/v1/common/bug-reports/upload-screenshot,sheets/bug-report.tsx via apiUpload,5MB + MIME validated + XHR progress,ALIGNED
+Chat & WebRTC,"/api/chat/*, /api/calls/*","chat-api.ts, webrtc-engine.ts",Verified,ALIGNED

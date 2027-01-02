@@ -4,6 +4,7 @@ import RevealAnimation from '@/src/components/animation/reveal-animation';
 import { FooterBottom } from '@/src/components/shared/layout/footer/footer-bottom';
 import { FooterLinkGroups } from '@/src/components/shared/layout/footer/footer-link-groups';
 import { FooterSocialLinks } from '@/src/components/shared/layout/footer/footer-social-links';
+import { fetchPlatformSettingsCached } from '@/src/components/shared/layout/footer/platform-settings-cache';
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -20,9 +21,8 @@ const Footer = () => {
     let active = true;
     const loadTagline = async () => {
       try {
-        const res = await fetch('/api/cms/pages/system-platform-settings', { cache: 'no-store' });
-        if (!res.ok) return;
-        const page = await res.json();
+        const page = await fetchPlatformSettingsCached();
+        if (!page) return;
         const t = page?.content?.footerTagline;
         if (active && typeof t === 'string' && t.trim().length > 10) {
           setTagline(t.trim());

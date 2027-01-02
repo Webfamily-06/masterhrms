@@ -110,7 +110,7 @@ export default function HrAttendancePoliciesPage() {
     enabled: !isEmployeePortal,
     queryFn: async () => {
       try {
-        const res: any = await api.get("/api/branches");
+        const res: any = await api.get("/api/hr/organization/branches", { params: { limit: 100 } });
         return Array.isArray(res?.data) ? res.data : unwrapArray(res);
       } catch {
         return [];

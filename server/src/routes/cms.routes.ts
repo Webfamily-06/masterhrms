@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { prisma, rawPrisma } from "../prisma";
 import { requireAuth, AuthRequest } from "../middleware/auth";
+import { sensitiveEndpointLimiter } from "../middleware/security-hardening.middleware";
 import crypto from "crypto";
 import { z } from "zod";
 import { syncSubscriptionPlans } from "../services/workspace-policy.service";
@@ -2592,7 +2593,7 @@ const enquiryUpdateSchema = z.object({
 });
 
 // POST /api/cms/enquiries - Public submission from /contact & /book-demo
-cmsRouter.post("/enquiries", async (req, res: Response) => {
+cmsRouter.post("/enquiries", sensitiveEndpointLimiter, async (req, res: Response) => {
   try {
     const parsed = enquiryCreateSchema.safeParse(req.body);
     if (!parsed.success) {

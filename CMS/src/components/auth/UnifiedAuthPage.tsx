@@ -1008,8 +1008,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
             <form onSubmit={handleForgotPassword} className="space-y-4">
               <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
+                <label htmlFor="forgot-email" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
                 <input
+                  id="forgot-email"
+                  name="email"
+                  autoComplete="email"
                   type="email"
                   placeholder="you@company.com"
                   value={email}
@@ -1209,8 +1212,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
             </button>
 
             <div>
-              <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Work Email</label>
+              <label htmlFor="verify-email" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Work Email</label>
               <input
+                id="verify-email"
+                name="email"
+                autoComplete="email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -1376,9 +1382,12 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
             {loginMethod === 'email' ? (
               <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
+                <label htmlFor="login-email" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Email Address</label>
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="username"
                   placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -1389,9 +1398,11 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               </div>
             ) : (
               <div>
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Mobile Number</label>
+                <label htmlFor="login-phone" className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1 block">Mobile Number</label>
                 <div className="flex items-stretch gap-2">
                   <select
+                    id="login-dial-code"
+                    name="dialCode"
                     aria-label="Country dial code"
                     value={dialCode}
                     onChange={(e) => setDialCode(e.target.value)}
@@ -1406,7 +1417,10 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
                     <option value="+966">SA +966</option>
                   </select>
                   <input
+                    id="login-phone"
+                    name="phone"
                     type="tel"
+                    autoComplete="tel"
                     inputMode="tel"
                     placeholder="98765 43210"
                     value={phoneNumber}
@@ -1421,7 +1435,7 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
 
             <div>
               <div className="flex justify-between items-center mb-1">
-                <label className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
+                <label htmlFor="login-password" className="text-sm font-semibold text-gray-900 dark:text-gray-100">Password</label>
                 <button
                   type="button"
                   onClick={() => setMode('forgot')}
@@ -1432,6 +1446,8 @@ function UnifiedAuthContent({ defaultMode }: { defaultMode: 'signin' | 'forgot' 
               </div>
               <div className="relative">
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   placeholder="************"

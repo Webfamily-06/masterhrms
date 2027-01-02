@@ -204,12 +204,16 @@ overtimeRouter.post("/", async (req: AuthRequest, res: Response) => {
 });
 
 // PUT /api/overtime/:id/review — approve or reject (HR Admin or Reporting Manager only, never self)
-overtimeRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
+export async function handleReviewOvertimeRequest(req: AuthRequest, res: Response) {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { status, reviewRemarks } = req.body;
+    const rawAction = String(req.body?.action || "").toLowerCase();
+    const status =
+      req.body?.status ||
+      (rawAction === "approve" ? "approved" : rawAction === "reject" ? "rejected" : undefined);
+    const reviewRemarks = req.body?.reviewRemarks ?? req.body?.remarks ?? null;
     if (!["approved", "rejected"].includes(status)) {
       return res.status(400).json({ error: "status must be approved or rejected" });
     }
@@ -326,7 +330,9 @@ overtimeRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+overtimeRouter.put("/:id/review", handleReviewOvertimeRequest);
 
 // DELETE /api/overtime/:id
 overtimeRouter.delete("/:id", async (req: AuthRequest, res: Response) => {
@@ -574,12 +580,16 @@ wfhRouter.post("/", async (req: AuthRequest, res: Response) => {
 });
 
 // PUT /api/wfh/:id/review
-wfhRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
+export async function handleReviewWfhRequest(req: AuthRequest, res: Response) {
   try {
     const tenantId = resolveTenantId(req, res);
     if (!tenantId) return;
 
-    const { status, reviewRemarks } = req.body;
+    const rawAction = String(req.body?.action || "").toLowerCase();
+    const status =
+      req.body?.status ||
+      (rawAction === "approve" ? "approved" : rawAction === "reject" ? "rejected" : undefined);
+    const reviewRemarks = req.body?.reviewRemarks ?? req.body?.remarks ?? null;
     if (!["approved", "rejected", "completed"].includes(status)) {
       return res.status(400).json({ error: "Invalid status" });
     }
@@ -740,7 +750,9 @@ wfhRouter.put("/:id/review", async (req: AuthRequest, res: Response) => {
     if (err?.code === "PERIOD_LOCKED") return res.status(423).json({ error: err.message, code: "PERIOD_LOCKED" });
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+wfhRouter.put("/:id/review", handleReviewWfhRequest);
 
 // DELETE /api/wfh/:id
 wfhRouter.delete("/:id", async (req: AuthRequest, res: Response) => {

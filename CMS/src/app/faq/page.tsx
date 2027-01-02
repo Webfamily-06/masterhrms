@@ -96,6 +96,8 @@ export default function FaqHubPage() {
               ))}
             </div>
             <input
+              id="faq-search"
+              name="faqSearch"
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

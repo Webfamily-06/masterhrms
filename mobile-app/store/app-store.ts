@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { resetObservedPermissionVersion } from '@/services/api';
 import { hydrateRuntimeApiOrigin } from '@/services/env';
+import { revokeDevicePushToken } from '@/services/push-notifications';
 import { clearAllQueryCaches, registerQueryScopeResolver } from '@/services/query-client';
 import {
   deleteSecureItem,
@@ -605,6 +607,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ shiftState: { ...s.shiftState, ...patch } })),
 
   signOut: async () => {
+    // P9-MOB-002: Reset permission-version tracker and revoke push token BEFORE deleting AUTH_TOKEN
+    // (bounded by 3s timeout so offline sign-out never hangs).
+    resetObservedPermissionVersion();
+    await Promise.race([
+      revokeDevicePushToken().catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+    ]);
+
     // Purge all in-memory TanStack Query caches and chat state so zero tenant/user data leaks across sessions
     clearAllQueryCaches();
     try {
