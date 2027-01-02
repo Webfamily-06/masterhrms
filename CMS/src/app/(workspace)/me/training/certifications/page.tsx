@@ -1,5 +1,5 @@
-import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 
 import { useState } from "react";
 import { Link } from "@/src/lib/router-compat";

@@ -1,5 +1,5 @@
-import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";

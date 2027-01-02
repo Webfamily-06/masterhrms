@@ -1,5 +1,5 @@
-import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 'use client';
+import { MeQueryErrorBanner } from "../../_shared/use-me-hub-tab";
 import { DatePickerInput } from "@/components/ui/date-picker-input";
 import {  createFileRoute  } from "@/src/lib/router-compat";
 import { useMemo, useState } from "react";
